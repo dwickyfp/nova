@@ -527,6 +527,11 @@ pub(crate) fn udfs() -> Vec<ScalarUDF> {
     vec![ScalarUDF::new_from_impl(Flatten::row())]
 }
 
+/// The functions a plan can carry besides [`udfs`]: the row expansion.
+pub(crate) fn internal() -> Vec<ScalarUDF> {
+    vec![ScalarUDF::new_from_impl(Flatten::rows())]
+}
+
 /// `nova$flatten_row` (the marker's struct, for typing only) and
 /// `nova$flatten` (the list of rows).
 #[derive(Debug)]
@@ -645,7 +650,12 @@ impl ScalarUDFImpl for Flatten {
                 .and_then(Mode::parse)
                 .unwrap_or(Mode::Both),
         };
-        let variants = if is_variant(&args.arg_fields[0]) {
+        // Planning admits a variant, an array, a map or NULL; a struct can
+        // only be a variant, even when its field has lost the variant tag on
+        // the way to an executor.
+        let variants = if is_variant(&args.arg_fields[0])
+            || matches!(input.data_type(), DataType::Struct(_))
+        {
             Some(VariantArray::try_new(input.as_ref())?)
         } else if input.data_type() == &DataType::Null {
             None

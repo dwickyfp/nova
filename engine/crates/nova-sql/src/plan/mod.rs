@@ -17,6 +17,7 @@
 
 mod context;
 mod datetime;
+pub mod distributed;
 mod flatten;
 mod functions;
 mod lower;
@@ -33,7 +34,7 @@ use std::sync::Arc;
 use arrow::error::ArrowError;
 use arrow::record_batch::RecordBatch;
 use datafusion::common::{DataFusionError, SchemaError};
-use datafusion::execution::{SessionStateBuilder, SessionStateDefaults};
+use datafusion::execution::{SessionState, SessionStateBuilder, SessionStateDefaults};
 use datafusion::logical_expr::LogicalPlan;
 use datafusion::logical_expr::planner::ExprPlanner;
 use datafusion::optimizer::{Analyzer, AnalyzerRule};
@@ -154,6 +155,39 @@ impl NovaSession {
     /// With a provider set, a query without an active role fails closed.
     pub fn set_policy_provider(&mut self, provider: Arc<dyn policy::PolicyProvider>) {
         self.policy = Some(provider);
+    }
+
+    /// Rebuilds the session's state with `f`: for example, to run its plans
+    /// on a distributed runtime with the [`distributed`] codecs. The
+    /// session's catalogs and functions win over any `f` installs under the
+    /// same name (a rebuilt state re-creates its default catalog, and
+    /// Ballista resets the registry to DataFusion's defaults).
+    pub fn with_state(
+        &mut self,
+        f: impl FnOnce(SessionState) -> datafusion::common::Result<SessionState>,
+    ) -> Result<()> {
+        let old = self.ctx.state();
+        let list = old.catalog_list();
+        let catalogs: Vec<_> = list
+            .catalog_names()
+            .into_iter()
+            .filter_map(|name| list.catalog(&name).map(|c| (name, c)))
+            .collect();
+        let ctx = SessionContext::new_with_state(f(old.clone()).map_err(engine_error)?);
+        for (name, catalog) in catalogs {
+            ctx.register_catalog(name, catalog);
+        }
+        for udf in old.scalar_functions().values() {
+            ctx.register_udf(udf.as_ref().clone());
+        }
+        for udaf in old.aggregate_functions().values() {
+            ctx.register_udaf(udaf.as_ref().clone());
+        }
+        for udwf in old.window_functions().values() {
+            ctx.register_udwf(udwf.as_ref().clone());
+        }
+        self.ctx = ctx;
+        Ok(())
     }
 
     /// The underlying context, to register tables and catalogs.
@@ -520,6 +554,11 @@ fn parts(name: &ObjectName) -> Vec<String> {
 /// operation, never data values or engine components.
 pub fn engine_error(e: DataFusionError) -> NovaError {
     let root = e.find_root();
+    if let DataFusionError::Execution(m) = root
+        && let Some(n) = remote_error(m)
+    {
+        return n;
+    }
     match root {
         DataFusionError::SchemaError(s, _) => match s.as_ref() {
             SchemaError::FieldNotFound {
@@ -590,6 +629,54 @@ pub fn engine_error(e: DataFusionError) -> NovaError {
         }
         _ => NovaError::new(ErrorCode::Internal, "internal error"),
     }
+}
+
+/// A failure a distributed runtime reports as text: Ballista sends a failed
+/// task's error in its debug form. Recovers the Nova error, or the class of
+/// the Arrow error; the data values the text may hold are dropped.
+fn remote_error(m: &str) -> Option<NovaError> {
+    if !(m.starts_with("Job ") && m.contains(" failed")) {
+        return None;
+    }
+    // The text after `marker`, up to the closing quote of a debug string.
+    let quoted = |marker: &str| -> Option<String> {
+        let rest = &m[m.find(marker)? + marker.len()..];
+        let mut out = String::new();
+        let mut chars = rest.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => out.push(chars.next()?),
+                '"' => return Some(out),
+                c => out.push(c),
+            }
+        }
+        None
+    };
+    if let Some(at) = m.find("NovaError { code: ") {
+        let rest = &m[at + "NovaError { code: ".len()..];
+        let code = ErrorCode::ALL
+            .iter()
+            .copied()
+            .find(|c| rest.starts_with(&format!("{c:?},")))?;
+        let message = quoted("message: \"").unwrap_or_else(|| "the statement failed".into());
+        return Some(NovaError::new(code, message));
+    }
+    let arrow = if m.contains("ArithmeticOverflow(") {
+        ArrowError::ArithmeticOverflow(String::new())
+    } else if m.contains("DivideByZero") {
+        ArrowError::DivideByZero
+    } else if let Some(c) = quoted("CastError(\"") {
+        ArrowError::CastError(c)
+    } else if m.contains("ParseError(") {
+        ArrowError::ParseError(String::new())
+    } else if let Some(c) = quoted("ComputeError(\"") {
+        ArrowError::ComputeError(c)
+    } else if let Some(c) = quoted("InvalidArgumentError(\"") {
+        ArrowError::InvalidArgumentError(c)
+    } else {
+        return None;
+    };
+    Some(arrow_error(&arrow))
 }
 
 fn arrow_error(a: &ArrowError) -> NovaError {

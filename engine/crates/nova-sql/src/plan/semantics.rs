@@ -412,6 +412,27 @@ pub(crate) fn null_strict(inner: Arc<ScalarUDF>) -> ScalarUDF {
     ScalarUDF::new_from_impl(NullStrict { inner })
 }
 
+/// Whether `udf` is a null-strict wrapper.
+pub(crate) fn is_null_strict(udf: &ScalarUDF) -> bool {
+    udf.inner().downcast_ref::<NullStrict>().is_some()
+}
+
+/// The checked arithmetic functions a plan can carry.
+pub(crate) fn internal() -> Vec<ScalarUDF> {
+    [ArithOp::Add, ArithOp::Sub, ArithOp::Mul, ArithOp::Neg]
+        .into_iter()
+        .map(|op| {
+            ScalarUDF::new_from_impl(CheckedArith {
+                op,
+                signature: Signature::any(
+                    if op == ArithOp::Neg { 1 } else { 2 },
+                    Volatility::Immutable,
+                ),
+            })
+        })
+        .collect()
+}
+
 impl ScalarUDFImpl for NullStrict {
     fn name(&self) -> &str {
         self.inner.name()

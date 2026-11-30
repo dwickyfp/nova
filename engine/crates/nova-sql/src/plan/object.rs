@@ -82,9 +82,22 @@ fn is_string(t: &DataType) -> bool {
     )
 }
 
+/// The value arguments of an object function that the plan converts to
+/// `VARIANT` (see `NovaVariantCasts`), for a call with `args` arguments.
+pub(crate) fn variant_values(name: &str, args: usize) -> Option<Vec<usize>> {
+    match name {
+        "object_construct" => Some((1..args).step_by(2).collect()),
+        "object_insert" if args >= 3 => Some(vec![2]),
+        _ => None,
+    }
+}
+
 /// A column as variants: a `VARIANT` as it is, any other type converted.
+/// The plan converts value arguments to `VARIANT` ([`variant_values`]), so a
+/// struct here is a variant even when its field has lost the variant tag on
+/// the way to an executor.
 fn as_variants(field: &Field, array: &ArrayRef) -> DfResult<VariantArray> {
-    if is_variant(field) {
+    if is_variant(field) || matches!(array.data_type(), DataType::Struct(_)) {
         Ok(VariantArray::try_new(array.as_ref())?)
     } else {
         Ok(cast_to_variant(array.as_ref())?)

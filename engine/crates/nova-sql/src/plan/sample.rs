@@ -268,6 +268,11 @@ fn key(input: &LogicalPlan, seed: Option<i64>) -> DfResult<Expr> {
     Ok(ScalarUDF::new_from_impl(SampleKey::default()).call(args))
 }
 
+/// The sample key function a plan can carry.
+pub(crate) fn internal() -> Vec<ScalarUDF> {
+    vec![ScalarUDF::new_from_impl(SampleKey::default())]
+}
+
 /// `nova$sample_key(seed, col, ...)`: a hash of the seed and the row's values
 /// as a fraction in `[0, 1)`.
 #[derive(Debug, PartialEq, Eq, Hash)]
