@@ -338,6 +338,55 @@ jobs:
           path: engine/crates/*/*.cdx.json
           if-no-files-found: warn
 
+  engine-stack:
+    # The engine's #[ignore]d gates: Iceberg Java fixtures (reference reader)
+    # and the Polaris + MinIO test stack (engine/test-stack), its own Compose
+    # project on 127.0.0.1. Secrets are generated per run and never printed.
+    name: Engine stack gates (Iceberg Java oracle, Polaris + MinIO)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: engine
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+          key: stack
+
+      - name: JDK 17 for the Iceberg Java fixtures
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Iceberg Java fixtures and reference rows
+        run: fixtures/generate.sh
+
+      - name: Start the test stack
+        working-directory: engine/test-stack
+        run: |
+          ./init-env.sh
+          docker compose up -d
+          ./bootstrap.sh
+
+      - name: Ignored gates (fixtures and stack)
+        run: cargo test --workspace --locked -- --ignored --test-threads=1
+
+      - name: Tear down the test stack
+        if: always()
+        working-directory: engine/test-stack
+        run: docker compose down -v
+
   backend-unit:
     name: Backend unit (L1)
     needs: [changes]

@@ -44,10 +44,25 @@ fixtures/generate.sh                     # test tables + reference rows in targe
 cargo test --workspace --locked -- --ignored
 ```
 
-The stack tests (`write_append`, `write_distributed`, `write_gate`) read the
-stack's settings from the env file named by `NOVA_ENGINE_TEST_STACK_ENV`
-(default `engine/test-stack/.env`). The file holds secrets: keep it out of
-Git and never print it. `NOVA_ENGINE_FIXTURES` and
+The stack tests (`write_append`, `write_distributed`, `write_gate`) run
+against `engine/test-stack/`: Polaris and MinIO as their own Compose project
+(`nova-engine-test`, ports 29110/29111 and 28191/28192 on 127.0.0.1). It never
+touches the Nova `docker` project:
+
+```sh
+cd engine/test-stack
+./init-env.sh                    # .env: generated secrets + connection settings (mode 600)
+docker compose up -d
+./bootstrap.sh                   # waits for Polaris, creates the catalog and namespaces
+cd .. && cargo test --workspace --locked -- --ignored --test-threads=1
+docker compose -f test-stack/compose.yaml down -v   # by project, never the Nova stack
+```
+
+Tests read the env file named by `NOVA_ENGINE_TEST_STACK_ENV` (default
+`engine/test-stack/.env`). It holds secrets: keep it out of Git and never
+print it. CI runs these gates in the `engine-stack` job. The stack is
+test-only: Polaris keeps metadata in memory and runs as its bootstrap
+principal; production Polaris is M1. `NOVA_ENGINE_FIXTURES` and
 `NOVA_ENGINE_POLARIS_FIXTURES` point at fixtures in another directory.
 
 CI runs the same commands in the `engine` job of `.github/workflows/ci.yml`

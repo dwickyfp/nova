@@ -118,19 +118,25 @@ public final class FixtureGen {
    */
   static org.apache.iceberg.rest.RESTCatalog polarisCatalog() {
     Map<String, String> p = new TreeMap<>();
-    p.put("uri", "http://127.0.0.1:28181/api/catalog");
-    p.put("warehouse", "nova_research");
+    String catalog = envOr("NOVA_TEST_CATALOG", "nova_test");
+    p.put("uri", envOr("NOVA_TEST_POLARIS_URI", "http://127.0.0.1:28191/api/catalog"));
+    p.put("warehouse", catalog);
     p.put("credential", "root:" + env("POLARIS_ROOT_SECRET"));
     p.put("scope", "PRINCIPAL_ROLE:ALL");
     p.put("io-impl", "org.apache.iceberg.aws.s3.S3FileIO");
-    p.put("s3.endpoint", "http://127.0.0.1:29100");
+    p.put("s3.endpoint", envOr("NOVA_TEST_S3_ENDPOINT", "http://127.0.0.1:29110"));
     p.put("s3.path-style-access", "true");
     p.put("s3.access-key-id", env("WRITER_S3_ACCESS_KEY"));
     p.put("s3.secret-access-key", env("WRITER_S3_SECRET_KEY"));
     p.put("client.region", "us-east-1");
     org.apache.iceberg.rest.RESTCatalog c = new org.apache.iceberg.rest.RESTCatalog();
-    c.initialize("nova_research", p);
+    c.initialize(catalog, p);
     return c;
+  }
+
+  private static String envOr(String name, String fallback) {
+    String v = System.getenv(name);
+    return v == null || v.isEmpty() ? fallback : v;
   }
 
   private static String env(String name) {
