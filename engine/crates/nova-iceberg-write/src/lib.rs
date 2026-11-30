@@ -16,6 +16,7 @@ pub mod dv;
 pub mod exec;
 pub mod files;
 pub mod intent;
+pub mod merge;
 pub mod pins;
 pub mod producer;
 pub mod rest;

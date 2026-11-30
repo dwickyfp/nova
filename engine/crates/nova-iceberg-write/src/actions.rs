@@ -6,6 +6,11 @@
 //!   with any existing DV of the file); on v2, one position-delete file per
 //!   affected data file. Updates also add the new row versions.
 //! - `compact`: rewrite all live rows into new files (`replace`).
+//! - MERGE ([`crate::merge`]) runs on the same two paths, with its inserts
+//!   in the same commit.
+//!
+//! A statement that fails before COMMITTING (for example a predicate or
+//! update error) aborts its transaction.
 //!
 //! Row lineage (v3): rows carried into a new file keep `_row_id`; rows that
 //! did not change keep `_last_updated_sequence_number`; updated rows write it
@@ -39,6 +44,38 @@ use crate::txn::{CommitReport, Coordinator, Txn};
 pub type RowPredicate = Arc<dyn Fn(&RecordBatch) -> Result<BooleanArray> + Send + Sync>;
 /// Returns the new version of the given (matching) rows, same columns.
 pub type RowUpdate = Arc<dyn Fn(&RecordBatch) -> Result<RecordBatch> + Send + Sync>;
+
+/// Rows added after the rewrite, from what the predicate saw (MERGE inserts).
+pub(crate) type AfterRewrite = Box<dyn FnOnce() -> Result<Vec<RecordBatch>> + Send>;
+
+/// One row-level change: which rows, how they change, and rows to add.
+pub(crate) struct Dml {
+    pub op: &'static str,
+    pub pred: RowPredicate,
+    /// `None` deletes the matched rows.
+    pub update: Option<RowUpdate>,
+    /// New rows for the same commit, computed after every file was split.
+    pub after: Option<AfterRewrite>,
+}
+
+impl Dml {
+    fn plain(op: &'static str, pred: RowPredicate, update: Option<RowUpdate>) -> Self {
+        Self {
+            op,
+            pred,
+            update,
+            after: None,
+        }
+    }
+}
+
+/// Aborts `txn` when `r` failed (the transaction never reached COMMITTING).
+async fn or_abort<T>(c: &Coordinator, txn: &mut Txn, r: Result<T>) -> Result<T> {
+    if let Err(e) = &r {
+        c.abort(txn, &format!("statement failed: {e}")).await?;
+    }
+    r
+}
 
 fn is_v3(txn: &Txn) -> bool {
     txn.base.metadata().format_version() >= FormatVersion::V3
@@ -149,29 +186,27 @@ pub async fn insert_overwrite(
 }
 
 /// Copy-on-write DELETE (`update` = None) or UPDATE.
-async fn rewrite_cow(
-    c: &Coordinator,
-    table: &str,
-    pred: RowPredicate,
-    update: Option<RowUpdate>,
-) -> Result<CommitReport> {
-    let op = if update.is_some() {
-        "update-cow"
-    } else {
-        "delete-cow"
-    };
-    let (mut txn, data, deletes) = begin(c, table, op).await?;
+async fn rewrite_cow(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitReport> {
+    let (mut txn, data, deletes) = begin(c, table, dml.op).await?;
     let lineage = is_v3(&txn);
     let mut change = base_change(&txn, Operation::Overwrite);
+    let Dml {
+        pred,
+        update,
+        after,
+        ..
+    } = dml;
     for (i, entry) in data.iter().enumerate() {
-        let s = split(&txn, entry, &pred).await?;
+        let s = split(&txn, entry, &pred).await;
+        let s = or_abort(c, &mut txn, s).await?;
         if s.positions.is_empty() {
             continue;
         }
         let mut out = s.kept;
         if let Some(u) = &update {
             for m in &s.matched {
-                out.push(mark_updated(&u(m)?)?);
+                let updated = u(m).and_then(|b| mark_updated(&b));
+                out.push(or_abort(c, &mut txn, updated).await?);
             }
         }
         if out.iter().any(|b| b.num_rows() > 0) {
@@ -186,7 +221,15 @@ async fn rewrite_cow(
             .extend(file_scoped_deletes(&deletes, &path));
         change.removed_data.insert(path);
     }
-    if change.removed_data.is_empty() {
+    if let Some(after) = after {
+        let rows = or_abort(c, &mut txn, after()).await?;
+        if rows.iter().any(|b| b.num_rows() > 0) {
+            change
+                .added_data
+                .extend(c.write_local(&txn, "insert", false, rows).await?);
+        }
+    }
+    if change.removed_data.is_empty() && change.added_data.is_empty() {
         c.abort(&mut txn, "no rows matched").await?;
         return Err(Error::new(ErrorKind::DataInvalid, "no rows matched"));
     }
@@ -194,7 +237,7 @@ async fn rewrite_cow(
 }
 
 pub async fn delete_cow(c: &Coordinator, table: &str, pred: RowPredicate) -> Result<CommitReport> {
-    rewrite_cow(c, table, pred, None).await
+    rewrite_cow(c, table, Dml::plain("delete-cow", pred, None)).await
 }
 
 pub async fn update_cow(
@@ -203,23 +246,19 @@ pub async fn update_cow(
     pred: RowPredicate,
     update: RowUpdate,
 ) -> Result<CommitReport> {
-    rewrite_cow(c, table, pred, Some(update)).await
+    rewrite_cow(c, table, Dml::plain("update-cow", pred, Some(update))).await
 }
 
 /// Merge-on-read DELETE (`update` = None) or UPDATE: v3 deletion vectors, or
 /// v2 position-delete files.
-async fn row_delta(
-    c: &Coordinator,
-    table: &str,
-    pred: RowPredicate,
-    update: Option<RowUpdate>,
-) -> Result<CommitReport> {
-    let op = if update.is_some() {
-        "update-mor"
-    } else {
-        "delete-mor"
-    };
-    let (mut txn, data, deletes) = begin(c, table, op).await?;
+async fn row_delta(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitReport> {
+    let (mut txn, data, deletes) = begin(c, table, dml.op).await?;
+    let Dml {
+        pred,
+        update,
+        after,
+        ..
+    } = dml;
     let v3 = is_v3(&txn);
     let io = c
         .file_io(&txn.intent.table, &txn.intent.write_prefix)
@@ -227,7 +266,7 @@ async fn row_delta(
     let opts = files::WriteOptions::from_table(txn.base.metadata())?;
     let mut change = base_change(
         &txn,
-        if update.is_some() {
+        if update.is_some() || after.is_some() {
             Operation::Overwrite
         } else {
             Operation::Delete
@@ -236,14 +275,16 @@ async fn row_delta(
     let mut dvs = Vec::new();
     let mut updated = Vec::new();
     for entry in &data {
-        let s = split(&txn, entry, &pred).await?;
+        let s = split(&txn, entry, &pred).await;
+        let s = or_abort(c, &mut txn, s).await?;
         if s.positions.is_empty() {
             continue;
         }
         let path = entry.file.file_path();
         if let Some(u) = &update {
             for m in &s.matched {
-                updated.push(mark_updated(&u(m)?)?);
+                let b = u(m).and_then(|b| mark_updated(&b));
+                updated.push(or_abort(c, &mut txn, b).await?);
             }
         }
         if !v3 {
@@ -296,7 +337,12 @@ async fn row_delta(
             positions,
         });
     }
-    if dvs.is_empty() && change.added_deletes.is_empty() {
+    let inserted = match after {
+        Some(after) => or_abort(c, &mut txn, after()).await?,
+        None => vec![],
+    };
+    let inserted: Vec<RecordBatch> = inserted.into_iter().filter(|b| b.num_rows() > 0).collect();
+    if dvs.is_empty() && change.added_deletes.is_empty() && inserted.is_empty() {
         c.abort(&mut txn, "no rows matched").await?;
         return Err(Error::new(ErrorKind::DataInvalid, "no rows matched"));
     }
@@ -319,11 +365,16 @@ async fn row_delta(
     if !updated.is_empty() {
         change.added_data = c.write_local(&txn, "mor-update", v3, updated).await?;
     }
+    if !inserted.is_empty() {
+        change
+            .added_data
+            .extend(c.write_local(&txn, "insert", false, inserted).await?);
+    }
     c.commit(&mut txn, change).await
 }
 
 pub async fn delete_mor(c: &Coordinator, table: &str, pred: RowPredicate) -> Result<CommitReport> {
-    row_delta(c, table, pred, None).await
+    row_delta(c, table, Dml::plain("delete-mor", pred, None)).await
 }
 
 pub async fn update_mor(
@@ -332,7 +383,21 @@ pub async fn update_mor(
     pred: RowPredicate,
     update: RowUpdate,
 ) -> Result<CommitReport> {
-    row_delta(c, table, pred, Some(update)).await
+    row_delta(c, table, Dml::plain("update-mor", pred, Some(update))).await
+}
+
+/// Runs a row-level change copy-on-write or merge-on-read.
+pub(crate) async fn run_dml(
+    c: &Coordinator,
+    table: &str,
+    dml: Dml,
+    merge_on_read: bool,
+) -> Result<CommitReport> {
+    if merge_on_read {
+        row_delta(c, table, dml).await
+    } else {
+        rewrite_cow(c, table, dml).await
+    }
 }
 
 /// Rewrites every live row into new files, keeping row lineage unchanged.
