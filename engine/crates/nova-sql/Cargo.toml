@@ -18,9 +18,15 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
 icu_normalizer = { workspace = true }
+datafusion-proto = { workspace = true }
+prost = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
+ballista = { workspace = true }
+ballista-core = { workspace = true }
+ballista-scheduler = { workspace = true }
+ballista-executor = { workspace = true }
 
 [lints]
 workspace = true

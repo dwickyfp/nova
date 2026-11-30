@@ -32,6 +32,7 @@ use parquet_variant_compute::{
 
 use crate::error::{ErrorCode, NovaError};
 
+use super::object;
 use super::semantics::{nova, rewrite_plan};
 use super::types::{is_uuid, is_variant, variant_field};
 
@@ -54,6 +55,34 @@ pub(crate) fn udfs() -> Vec<ScalarUDF> {
         ScalarUDF::new_from_impl(Inspect::new(Inspection::IsArray)),
         ScalarUDF::new_from_impl(Inspect::new(Inspection::IsObject)),
     ]
+}
+
+/// The cast from `VARIANT` to `target`.
+pub(crate) fn variant_cast(target: FieldRef, safe: bool) -> ScalarUDF {
+    ScalarUDF::new_from_impl(VariantCast {
+        signature: Signature::any(1, Volatility::Immutable),
+        target,
+        safe,
+    })
+}
+
+/// The target of a cast from `VARIANT`, if `udf` is one.
+pub(crate) fn variant_cast_target(udf: &ScalarUDF) -> Option<&FieldRef> {
+    udf.inner().downcast_ref::<VariantCast>().map(|c| &c.target)
+}
+
+/// The cast to `VARIANT`.
+pub(crate) fn to_variant() -> ScalarUDF {
+    ScalarUDF::new_from_impl(ToVariant {
+        signature: Signature::any(1, Volatility::Immutable),
+    })
+}
+
+/// The variant functions a plan can carry besides [`udfs`]: the cast to
+/// `VARIANT`. Casts from `VARIANT` carry their target; see
+/// [`variant_cast`].
+pub(crate) fn internal() -> Vec<ScalarUDF> {
+    vec![to_variant()]
 }
 
 /// A variant function called on another type.
@@ -518,6 +547,11 @@ pub(crate) struct NovaVariantCasts;
 
 impl NovaVariantCasts {
     fn rewrite(expr: Expr, schema: &DFSchema) -> DfResult<Transformed<Expr>> {
+        if let Expr::ScalarFunction(f) = &expr
+            && let Some(values) = object::variant_values(f.func.name(), f.args.len())
+        {
+            return Self::values_as_variants(expr, values, schema);
+        }
         let (inner, target, safe) = match &expr {
             Expr::Cast(Cast { expr: inner, field }) => (inner, field, false),
             Expr::TryCast(TryCast { expr: inner, field }) => (inner, field, true),
@@ -528,16 +562,8 @@ impl NovaVariantCasts {
         };
         let call = match (is_variant(&source), is_variant(target)) {
             (true, true) => inner.as_ref().clone(),
-            (true, false) => ScalarUDF::new_from_impl(VariantCast {
-                signature: Signature::any(1, Volatility::Immutable),
-                target: target.clone(),
-                safe,
-            })
-            .call(vec![inner.as_ref().clone()]),
-            (false, true) => ScalarUDF::new_from_impl(ToVariant {
-                signature: Signature::any(1, Volatility::Immutable),
-            })
-            .call(vec![inner.as_ref().clone()]),
+            (true, false) => variant_cast(target.clone(), safe).call(vec![inner.as_ref().clone()]),
+            (false, true) => to_variant().call(vec![inner.as_ref().clone()]),
             (false, false) => {
                 let text = |f: &Field| {
                     matches!(
@@ -558,6 +584,38 @@ impl NovaVariantCasts {
             }
         };
         Ok(Transformed::yes(call))
+    }
+}
+
+impl NovaVariantCasts {
+    /// Converts the arguments at `values` to `VARIANT` in the plan, so the
+    /// function gets variants however the plan travels (a plan sent to an
+    /// executor loses the variant tag of a function's result).
+    fn values_as_variants(
+        expr: Expr,
+        values: Vec<usize>,
+        schema: &DFSchema,
+    ) -> DfResult<Transformed<Expr>> {
+        let Expr::ScalarFunction(mut f) = expr else {
+            return Ok(Transformed::no(expr));
+        };
+        let mut changed = false;
+        for i in values {
+            let Ok((_, field)) = f.args[i].to_field(schema) else {
+                continue;
+            };
+            if !is_variant(&field) {
+                let arg = std::mem::replace(&mut f.args[i], Expr::Literal(ScalarValue::Null, None));
+                f.args[i] = to_variant().call(vec![arg]);
+                changed = true;
+            }
+        }
+        let expr = Expr::ScalarFunction(f);
+        Ok(if changed {
+            Transformed::yes(expr)
+        } else {
+            Transformed::no(expr)
+        })
     }
 }
 

@@ -764,6 +764,27 @@ spellings of one name compare equal everywhere and collide where a name must
 be unique (NSQL-LEX-004). Unquoted identifiers are ASCII, and string literals
 keep their code points.
 
+**Distributed path (W2, 2026-11-30).** A session runs on Ballista through
+`NovaSession::with_state`, which keeps the session's catalogs and functions
+when the state is rebuilt for the cluster. The client plans and optimizes
+the statement with every Nova rule, so session values (`CURRENT_ROLE`,
+`CURRENT_TIMESTAMP`, `CURRENT_QUERY_ID`) are literals before the plan leaves
+it: one `CURRENT_TIMESTAMP` per statement on every partition (NSQL-FN-005).
+`NovaLogicalCodec` and `NovaPhysicalCodec` (`plan/distributed.rs`) wrap the
+codecs of the deployment and write each Nova function's definition next to
+its name, so an executor rebuilds Nova functions without a Nova registry and
+never resolves `GREATEST` or `LEAST` to the DataFusion versions, and a cast
+from `VARIANT` keeps its target type. A function's result loses its field
+metadata on the way to an executor, so no function decides at run time from
+the variant tag of an argument: the plan converts object function values to
+`VARIANT`, and `FLATTEN` reads a struct input as a variant (planning admits
+no other struct). A failed task comes back as text; `engine_error` recovers
+the Nova code from it and drops the data values the text holds. The same
+accepted and rejected statements, with the same rows and error codes, hold
+locally and on a two-executor cluster (NSQL-VAL-009). Open: `FLATTEN`'s
+`SEQ` restarts in each executor task, so it is unique within a task, not
+across a distributed statement.
+
 DataFusion's `enable_ident_normalization` stays on, which gives the lowercase
 folding of Q1 without Nova code. Platform statements (DDL, stream, task,
 dynamic table, policy, grant, maintenance) never reach `SqlToRel`; they go to
