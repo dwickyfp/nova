@@ -67,11 +67,11 @@ NSQL-QRY-016	P2	pending	-	A-P2
 NSQL-QRY-017	P2	pending	-	A-P2
 NSQL-QRY-018	v1	pass	tests/frontend.rs	-
 NSQL-QRY-019	P2	pending	-	A-P2
-NSQL-TT-001	v1	pending	-	A-W3
-NSQL-TT-002	v1	pending	-	A-W3
-NSQL-TT-003	v1	pending	-	A-W3
-NSQL-TT-004	v1	pending	-	A-W3
-NSQL-TT-005	v1	pending	-	A-W3
+NSQL-TT-001	v1	pass	tests/travel.rs	-
+NSQL-TT-002	v1	pass	tests/travel.rs	-
+NSQL-TT-003	v1	pass	tests/travel.rs	-
+NSQL-TT-004	v1	frontend	tests/travel.rs	A-W3
+NSQL-TT-005	v1	pass	tests/travel.rs	-
 NSQL-TT-006	v1.x	pending	-	A-W4
 NSQL-TT-007	v1.x	pending	-	A-W4
 NSQL-TT-008	v1	pending	-	A-W3

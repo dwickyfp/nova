@@ -183,6 +183,31 @@ fn string_is_duration(s: &str) -> bool {
     matches!(words.as_slice(), [n, unit] if n.parse::<u64>().is_ok() && duration_unit(&unit.to_ascii_uppercase()).is_some())
 }
 
+/// The duration of a folded `nova$duration$-1$HOUR` word.
+pub(crate) fn folded_duration(word: &str) -> Option<Duration> {
+    let rest = word.strip_prefix(super::DURATION_PREFIX)?;
+    let (amount, unit) = rest.split_once('$')?;
+    let (negative, amount) = match amount.strip_prefix('-') {
+        Some(a) => (true, a),
+        None => (false, amount),
+    };
+    Some(Duration {
+        negative,
+        amount: amount.parse().ok()?,
+        unit: duration_unit(unit)?,
+    })
+}
+
+/// Seconds in one `word` (`HOUR`, `DAYS`, ...).
+pub(crate) fn duration_seconds(word: &str) -> Option<i64> {
+    Some(match duration_unit(word)? {
+        DurationUnit::Second => 1,
+        DurationUnit::Minute => 60,
+        DurationUnit::Hour => 3_600,
+        DurationUnit::Day => 86_400,
+    })
+}
+
 fn duration_unit(word: &str) -> Option<DurationUnit> {
     Some(match word {
         "SECOND" | "SECONDS" => DurationUnit::Second,
@@ -205,6 +230,14 @@ pub(crate) fn at_duration(parser: &Parser) -> bool {
 }
 
 pub(crate) fn parse_duration(parser: &mut Parser) -> Result<Duration> {
+    // `OFFSET => -1 HOUR` was folded into one word by the parser.
+    if let Token::Word(w) = &parser.peek_token_ref().token
+        && w.quote_style.is_none()
+        && let Some(d) = folded_duration(&w.value)
+    {
+        parser.next_token();
+        return Ok(d);
+    }
     let negative = parser.consume_token(&Token::Minus);
     let num = parser.next_token();
     let amount = match &num.token {

@@ -8,7 +8,7 @@
 //! sees the latest commit and every node of one query reads the same
 //! snapshot. A table whose columns changed since the gateway started fails
 //! the query rather than being read with columns its grants were not
-//! compiled for.
+//! compiled for. [`IcebergHistory`] serves `AT` and `BEFORE`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -22,6 +22,12 @@ use datafusion::physical_plan::ExecutionPlan;
 use iceberg_catalog_rest::RestCatalog;
 use nova_iceberg::catalog::{self, RestCatalogConfig};
 use nova_iceberg::{BindOptions, NovaIcebergTableProvider, StorageProfile, StorageProfiles};
+
+use datafusion::common::TableReference;
+use iceberg::{Catalog, TableIdent};
+use nova_sql::error::{ErrorCode, NovaError, Result as NovaResult};
+use nova_sql::plan::engine_error;
+use nova_sql::plan::travel::{TimeTravel, TravelPoint};
 
 use crate::config::IcebergConfig;
 
@@ -135,5 +141,114 @@ impl TableProvider for IcebergTable {
         filters: &[&Expr],
     ) -> Result<Vec<TableProviderFilterPushDown>> {
         self.probe.supports_filters_pushdown(filters)
+    }
+}
+
+/// Time travel on Iceberg tables (`AT`, `BEFORE`; grammar/query.md §2.1).
+///
+/// A point resolves against the table's own metadata: a snapshot ID must
+/// still be in it, and an instant picks the last snapshot-log entry at or
+/// before it (strictly before it for `BEFORE`). `BEFORE (SNAPSHOT => n)`
+/// reads `n`'s parent. A point the metadata no longer holds is
+/// `NOVA_SNAPSHOT_EXPIRED`: a newer snapshot is never read instead. Other
+/// tables have no history.
+#[derive(Debug, Default)]
+pub struct IcebergHistory;
+
+#[async_trait]
+impl TimeTravel for IcebergHistory {
+    async fn at(
+        &self,
+        table: &TableReference,
+        provider: Arc<dyn TableProvider>,
+        point: TravelPoint,
+        before: bool,
+    ) -> NovaResult<Arc<dyn TableProvider>> {
+        let any: &dyn std::any::Any = provider.as_ref();
+        let Some(iceberg) = any.downcast_ref::<IcebergTable>() else {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("table {table} has no history to travel in"),
+            ));
+        };
+        iceberg.at(point, before).await
+    }
+}
+
+fn expired() -> NovaError {
+    NovaError::new(
+        ErrorCode::SnapshotExpired,
+        "the table no longer holds that point in its history",
+    )
+    .with_hint("travel to a later point, within the table's retention")
+}
+
+impl IcebergTable {
+    /// The table as of `point`, pinned to that snapshot.
+    async fn at(&self, point: TravelPoint, before: bool) -> NovaResult<Arc<dyn TableProvider>> {
+        let ident = TableIdent::from_strs(self.ident.split('.'))
+            .map_err(|_| NovaError::new(ErrorCode::ObjectNotFound, "no such table"))?;
+        let loaded = self
+            .source
+            .catalog
+            .load_table(&ident)
+            .await
+            // The catalog's error may name storage locations: not quoted.
+            .map_err(|_| {
+                NovaError::new(
+                    ErrorCode::StorageUnavailable,
+                    "the table's history cannot be read from the catalog",
+                )
+            })?;
+        let md = loaded.metadata();
+        let snapshot = match point {
+            TravelPoint::Snapshot(id) => {
+                let s = md.snapshot_by_id(id).ok_or_else(expired)?;
+                if before {
+                    s.parent_snapshot_id().ok_or_else(expired)?
+                } else {
+                    id
+                }
+            }
+            TravelPoint::Instant(ms) => md
+                .history()
+                .iter()
+                .filter(|e| {
+                    if before {
+                        e.timestamp_ms() < ms
+                    } else {
+                        e.timestamp_ms() <= ms
+                    }
+                })
+                .max_by_key(|e| e.timestamp_ms())
+                .map(|e| e.snapshot_id)
+                .ok_or_else(expired)?,
+        };
+        if md.snapshot_by_id(snapshot).is_none() {
+            return Err(expired());
+        }
+        let location = loaded
+            .metadata_location()
+            .ok_or_else(|| NovaError::new(ErrorCode::StorageUnavailable, "no table metadata"))?;
+        let bound = NovaIcebergTableProvider::bind(
+            &self.source.profiles,
+            PROFILE,
+            &self.ident,
+            location,
+            &BindOptions {
+                snapshot_id: Some(snapshot),
+                ..BindOptions::default()
+            },
+        )
+        .await
+        .map_err(engine_error)?;
+        // Grants were compiled against the table's columns at start.
+        if bound.schema() != self.schema {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                "that snapshot has other columns than the table the gateway serves",
+            ));
+        }
+        Ok(Arc::new(bound))
     }
 }

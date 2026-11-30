@@ -15,6 +15,7 @@
 //!    never reach it.
 
 mod properties;
+pub(crate) use properties::folded_duration;
 mod statements;
 pub(crate) mod util;
 
@@ -30,6 +31,10 @@ use util::*;
 
 /// The prefix of an opaque complex-type reference in the upstream AST.
 pub const TYPE_REF_PREFIX: &str = "nova$type$";
+
+/// An `OFFSET => -1 HOUR` reaches the upstream AST as the word
+/// `nova$duration$-1$HOUR` (query.md §2.1); users cannot write it.
+pub const DURATION_PREFIX: &str = "nova$duration$";
 
 /// The prefix of names the planner reserves for internal functions and
 /// types; user SQL cannot call or write them.
@@ -81,6 +86,7 @@ impl NovaParser {
         lexical_checks(sql, &tokens)?;
         let tokens = normalize_names(tokens);
         let (tokens, type_refs) = rewrite_complex_types(&self.dialect, tokens)?;
+        let tokens = rewrite_offset_durations(tokens);
         let mut parser = Parser::new(&self.dialect).with_tokens_with_locations(tokens);
         let mut out = Vec::new();
         loop {
@@ -235,7 +241,8 @@ fn lexical_checks(sql: &str, tokens: &[TokenWithSpan]) -> Result<()> {
             }
             Token::Word(w)
                 if w.quote_style.is_none()
-                    && w.value.to_ascii_lowercase().starts_with(TYPE_REF_PREFIX) =>
+                    && (w.value.to_ascii_lowercase().starts_with(TYPE_REF_PREFIX)
+                        || w.value.to_ascii_lowercase().starts_with(DURATION_PREFIX)) =>
             {
                 return Err(syntax_at(
                     tok,
@@ -275,6 +282,55 @@ fn matching_paren(tokens: &[TokenWithSpan], open: usize) -> Option<usize> {
 }
 
 /// Replaces `AS|:: ARRAY(...)|STRUCT(...)|MAP(...)` with type references.
+/// `OFFSET => [-]n UNIT` becomes `OFFSET => nova$duration$<seconds>`, one
+/// word spanning the duration, which time-travel lowering reads.
+fn rewrite_offset_durations(mut tokens: Vec<TokenWithSpan>) -> Vec<TokenWithSpan> {
+    let mut i = 0;
+    while i < tokens.len() {
+        if is_word(&tokens[i], "OFFSET")
+            && let Some(arrow) = next_non_ws(&tokens, i + 1)
+            && tokens[arrow].token == Token::RArrow
+            && let Some(mut n) = next_non_ws(&tokens, arrow + 1)
+        {
+            let start = n;
+            let negative = tokens[n].token == Token::Minus;
+            if negative && let Some(next) = next_non_ws(&tokens, n + 1) {
+                n = next;
+            }
+            let amount = match &tokens[n].token {
+                Token::Number(v, false) => v.parse::<i64>().ok(),
+                _ => None,
+            };
+            let unit = next_non_ws(&tokens, n + 1).and_then(|u| match &tokens[u].token {
+                Token::Word(w)
+                    if w.quote_style.is_none()
+                        && properties::duration_seconds(&w.value.to_ascii_uppercase())
+                            .is_some() =>
+                {
+                    Some((u, w.value.to_ascii_uppercase()))
+                }
+                _ => None,
+            });
+            if let (Some(amount), Some((u, unit))) = (amount, unit) {
+                let sign = if negative { "-" } else { "" };
+                let word = TokenWithSpan {
+                    token: Token::Word(Word {
+                        value: format!("{DURATION_PREFIX}{sign}{amount}${unit}"),
+                        quote_style: None,
+                        keyword: sqlparser::keywords::Keyword::NoKeyword,
+                    }),
+                    span: Span::new(tokens[start].span.start, tokens[u].span.end),
+                };
+                tokens.splice(start..=u, [word]);
+                i = start + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    tokens
+}
+
 fn rewrite_complex_types(
     dialect: &NovaDialect,
     tokens: Vec<TokenWithSpan>,

@@ -28,6 +28,7 @@ mod params;
 pub mod policy;
 mod sample;
 mod semantics;
+pub mod travel;
 pub mod types;
 mod variant;
 
@@ -102,6 +103,8 @@ pub struct NovaSession {
     /// The open transaction, if any: whether a statement in it failed,
     /// which aborts it (dml.md §5). Its rows streams set it too.
     transaction: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Reads tables at a point in their history (`AT`, `BEFORE`).
+    time_travel: Option<Arc<dyn travel::TimeTravel>>,
 }
 
 impl Default for NovaSession {
@@ -171,6 +174,7 @@ impl NovaSession {
             user_parameters: BTreeMap::new(),
             query_id: std::sync::Mutex::new(None),
             transaction: None,
+            time_travel: None,
         }
     }
 
@@ -197,6 +201,12 @@ impl NovaSession {
         self.ctx
             .register_udf(context::current_user(Some(user.clone())));
         self.user = Some(user);
+    }
+
+    /// Serves `AT` and `BEFORE`. Without it, time travel is
+    /// `NOVA_FEATURE_UNSUPPORTED`.
+    pub fn set_time_travel(&mut self, time_travel: Arc<dyn travel::TimeTravel>) {
+        self.time_travel = Some(time_travel);
     }
 
     /// The active role, if one is set.
@@ -313,6 +323,193 @@ impl NovaSession {
         };
         let mut query = query.as_ref().clone();
         params::bind_text(&mut query, params).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        let travels = travel::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        if travels.is_empty() {
+            return self.plan_lowered(stmt, query).await;
+        }
+        let names = self
+            .register_travels(&travels, params)
+            .await
+            .map_err(|e| e.at_if_unset(Some(stmt.position)));
+        let planned = match names {
+            Ok(names) => match self.plan_lowered(stmt, query).await {
+                Ok(plan) => travel::restore(plan, &names),
+                Err(e) => Err(e),
+            },
+            Err(e) => Err(e),
+        };
+        // The statement's time-travel tables never outlive its planning.
+        let schema = travel::schema(&self.ctx);
+        for name in schema.table_names() {
+            let _ = schema.deregister_table(&name);
+        }
+        planned
+    }
+
+    /// Registers each time-travel table of a statement as `t<N>` of the
+    /// time-travel schema; returns their full names.
+    async fn register_travels(
+        &self,
+        travels: &[travel::Travel],
+        params: &Parameters,
+    ) -> Result<Vec<datafusion::common::TableReference>> {
+        let schema = travel::schema(&self.ctx);
+        let (database, current) = self.current();
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let mut names = vec![];
+        for (n, t) in travels.iter().enumerate() {
+            let parts: Vec<String> = t
+                .name
+                .0
+                .iter()
+                .map(|p| match p {
+                    sqlparser::ast::ObjectNamePart::Identifier(id) => {
+                        if id.quote_style.is_some() {
+                            id.value.clone()
+                        } else {
+                            id.value.to_lowercase()
+                        }
+                    }
+                    other => other.to_string(),
+                })
+                .collect();
+            let reference = match parts.as_slice() {
+                [t] => datafusion::common::TableReference::full(
+                    database.as_str(),
+                    current.as_str(),
+                    t.as_str(),
+                ),
+                [s, t] => datafusion::common::TableReference::full(
+                    database.as_str(),
+                    s.as_str(),
+                    t.as_str(),
+                ),
+                [d, s, t] => {
+                    datafusion::common::TableReference::full(d.as_str(), s.as_str(), t.as_str())
+                }
+                _ => {
+                    return Err(NovaError::new(
+                        ErrorCode::SyntaxError,
+                        "a table name has at most three parts",
+                    ));
+                }
+            };
+            let provider = self
+                .ctx
+                .table_provider(reference.clone())
+                .await
+                .map_err(engine_error)?;
+            // A role that cannot read the table learns nothing of its
+            // history: the grant is checked before the history is read.
+            if let Some(provider) = &self.policy {
+                let role = self.role.as_deref().ok_or_else(|| {
+                    NovaError::new(
+                        ErrorCode::PermissionDenied,
+                        "the session has no active role",
+                    )
+                    .with_hint("USE ROLE <role> first")
+                })?;
+                provider.table_policy(&reference, role)?;
+            }
+            let Some(time_travel) = &self.time_travel else {
+                return Err(NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    format!("table {reference} has no history to travel in"),
+                ));
+            };
+            let point = match &t.point {
+                crate::ast::Point::Snapshot(id) => {
+                    travel::TravelPoint::Snapshot(i64::try_from(*id).map_err(|_| {
+                        NovaError::new(ErrorCode::SnapshotExpired, "no such snapshot")
+                    })?)
+                }
+                crate::ast::Point::Offset(d) => {
+                    let unit = match d.unit {
+                        crate::ast::DurationUnit::Second => 1_000,
+                        crate::ast::DurationUnit::Minute => 60_000,
+                        crate::ast::DurationUnit::Hour => 3_600_000,
+                        crate::ast::DurationUnit::Day => 86_400_000,
+                    };
+                    let ms = (d.amount as i64).saturating_mul(unit);
+                    travel::TravelPoint::Instant(if d.negative {
+                        started.saturating_sub(ms)
+                    } else {
+                        started.saturating_add(ms)
+                    })
+                }
+                crate::ast::Point::Timestamp(e) => {
+                    travel::TravelPoint::Instant(Box::pin(self.instant(e, params)).await?)
+                }
+                crate::ast::Point::Query(_) => {
+                    return Err(NovaError::new(
+                        ErrorCode::FeatureUnsupported,
+                        "time travel to a query ID is not served yet",
+                    ));
+                }
+            };
+            let at = time_travel
+                .at(&reference, provider, point, t.before)
+                .await?;
+            schema
+                .register_table(format!("t{n}"), at)
+                .map_err(engine_error)?;
+            names.push(reference);
+        }
+        Ok(names)
+    }
+
+    /// The instant a `TIMESTAMP` point names, in UTC milliseconds. It must
+    /// be a `TIMESTAMPTZ`: a wall-clock time names no instant.
+    async fn instant(&self, e: &sqlparser::ast::Expr, params: &Parameters) -> Result<i64> {
+        let mismatch = || {
+            NovaError::new(
+                ErrorCode::TypeMismatch,
+                "a time-travel TIMESTAMP must be a TIMESTAMPTZ",
+            )
+            .with_hint("write TIMESTAMPTZ '... +07:00'")
+        };
+        let stmt = NovaParser::new().parse_one(&format!("select {e}"))?;
+        let plan = self.plan_unbound(&stmt, params).await?;
+        let plan = params::bind_values(plan, params)?;
+        let field = plan.schema().field(0).clone();
+        if !matches!(
+            field.data_type(),
+            arrow::datatypes::DataType::Timestamp(_, Some(_))
+        ) {
+            return Err(mismatch());
+        }
+        let batches = self
+            .ctx
+            .execute_logical_plan(plan)
+            .await
+            .map_err(engine_error)?
+            .collect()
+            .await
+            .map_err(engine_error)?;
+        let column = batches
+            .first()
+            .filter(|b| b.num_rows() == 1)
+            .map(|b| b.column(0).clone())
+            .ok_or_else(mismatch)?;
+        let ms = arrow::compute::cast(
+            &column,
+            &arrow::datatypes::DataType::Timestamp(arrow::datatypes::TimeUnit::Millisecond, None),
+        )
+        .map_err(|e| engine_error(e.into()))?;
+        let ms = ms
+            .as_any()
+            .downcast_ref::<arrow::array::TimestampMillisecondArray>()
+            .filter(|a| !arrow::array::Array::is_null(*a, 0))
+            .map(|a| a.value(0))
+            .ok_or_else(mismatch)?;
+        Ok(ms)
+    }
+
+    /// Plans a query whose time travel is already lowered.
+    async fn plan_lowered(&self, stmt: &ParsedStatement, mut query: Query) -> Result<LogicalPlan> {
         let samples = sample::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         let flattens =
             flatten::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
