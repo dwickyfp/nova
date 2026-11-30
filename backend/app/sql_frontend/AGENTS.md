@@ -49,6 +49,18 @@ The parser APIs in `backend/app/modules/query/dialect/` and compact task/ML
 parsers are compatibility APIs, not new production syntax detectors. Existing translator/injector helpers remain execution-time lowering
 adapters; do not replace them with another storage or secret system.
 
+## Engine Port
+
+`backend/app/sql_frontend/engine/` is the app-to-engine boundary
+(`docs/architecture/native-engine/ADR-001-engine-strategy.md`, step S4). It
+opens sessions with the caller's own login and exposes execution, catalog
+metadata, output schemas, capabilities and the transaction runner. StarRocks
+is its only implementation. The port holds no parser, binder or planner logic;
+it receives SQL the frontend has already validated and authorized. New user-data
+engine access goes through `current_engine()`, not `db.user_conn` or a driver
+connect. `tests/unit/test_engine_port.py` lists the migrated modules and fails
+if one of them opens a caller session past the port.
+
 ## Validation
 
 Follow the backend unit/coverage, eval, changed-file Ruff, and real-engine gates

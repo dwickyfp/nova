@@ -39,8 +39,9 @@ class EngineSession(Protocol):
     """One authenticated engine session, held as one caller.
 
     ``handle`` is the implementation's live session. Only that implementation
-    and the owners that still drive it directly (listed in the native-engine
-    README) may use it; new code calls ``execute``.
+    and the existing owners that still drive the session themselves (the
+    worksheet state, the MySQL proxy and composite transactions) may use it;
+    new code calls ``execute``.
     """
 
     @property
