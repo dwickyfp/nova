@@ -119,7 +119,7 @@ async def caller_metadata(user: dict) -> AsyncIterator[CallerMetadata]:
     password = decrypt_password(user["encrypted_password"])
     async with (
         current_engine().connect_as_caller(user["username"], password) as session,
-        session.handle.cursor() as cur,
+        session.cursor() as cur,
     ):
         await cur.execute(f"SET ROLE {check_identifier(active_role, field='role')}")
         yield CallerMetadata(cur)

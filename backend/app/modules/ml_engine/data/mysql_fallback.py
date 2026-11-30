@@ -6,7 +6,6 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-import asyncmy.cursors
 import pyarrow as pa
 
 from app.common.identifiers import check_identifier
@@ -29,7 +28,7 @@ class MySQLBatchDataSource:
             current_engine().connect_as_caller(
                 security.username, security.password, database=security.database
             ) as session,
-            session.handle.cursor(asyncmy.cursors.SSCursor) as cursor,
+            session.cursor(streaming=True) as cursor,
         ):
             if security.role:
                 await cursor.execute(f"SET ROLE {check_identifier(security.role, field='role')}")

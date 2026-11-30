@@ -638,9 +638,48 @@ fraction is a `DOUBLE`. `CURRENT_USER()` fails when the session has no
 signed-in user, as `CURRENT_ROLE()` does without an active role. `AVG` over
 an integer is `DECIMAL(38,4)`. A name outside the list is
 `NOVA_OBJECT_NOT_FOUND` with a `did you mean` hint, a synonym is
-`NOVA_SYNONYM_NOT_ALLOWED`, and a §4 function not yet lowered (the remaining
-date, object and mask functions, `PERCENTILE_DISC`, `CURRENT_QUERY_ID`) is
-`NOVA_FEATURE_UNSUPPORTED`.
+`NOVA_SYNONYM_NOT_ALLOWED`, and a §4 function not yet planned (`FLATTEN`, a
+table function, and `CURRENT_QUERY_ID`, which needs the gateway's query ID)
+is `NOVA_FEATURE_UNSUPPORTED`. `PERCENTILE_DISC(p)` returns the
+`ceil(p × n)`-th non-`NULL` value in the `WITHIN GROUP` order (at least the
+first). `p` must be a literal from 0 to 1, and the function is not yet
+available with `OVER`. `OBJECT_AGG(k, v)` builds one object per group from
+its non-`NULL` pairs; a key repeated in a group is
+`NOVA_CONSTRAINT_VIOLATION`.
+
+Object functions (`plan/object.rs`) leave out a pair whose key or value is
+SQL `NULL` and keep a JSON `null`. A key given twice, or an `OBJECT_INSERT`
+of an existing key without `TRUE` as the fourth argument, is
+`NOVA_CONSTRAINT_VIOLATION`. `OBJECT_KEYS` returns `ARRAY(VARCHAR)` in the
+variant's key order, and `NULL` for a variant that is not an object.
+`OBJECT_INSERT` and `OBJECT_DELETE` on such a variant are
+`NOVA_TYPE_MISMATCH`. The masks follow Ranger's semantics:
+
+- `MASK_SHAPE` replaces upper-case letters with `X`, lower-case letters with
+  `x` and digits with `n`, for any script.
+- `MASK_HASH` is the hex SHA-256 of the value's text.
+- `MASK_YEAR` keeps only the year: the first instant of that year, in the
+  argument's type.
+
+Date and time functions (`plan/datetime.rs`) follow these rules:
+
+- `DATE_ADD` is calendar arithmetic. Adding months clamps to the end of the
+  month, so `2024-01-31` plus one month is `2024-02-29`. A sub-day unit on a
+  `DATE` gives a `TIMESTAMP`.
+- `DATE_DIFF` counts the unit boundaries crossed from the second argument to
+  the third, as a `BIGINT`. Weeks start on Monday.
+- `LAST_DAY` takes `YEAR`, `QUARTER`, `MONTH` (the default) or `WEEK`.
+- `TIMESTAMP_FROM_PARTS` fails on parts out of range instead of carrying
+  them over, and truncates nanoseconds to the microseconds a `TIMESTAMP`
+  holds.
+- `CONVERT_TIMEZONE(zone, t)` returns the wall-clock `TIMESTAMP` in an IANA
+  zone. It reads a `TIMESTAMPTZ` as an instant and a `TIMESTAMP` in the
+  session time zone, which is UTC until session time zones exist
+  (NSQL-SESS-003).
+- With a format, `TO_DATE`, `TO_TIMESTAMP` and `TO_TIMESTAMPTZ` read strftime
+  fields, as `TO_VARCHAR` writes them. Without one, the call is a cast. The
+  `TRY_` forms return `NULL` where the plain forms fail with
+  `NOVA_INVALID_CAST`, and the message never contains the text that failed.
 
 Expression semantics (`plan/semantics.rs`) are analyzer rules around
 DataFusion's type coercion. Before coercion, a comparison or arithmetic

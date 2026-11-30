@@ -24,6 +24,7 @@ use crate::error::{ErrorCode, NovaError};
 use crate::functions::{self as registry, DATE_UNITS};
 use crate::parser::INTERNAL_PREFIX;
 
+use super::datetime;
 use super::variant::VARIANT_GET;
 
 /// How the planner provides a canonical function.
@@ -64,12 +65,41 @@ fn provision(canonical: &str) -> Provision {
         "DATE_FROM_PARTS" => Renamed("make_date"),
         "APPROX_COUNT_DISTINCT" => Renamed("approx_distinct"),
         "APPROX_PERCENTILE" => Renamed("approx_percentile_cont"),
-        "IFF" | "EQUAL_NULL" | "MOD" | "SIGN" | "COUNT_IF" | "SHA2" | "REGEXP_SUBSTR"
-        | "STRUCT_CONSTRUCT" | "LISTAGG" | "MIN_BY" | "MAX_BY" | "DATE_TRUNC" | "DATE_PART"
-        | "GET_PATH" | "TO_VARCHAR" => Lowered,
+        "IFF"
+        | "EQUAL_NULL"
+        | "MOD"
+        | "SIGN"
+        | "COUNT_IF"
+        | "SHA2"
+        | "REGEXP_SUBSTR"
+        | "STRUCT_CONSTRUCT"
+        | "LISTAGG"
+        | "MIN_BY"
+        | "MAX_BY"
+        | "DATE_TRUNC"
+        | "DATE_PART"
+        | "GET_PATH"
+        | "TO_VARCHAR"
+        | "DATE_ADD"
+        | "DATE_DIFF"
+        | "LAST_DAY"
+        | "TIMESTAMP_FROM_PARTS"
+        | "CONVERT_TIMEZONE"
+        | "TO_DATE"
+        | "TO_TIMESTAMP"
+        | "TO_TIMESTAMPTZ"
+        | "TRY_TO_DATE"
+        | "TRY_TO_TIMESTAMP"
+        | "TRY_TO_TIMESTAMPTZ"
+        | "MASK_SHAPE"
+        | "MASK_HASH"
+        | "MASK_YEAR"
+        | "PERCENTILE_DISC"
+        | "OBJECT_AGG" => Lowered,
         "PARSE_JSON" | "TRY_PARSE_JSON" | "TO_JSON" | "VARIANT_TYPE" | "IS_ARRAY" | "IS_OBJECT"
         | "IS_VARIANT_NULL" | "CURRENT_ROLE" | "CURRENT_USER" | "CURRENT_DATABASE"
-        | "CURRENT_SCHEMA" | "UUID_RANDOM" => Nova,
+        | "CURRENT_SCHEMA" | "UUID_RANDOM" | "OBJECT_CONSTRUCT" | "OBJECT_KEYS"
+        | "OBJECT_INSERT" | "OBJECT_DELETE" => Nova,
         "CAST" | "TRY_CAST" | "SUBSTRING" | "TRIM" | "POSITION" => Syntax,
         _ => Pending,
     }
@@ -318,6 +348,33 @@ pub(crate) fn lower_call(e: &mut Expr) -> Result<(), NovaError> {
     }
 }
 
+/// `condition`, and the call's own `FILTER` if it has one.
+fn and_filter(f: &mut Function, condition: Expr) -> Expr {
+    match f.filter.take() {
+        Some(existing) => Expr::BinaryOp {
+            left: Box::new(nested(*existing)),
+            op: BinaryOperator::And,
+            right: Box::new(nested(condition)),
+        },
+        None => condition,
+    }
+}
+
+/// An aggregate call with a filter and an optional ordering.
+fn aggregate(fname: &str, args: Vec<Expr>, filter: Expr, order: Vec<OrderByExpr>) -> Expr {
+    let mut call = match call(fname, args) {
+        Expr::Function(f) => f,
+        _ => unreachable!(),
+    };
+    if !order.is_empty()
+        && let FunctionArguments::List(list) = &mut call.args
+    {
+        list.clauses.push(FunctionArgumentClause::OrderBy(order));
+    }
+    call.filter = Some(Box::new(filter));
+    Expr::Function(call)
+}
+
 fn no_window(f: &Function, canonical: &str) -> Result<(), NovaError> {
     if f.over.is_some() {
         return Err(err(
@@ -489,6 +546,87 @@ fn lower(f: &mut Function, canonical: &str) -> Result<Expr, NovaError> {
             f.filter = Some(Box::new(filter));
             Expr::Function(f.clone())
         }
+        // The ceil(p * n)-th value (at least the first) of the non-NULL
+        // values in the group's order.
+        "PERCENTILE_DISC" => {
+            no_window(f, canonical)?;
+            let a = positional(f, canonical)?;
+            arity(&a, canonical, &[1])?;
+            let fraction = match &a[0] {
+                Expr::Value(v) => match &v.value {
+                    Value::Number(n, _) => n.parse::<f64>().ok(),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if !fraction.is_some_and(|p| (0.0..=1.0).contains(&p)) {
+                return Err(err(
+                    ErrorCode::InvalidProperty,
+                    "percentile_disc takes a literal fraction from 0 to 1",
+                ));
+            }
+            let order = std::mem::take(&mut f.within_group);
+            let [key] = order.as_slice() else {
+                return Err(err(
+                    ErrorCode::SyntaxError,
+                    "percentile_disc needs WITHIN GROUP (ORDER BY one expression)",
+                ));
+            };
+            let present = Expr::IsNotNull(Box::new(key.expr.clone()));
+            let filter = and_filter(f, present);
+            let values = aggregate("array_agg", vec![key.expr.clone()], filter, order.clone());
+            let rank = call(
+                "ceil",
+                vec![Expr::BinaryOp {
+                    left: Box::new(Expr::Cast {
+                        kind: sqlparser::ast::CastKind::Cast,
+                        expr: Box::new(a[0].clone()),
+                        data_type: sqlparser::ast::DataType::Double(
+                            sqlparser::ast::ExactNumberInfo::None,
+                        ),
+                        format: None,
+                    }),
+                    op: BinaryOperator::Multiply,
+                    right: Box::new(call("cardinality", vec![values.clone()])),
+                }],
+            );
+            let index = Expr::Cast {
+                kind: sqlparser::ast::CastKind::Cast,
+                expr: Box::new(call(
+                    "greatest",
+                    vec![rank, Expr::value(Value::Number("1".into(), false))],
+                )),
+                data_type: sqlparser::ast::DataType::BigInt(None),
+                format: None,
+            };
+            call("array_element", vec![values, index])
+        }
+        "OBJECT_AGG" => {
+            no_window(f, canonical)?;
+            let mut a = positional(f, canonical)?;
+            arity(&a, canonical, &[2])?;
+            let (k, v) = (a.remove(0), a.remove(0));
+            let both = Expr::BinaryOp {
+                left: Box::new(Expr::IsNotNull(Box::new(k.clone()))),
+                op: BinaryOperator::And,
+                right: Box::new(Expr::IsNotNull(Box::new(v.clone()))),
+            };
+            let filter = and_filter(f, both);
+            // As a VARIANT, so the pair UDF reads every value the same way;
+            // the extension type does not survive the struct and the list.
+            let v = Expr::Cast {
+                kind: sqlparser::ast::CastKind::Cast,
+                expr: Box::new(v),
+                data_type: sqlparser::ast::DataType::Custom(
+                    name(super::RESOLVED_TYPE),
+                    vec!["VARIANT".to_owned()],
+                ),
+                format: None,
+            };
+            let pair = call("named_struct", vec![string("k"), k, string("v"), v]);
+            let pairs = aggregate("array_agg", vec![pair], filter, vec![]);
+            call(super::object::OBJECT_FROM_PAIRS, vec![pairs])
+        }
         "DATE_TRUNC" | "DATE_PART" => {
             let mut a = positional(f, canonical)?;
             arity(&a, canonical, &[2])?;
@@ -515,6 +653,89 @@ fn lower(f: &mut Function, canonical: &str) -> Result<Expr, NovaError> {
             let mut args = vec![a.remove(0)];
             args.extend(path_keys(&path)?);
             call(VARIANT_GET, args)
+        }
+        "DATE_ADD" | "DATE_DIFF" => {
+            let mut a = positional(f, canonical)?;
+            arity(&a, canonical, &[3])?;
+            a[0] = unit_string(&a[0], canonical)?;
+            let internal = if canonical == "DATE_ADD" {
+                datetime::DATE_ADD
+            } else {
+                datetime::DATE_DIFF
+            };
+            call(internal, a)
+        }
+        "LAST_DAY" => {
+            let mut a = positional(f, canonical)?;
+            arity(&a, canonical, &[1, 2])?;
+            let unit = if a.len() == 2 {
+                let u = unit_string(&a.remove(1), canonical)?;
+                let ok = matches!(&u, Expr::Value(v) if matches!(&v.value,
+                    Value::SingleQuotedString(s) if datetime::LAST_DAY_UNITS
+                        .iter()
+                        .any(|l| l.eq_ignore_ascii_case(s))));
+                if !ok {
+                    return Err(err(
+                        ErrorCode::SyntaxError,
+                        "last_day takes YEAR, QUARTER, MONTH or WEEK",
+                    ));
+                }
+                u
+            } else {
+                string("month")
+            };
+            call(datetime::LAST_DAY, vec![unit, a.remove(0)])
+        }
+        "TIMESTAMP_FROM_PARTS" => {
+            let a = positional(f, canonical)?;
+            arity(&a, canonical, &[6, 7])?;
+            call(datetime::TIMESTAMP_FROM_PARTS, a)
+        }
+        "CONVERT_TIMEZONE" => {
+            let a = positional(f, canonical)?;
+            arity(&a, canonical, &[2])?;
+            call(datetime::CONVERT_TIMEZONE, a)
+        }
+        "TO_DATE" | "TO_TIMESTAMP" | "TO_TIMESTAMPTZ" | "TRY_TO_DATE" | "TRY_TO_TIMESTAMP"
+        | "TRY_TO_TIMESTAMPTZ" => {
+            let a = positional(f, canonical)?;
+            arity(&a, canonical, &[1, 2])?;
+            call(datetime::parse_function(canonical).unwrap_or_default(), a)
+        }
+        // Ranger mask semantics: upper-case letters to X, lower-case to x,
+        // digits to n; other characters stay.
+        "MASK_SHAPE" => {
+            let a = positional(f, canonical)?;
+            arity(&a, canonical, &[1])?;
+            let mut e = Expr::Cast {
+                kind: sqlparser::ast::CastKind::Cast,
+                expr: Box::new(a.into_iter().next().unwrap_or(Expr::value(Value::Null))),
+                data_type: sqlparser::ast::DataType::Varchar(None),
+                format: None,
+            };
+            for (class, to) in [(r"\p{Lu}", "X"), (r"\p{Ll}", "x"), (r"\p{Nd}", "n")] {
+                e = call(
+                    "regexp_replace",
+                    vec![e, string(class), string(to), string("g")],
+                );
+            }
+            e
+        }
+        "MASK_HASH" => {
+            let a = positional(f, canonical)?;
+            arity(&a, canonical, &[1])?;
+            let text = Expr::Cast {
+                kind: sqlparser::ast::CastKind::Cast,
+                expr: Box::new(a.into_iter().next().unwrap_or(Expr::value(Value::Null))),
+                data_type: sqlparser::ast::DataType::Varchar(None),
+                format: None,
+            };
+            call("encode", vec![call("sha256", vec![text]), string("hex")])
+        }
+        "MASK_YEAR" => {
+            let a = positional(f, canonical)?;
+            arity(&a, canonical, &[1])?;
+            call(datetime::MASK_YEAR, a)
         }
         // DataFusion's signum is a float; SIGN is -1, 0 or 1 as an INT.
         "SIGN" => {
@@ -554,7 +775,21 @@ fn lower(f: &mut Function, canonical: &str) -> Result<Expr, NovaError> {
 
 #[cfg(test)]
 mod tests {
-    use super::path_keys;
+    use super::{Provision, path_keys, provision};
+
+    /// The §4 functions not planned yet; the canonical-function conformance
+    /// case stays pending until this list is empty. `FLATTEN` is a table
+    /// function (relation planner, A-W1); `CURRENT_QUERY_ID` needs the
+    /// gateway's query ID (A-W2).
+    #[test]
+    fn pending_canonical_functions() {
+        let pending: Vec<_> = crate::functions::FUNCTIONS
+            .iter()
+            .map(|f| f.name)
+            .filter(|n| matches!(provision(n), Provision::Pending))
+            .collect();
+        assert_eq!(pending, ["FLATTEN", "CURRENT_QUERY_ID"]);
+    }
 
     #[test]
     fn get_path_literals_parse_to_keys() {

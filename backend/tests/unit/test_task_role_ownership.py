@@ -126,7 +126,9 @@ async def test_live_role_check_does_not_trust_cached_assignment(monkeypatch):
     monkeypatch.setattr(access, "decrypt_password", lambda value: "transient")
     monkeypatch.setattr(database.db, "user_conn", connection)
     activate = AsyncMock(side_effect=PermissionError("revoked secret-detail"))
-    monkeypatch.setattr(access.role_activation_service, "activate", activate)
+    from app.modules.access_control.role_activation import role_activation_service
+
+    monkeypatch.setattr(role_activation_service, "activate", activate)
     with pytest.raises(HTTPException) as exc:
         await access.verify_active_role({**caller(), "encrypted_password": "encrypted"})
     assert exc.value.status_code == 403

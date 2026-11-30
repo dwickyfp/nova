@@ -41,7 +41,7 @@ class ObjectRepository:
         password = decrypt_password(encrypted_password)
         async with (
             current_engine().connect_as_caller(username, password, database=database) as session,
-            session.handle.cursor() as cur,
+            session.cursor() as cur,
         ):
             if role:
                 await cur.execute(f"SET ROLE {check_identifier(role, field='role')}")
@@ -318,7 +318,7 @@ class ObjectRepository:
         password = decrypt_password(encrypted_password)
         async with (
             current_engine().connect_as_caller(username, password) as session,
-            session.handle.cursor() as cur,
+            session.cursor() as cur,
         ):
             if role:
                 await cur.execute(f"SET ROLE {check_identifier(role, field='role')}")

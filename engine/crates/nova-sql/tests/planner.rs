@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use arrow::array::{ArrayRef, Int32Array, RecordBatch, StringArray};
-use arrow::datatypes::{DataType, Field, Schema};
+use arrow::datatypes::{DataType, Field, Schema, TimeUnit};
 use arrow::util::display::{ArrayFormatter, FormatOptions};
 use datafusion::datasource::MemTable;
 use nova_sql::ErrorCode;
@@ -637,7 +637,7 @@ fn unknown_and_unavailable_functions() {
         ErrorCode::ObjectNotFound
     );
     assert_eq!(
-        fails("select date_add(day, 1, date '2024-01-01')"),
+        fails("select current_query_id()"),
         ErrorCode::FeatureUnsupported
     );
 }
@@ -708,5 +708,232 @@ fn current_user_is_the_signed_in_user() {
     assert_eq!(
         col.as_any().downcast_ref::<StringArray>().unwrap().value(0),
         "alice"
+    );
+}
+
+/// `DATE_ADD` is calendar arithmetic that clamps to the end of the month;
+/// a sub-day unit on a `DATE` gives a `TIMESTAMP`.
+#[test]
+fn date_add() {
+    assert_eq!(
+        rows(
+            "select date_add(month, 1, date '2024-01-31') as m, \
+             date_add(year, -1, date '2024-02-29') as y, \
+             date_add(day, 7, timestamp '2024-12-28 10:00:00') as d, \
+             date_add(hour, 3, date '2024-01-01') as h"
+        ),
+        ["2024-02-29|2023-02-28|2025-01-04T10:00:00|2024-01-01T03:00:00"]
+    );
+    assert_eq!(
+        types(
+            "select date_add(hour, 3, date '2024-01-01') as h, date_add(day, 1, date '2024-01-01') as d"
+        ),
+        [
+            DataType::Timestamp(TimeUnit::Microsecond, None),
+            DataType::Date32
+        ]
+    );
+    assert_eq!(
+        rows("select date_add(day, null, date '2024-01-01') as n"),
+        ["NULL"]
+    );
+    assert_eq!(
+        fails("select date_add('day', 1, date '2024-01-01')"),
+        ErrorCode::SyntaxError
+    );
+    assert_eq!(
+        fails("select date_add(day, 1, 'x')"),
+        ErrorCode::TypeMismatch
+    );
+}
+
+/// `DATE_DIFF` counts unit boundaries crossed.
+#[test]
+fn date_diff() {
+    assert_eq!(
+        rows(
+            "select date_diff(year, date '2024-12-31', date '2025-01-01') as y, \
+             date_diff(month, timestamp '2024-01-31 23:00:00', date '2024-03-01') as m, \
+             date_diff(day, date '2024-03-01', date '2024-02-28') as d, \
+             date_diff(hour, timestamp '2024-01-01 10:59:00', timestamp '2024-01-01 11:00:00') as h"
+        ),
+        ["1|2|-2|1"]
+    );
+    assert_eq!(
+        types("select date_diff(day, date '2024-01-01', date '2024-01-02') as d"),
+        [DataType::Int64]
+    );
+}
+
+/// `LAST_DAY`, `TIMESTAMP_FROM_PARTS` and `CONVERT_TIMEZONE`.
+#[test]
+fn last_day_parts_and_time_zones() {
+    assert_eq!(
+        rows(
+            "select last_day(date '2024-02-10') as m, last_day(date '2024-02-10', quarter) as q, \
+             last_day(timestamp '2024-02-10 08:00:00', week) as w"
+        ),
+        ["2024-02-29|2024-03-31|2024-02-11"]
+    );
+    assert_eq!(
+        fails("select last_day(date '2024-02-10', hour)"),
+        ErrorCode::SyntaxError
+    );
+    assert_eq!(
+        rows("select timestamp_from_parts(2024, 2, 29, 13, 5, 9, 123456789) as t"),
+        ["2024-02-29T13:05:09.123456"]
+    );
+    assert_eq!(
+        fails("select timestamp_from_parts(2023, 2, 29, 0, 0, 0)"),
+        ErrorCode::InvalidCast
+    );
+    assert_eq!(
+        rows(
+            "select convert_timezone('America/New_York', timestamptz '2024-07-01 12:00:00+00:00') as s, \
+             convert_timezone('America/New_York', timestamp '2024-01-01 12:00:00') as w"
+        ),
+        ["2024-07-01T08:00:00|2024-01-01T07:00:00"]
+    );
+    assert_eq!(
+        fails("select convert_timezone('Mars/Base', timestamp '2024-01-01 00:00:00')"),
+        ErrorCode::InvalidCast
+    );
+}
+
+/// `TO_DATE`, `TO_TIMESTAMP`, `TO_TIMESTAMPTZ` and their `TRY_` forms.
+#[test]
+fn text_to_dates_and_timestamps() {
+    assert_eq!(
+        rows(
+            "select to_date('2024-03-05') as a, to_date('05/03/2024', '%d/%m/%Y') as b, \
+             to_timestamp('2024-03-05 10:11:12') as c, \
+             to_timestamp('05.03.2024 10:11', '%d.%m.%Y %H:%M') as d, \
+             to_timestamptz('2024-03-05 10:00:00 +0200', '%Y-%m-%d %H:%M:%S %z') as e"
+        ),
+        ["2024-03-05|2024-03-05|2024-03-05T10:11:12|2024-03-05T10:11:00|2024-03-05T08:00:00Z"]
+    );
+    assert_eq!(
+        rows(
+            "select try_to_date('nope') as a, try_to_date('31/02/2024', '%d/%m/%Y') as b, \
+             try_to_timestamp('2024-03-05', '%Y-%m-%d') as c"
+        ),
+        ["NULL|NULL|2024-03-05T00:00:00"]
+    );
+    let e = error("select to_date('31/02/2024', '%d/%m/%Y')");
+    assert_eq!(e.code, ErrorCode::InvalidCast);
+    assert!(!e.message.contains("31/02"), "{}", e.message);
+    assert_eq!(fails("select to_date('nope')"), ErrorCode::InvalidCast);
+}
+
+/// `OBJECT_CONSTRUCT`, `OBJECT_KEYS`, `OBJECT_INSERT` and `OBJECT_DELETE`.
+#[test]
+fn object_functions() {
+    assert_eq!(
+        rows(
+            "select to_json(object_construct('n', name, 's', salary, 'gone', null, \
+             'j', parse_json('null'))) as o from emp where name = 'ana'"
+        ),
+        ["{\"j\":null,\"n\":\"ana\",\"s\":300}"]
+    );
+    assert_eq!(
+        rows(
+            "select object_keys(parse_json('{\"b\": 1, \"a\": {\"c\": 2}}')) as k, \
+             object_keys(parse_json('[1]')) as n"
+        ),
+        ["[a, b]|NULL"]
+    );
+    assert_eq!(
+        rows(
+            "select to_json(object_insert(parse_json('{\"a\": 1}'), 'b', 2)) as i, \
+             to_json(object_insert(parse_json('{\"a\": 1}'), 'a', 'x', true)) as u, \
+             to_json(object_delete(parse_json('{\"a\": 1, \"b\": {\"c\": 2}, \"d\": 3}'), 'a', 'd')) as d"
+        ),
+        ["{\"a\":1,\"b\":2}|{\"a\":\"x\"}|{\"b\":{\"c\":2}}"]
+    );
+    assert_eq!(
+        fails("select object_construct('a', 1, 'a', 2)"),
+        ErrorCode::ConstraintViolation
+    );
+    let e = error("select object_insert(parse_json('{\"a\": 1}'), 'a', 2)");
+    assert_eq!(e.code, ErrorCode::ConstraintViolation);
+    assert!(e.hint.is_some());
+    assert_eq!(
+        fails("select object_delete(parse_json('[1]'), 'a')"),
+        ErrorCode::TypeMismatch
+    );
+    assert_eq!(
+        fails("select object_construct(1, 2)"),
+        ErrorCode::TypeMismatch
+    );
+}
+
+/// Ranger mask semantics: `MASK_SHAPE`, `MASK_HASH` and `MASK_YEAR`.
+#[test]
+fn mask_functions() {
+    assert_eq!(
+        rows(
+            "select mask_shape('Ab-9 é') as s, mask_shape(null) as n, \
+             mask_hash('abc') as h, mask_year(date '2024-07-19') as y, \
+             mask_year(timestamp '2024-07-19 10:00:00') as t"
+        ),
+        [
+            "Xx-n x|NULL|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\
+             |2024-01-01|2024-01-01T00:00:00"
+        ]
+    );
+    assert_eq!(fails("select mask_year('2024')"), ErrorCode::TypeMismatch);
+}
+
+/// `PERCENTILE_DISC` returns an actual value of the group: the first whose
+/// cumulative share reaches the fraction. NULLs are ignored.
+#[test]
+fn percentile_disc() {
+    assert_eq!(
+        sorted(
+            "select dept, percentile_disc(0.5) within group (order by salary) as m, \
+             percentile_disc(0) within group (order by salary) as lo, \
+             percentile_disc(1) within group (order by salary desc) as d \
+             from emp group by dept"
+        ),
+        ["eng|200|200|200", "ops|150|100|100"]
+    );
+    assert_eq!(
+        rows("select percentile_disc(0.5) within group (order by x) as m from n"),
+        ["1"]
+    );
+    assert_eq!(
+        rows("select percentile_disc(0.5) within group (order by x) as m from n where x > 10"),
+        ["NULL"]
+    );
+    assert_eq!(
+        fails("select percentile_disc(1.5) within group (order by salary) from emp"),
+        ErrorCode::InvalidProperty
+    );
+    assert_eq!(
+        fails("select percentile_disc(0.5) from emp"),
+        ErrorCode::SyntaxError
+    );
+}
+
+/// `OBJECT_AGG` builds one object per group from its non-NULL pairs.
+#[test]
+fn object_agg() {
+    assert_eq!(
+        sorted("select dept, to_json(object_agg(name, salary)) as o from emp group by dept"),
+        [
+            "eng|{\"ana\":300,\"bo\":200}",
+            "ops|{\"cy\":100,\"di\":250,\"ed\":150}"
+        ]
+    );
+    assert_eq!(
+        rows(
+            "select to_json(object_agg(k, parse_json(v))) as o \
+             from (values ('a', '[1]'), ('b', null), (null, '2')) as t(k, v)"
+        ),
+        ["{\"a\":[1]}"]
+    );
+    assert_eq!(
+        fails("select object_agg(dept, salary) from emp"),
+        ErrorCode::ConstraintViolation
     );
 }
