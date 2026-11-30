@@ -31,6 +31,10 @@ use util::*;
 /// The prefix of an opaque complex-type reference in the upstream AST.
 pub const TYPE_REF_PREFIX: &str = "nova$type$";
 
+/// The prefix of names the planner reserves for internal functions and
+/// types; user SQL cannot call or write them.
+pub const INTERNAL_PREFIX: &str = "nova$";
+
 /// Builds the error for a grammar form reserved for a later phase.
 pub(crate) fn reserved(feature_id: &str, at: &TokenWithSpan) -> NovaError {
     let f = feature(feature_id);

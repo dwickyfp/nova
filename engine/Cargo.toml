@@ -46,6 +46,13 @@ log = "0.4"
 # Pinned to the version DataFusion 56 uses (ADR-002 §6.1). An upgrade reruns
 # the parser corpus and the validator inventory (NSQL-PARSE-004).
 sqlparser = { version = "=0.63.0", default-features = false, features = ["std"] }
+# The Arrow 60.2 that DataFusion 56 uses; nova-sql adds DataFusion's `sql`
+# feature on its own dependency.
+arrow = { version = "=60.2.0", default-features = false }
+arrow-schema = { version = "=60.2.0", default-features = false, features = ["canonical_extension_types"] }
+parquet-variant = "=60.2.0"
+parquet-variant-compute = "=60.2.0"
+uuid = { version = "1.29", default-features = false, features = ["v4", "std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -358,7 +358,7 @@ same rules and are listed in their own ADR.
 | | `STDDEV_SAMP`, `STDDEV_POP`, `VAR_SAMP`, `VAR_POP` | — | `STDDEV`, `VARIANCE` |
 | | `MEDIAN`, `PERCENTILE_CONT`, `PERCENTILE_DISC` | — | `PERCENTILE`, `QUANTILE` |
 | | `APPROX_COUNT_DISTINCT`, `APPROX_PERCENTILE` | — | `APPROX_DISTINCT`, `NDV`, `HLL` |
-| | `ANY_VALUE`, `BOOL_AND`, `BOOL_OR`, `MIN_BY`, `MAX_BY` | — | `ARBITRARY`, `BOOLAND_AGG`, `BOOLOR_AGG`, `EVERY`, `ARG_MIN`, `ARG_MAX` |
+| | `ANY_VALUE`, `BOOL_AND`, `BOOL_OR`, `MIN_BY`, `MAX_BY`, `GROUPING` | — | `ARBITRARY`, `BOOLAND_AGG`, `BOOLOR_AGG`, `EVERY`, `ARG_MIN`, `ARG_MAX` |
 | Window | `ROW_NUMBER`, `RANK`, `DENSE_RANK`, `PERCENT_RANK`, `CUME_DIST`, `NTILE`, `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE` | — | — |
 | Hash and mask | `MD5`, `SHA2(x, bits)` | ✓ | `SHA256`, `SHA1` |
 | | `MASK_SHAPE`, `MASK_HASH`, `MASK_YEAR` (Ranger mask semantics) | ✓ | — |
@@ -431,6 +431,7 @@ by this ADR.
 | `NOVA_INVALID_CAST` | `22018` | no | A `CAST` value cannot be converted |
 | `NOVA_CONSTRAINT_VIOLATION` | `23502` | no | `NOT NULL` violated on write |
 | `NOVA_VALUE_TOO_LONG` | `22001` | no | A value is longer than its `VARCHAR(n)` on write |
+| `NOVA_INTERNAL_ERROR` | `XX000` | no | An engine fault no other code covers; the detail goes to the trace |
 
 Results of `SHOW` and `DESCRIBE` use the same snake_case columns as
 `information_schema`, and warnings (for example truncation) travel in result
@@ -595,6 +596,75 @@ Nova uses them as follows:
 | `RelationPlanner` | `AT/BEFORE` to an Iceberg snapshot scan; `CHANGES` to a change scan over row lineage; `SAMPLE` to a sample operator; `FLATTEN` and `TABLE(fn(...))` named-argument table functions; `PIVOT/UNPIVOT` (P2); `ASOF JOIN` (P2, or a custom logical node); `SEMANTIC_VIEW(...)` (P2). |
 | UDF, UDAF, UDTF registry | The canonical function list in §4, each with its volatility and signature, registered identically on scheduler and executors. |
 | Custom logical and physical nodes, Ballista codecs | Operators the hooks cannot express (for example `ASOF JOIN` if it needs its own physical operator), each with a versioned codec. |
+
+**Implementation note (M0, 2026-11-30).** The pinned DataFusion is 56.0.0
+(`engine/crates/nova-sql/src/plan/`). `NovaSession` plans a validated query in
+three steps:
+
+- An AST lowering pass rewrites what DataFusion does not plan the Nova way.
+  A complex type in a cast becomes a resolved type that carries its canonical
+  Nova text. A colon path (`v:a.b[0]`) becomes an internal
+  `nova$variant_get` call; the validator rejects user calls to any `nova$`
+  name. `* ILIKE` and `* RENAME` become explicit select lists: DataFusion 56
+  ignores `ILIKE` on a wildcard and rejects `RENAME`, so the session first
+  plans a probe of the select's `FROM` to learn the wildcard's columns.
+- The `TypePlanner` returns an Arrow field for every SQL type, so
+  `SMALLINT`, `TIMESTAMP` (µs), `TIMESTAMP(9)` (ns), `TIMESTAMPTZ` (UTC),
+  `UUID` and `VARIANT` keep their Nova mapping and extension metadata.
+- An `ExprPlanner` plans dot and bracket access on a `VARIANT` value as a
+  variant path, and an analyzer rule ahead of type coercion turns casts from
+  and to `VARIANT` into variant reads (`TRY_CAST` returns `NULL`) and
+  conversions. `PARSE_JSON` and `IS_VARIANT_NULL` are registered UDFs.
+
+DataFusion 56 plans `QUALIFY`, `GROUP BY ALL`, `* EXCLUDE`, `* REPLACE`,
+`UNION [ALL] BY NAME`, `ROLLUP`, `CUBE`, `GROUPING SETS` and `TRY_CAST`
+natively, and its default null order matches Nova's. Engine errors map to the
+§5 catalog without engine text; a fault no code covers is
+`NOVA_INTERNAL_ERROR`. Not yet lowered: the `RelationPlanner` forms
+(`AT/BEFORE`, `CHANGES`, `SAMPLE`, `FLATTEN`) and the `ExprPlanner` rows other
+than variant paths. The registry lists them as pending.
+
+Canonical functions (`plan/functions.rs`). The lowering pass checks every
+call against the §4 list, so only Nova names reach DataFusion. A function
+DataFusion implements under the same name is left as written; one it
+implements under another name is renamed (`ARRAY_SIZE` to `cardinality`,
+`APPROX_COUNT_DISTINCT` to `approx_distinct`); one with another shape is
+lowered to the expression it means (`IFF` to `CASE`, `COUNT_IF` to a filtered
+`COUNT`, `LISTAGG` to `string_agg`, `GET_PATH` to a variant path, `SIGN` to an
+`INT`). Nova registers `TRY_PARSE_JSON`, `TO_JSON`, `VARIANT_TYPE`,
+`IS_ARRAY`, `IS_OBJECT`, the context functions and `UUID_RANDOM` itself.
+`VARIANT_TYPE` returns the Nova type name of the value; a JSON number with a
+fraction is a `DOUBLE`. `CURRENT_USER()` fails when the session has no
+signed-in user, as `CURRENT_ROLE()` does without an active role. `AVG` over
+an integer is `DECIMAL(38,4)`. A name outside the list is
+`NOVA_OBJECT_NOT_FOUND` with a `did you mean` hint, a synonym is
+`NOVA_SYNONYM_NOT_ALLOWED`, and a §4 function not yet lowered (the remaining
+date, object and mask functions, `PERCENTILE_DISC`, `CURRENT_QUERY_ID`) is
+`NOVA_FEATURE_UNSUPPORTED`.
+
+Expression semantics (`plan/semantics.rs`) are analyzer rules around
+DataFusion's type coercion. Before coercion, a comparison or arithmetic
+operator with a string on one side and a number, date, time or boolean on the
+other is `NOVA_TYPE_MISMATCH`; integer `/` integer divides as `DECIMAL`; and
+`SUM` over an integer widens to `DECIMAL(38,0)`. After coercion, integer `+`,
+`-`, `*` and negation use checked kernels, so overflow is
+`NOVA_NUMERIC_OUT_OF_RANGE` instead of wrapping. A numeric literal with a
+decimal point is an exact `DECIMAL`. `GREATEST` and `LEAST` return `NULL` when
+any argument is `NULL`, and `EQUAL_NULL(a, b)` lowers to
+`a IS NOT DISTINCT FROM b`. A missing column gets a `did you mean` hint from
+the columns in scope. Until LANG-002 freezes the decimal rule table, decimal
+result scales are DataFusion 56's.
+
+Policy enforcement (`plan/policy.rs`; owner decision 2026-11-30: a Nova
+policy engine replaces Ranger for the Rust engine). `NovaSession` takes a
+`PolicyProvider`, which the Nova policy engine implements against the Nova
+policy store. For each table a query reads, the provider returns the active
+role's row filter and column masks. The planner wraps each table scan before
+optimization: a `Filter` for the row filter, and a `Projection` that
+replaces each masked column with its mask, cast to the column's type. The
+hook fails closed. A provider error, a missing active role or a mask for an
+unknown column fails the query. `CURRENT_ROLE()` returns the session's
+active role.
 
 DataFusion's `enable_ident_normalization` stays on, which gives the lowercase
 folding of Q1 without Nova code. Platform statements (DDL, stream, task,

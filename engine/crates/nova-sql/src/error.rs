@@ -129,6 +129,7 @@ error_codes! {
     InvalidCast => "NOVA_INVALID_CAST", "22018", No;
     ConstraintViolation => "NOVA_CONSTRAINT_VIOLATION", "23502", No;
     ValueTooLong => "NOVA_VALUE_TOO_LONG", "22001", No;
+    Internal => "NOVA_INTERNAL_ERROR", "XX000", No;
 }
 
 impl fmt::Display for ErrorCode {
