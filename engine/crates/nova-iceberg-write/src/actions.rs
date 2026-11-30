@@ -221,7 +221,9 @@ async fn row_delta(
     };
     let (mut txn, data, deletes) = begin(c, table, op).await?;
     let v3 = is_v3(&txn);
-    let io = c.file_io(&txn.intent.write_prefix)?;
+    let io = c
+        .file_io(&txn.intent.table, &txn.intent.write_prefix)
+        .await?;
     let opts = files::WriteOptions::from_table(txn.base.metadata())?;
     let mut change = base_change(
         &txn,

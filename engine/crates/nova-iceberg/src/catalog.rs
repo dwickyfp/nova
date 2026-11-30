@@ -38,12 +38,31 @@ impl fmt::Debug for RestCatalogConfig {
 
 /// Connects to the catalog.
 pub async fn connect(config: &RestCatalogConfig) -> Result<Arc<RestCatalog>> {
-    let props = HashMap::from([
+    connect_with(config, None).await
+}
+
+/// Connects to the catalog asking for vended, table-scoped storage
+/// credentials on every table load.
+pub async fn connect_vending(config: &RestCatalogConfig) -> Result<Arc<RestCatalog>> {
+    connect_with(config, Some("vended-credentials")).await
+}
+
+async fn connect_with(
+    config: &RestCatalogConfig,
+    delegation: Option<&str>,
+) -> Result<Arc<RestCatalog>> {
+    let mut props = HashMap::from([
         ("uri".to_string(), config.uri.clone()),
         ("warehouse".to_string(), config.warehouse.clone()),
         ("credential".to_string(), config.credential.clone()),
         ("scope".to_string(), config.scope.clone()),
     ]);
+    if let Some(mode) = delegation {
+        props.insert(
+            "header.X-Iceberg-Access-Delegation".to_string(),
+            mode.to_string(),
+        );
+    }
     let catalog = RestCatalogBuilder::default()
         .with_storage_factory(Arc::new(OpenDalStorageFactory::S3 {
             customized_credential_load: None,

@@ -40,6 +40,9 @@ enum Provision {
     /// Parsed as an expression form (`CAST`, `CASE`, `SUBSTRING`, ...); never
     /// a function call.
     Syntax,
+    /// A table function, planned in `FROM` by the `flatten` module; a call in
+    /// an expression is a syntax error.
+    Table,
     /// Not available yet.
     Pending,
 }
@@ -99,8 +102,9 @@ fn provision(canonical: &str) -> Provision {
         "PARSE_JSON" | "TRY_PARSE_JSON" | "TO_JSON" | "VARIANT_TYPE" | "IS_ARRAY" | "IS_OBJECT"
         | "IS_VARIANT_NULL" | "CURRENT_ROLE" | "CURRENT_USER" | "CURRENT_DATABASE"
         | "CURRENT_SCHEMA" | "UUID_RANDOM" | "OBJECT_CONSTRUCT" | "OBJECT_KEYS"
-        | "OBJECT_INSERT" | "OBJECT_DELETE" => Nova,
+        | "OBJECT_INSERT" | "OBJECT_DELETE" | "CURRENT_QUERY_ID" => Nova,
         "CAST" | "TRY_CAST" | "SUBSTRING" | "TRIM" | "POSITION" => Syntax,
+        "FLATTEN" => Table,
         _ => Pending,
     }
 }
@@ -336,6 +340,11 @@ pub(crate) fn lower_call(e: &mut Expr) -> Result<(), NovaError> {
             ErrorCode::SyntaxError,
             format!("{} is written as an expression", canonical.to_lowercase()),
         )),
+        Provision::Table => Err(err(
+            ErrorCode::SyntaxError,
+            format!("{} is a table function", canonical.to_lowercase()),
+        )
+        .with_hint("use , LATERAL FLATTEN(INPUT => ...) or TABLE(FLATTEN(INPUT => ...)) in FROM")),
         Provision::Pending => Err(err(
             ErrorCode::FeatureUnsupported,
             format!("function {} is not available yet", canonical.to_lowercase()),
@@ -777,10 +786,8 @@ fn lower(f: &mut Function, canonical: &str) -> Result<Expr, NovaError> {
 mod tests {
     use super::{Provision, path_keys, provision};
 
-    /// The §4 functions not planned yet; the canonical-function conformance
-    /// case stays pending until this list is empty. `FLATTEN` is a table
-    /// function (relation planner, A-W1); `CURRENT_QUERY_ID` needs the
-    /// gateway's query ID (A-W2).
+    /// Every §4 function is planned: none is pending (NSQL-FN-001 checks
+    /// that each resolves in a session).
     #[test]
     fn pending_canonical_functions() {
         let pending: Vec<_> = crate::functions::FUNCTIONS
@@ -788,7 +795,7 @@ mod tests {
             .map(|f| f.name)
             .filter(|n| matches!(provision(n), Provision::Pending))
             .collect();
-        assert_eq!(pending, ["FLATTEN", "CURRENT_QUERY_ID"]);
+        assert!(pending.is_empty(), "{pending:?}");
     }
 
     #[test]

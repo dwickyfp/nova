@@ -625,20 +625,15 @@ fn integer_average_and_grouping() {
     );
 }
 
-/// A name outside the registry is `NOVA_OBJECT_NOT_FOUND` with a hint; a
-/// canonical function not yet available is `NOVA_FEATURE_UNSUPPORTED`.
+/// A name outside the registry is `NOVA_OBJECT_NOT_FOUND` with a hint.
 #[test]
-fn unknown_and_unavailable_functions() {
+fn unknown_functions() {
     let e = error("select uper(name) from emp");
     assert_eq!(e.code, ErrorCode::ObjectNotFound);
     assert_eq!(e.hint.as_deref(), Some("did you mean upper?"));
     assert_eq!(
         fails("select frobnicate(name) from emp"),
         ErrorCode::ObjectNotFound
-    );
-    assert_eq!(
-        fails("select current_query_id()"),
-        ErrorCode::FeatureUnsupported
     );
 }
 
@@ -949,6 +944,248 @@ fn nsql_lex_007_non_reserved_keywords_as_names() {
         ["1|2|3"]
     );
     assert_eq!(run("select 1 as policy, 2 as stage").0, ["policy", "stage"]);
+}
+
+/// NSQL-LEX-004: two quoted names equal after NFC normalization are the
+/// same name, so they are duplicates where a name must be unique.
+#[test]
+fn nsql_lex_004_nfc_duplicate_names() {
+    // "é" precomposed (U+00E9) and as e + combining acute (U+0065 U+0301).
+    let (composed, decomposed) = ("\u{e9}", "e\u{301}");
+    assert_ne!(composed, decomposed);
+    assert_eq!(
+        fails(&format!(
+            "select 1 as \"{composed}\", 2 as \"{decomposed}\""
+        )),
+        ErrorCode::AmbiguousName
+    );
+    assert_eq!(
+        fails(&format!(
+            "select 1 from (values (1)) as \"{composed}\"(a), (values (2)) as \"{decomposed}\"(a)"
+        )),
+        ErrorCode::AmbiguousName
+    );
+    // Either spelling refers to the same column, which is named in NFC.
+    let (names, values) = run(&format!(
+        "select \"{decomposed}\" from (select 1 as \"{composed}\") as t"
+    ));
+    assert_eq!(names, [composed]);
+    assert_eq!(values, ["1"]);
+    // String literals are values, not names, and keep their code points.
+    assert_eq!(rows(&format!("select length('{decomposed}')::int")), ["2"]);
+}
+
+/// Rows of `(id, v)` with `v` a VARIANT: an array, an empty array, an
+/// object, a scalar and NULL.
+const DOCS: &str = "(select 1 as id, parse_json('[10, 20]') as v \
+     union all select 2, parse_json('[]') \
+     union all select 3, parse_json('{\"b\": 2, \"a\": {\"c\": [1, {\"d\": 3}]}}') \
+     union all select 4, parse_json('7') \
+     union all select 5, parse_json(null)) as t";
+
+/// NSQL-QRY-010: `LATERAL FLATTEN` over arrays, objects, nested paths and
+/// `OUTER => TRUE`.
+#[test]
+fn nsql_qry_010_lateral_flatten() {
+    let cols = "t.id, f.key, f.path, f.index, to_json(f.value), to_json(f.this)";
+    // Arrays give one row per element with its index; objects one per key,
+    // in key order. A scalar and NULL have no elements.
+    assert_eq!(
+        sorted(&format!(
+            "select {cols} from {DOCS}, lateral flatten(input => t.v) f"
+        )),
+        [
+            "1|NULL|[0]|0|10|[10,20]",
+            "1|NULL|[1]|1|20|[10,20]",
+            r#"3|a|a|NULL|{"c":[1,{"d":3}]}|{"a":{"c":[1,{"d":3}]},"b":2}"#,
+            r#"3|b|b|NULL|2|{"a":{"c":[1,{"d":3}]},"b":2}"#,
+        ]
+    );
+    // A nested path flattens the value there; paths start from it.
+    assert_eq!(
+        sorted(&format!(
+            "select t.id, f.path, to_json(f.value) from {DOCS}, \
+             lateral flatten(input => t.v, path => 'a.c') f"
+        )),
+        ["3|a.c[0]|1", r#"3|a.c[1]|{"d":3}"#]
+    );
+    // OUTER => TRUE keeps every input row: one row of NULLs where there is
+    // nothing to expand, with `this` the value that was not expandable.
+    assert_eq!(
+        sorted(&format!(
+            "select t.id, f.key, f.path, f.index, to_json(f.value), to_json(f.this) \
+             from {DOCS}, lateral flatten(input => t.v, outer => true) f where t.id <> 1 and t.id <> 3"
+        )),
+        [
+            "2|NULL|NULL|NULL|NULL|[]",
+            "4|NULL|NULL|NULL|NULL|7",
+            "5|NULL|NULL|NULL|NULL|NULL"
+        ]
+    );
+    // RECURSIVE expands every level; MODE limits which containers expand.
+    assert_eq!(
+        sorted(&format!(
+            "select f.path from {DOCS}, lateral flatten(input => t.v, recursive => true) f \
+             where t.id = 3"
+        )),
+        ["a", "a.c", "a.c[0]", "a.c[1]", "a.c[1].d", "b"]
+    );
+    assert_eq!(
+        sorted(&format!(
+            "select f.path from {DOCS}, \
+             lateral flatten(input => t.v, recursive => true, mode => object) f where t.id = 3"
+        )),
+        ["a", "a.c", "b"]
+    );
+    assert!(
+        rows(&format!(
+            "select f.path from {DOCS}, lateral flatten(input => t.v, mode => array) f where t.id = 3"
+        ))
+        .is_empty()
+    );
+    // `value` is a VARIANT: paths and casts work on it.
+    assert_eq!(
+        rows(&format!(
+            "select f.value:c[1]:d::int from {DOCS}, lateral flatten(input => t.v) f \
+             where f.key = 'a'"
+        )),
+        ["3"]
+    );
+    // `seq` tells the input rows apart; unqualified output names resolve.
+    assert_eq!(
+        rows(&format!(
+            "select count(distinct seq)::int, count(*)::int from {DOCS}, \
+             lateral flatten(input => t.v) where id in (1, 3)"
+        )),
+        ["2|4"]
+    );
+    // An ARRAY flattens like a variant array; flattens chain left to right.
+    assert_eq!(
+        sorted(
+            "select a.index, b.index, to_json(b.value) from \
+             table(flatten(input => array_construct(array_construct(1, 2), array_construct(3)))) a, \
+             lateral flatten(input => a.value) b"
+        ),
+        ["0|0|1", "0|1|2", "1|0|3"]
+    );
+    // Errors.
+    assert_eq!(
+        fails("select flatten(input => parse_json('[1]'))"),
+        ErrorCode::SyntaxError
+    );
+    assert_eq!(
+        fails(&format!("select 1 from {DOCS}, flatten(input => t.v) f")),
+        ErrorCode::SyntaxError
+    );
+    assert_eq!(
+        fails(&format!(
+            "select 1 from {DOCS}, lateral flatten(input => t.id) f"
+        )),
+        ErrorCode::TypeMismatch
+    );
+    assert_eq!(
+        fails(&format!(
+            "select 1 from {DOCS}, lateral flatten(input => t.v, path => 'a..b') f"
+        )),
+        ErrorCode::InvalidProperty
+    );
+    assert_eq!(
+        fails(&format!(
+            "select 1 from {DOCS}, lateral flatten(input => t.v, colour => true) f"
+        )),
+        ErrorCode::SyntaxError
+    );
+}
+
+/// NSQL-QRY-011: `TABLE(FLATTEN(...))` returns the same rows as the lateral
+/// form, and over a constant needs no other relation.
+#[test]
+fn nsql_qry_011_table_flatten() {
+    let cols = "t.id, f.seq is not null, f.key, f.path, f.index, to_json(f.value), to_json(f.this)";
+    for args in [
+        "input => t.v",
+        "input => t.v, outer => true",
+        "input => t.v, recursive => true",
+    ] {
+        assert_eq!(
+            sorted(&format!(
+                "select {cols} from {DOCS}, table(flatten({args})) f"
+            )),
+            sorted(&format!(
+                "select {cols} from {DOCS}, lateral flatten({args}) f"
+            )),
+            "{args}"
+        );
+    }
+    assert_eq!(
+        run(
+            "select index, to_json(value) from table(flatten(input => parse_json('[\"x\", \"y\"]')))"
+        ),
+        (
+            vec!["index".to_owned(), "to_json(flatten.value)".to_owned()],
+            vec![r#"0|"x""#.to_owned(), r#"1|"y""#.to_owned()]
+        )
+    );
+}
+
+/// NSQL-FN-007: a call that matches a signature only through a cast from one
+/// type family to another is rejected, not resolved by a hidden cast.
+#[test]
+fn nsql_fn_007_no_overload_by_hidden_cast() {
+    for sql in [
+        "select round('1.5')",
+        "select abs('3')",
+        "select upper(salary) from emp",
+        "select lpad(salary, 5, '0') from emp",
+        "select sum(name) from emp",
+        "select ln('2')",
+    ] {
+        assert_eq!(fails(sql), ErrorCode::TypeMismatch, "{sql}");
+    }
+    // Widening inside a family stays implicit, and an explicit cast picks
+    // the overload.
+    assert_eq!(
+        rows(
+            "select round(salary)::int, round(1.25::double, 1)::varchar, upper(name) \
+              from emp where name = 'ana'"
+        ),
+        ["300|1.3|ANA"]
+    );
+    assert_eq!(rows("select round('1.5'::decimal(2,1))::varchar"), ["2"]);
+    assert_eq!(rows("select greatest(1, 2.5)::varchar"), ["2.5"]);
+}
+
+/// NSQL-FN-001: every canonical function of ADR-002 §4 resolves in a
+/// session: a call may fail on its arguments, never on its name.
+#[test]
+fn nsql_fn_001_every_canonical_function_resolves() {
+    use nova_sql::functions::{FUNCTIONS, Kind};
+    let unresolved_name = |e: &nova_sql::error::NovaError| {
+        e.code == ErrorCode::ObjectNotFound
+            || e.message.contains("does not exist")
+            || e.message.contains("not available")
+    };
+    // The check catches a name that does not resolve.
+    assert!(unresolved_name(
+        &execute("select frobnicate()").unwrap_err()
+    ));
+    let mut unresolved = Vec::new();
+    for f in FUNCTIONS {
+        let name = f.name.to_lowercase();
+        let sql = match f.kind {
+            Kind::Scalar => format!("select {name}()"),
+            Kind::Aggregate => format!("select {name}() from emp"),
+            Kind::Window => format!("select {name}() over (order by salary) from emp"),
+            // FLATTEN is planned in FROM (NSQL-QRY-010).
+            Kind::Table => continue,
+        };
+        if let Err(e) = execute(&sql)
+            && unresolved_name(&e)
+        {
+            unresolved.push(format!("{name}: {}", e.message));
+        }
+    }
+    assert!(unresolved.is_empty(), "{unresolved:#?}");
 }
 
 /// NSQL-EXPR-002: for every castable pair, a value that does not convert is

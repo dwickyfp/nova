@@ -17,6 +17,7 @@
 
 mod context;
 mod datetime;
+mod flatten;
 mod functions;
 mod lower;
 mod object;
@@ -26,6 +27,7 @@ mod semantics;
 pub mod types;
 mod variant;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use arrow::error::ArrowError;
@@ -39,8 +41,8 @@ use datafusion::prelude::{DataFrame, SessionConfig, SessionContext};
 use datafusion::sql::parser::Statement as DfStatement;
 use sqlparser::ast::{Ident, ObjectName, ObjectNamePart, Query};
 
-use crate::ast::{ParsedStatement, Statement, Use};
-use crate::error::{ErrorCode, NovaError, Result};
+use crate::ast::{ParsedStatement, PropertyChange, PropertyValue, Statement, Use};
+use crate::error::{ErrorCode, NovaError, Position, Result};
 use crate::features::Phase;
 use crate::parser::NovaParser;
 use crate::validate::{ValidationContext, validate};
@@ -60,6 +62,10 @@ pub struct NovaSession {
     ctx: SessionContext,
     role: Option<String>,
     policy: Option<Arc<dyn policy::PolicyProvider>>,
+    /// Session parameters set by `ALTER SESSION SET`, by upper-case key.
+    parameters: BTreeMap<String, PropertyValue>,
+    /// The ID of the latest statement.
+    query_id: std::sync::Mutex<Option<String>>,
 }
 
 impl Default for NovaSession {
@@ -97,6 +103,7 @@ impl NovaSession {
             .into_iter()
             .chain(datetime::udfs())
             .chain(object::udfs())
+            .chain(flatten::udfs())
         {
             ctx.register_udf(f);
         }
@@ -111,6 +118,7 @@ impl NovaSession {
             context::current_database("nova"),
             context::current_schema("public"),
             context::uuid_random(),
+            context::current_query_id(None),
         ] {
             ctx.register_udf(f);
         }
@@ -118,6 +126,8 @@ impl NovaSession {
             ctx,
             role: None,
             policy: None,
+            parameters: BTreeMap::new(),
+            query_id: std::sync::Mutex::new(None),
         }
     }
 
@@ -165,6 +175,8 @@ impl NovaSession {
         };
         let mut query = query.as_ref().clone();
         let samples = sample::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        let flattens =
+            flatten::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         lower::lower_expressions(&mut query, &stmt.type_refs)
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         while let Some(probe) = lower::find_expansion(&query) {
@@ -174,8 +186,9 @@ impl NovaSession {
         }
         let plan = self.plan_query(query).await?;
         let plan = sample::apply(plan, &samples).map_err(engine_error)?;
-        match &self.policy {
-            None => Ok(plan),
+        let plan = flatten::apply(plan, flattens).map_err(engine_error)?;
+        let plan = match &self.policy {
+            None => plan,
             Some(provider) => {
                 let Some(role) = &self.role else {
                     return Err(NovaError::new(
@@ -184,8 +197,12 @@ impl NovaSession {
                     )
                     .with_hint("USE ROLE <role> first"));
                 };
-                policy::apply(plan, provider.as_ref(), role)
+                policy::apply(plan, provider.as_ref(), role)?
             }
+        };
+        match self.time_zone() {
+            None => Ok(plan),
+            Some(zone) => in_zone(plan, &zone).map_err(engine_error),
         }
     }
 
@@ -219,12 +236,42 @@ impl NovaSession {
 
     /// Runs one query and collects its batches.
     pub async fn collect(&self, sql: &str) -> Result<Vec<RecordBatch>> {
-        self.sql(sql).await?.collect().await.map_err(engine_error)
+        let id = self.begin_statement();
+        let run = async {
+            let df = self.sql(sql).await?;
+            df.collect()
+                .await
+                .map_err(|e| engine_error(e).at_if_unset(Some(Position::new(1, 1))))
+        };
+        run.await.map_err(|e| tagged(e, &id))
+    }
+
+    /// The ID of the latest statement this session started, if any.
+    pub fn query_id(&self) -> Option<String> {
+        self.query_id.lock().ok().and_then(|q| q.clone())
+    }
+
+    /// Starts a statement: a new time-ordered query ID, which
+    /// `CURRENT_QUERY_ID()` returns while it runs and its errors carry.
+    fn begin_statement(&self) -> String {
+        let id = uuid::Uuid::now_v7().to_string();
+        self.ctx
+            .register_udf(context::current_query_id(Some(id.clone())));
+        if let Ok(mut q) = self.query_id.lock() {
+            *q = Some(id.clone());
+        }
+        id
     }
 
     /// Runs one statement: `USE DATABASE` and `USE SCHEMA` change where
-    /// unqualified names resolve; a query returns its batches.
+    /// unqualified names resolve; a query returns its batches. Every error
+    /// carries the statement's query ID and a position.
     pub async fn execute(&mut self, sql: &str) -> Result<Vec<RecordBatch>> {
+        let id = self.begin_statement();
+        self.run_statement(sql).await.map_err(|e| tagged(e, &id))
+    }
+
+    async fn run_statement(&mut self, sql: &str) -> Result<Vec<RecordBatch>> {
         let stmt = NovaParser::new().parse_one(sql)?;
         validate(
             &stmt,
@@ -233,6 +280,14 @@ impl NovaSession {
                 in_transaction: false,
             },
         )?;
+        let position = stmt.position;
+        self.run_parsed(&stmt)
+            .await
+            .map_err(|e| e.at_if_unset(Some(position)))
+    }
+
+    /// Runs a validated statement.
+    async fn run_parsed(&mut self, stmt: &ParsedStatement) -> Result<Vec<RecordBatch>> {
         match &stmt.statement {
             Statement::Use(Use::Database(name)) => {
                 let parts = parts(name);
@@ -264,14 +319,21 @@ impl NovaSession {
                     .map_err(|e| e.at(stmt.position))?;
                 Ok(vec![])
             }
+            Statement::AlterSession(change) => {
+                self.alter_session(change)
+                    .map_err(|e| e.at(stmt.position))?;
+                Ok(vec![])
+            }
             Statement::Query(_) => {
-                let plan = self.plan(&stmt).await?;
+                let plan = self.plan(stmt).await?;
                 let df = self
                     .ctx
                     .execute_logical_plan(plan)
                     .await
                     .map_err(engine_error)?;
-                df.collect().await.map_err(engine_error)
+                df.collect()
+                    .await
+                    .map_err(|e| engine_error(e).at_if_unset(Some(stmt.position)))
             }
             other => Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,
@@ -282,6 +344,62 @@ impl NovaSession {
             )
             .at(stmt.position)),
         }
+    }
+
+    /// A session parameter set by `ALTER SESSION SET`, by upper-case key.
+    /// Output formats and the statement timeout are applied where results
+    /// leave the engine; `TIMEZONE` is applied here.
+    pub fn parameter(&self, key: &str) -> Option<&PropertyValue> {
+        self.parameters.get(key)
+    }
+
+    /// Applies `ALTER SESSION SET|UNSET`. Every value is checked before any
+    /// is applied, so a failed statement leaves the session unchanged.
+    fn alter_session(&mut self, change: &PropertyChange) -> Result<()> {
+        match change {
+            PropertyChange::Set(properties) => {
+                let mut zone = None;
+                for p in properties {
+                    if p.key == "TIMEZONE" {
+                        zone = Some(session_zone(&p.value)?);
+                    }
+                }
+                if let Some(zone) = zone {
+                    self.set_time_zone(Some(zone));
+                }
+                for p in properties {
+                    self.parameters.insert(p.key.clone(), p.value.clone());
+                }
+            }
+            PropertyChange::Unset(keys) => {
+                for key in keys {
+                    if key == "TIMEZONE" {
+                        self.set_time_zone(None);
+                    }
+                    self.parameters.remove(key);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The zone `CURRENT_DATE` and `CURRENT_TIMESTAMP` read the clock in and
+    /// TIMESTAMPTZ results are shown in; UTC when `None`.
+    fn set_time_zone(&mut self, zone: Option<String>) {
+        let state = self.ctx.state_ref();
+        let mut state = state.write();
+        state.config_mut().options_mut().execution.time_zone = zone.and_then(|z| z.parse().ok());
+    }
+
+    /// The session's display zone, when one is set.
+    fn time_zone(&self) -> Option<String> {
+        self.ctx
+            .state()
+            .config_options()
+            .execution
+            .time_zone
+            .as_ref()
+            .map(|z| z.as_str().to_owned())
     }
 
     /// The database and schema unqualified names resolve in.
@@ -315,6 +433,61 @@ impl NovaSession {
         self.ctx.register_udf(context::current_database(database));
         self.ctx.register_udf(context::current_schema(schema));
         Ok(())
+    }
+}
+
+/// The zone a `TIMEZONE` value names; IANA names only, as `CONVERT_TIMEZONE`
+/// takes.
+fn session_zone(value: &PropertyValue) -> Result<String> {
+    let invalid = || {
+        NovaError::new(
+            ErrorCode::InvalidProperty,
+            "TIMEZONE needs a time zone name",
+        )
+        .with_hint("use an IANA zone such as 'Europe/Berlin' or 'UTC'")
+    };
+    let PropertyValue::String(name) = value else {
+        return Err(invalid());
+    };
+    let zone: chrono_tz::Tz = name.parse().map_err(|_| invalid())?;
+    Ok(zone.name().to_owned())
+}
+
+/// Shows each TIMESTAMPTZ output column in `zone`. Only the Arrow time zone
+/// changes; the stored instants do not.
+fn in_zone(plan: LogicalPlan, zone: &str) -> datafusion::common::Result<LogicalPlan> {
+    use datafusion::arrow::datatypes::DataType;
+    use datafusion::logical_expr::{Expr, LogicalPlanBuilder, cast};
+    let schema = plan.schema().clone();
+    let shifted = schema
+        .fields()
+        .iter()
+        .any(|f| matches!(f.data_type(), DataType::Timestamp(_, Some(_))));
+    if !shifted {
+        return Ok(plan);
+    }
+    let columns = schema
+        .iter()
+        .map(|(qualifier, field)| {
+            let column = Expr::Column((qualifier, field).into());
+            match field.data_type() {
+                DataType::Timestamp(unit, Some(_)) => {
+                    let to = DataType::Timestamp(*unit, Some(zone.into()));
+                    Ok(cast(column, to).alias_qualified(qualifier.cloned(), field.name()))
+                }
+                _ => Ok(column),
+            }
+        })
+        .collect::<datafusion::common::Result<Vec<_>>>()?;
+    LogicalPlanBuilder::from(plan).project(columns)?.build()
+}
+
+/// `e` with the statement's query ID, unless it has one.
+fn tagged(e: NovaError, id: &str) -> NovaError {
+    if e.query_id.is_some() {
+        e
+    } else {
+        e.with_query_id(id)
     }
 }
 

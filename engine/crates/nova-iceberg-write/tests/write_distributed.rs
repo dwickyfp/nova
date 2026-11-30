@@ -139,7 +139,7 @@ async fn insert_select_runs_on_executors_and_commits_once() {
         // Fragments: every attempt that finished, including the abandoned one.
         let dir = format!("{}/{FRAGMENT_DIR}", txn.intent.write_prefix);
         let all = c.profiles.list_prefix(LAKE_PROFILE, &dir).await.unwrap();
-        let io = c.file_io(&dir).unwrap();
+        let io = c.file_io(&txn.intent.table, &dir).await.unwrap();
         let mut fragments = Vec::new();
         for p in &all {
             let f: Fragment =

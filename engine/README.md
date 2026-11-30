@@ -68,7 +68,11 @@ principal.
 `engine/catalog-stack/` is the production-shaped catalog (M1): Polaris with
 PostgreSQL 17 persistence, one Polaris principal per engine function and
 credential vending through MinIO STS, with its own acceptance script. See
-its [README](catalog-stack/README.md). `NOVA_ENGINE_FIXTURES` and
+its [README](catalog-stack/README.md). Engine processes use it through
+vended storage profiles and hold no storage key; its gate is
+`cargo test -p nova-iceberg-write --test vended -- --ignored` (directory
+`NOVA_ENGINE_CATALOG_STACK_DIR`, default `engine/catalog-stack/`).
+`NOVA_ENGINE_FIXTURES` and
 `NOVA_ENGINE_POLARIS_FIXTURES` point at fixtures in another directory.
 
 CI runs the same commands in the `engine` job of `.github/workflows/ci.yml`

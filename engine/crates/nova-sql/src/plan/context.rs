@@ -27,6 +27,8 @@ struct SessionValue {
     name: &'static str,
     value: Option<String>,
     missing: &'static str,
+    /// The error when there is no value.
+    code: ErrorCode,
     signature: Signature,
 }
 
@@ -35,6 +37,18 @@ fn session_value(name: &'static str, value: Option<String>, missing: &'static st
         name,
         value,
         missing,
+        code: ErrorCode::PermissionDenied,
+        signature: Signature::nullary(Volatility::Stable),
+    })
+}
+
+/// `CURRENT_QUERY_ID()`: the ID of the running statement.
+pub(crate) fn current_query_id(id: Option<String>) -> ScalarUDF {
+    ScalarUDF::new_from_impl(SessionValue {
+        name: "current_query_id",
+        value: id,
+        missing: "no statement is running",
+        code: ErrorCode::FeatureUnsupported,
         signature: Signature::nullary(Volatility::Stable),
     })
 }
@@ -75,10 +89,7 @@ impl ScalarUDFImpl for SessionValue {
     fn invoke_with_args(&self, _args: ScalarFunctionArgs) -> DfResult<ColumnarValue> {
         match &self.value {
             Some(v) => Ok(ColumnarValue::Scalar(ScalarValue::Utf8(Some(v.clone())))),
-            None => Err(nova(NovaError::new(
-                ErrorCode::PermissionDenied,
-                self.missing,
-            ))),
+            None => Err(nova(NovaError::new(self.code, self.missing))),
         }
     }
 }

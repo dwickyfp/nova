@@ -6,7 +6,8 @@
 #   file is its tested template and the engine's M1 acceptance stack.
 #
 # Its own Compose project; it never touches the Nova `docker` project or the
-# engine test stack. Ports bind to 127.0.0.1; PostgreSQL is not published.
+# engine test stack. Ports bind to 127.0.0.1, PostgreSQL included (28203, for
+# the engine's own `nova_engine` database).
 # Secrets live in ./.env (gitignored, mode 600), created by ./init-env.sh;
 # principal credentials land in ./principals.env (same rules) from
 # ./bootstrap.sh. Neither is ever printed.
@@ -17,7 +18,9 @@
 #
 # Database logins: `polaris_owner` owns the schema and is used only by the
 # one-shot admin tool (tables + realm bootstrap); the server runs as
-# `polaris_app`, which has data privileges only.
+# `polaris_app`, which has data privileges only. The engine's database
+# `nova_engine` (bootstrap.sh) follows the same split: `nova_engine_owner`
+# applies the schema migrations, engine processes log in as `nova_engine_app`.
 
 name: nova-engine-catalog
 
@@ -37,6 +40,8 @@ services:
     volumes:
       - catalog-db:/var/lib/postgresql/data
       - ./db-init.sh:/docker-entrypoint-initdb.d/10-polaris.sh:ro
+    ports:
+      - "127.0.0.1:28203:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U catalog_admin -d polaris"]
       interval: 5s
