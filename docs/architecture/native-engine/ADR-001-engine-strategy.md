@@ -105,7 +105,7 @@ Consequences of these decisions:
 | Step | Output | Exit evidence |
 |---|---|---|
 | S1 | This ADR and the analysis copy | Docs checks |
-| S2 | `WORKLOAD_INVENTORY.md` and a redacted SQL corpus from Nova query history in PostgreSQL | Read-only extraction, literals redacted, no raw user data |
+| S2 | `WORKLOAD_INVENTORY.md`, code-based | Feature and workload inventory from code. The query-history corpus was dropped on 2026-11-30, and its read-only, redacted extractor stays as optional tooling |
 | S3 | `backend/tests/benchmark/engine/` following [BENCHMARK_PROTOCOL](source/BENCHMARK_PROTOCOL.md) | Harness delivered as tooling; it runs through the product HTTP path or the Engine Port. No StarRocks baseline is run (owner, 2026-11-30) |
 | S4 | `EngineSession` protocol in `backend/app/sql_frontend/` with exactly one StarRocks implementation; callers migrated one module group per pull request | Consumer tests unchanged and green; no behavior change |
 | S5 | Type and error contract tests in `backend/tests/integration/sql_contract/` | Decimal, timestamp/DST, NULL ordering and overflow behavior of the pinned StarRocks image recorded as tests (documentation of today's behavior, not a compatibility target; see consequence 7) |
@@ -116,7 +116,14 @@ all Nova backend gates are green. A signed-off StarRocks baseline was removed
 from the gate on 2026-11-30 (owner: no StarRocks testing, focus on Nova).
 
 S4 was held briefly while Q12 and Q13 were open and resumed with the narrower
-boundary above.
+boundary above. On 2026-11-30 the owner added an administration surface to S4.
+It is a separate, explicitly privileged port interface, apart from the caller
+session, so that administration can later move to the Nova engine. It covers
+root and system-pool access, users and roles, AI functions, the migration
+target and the export CLI. It is purpose-scoped like service-principal
+sessions and audited, and StarRocks stays its only implementation. The sign-in
+credential check stays with Q6, and external source clusters stay outside the
+port.
 
 ## Open decisions
 
