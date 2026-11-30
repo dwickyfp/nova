@@ -18,7 +18,8 @@ mask of each Ranger type the migration translates. Then it
 
 The report goes to ``NOVA_EQUIVALENCE_REPORT`` (CI keeps it as an artifact)
 or the test's temporary directory. The test fails while any mismatch class
-exists; the failure lists them.
+exists outside ``ALLOWED``, the differences kept on purpose with their
+reason; the failure lists them.
 
 CI builds the runner and names it in ``NOVA_POLICY_EVAL_BIN``; locally a
 missing runner skips the test, as the gateway E2E does.
@@ -339,24 +340,55 @@ def _sorted_rows(rows: list[list[str | None]]) -> list[list[str | None]]:
     return sorted(rows, key=lambda row: [(v is None, v or "") for v in row])
 
 
+#: Roles that inherit another's grants and policies (``sub`` inherits ``an``).
+INHERITS = {"sub": "an"}
+
+#: Differences kept on purpose, with the reason; reported, not failed.
+ALLOWED = {
+    "value:customers.email:MASK_HASH": (
+        "Nova's MASK_HASH is the canonical lower-case hex SHA-256 (64 characters); "
+        "StarRocks' Ranger MASK_HASH is the upper-case hex of that hex text (128). "
+        "Decided as an intentional difference (RANGER_POLICY_MIGRATION.md)."
+    ),
+}
+
+
+def _mask(masks: dict[tuple, str], column: str, role: str) -> str:
+    while True:
+        if (column, role) in masks:
+            return masks[(column, role)]
+        if role not in INHERITS:
+            return "unmasked"
+        role = INHERITS[role]
+
+
 def classify(
     case: Case, ranger: dict, nova: dict, masks: dict[tuple, str],
-) -> str | None:
-    """The mismatch class of one case, or ``None`` when both sides agree."""
+) -> list[str]:
+    """The mismatch classes of one case; empty when both sides agree."""
     if ranger["outcome"] != nova["outcome"]:
-        return f"outcome:{ranger['outcome']}->{nova['outcome']}:{case.table}"
+        return [f"outcome:{ranger['outcome']}->{nova['outcome']}:{case.table}"]
     if ranger["outcome"] != "rows":
-        return None
+        return []
     left, right = _sorted_rows(ranger["rows"]), _sorted_rows(nova["rows"])
     if left == right:
-        return None
+        return []
     if len(left) != len(right):
-        return f"row_count:{case.table}:{case.label}"
+        return [f"row_count:{case.table}:{case.label}"]
     if case.label.startswith("column:"):
         column = case.label.split(":", 1)[1]
-        mask = masks.get((column, case.role), "unmasked")
-        return f"value:{case.table}.{column}:{mask}"
-    return f"value:{case.table}:{case.label}"
+        return [f"value:{case.table}.{column}:{_mask(masks, column, case.role)}"]
+    if case.label == "select_all":
+        # The first column is the id, unmasked and unique: rows pair by it.
+        names = [name for name, _, _ in TABLES[case.table]]
+        found = []
+        for index, column in enumerate(names):
+            if [r[index] for r in left] != [r[index] for r in right]:
+                found.append(
+                    f"value:{case.table}.{column}:{_mask(masks, column, case.role)}"
+                )
+        return found or [f"value:{case.table}:{case.label}"]
+    return [f"value:{case.table}:{case.label}"]
 
 
 def compare(
@@ -365,21 +397,29 @@ def compare(
 ) -> dict[str, Any]:
     classes: dict[str, dict[str, Any]] = {}
     outcomes: dict[str, int] = defaultdict(int)
+    differing = 0
     for case in cases:
         left, right = ranger[case.id], nova[case.id]
         outcomes[left["outcome"]] += 1
         found = classify(case, left, right, masks)
-        if found is None:
-            continue
-        entry = classes.setdefault(found, {"cases": 0, "example": None})
-        entry["cases"] += 1
-        if entry["example"] is None:
-            entry["example"] = {"case": case.id, "ranger": left, "nova": right}
+        differing += bool(found)
+        for name in found:
+            entry = classes.setdefault(name, {"cases": 0, "example": None})
+            entry["cases"] += 1
+            if entry["example"] is None:
+                entry["example"] = {"case": case.id, "ranger": left, "nova": right}
+    allowed = {
+        name: {**entry, "reason": ALLOWED[name]}
+        for name, entry in classes.items() if name in ALLOWED
+    }
     return {
         "cases": len(cases),
         "ranger_outcomes": dict(outcomes),
-        "agreeing": len(cases) - sum(e["cases"] for e in classes.values()),
-        "mismatch_classes": dict(sorted(classes.items())),
+        "agreeing": len(cases) - differing,
+        "mismatch_classes": {
+            name: entry for name, entry in sorted(classes.items()) if name not in ALLOWED
+        },
+        "allowed_classes": dict(sorted(allowed.items())),
     }
 
 

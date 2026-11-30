@@ -186,7 +186,12 @@ real engine with the patched FE and Ranger):
 
 The report (`policy-equivalence.json`, kept with the job's artifacts) lists
 each class with a case count and one example, and the plan that was used.
-The test fails while any class exists.
+The test fails while any class exists, except the differences kept on
+purpose, which the report lists with their reason:
+
+| Class | Reason |
+|---|---|
+| `MASK_HASH` values | Nova's `MASK_HASH` is the canonical lower-case hex SHA-256 (64 characters). StarRocks' Ranger `MASK_HASH` is the upper-case hex of that hex text (128 characters). Both hide the value and keep equal values equal. |
 
 Locally, with a stack that has Ranger:
 
