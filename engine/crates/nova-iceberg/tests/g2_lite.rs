@@ -105,7 +105,7 @@ async fn g2_lite_in_process_cluster() {
                 target_partitions: 6,
                 target_split_bytes: 64 * 1024,
                 row_lineage: false,
-                data_files: vec![],
+                ..BindOptions::default()
             };
             let provider = Arc::new(
                 NovaIcebergTableProvider::bind(

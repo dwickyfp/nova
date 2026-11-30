@@ -121,7 +121,9 @@ Git. A file of another format or version, or one whose roles or policies are
 not lists of objects, is refused before anything is written.
 
 The exit status is 0 for an empty report and 3 otherwise. A non-empty report
-needs an owner decision before cutover. Nothing is applied: the plan is
+needs an owner decision before cutover. Exit status 4 means Ranger role names
+fold to the same Nova name; no plan is written (see "Loading the plan into the
+policy engine"). Nothing is applied: the plan is
 applied through the Nova gateway when the policy engine exists (W3).
 
 ## Loading the plan into the policy engine
@@ -146,18 +148,37 @@ How the engine applies the plan:
   on the database and the schema and `SELECT` on the table or on all tables
   in the schema. `ACCOUNTADMIN` exists but has no privilege that is not
   granted to it.
-- **Policy branches.** The `CASE` branch is chosen by the active role alone
-  (`CURRENT_ROLE()`), never by inherited roles. A role no branch names reads
-  `ELSE`.
+- **Policy branches.** A query reads the branches that name the active role
+  or any role it inherits, directly or over several levels: the same role
+  set its grants come from, so a role never reads more through inheritance
+  than the role it inherits from. When several branches apply, the most
+  restrictive result wins:
+  - row access: a row is kept only when every applying branch keeps it;
+  - masks: the applying branch that reveals least, in this order: `NULL`; an
+    expression that does not read the value; `MASK_SHAPE`; `MASK_YEAR`;
+    `MASK_HASH` (a digest of a low-entropy value can be reversed by trying
+    every value); any other expression of the value; the value itself. Two
+    branches of the same rank: the earlier one.
+
+  A role set that no branch names reads `ELSE`. `USE ROLE` changes the
+  active role, and the next query reads the branches of the new role's set.
 - **Masks.** A masked value replaces the column wherever the query reads it,
   in filters as well as in output.
 
-Open decision, name case: the plan writes names unquoted, and Nova folds
-unquoted names to lowercase (ADR-002 Q1). A Ranger role `ANALYST` therefore
-becomes `analyst`, and a Nova session must assert that folded name. The
-policy engine compares names exactly, so an assertion for `ANALYST` is
-refused. Before cutover, either the tool quotes names whose case matters, or
-the app asserts the folded role name.
+Role names are folded to lowercase (decided 2026-12-01; ADR-002 Q1 stores
+unquoted names in lowercase, and there is no case-preserving form):
+
+- The tool writes every role name in lowercase. Ranger's `ANALYST` becomes
+  `analyst`, and so do the names in role grants, object grants and policy
+  `CASE` branches. User names are written as Ranger has them.
+- The app folds the active role the same way where it signs the identity
+  assertion (`open_nova_session`), so a session asserts `analyst`. The policy
+  engine still compares names exactly.
+- Two Ranger roles that differ only in case would become one Nova role. The
+  tool refuses them before it writes a plan, with exit status 4 and an error
+  that lists each set, for example `analyst: ANALYST, Analyst`. Rename them
+  in Ranger and run the tool again. The check covers roles, member roles and
+  the roles that policy items name.
 
 ## Equivalence run (ADR-003 D1.7)
 

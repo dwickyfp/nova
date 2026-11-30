@@ -135,6 +135,12 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
   `use CREATE TABLE ... AS SELECT` until the object lifecycle gate OBJ-004
   passes.
 - There is no `TRANSIENT`, `TEMPORARY` or `ICEBERG` table kind in v1.
+- Implemented now (ADR-002 "Table DDL"): the column, `NOT NULL`, `COMMENT`
+  and `PARTITION BY` forms of `CREATE TABLE`, the column actions of `ALTER
+  TABLE` without defaults, and `DROP TABLE`. `ADD COLUMN` takes a nullable
+  column only. `DATE` to `TIMESTAMP` is `NOVA_FEATURE_UNSUPPORTED` until the
+  Iceberg library promotes it. The other forms above are
+  `NOVA_FEATURE_UNSUPPORTED`.
 
 ## 4. View `[v1]`
 

@@ -33,7 +33,7 @@ fn options(snapshot_id: Option<i64>) -> BindOptions {
         target_partitions: 6,
         target_split_bytes: 1,
         row_lineage: false,
-        data_files: vec![],
+        ..BindOptions::default()
     }
 }
 

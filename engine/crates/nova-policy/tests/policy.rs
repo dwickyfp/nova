@@ -22,31 +22,31 @@ use nova_sql::plan::policy::PolicyProvider;
 /// roles, a table grant, a schema-wide grant, a row filter and a mask.
 const SCRIPT: &str = "
 -- Roles
-CREATE ROLE IF NOT EXISTS ANALYST;
-CREATE ROLE IF NOT EXISTS READER;
+CREATE ROLE IF NOT EXISTS analyst;
+CREATE ROLE IF NOT EXISTS reader;
 
 -- Role membership
-GRANT ROLE ANALYST TO USER alice;
-GRANT ROLE ANALYST TO ROLE READER;
-GRANT ROLE READER TO USER bob;
+GRANT ROLE analyst TO USER alice;
+GRANT ROLE analyst TO ROLE reader;
+GRANT ROLE reader TO USER bob;
 
 -- Database and schema usage
-GRANT USAGE ON DATABASE sales TO ROLE ANALYST;
-GRANT USAGE ON SCHEMA sales.PUBLIC TO ROLE ANALYST;
-GRANT USAGE ON DATABASE sales TO ROLE READER;
-GRANT USAGE ON SCHEMA sales.PUBLIC TO ROLE READER;
+GRANT USAGE ON DATABASE sales TO ROLE analyst;
+GRANT USAGE ON SCHEMA sales.PUBLIC TO ROLE analyst;
+GRANT USAGE ON DATABASE sales TO ROLE reader;
+GRANT USAGE ON SCHEMA sales.PUBLIC TO ROLE reader;
 
 -- Object grants
-GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE ANALYST;
-GRANT SELECT ON TABLE sales.PUBLIC.customers TO ROLE ANALYST;
-GRANT SELECT ON ALL TABLES IN SCHEMA sales.PUBLIC TO ROLE READER;
+GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE analyst;
+GRANT SELECT ON TABLE sales.PUBLIC.customers TO ROLE analyst;
+GRANT SELECT ON ALL TABLES IN SCHEMA sales.PUBLIC TO ROLE reader;
 
 -- Row access and masking policies
 CREATE ROW ACCESS POLICY sales.PUBLIC.rap_orders
   ON (region VARCHAR)
   COMMENT = 'Migrated from Ranger policy 5'
   AS CASE
-       WHEN CURRENT_ROLE() IN (ANALYST) THEN region = 'north'
+       WHEN CURRENT_ROLE() IN (analyst) THEN region = 'north'
        ELSE TRUE
      END;
 ALTER TABLE sales.PUBLIC.orders ADD ROW ACCESS POLICY sales.PUBLIC.rap_orders ON (region);
@@ -54,8 +54,8 @@ CREATE MASKING POLICY sales.PUBLIC.mask_customers_email
   ON (val VARCHAR)
   COMMENT = 'Migrated from Ranger policy 6'
   AS CASE
-       WHEN CURRENT_ROLE() IN (ANALYST) THEN MASK_HASH(val)
-       WHEN CURRENT_ROLE() IN (READER) THEN NULL
+       WHEN CURRENT_ROLE() IN (analyst) THEN MASK_HASH(val)
+       WHEN CURRENT_ROLE() IN (reader) THEN NULL
        ELSE val
      END;
 ALTER TABLE sales.PUBLIC.customers ALTER COLUMN email SET MASKING POLICY sales.PUBLIC.mask_customers_email;
@@ -165,18 +165,15 @@ fn run(user: &str, role: &str, sql: &str) -> Result<Vec<String>> {
 }
 
 #[test]
-fn the_row_filter_applies_to_the_role_it_names() {
+fn the_row_filter_applies_to_the_role_it_names_and_the_roles_inheriting_it() {
     let sql = "SELECT id, region FROM sales.public.orders ORDER BY id";
     assert_eq!(
         run("alice", "analyst", sql).unwrap(),
         ["1|north", "3|north"]
     );
-    // READER inherits ANALYST's grants, but the policy names only ANALYST:
-    // CURRENT_ROLE() is the active role, so READER reads the ELSE branch.
-    assert_eq!(
-        run("bob", "reader", sql).unwrap(),
-        ["1|north", "2|south", "3|north"]
-    );
+    // reader inherits analyst's grants, so it reads analyst's filter too:
+    // inheriting a role never reads more than the role itself.
+    assert_eq!(run("bob", "reader", sql).unwrap(), ["1|north", "3|north"]);
 }
 
 #[test]
@@ -206,7 +203,7 @@ fn the_masked_value_reaches_every_reference_to_the_column() {
 fn a_table_without_a_grant_is_refused() {
     let refused = run("alice", "analyst", "SELECT x FROM sales.public.secrets").unwrap_err();
     assert_eq!(refused.code, ErrorCode::PermissionDenied);
-    // READER's schema-wide grant covers it.
+    // reader's schema-wide grant covers it.
     assert_eq!(
         run("bob", "reader", "SELECT x FROM sales.public.secrets").unwrap(),
         ["1"]
@@ -246,7 +243,7 @@ fn a_user_activates_granted_roles_and_the_roles_they_inherit() {
     assert!(may("alice", "analyst"));
     assert!(!may("alice", "reader"));
     assert!(may("bob", "reader"));
-    assert!(may("bob", "analyst"), "READER inherits ANALYST");
+    assert!(may("bob", "analyst"), "reader inherits analyst");
     assert!(
         !may("alice", "ANALYST"),
         "names are exact; no case substitution"
@@ -255,36 +252,162 @@ fn a_user_activates_granted_roles_and_the_roles_they_inherit() {
     assert!(!may("alice", "nobody"));
 }
 
+/// Roles for the inheritance tests: `d` inherits `c`, which inherits `a`;
+/// `b` inherits `a`; `e` holds its own grants and inherits nothing.
+const INHERITANCE: &str = "
+    CREATE ROLE a;
+    CREATE ROLE b;
+    CREATE ROLE c;
+    CREATE ROLE d;
+    CREATE ROLE e;
+    GRANT ROLE a TO USER u;
+    GRANT ROLE b TO USER u;
+    GRANT ROLE d TO USER u;
+    GRANT ROLE e TO USER u;
+    GRANT USAGE ON DATABASE sales TO ROLE a;
+    GRANT USAGE ON SCHEMA sales.public TO ROLE a;
+    GRANT SELECT ON TABLE sales.public.orders TO ROLE a;
+    GRANT SELECT ON TABLE sales.public.customers TO ROLE a;
+    GRANT USAGE ON DATABASE sales TO ROLE e;
+    GRANT USAGE ON SCHEMA sales.public TO ROLE e;
+    GRANT SELECT ON TABLE sales.public.orders TO ROLE e;
+    GRANT SELECT ON TABLE sales.public.customers TO ROLE e;
+    GRANT ROLE a TO ROLE b;
+    GRANT ROLE a TO ROLE c;
+    GRANT ROLE c TO ROLE d;";
+
+fn rows_as(script: String, role: &'static str, sql: &'static str) -> Vec<String> {
+    block_on(async move {
+        query(compiled(&script).await.unwrap(), "u", role, sql)
+            .await
+            .unwrap()
+    })
+}
+
 #[test]
-fn each_role_reads_the_branch_that_names_it() {
-    let script = "
-        CREATE ROLE a;
-        CREATE ROLE b;
-        CREATE ROLE c;
-        GRANT ROLE a TO USER u;
-        GRANT ROLE b TO USER u;
-        GRANT ROLE c TO USER u;
-        GRANT USAGE ON DATABASE sales TO ROLE a;
-        GRANT USAGE ON SCHEMA sales.public TO ROLE a;
-        GRANT SELECT ON TABLE sales.public.orders TO ROLE a;
-        GRANT ROLE a TO ROLE b;
-        GRANT ROLE a TO ROLE c;
+fn a_role_reads_the_branches_of_every_role_it_inherits() {
+    let script = format!(
+        "{INHERITANCE}
         CREATE ROW ACCESS POLICY sales.public.p ON (r VARCHAR) AS CASE
             WHEN CURRENT_ROLE() IN (a) THEN r = 'south'
             WHEN CURRENT_ROLE() = b THEN TRUE
             ELSE FALSE END;
-        ALTER TABLE sales.public.orders ADD ROW ACCESS POLICY sales.public.p ON (region);";
-    let rows = |role: &'static str| {
-        block_on(async move {
-            let sql = "SELECT id FROM sales.public.orders ORDER BY id";
-            query(compiled(script).await.unwrap(), "u", role, sql)
-                .await
-                .unwrap()
-        })
+        ALTER TABLE sales.public.orders ADD ROW ACCESS POLICY sales.public.p ON (region);"
+    );
+    let sql = "SELECT id FROM sales.public.orders ORDER BY id";
+    let rows = |role| rows_as(script.clone(), role, sql);
+    assert_eq!(rows("a"), ["2"], "direct");
+    assert_eq!(rows("b"), ["2"], "b's TRUE does not lift a's filter");
+    assert_eq!(rows("c"), ["2"], "inherited, no branch of its own");
+    assert_eq!(rows("d"), ["2"], "inherited over two levels");
+    assert!(
+        rows("e").is_empty(),
+        "no branch names e or a role it inherits"
+    );
+}
+
+#[test]
+fn conflicting_row_filters_keep_only_rows_every_branch_keeps() {
+    let script = format!(
+        "{INHERITANCE}
+        CREATE ROW ACCESS POLICY sales.public.p ON (r VARCHAR) AS CASE
+            WHEN CURRENT_ROLE() = a THEN r = 'north'
+            WHEN CURRENT_ROLE() = c THEN r = 'south'
+            ELSE TRUE END;
+        ALTER TABLE sales.public.orders ADD ROW ACCESS POLICY sales.public.p ON (region);"
+    );
+    let sql = "SELECT id FROM sales.public.orders ORDER BY id";
+    assert_eq!(rows_as(script.clone(), "a", sql), ["1", "3"]);
+    assert!(
+        rows_as(script.clone(), "c", sql).is_empty(),
+        "north AND south"
+    );
+    assert!(rows_as(script.clone(), "d", sql).is_empty());
+    assert_eq!(rows_as(script, "e", sql), ["1", "2", "3"], "ELSE");
+}
+
+#[test]
+fn the_most_restrictive_mask_of_the_inherited_roles_applies() {
+    let mask = |branches: &str| {
+        format!(
+            "{INHERITANCE}
+            CREATE MASKING POLICY sales.public.m ON (v VARCHAR) AS CASE
+                {branches}
+                ELSE v END;
+            ALTER TABLE sales.public.customers ALTER COLUMN email SET MASKING POLICY sales.public.m;"
+        )
     };
-    assert_eq!(rows("a"), ["2"]);
-    assert_eq!(rows("b"), ["1", "2", "3"]);
-    assert!(rows("c").is_empty(), "no branch names c: the ELSE branch");
+    let email = |script: String, role| {
+        rows_as(script, role, "SELECT email FROM sales.public.customers")
+            .pop()
+            .unwrap()
+    };
+    // a: hash; c: shape. d inherits c and a: the shape reveals less.
+    let script = mask(
+        "WHEN CURRENT_ROLE() = a THEN MASK_HASH(v)
+         WHEN CURRENT_ROLE() = c THEN MASK_SHAPE(v)",
+    );
+    assert_eq!(email(script.clone(), "a").len(), 64);
+    assert_eq!(email(script.clone(), "c"), "xxx@xxxxxxx.xxx");
+    assert_eq!(email(script.clone(), "d"), "xxx@xxxxxxx.xxx");
+    assert_eq!(email(script, "e"), "ana@example.com", "ELSE");
+    // The order of the branches does not change the outcome.
+    let script = mask(
+        "WHEN CURRENT_ROLE() = c THEN MASK_SHAPE(v)
+         WHEN CURRENT_ROLE() = a THEN MASK_HASH(v)",
+    );
+    assert_eq!(email(script, "d"), "xxx@xxxxxxx.xxx");
+    // NULL wins over everything; a constant over any function of the value;
+    // the value itself loses to every mask.
+    let script = mask(
+        "WHEN CURRENT_ROLE() = a THEN NULL
+         WHEN CURRENT_ROLE() = c THEN 'hidden'",
+    );
+    assert_eq!(email(script, "d"), "NULL");
+    let script = mask(
+        "WHEN CURRENT_ROLE() = a THEN MASK_SHAPE(v)
+         WHEN CURRENT_ROLE() = c THEN 'hidden'",
+    );
+    assert_eq!(email(script, "d"), "hidden");
+    let script = mask(
+        "WHEN CURRENT_ROLE() = a THEN MASK_HASH(v)
+         WHEN CURRENT_ROLE() = c THEN v",
+    );
+    assert_eq!(email(script, "d").len(), 64);
+    // Two branches of the same rank: the earlier one.
+    let script = mask(
+        "WHEN CURRENT_ROLE() = c THEN UPPER(v)
+         WHEN CURRENT_ROLE() = a THEN LOWER(v)",
+    );
+    assert_eq!(email(script, "d"), "ANA@EXAMPLE.COM");
+}
+
+#[test]
+fn the_policy_follows_the_role_use_role_activates() {
+    let script = format!(
+        "{INHERITANCE}
+        CREATE ROW ACCESS POLICY sales.public.p ON (r VARCHAR) AS CASE
+            WHEN CURRENT_ROLE() = a THEN r = 'south'
+            ELSE TRUE END;
+        ALTER TABLE sales.public.orders ADD ROW ACCESS POLICY sales.public.p ON (region);"
+    );
+    let rows = block_on(async move {
+        let policy = compiled(&script).await.unwrap();
+        let mut session = tables();
+        session.set_policy_provider(policy);
+        session.set_user("u");
+        session.set_role("e");
+        let sql = "SELECT id FROM sales.public.orders ORDER BY id";
+        let mut seen = vec![];
+        for role in ["e", "d", "e", "b"] {
+            session.execute(&format!("USE ROLE {role}")).await.unwrap();
+            let batches = session.collect(sql).await.unwrap();
+            seen.push(batches.iter().map(|b| b.num_rows()).sum::<usize>());
+        }
+        seen
+    });
+    // e reads every row; d (a through c) and b (a) read a's filter.
+    assert_eq!(rows, [3, 1, 3, 1]);
 }
 
 #[test]

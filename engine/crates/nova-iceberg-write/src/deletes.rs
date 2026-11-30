@@ -97,7 +97,7 @@ fn may_apply(t: &Table, d: &LiveEntry, e: &LiveEntry) -> bool {
     same_partition && e.sequence_number <= d.sequence_number
 }
 
-fn plan_for(t: &Table, live: &LiveFiles, o: &DeleteOptions) -> DeletePlan {
+pub(crate) fn plan_for(t: &Table, live: &LiveFiles, o: &DeleteOptions) -> DeletePlan {
     let v3 = t.metadata().format_version() >= FormatVersion::V3;
     let mut scoped: BTreeMap<String, Vec<&LiveEntry>> = BTreeMap::new();
     let mut unscoped: Vec<&LiveEntry> = Vec::new();

@@ -11,6 +11,7 @@ publish.workspace = true
 iceberg = { workspace = true }
 iceberg-catalog-rest = { workspace = true }
 nova-iceberg = { path = "../nova-iceberg" }
+nova-iceberg-write = { path = "../nova-iceberg-write" }
 nova-sql = { path = "../nova-sql" }
 arrow = { workspace = true }
 datafusion = { workspace = true }
@@ -35,7 +36,6 @@ name = "nova-gateway"
 path = "src/main.rs"
 
 [dev-dependencies]
-nova-iceberg-write = { path = "../nova-iceberg-write" }
 nova-testkit = { path = "../nova-testkit" }
 
 [lints]

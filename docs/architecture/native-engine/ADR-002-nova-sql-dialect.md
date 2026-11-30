@@ -327,6 +327,22 @@ Rules:
   `comment` are `NULL` until the Nova object store records them. The other
   `SHOW` and `DESCRIBE` kinds are `NOVA_FEATURE_UNSUPPORTED` until their
   objects exist.
+- **Table DDL** (NSQL-DDL-001, -003, -011, -012, -014): `CREATE TABLE`
+  with columns, `NOT NULL`, `COMMENT` and `PARTITION BY` (identity, `YEAR`,
+  `MONTH`, `DAY`, `HOUR`, `BUCKET`, `TRUNCATE`); `ALTER TABLE ... ADD
+  COLUMN` (nullable), `DROP COLUMN`, `RENAME COLUMN`, `ALTER COLUMN ... SET
+  DATA TYPE` and `DROP NOT NULL`; and `DROP TABLE [IF EXISTS]`. The session
+  hands them to its `TableDdl` hook after a privilege check through the
+  `PolicyProvider` (`CREATE` on the schema; `ALTER`, `DROP` or `OWNERSHIP`
+  on the table), which refuses by default. In the gateway a database is one
+  Iceberg catalog, a schema one namespace and a table one Iceberg v3 table,
+  so DDL goes straight to the catalog and the change is visible to the
+  next statement. `IF [NOT] EXISTS` on an object that does (not) exist does
+  nothing and returns a `nova.warning`. Forms that need the Nova object
+  store or more of the grammar (`OR REPLACE`, `AS query`, `DEFAULT`,
+  `PRIMARY KEY`, `CLUSTER BY`, properties, masking policies, views,
+  `UNDROP`, `CASCADE`, `DATE` to `TIMESTAMP`) are
+  `NOVA_FEATURE_UNSUPPORTED`.
 - **Unsigned integers** are not Nova types. External unsigned columns read as
   the next wider signed type, or `DECIMAL(20,0)` for 64-bit.
 
@@ -717,11 +733,17 @@ of an existing key without `TRUE` as the fourth argument, is
 `NOVA_CONSTRAINT_VIOLATION`. `OBJECT_KEYS` returns `ARRAY(VARCHAR)` in the
 variant's key order, and `NULL` for a variant that is not an object.
 `OBJECT_INSERT` and `OBJECT_DELETE` on such a variant are
-`NOVA_TYPE_MISMATCH`. The masks follow Ranger's semantics:
+`NOVA_TYPE_MISMATCH`. The masks follow Ranger's semantics, as the pinned
+StarRocks service definition writes them:
 
-- `MASK_SHAPE` replaces upper-case letters with `X`, lower-case letters with
-  `x` and digits with `n`, for any script.
-- `MASK_HASH` is the hex SHA-256 of the value's text.
+- `MASK_SHAPE` keeps its argument's type. In the value's text, ASCII
+  upper-case letters become `X`, lower-case letters `x` and digits `0`;
+  other characters stay. The text is cast back to the argument's type, and
+  text the type cannot read is `NULL`. A number masks to zero, and a date to
+  `NULL`.
+- `MASK_HASH` is the hex SHA-256 of the value's text: 64 lower-case hex
+  characters. This differs on purpose from StarRocks' Ranger `MASK_HASH`,
+  which returns the upper-case hex of that hex text (128 characters).
 - `MASK_YEAR` keeps only the year: the first instant of that year, in the
   argument's type.
 

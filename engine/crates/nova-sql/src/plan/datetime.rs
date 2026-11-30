@@ -63,6 +63,11 @@ pub(crate) const CONVERT_TIMEZONE: &str = "nova$convert_timezone";
 /// `MASK_YEAR(t)`: Ranger's show-year mask; the first instant of `t`'s year,
 /// in `t`'s type.
 pub(crate) const MASK_YEAR: &str = "nova$mask_year";
+/// `MASK_SHAPE(v)`: Ranger's `MASK` as the pinned StarRocks service
+/// definition writes it: in `v`'s text, ASCII upper-case letters become `X`,
+/// lower-case letters `x` and digits `0`; the result is cast back to `v`'s
+/// type, and text that type cannot read is NULL. A number masks to zero.
+pub(crate) const MASK_SHAPE: &str = "nova$mask_shape";
 /// A `TIMESTAMPTZ`'s wall-clock time in the session zone, as a `TIMESTAMP`.
 pub(crate) const TO_LOCAL: &str = "nova$to_local";
 
@@ -90,6 +95,7 @@ pub(crate) fn udfs() -> Vec<ScalarUDF> {
         ScalarUDF::new_from_impl(FromParts::default()),
         ScalarUDF::new_from_impl(ConvertTimezone::default()),
         ScalarUDF::new_from_impl(MaskYear::default()),
+        ScalarUDF::new_from_impl(MaskShape::default()),
         ScalarUDF::new_from_impl(ToLocal::default()),
     ];
     for unit in [TimeUnit::Microsecond, TimeUnit::Nanosecond] {
@@ -669,6 +675,71 @@ impl ScalarUDFImpl for ConvertTimezone {
             .collect::<DfResult<_>>()?;
         let ints: ArrayRef = Arc::new(Int64Array::from(local));
         Ok(ColumnarValue::Array(cast(&ints, &target)?))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct MaskShape {
+    signature: Signature,
+}
+
+impl Default for MaskShape {
+    fn default() -> Self {
+        MaskShape {
+            signature: Signature::any(1, Volatility::Immutable),
+        }
+    }
+}
+
+impl ScalarUDFImpl for MaskShape {
+    fn name(&self) -> &str {
+        MASK_SHAPE
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, arg_types: &[DataType]) -> DfResult<DataType> {
+        Ok(arg_types[0].clone())
+    }
+
+    fn return_field_from_args(&self, args: ReturnFieldArgs) -> DfResult<FieldRef> {
+        let t = args.arg_fields[0].data_type();
+        Ok(Arc::new(Field::new("mask_shape", t.clone(), true)))
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> DfResult<ColumnarValue> {
+        let a = arrays(&args)?;
+        let target = a[0].data_type().clone();
+        if target == DataType::Null {
+            return Ok(ColumnarValue::Array(a[0].clone()));
+        }
+        let text = cast(&a[0], &DataType::Utf8)?;
+        let masked: StringArray = text
+            .as_string::<i32>()
+            .iter()
+            .map(|v| {
+                v.map(|s| {
+                    s.chars()
+                        .map(|c| match c {
+                            'A'..='Z' => 'X',
+                            'a'..='z' => 'x',
+                            '0'..='9' => '0',
+                            other => other,
+                        })
+                        .collect::<String>()
+                })
+            })
+            .collect();
+        // Like StarRocks' CAST: text the type cannot read is NULL.
+        let safe = CastOptions {
+            safe: true,
+            ..CastOptions::default()
+        };
+        Ok(ColumnarValue::Array(cast_with_options(
+            &masked, &target, &safe,
+        )?))
     }
 }
 

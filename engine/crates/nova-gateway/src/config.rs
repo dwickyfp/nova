@@ -1,14 +1,16 @@
 //! The gateway process configuration (`nova-gateway --config <file>`).
 //!
 //! One JSON file, kept outside Git with the deployment's other files. It
-//! names where to listen, the TLS identity, the tables sessions can read, and
-//! a static policy: users, the roles each may activate, and each role's table
-//! grants with optional row filters and column masks.
+//! names where to listen, the TLS identity, the databases and tables sessions
+//! can read, and a static policy: users, the roles each may activate, each
+//! role's table grants with optional row filters and column masks, and its
+//! DDL privileges.
 //!
 //! The static policy is the W2 stand-in for the Nova policy store (ADR-003
 //! D1, W3). It is fail-closed like the store will be: a table no grant names
 //! is refused, a policy expression that does not compile against its table
-//! stops the gateway at start, and there is no setting that turns policy off.
+//! stops the gateway at start (or, for a table created later, refuses it), and
+//! there is no setting that turns policy off.
 //! Static sign-in (salted SHA-256 password hashes) is for tests; identity
 //! assertions (IDENTITY_ASSERTION.md) are the product sign-in.
 //!
@@ -32,16 +34,19 @@ pub struct GatewayConfig {
     /// How long a session lives after sign-in.
     #[serde(default = "default_ttl")]
     pub session_ttl_secs: u64,
+    /// Parquet tables, by full name.
+    #[serde(default)]
     pub tables: Vec<TableConfig>,
+    /// Databases served from an Iceberg catalog: every table of the
+    /// catalog, by `database.namespace.table`.
+    #[serde(default)]
+    pub databases: Vec<DatabaseConfig>,
     pub users: Vec<UserConfig>,
     pub roles: Vec<RoleConfig>,
     /// Identity assertion public keys: `kid` to a standard-base64 Ed25519
     /// key. Without them, assertion sign-in is refused.
     #[serde(default)]
     pub assertion_keys: BTreeMap<String, String>,
-    /// The catalog of the `iceberg` tables.
-    #[serde(default)]
-    pub iceberg: Option<IcebergConfig>,
 }
 
 fn default_ttl() -> u64 {
@@ -56,24 +61,31 @@ pub struct TlsConfig {
     pub key: PathBuf,
 }
 
-/// A table sessions can read, by its three-part name.
+/// A Parquet table sessions can read, by its three-part name.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TableConfig {
     /// `database.schema.table`, lower case.
     pub name: String,
     /// A Parquet file, or a directory of Parquet files.
-    #[serde(default)]
-    pub parquet: Option<PathBuf>,
-    /// An Iceberg table of the `iceberg` catalog, as `namespace.table`.
-    /// Each query reads its current snapshot.
-    #[serde(default)]
-    pub iceberg: Option<String>,
+    pub parquet: PathBuf,
 }
 
-/// The Iceberg REST catalog (Polaris) Iceberg tables are read through, as
-/// one read-only principal with vended, table-scoped storage credentials.
-/// The gateway holds no storage key.
+/// A Nova database served from one Iceberg catalog (a Polaris catalog):
+/// each namespace is a schema and each table a table.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseConfig {
+    /// The database name, lower case.
+    pub name: String,
+    pub iceberg: IcebergConfig,
+}
+
+/// The Iceberg REST catalog (Polaris) a database is read through, as one
+/// read-only principal with vended, table-scoped storage credentials. The
+/// gateway holds no storage key. With `ddl_credential` and `engine_db`, the
+/// database also takes table DDL, which the gateway sends as that writer
+/// principal after Nova's own privilege check.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IcebergConfig {
@@ -89,6 +101,15 @@ pub struct IcebergConfig {
     /// `s3.path-style-access`.
     #[serde(default)]
     pub storage: BTreeMap<String, String>,
+    /// `client_id:client_secret` of the principal table DDL is sent as.
+    /// Never printed.
+    #[serde(default)]
+    pub ddl_credential: Option<String>,
+    /// The engine database (libpq `key=value` settings) that holds the
+    /// tables' commit gates, so DDL never races a data commit. Never
+    /// printed.
+    #[serde(default)]
+    pub engine_db: Option<String>,
 }
 
 fn default_scope() -> String {
@@ -134,12 +155,23 @@ fn default_enabled() -> bool {
     true
 }
 
-/// A role and the tables it may read.
+/// A role, the tables it may read and the DDL privileges it holds.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoleConfig {
     pub name: String,
     pub grants: Vec<GrantConfig>,
+    #[serde(default)]
+    pub privileges: Vec<PrivilegeConfig>,
+}
+
+/// A DDL privilege: `create` on a schema (`database.schema`), or `alter`,
+/// `drop` or `ownership` on a table (`database.schema.table`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrivilegeConfig {
+    pub privilege: String,
+    pub on: String,
 }
 
 /// Read access to one table, with its policies as SQL expressions over the
@@ -172,40 +204,15 @@ impl GatewayConfig {
                 self.listen
             ));
         }
-        let mut tables = BTreeSet::new();
-        for t in &self.tables {
-            let parts: Vec<&str> = t.name.split('.').collect();
-            if parts.len() != 3 || parts.iter().any(|p| p.is_empty()) {
+        let mut databases = BTreeSet::new();
+        for d in &self.databases {
+            if d.name.is_empty() || d.name.contains('.') || !databases.insert(d.name.as_str()) {
                 return Err(format!(
-                    "table {} needs a three-part name: database.schema.table",
-                    t.name
+                    "database {:?} is empty, dotted or listed twice",
+                    d.name
                 ));
             }
-            if !tables.insert(t.name.as_str()) {
-                return Err(format!("table {} is listed twice", t.name));
-            }
-            match (&t.parquet, &t.iceberg) {
-                (Some(_), None) => {}
-                (None, Some(ident)) => {
-                    if self.iceberg.is_none() {
-                        return Err(format!(
-                            "table {} is an Iceberg table, but there is no iceberg catalog",
-                            t.name
-                        ));
-                    }
-                    if ident.split('.').count() < 2 || ident.split('.').any(str::is_empty) {
-                        return Err(format!("table {}: iceberg needs namespace.table", t.name));
-                    }
-                }
-                _ => {
-                    return Err(format!(
-                        "table {} needs exactly one of parquet and iceberg",
-                        t.name
-                    ));
-                }
-            }
-        }
-        if let Some(i) = &self.iceberg {
+            let i = &d.iceberg;
             if let Some(key) = i
                 .storage
                 .keys()
@@ -216,23 +223,87 @@ impl GatewayConfig {
                      are vended by the catalog per table"
                 ));
             }
-            if i.credential
-                .split_once(':')
-                .is_none_or(|(id, secret)| id.is_empty() || secret.is_empty())
-            {
-                return Err("iceberg credential must be client_id:client_secret".into());
+            let pair = |c: &str| {
+                c.split_once(':')
+                    .is_some_and(|(id, secret)| !id.is_empty() && !secret.is_empty())
+            };
+            if !pair(&i.credential) || !i.ddl_credential.as_deref().is_none_or(pair) {
+                return Err(format!(
+                    "database {}: iceberg credentials must be client_id:client_secret",
+                    d.name
+                ));
+            }
+            if i.ddl_credential.is_some() != i.engine_db.is_some() {
+                return Err(format!(
+                    "database {}: ddl_credential and engine_db go together",
+                    d.name
+                ));
             }
         }
+        let mut tables = BTreeSet::new();
+        for t in &self.tables {
+            let parts: Vec<&str> = t.name.split('.').collect();
+            if parts.len() != 3 || parts.iter().any(|p| p.is_empty()) {
+                return Err(format!(
+                    "table {} needs a three-part name: database.schema.table",
+                    t.name
+                ));
+            }
+            if databases.contains(parts[0]) {
+                return Err(format!(
+                    "table {} is in database {}, which an iceberg catalog serves",
+                    t.name, parts[0]
+                ));
+            }
+            if !tables.insert(t.name.as_str()) {
+                return Err(format!("table {} is listed twice", t.name));
+            }
+        }
+        // A grant names a configured table, or any table of a catalog
+        // database: tables created later are granted by name in advance.
+        let known_table = |name: &str| {
+            let parts: Vec<&str> = name.split('.').collect();
+            tables.contains(name)
+                || (parts.len() == 3
+                    && parts.iter().all(|p| !p.is_empty())
+                    && databases.contains(parts[0]))
+        };
         let mut roles = BTreeSet::new();
         for r in &self.roles {
             if r.name.is_empty() || !roles.insert(r.name.as_str()) {
                 return Err(format!("role {:?} is empty or listed twice", r.name));
             }
             for g in &r.grants {
-                if !tables.contains(g.table.as_str()) {
+                if !known_table(&g.table) {
                     return Err(format!(
                         "role {} grants table {}, which is not configured",
                         r.name, g.table
+                    ));
+                }
+            }
+            for p in &r.privileges {
+                let parts = p.on.split('.').count();
+                let fits = match p.privilege.as_str() {
+                    "create" => {
+                        parts == 2
+                            && p.on
+                                .split('.')
+                                .next()
+                                .is_some_and(|d| databases.contains(d))
+                    }
+                    "alter" | "drop" | "ownership" => parts == 3 && known_table(&p.on),
+                    _ => {
+                        return Err(format!(
+                            "role {}: privilege {} is not create, alter, drop or ownership",
+                            r.name, p.privilege
+                        ));
+                    }
+                };
+                if !fits || p.on.split('.').any(str::is_empty) {
+                    return Err(format!(
+                        "role {}: {} is held on a schema of a catalog database \
+                         (create) or on a table (alter, drop, ownership), not on {}",
+                        r.name, p.privilege, p.on
                     ));
                 }
             }
@@ -351,64 +422,101 @@ mod tests {
         }
     }
 
-    /// An Iceberg catalog with vended credentials parses; a storage key in
-    /// the file, a table with two sources, or an Iceberg table without a
-    /// catalog is refused.
+    /// A catalog database with vended credentials parses; a storage key in
+    /// the file, a half-configured DDL writer, a Parquet table inside a
+    /// catalog database or a misplaced privilege is refused.
     #[test]
-    fn iceberg_sources_take_no_storage_keys() {
-        let catalog = |storage: &str| {
+    fn iceberg_databases_take_no_storage_keys() {
+        let database = |storage: &str, ddl: &str| {
             format!(
-                r#", "iceberg": {{"uri": "http://127.0.0.1:1/api/catalog", "warehouse": "w",
+                r#", "databases": [{{"name": "lake", "iceberg": {{
+                     "uri": "http://127.0.0.1:1/api/catalog", "warehouse": "w",
                      "credential": "id:secret", "lake_root": "s3://b/w",
-                     "storage": {{{storage}}}}}"#
+                     "storage": {{{storage}}}{ddl}}}}}]"#
             )
         };
-        let iceberg_table = |c: &str| {
+        let ddl = r#", "ddl_credential": "wid:wsecret", "engine_db": "host=db password=p""#;
+        let with_privileges = |c: String, privileges: &str| {
             c.replacen(
-                r#""parquet": "/x"}"#,
-                r#""parquet": "/x"}, {"name": "nova.sales.o", "iceberg": "ns.o"}"#,
+                r#""grants": [{"table": "nova.public.t"}]"#,
+                &format!(
+                    r#""grants": [{{"table": "nova.public.t"}}, {{"table": "lake.sales.later"}}],
+                       "privileges": [{privileges}]"#
+                ),
                 1,
             )
         };
-        let ok = iceberg_table(&config(
-            "127.0.0.1:0",
-            &catalog(r#""s3.region": "us-east-1", "s3.path-style-access": "true""#),
-        ));
+        let ok = with_privileges(
+            config(
+                "127.0.0.1:0",
+                &database(
+                    r#""s3.region": "us-east-1", "s3.path-style-access": "true""#,
+                    ddl,
+                ),
+            ),
+            r#"{"privilege": "create", "on": "lake.sales"},
+               {"privilege": "ownership", "on": "lake.sales.later"}"#,
+        );
         let c = GatewayConfig::parse(&ok).unwrap();
-        assert_eq!(c.iceberg.unwrap().scope, "PRINCIPAL_ROLE:ALL");
+        assert_eq!(c.databases[0].iceberg.scope, "PRINCIPAL_ROLE:ALL");
+        assert_eq!(c.roles[0].privileges.len(), 2);
 
         for (bad, says) in [
             (
-                iceberg_table(&config(
+                config(
                     "127.0.0.1:0",
-                    &catalog(r#""s3.secret-access-key": "k""#),
-                )),
+                    &database(r#""s3.secret-access-key": "k""#, ""),
+                ),
                 "not allowed",
             ),
             (
-                iceberg_table(&config("127.0.0.1:0", "")),
-                "no iceberg catalog",
-            ),
-            (
-                ok.replacen(
-                    r#""parquet": "/x"}"#,
-                    r#""parquet": "/x", "iceberg": "ns.t"}"#,
-                    1,
+                config(
+                    "127.0.0.1:0",
+                    &database("", r#", "ddl_credential": "wid:wsecret""#),
                 ),
-                "exactly one",
+                "go together",
             ),
             (
-                ok.replacen(r#""iceberg": "ns.o""#, r#""iceberg": "o""#, 1),
-                "namespace.table",
+                ok.replacen("wid:wsecret", "wsecret", 1),
+                "client_id:client_secret",
             ),
             (
                 ok.replacen("id:secret", "secret", 1),
                 "client_id:client_secret",
             ),
+            (
+                ok.replacen(
+                    r#""name": "nova.public.t""#,
+                    r#""name": "lake.public.t""#,
+                    1,
+                )
+                .replacen(
+                    r#"{"table": "nova.public.t"}"#,
+                    r#"{"table": "lake.public.t"}"#,
+                    1,
+                ),
+                "an iceberg catalog serves",
+            ),
+            (
+                ok.replacen(r#""on": "lake.sales"}"#, r#""on": "nova.public"}"#, 1),
+                "not on",
+            ),
+            (
+                ok.replacen(r#""on": "lake.sales.later""#, r#""on": "lake.sales""#, 1),
+                "not on",
+            ),
+            (
+                ok.replacen(r#""privilege": "create""#, r#""privilege": "all""#, 1),
+                "is not create",
+            ),
+            (
+                ok.replacen("lake.sales.later\"}]", "elsewhere.s.t\"}]", 1),
+                "not configured",
+            ),
         ] {
             let e = GatewayConfig::parse(&bad).err().unwrap();
-            assert!(e.contains(says), "{e}");
-            assert!(!e.contains("secret\""), "{e}");
+            assert!(e.contains(says), "{says}: {e}");
+            assert!(!e.contains("secret\"") && !e.contains("password"), "{e}");
         }
     }
 }

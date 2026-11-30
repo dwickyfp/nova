@@ -50,7 +50,7 @@ pub fn type_name(field: &Field) -> String {
 }
 
 /// The Nova type of an Arrow field, the inverse of [`arrow_field`].
-fn nova_type(field: &Field) -> Option<NovaType> {
+pub(crate) fn nova_type(field: &Field) -> Option<NovaType> {
     if is_variant(field) {
         return Some(NovaType::Variant);
     }

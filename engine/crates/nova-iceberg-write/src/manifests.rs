@@ -117,7 +117,10 @@ fn rewrite_for(t: &Table, o: &ManifestOptions) -> Result<ManifestRewrite> {
 }
 
 /// The groups a rewrite of `t`'s current snapshot would merge.
-async fn plan_for(t: &Table, o: &ManifestOptions) -> Result<(usize, Vec<ManifestGroup>)> {
+pub(crate) async fn plan_for(
+    t: &Table,
+    o: &ManifestOptions,
+) -> Result<(usize, Vec<ManifestGroup>)> {
     let Some(snapshot) = t.metadata().current_snapshot() else {
         return Ok((0, vec![]));
     };

@@ -15,8 +15,8 @@ ADR approves a cutover.
 |---|---|
 | `nova-sql` | The Nova SQL frontend: error catalog, `NovaDialect`, `NovaParser` and the Nova AST, the admission validator, the feature registry, the canonical function registry and `NovaSession`, which plans validated queries with DataFusion through the Nova planner hooks |
 | `nova-iceberg` | Iceberg scan: pins a snapshot, plans row-group-aligned ranges with filter pruning, the distributed scan exec (deletion vectors, position/equality deletes, row lineage), Ballista codecs, per-process storage profiles (plans carry profile names, never credentials) and REST catalog resolution |
-| `nova-iceberg-write` | Nova-internal Iceberg writes on iceberg-rust core types: snapshot producer, REST commit with outcome classification, durable intents, transaction coordinator (UNKNOWN_COMMIT reconciliation, recovery, orphan cleanup), distributed INSERT through Ballista, INSERT OVERWRITE, copy-on-write and merge-on-read DELETE/UPDATE (v3 deletion vectors, v2 position deletes), row lineage, binpack and sort (clustering) compaction (in process or on Ballista executors), manifest rewrite, delete-file compaction, row TTL, NDV statistics refresh (theta sketches in Puffin). Partitioned tables with any single-column transform (identity, bucket, truncate, year, month, day, hour), written into the default spec |
-| `nova-gateway` | Client protocols over `NovaSession` (ADR-003 D2): the Flight SQL endpoint and the `nova-gateway` process. Sign-in through an `Authenticator`, opaque expiring bearer tokens, one session per sign-in with one active role, prepared statements, streamed results read once by their own session, catalog listings scoped to the active role, and Nova errors as gRPC statuses with `nova-*` metadata. MySQL wire stays in the 4406 proxy, which reaches the gateway over Flight SQL (ADR-003 addendum). See "Run the gateway" below. Not yet: gateway transactions over Flight SQL, the Nova policy and user stores |
+| `nova-iceberg-write` | Nova-internal Iceberg writes on iceberg-rust core types: snapshot producer, REST commit with outcome classification, durable intents, transaction coordinator (UNKNOWN_COMMIT reconciliation, recovery, orphan cleanup), distributed INSERT through Ballista, INSERT OVERWRITE, copy-on-write and merge-on-read DELETE/UPDATE (v3 deletion vectors, v2 position deletes), row lineage, binpack and sort (clustering) compaction (in process or on Ballista executors), manifest rewrite, delete-file compaction, row TTL, NDV statistics refresh (theta sketches in Puffin), table health (file sizes, deletes, manifests, planning time, snapshots, stream lag, recommended maintenance). Partitioned tables with any single-column transform (identity, bucket, truncate, year, month, day, hour), written into the default spec |
+| `nova-gateway` | Client protocols over `NovaSession` (ADR-003 D2): the Flight SQL endpoint and the `nova-gateway` process. Sign-in through an `Authenticator`, opaque expiring bearer tokens, one session per sign-in with one active role, prepared statements, streamed results read once by their own session, catalog listings scoped to the active role, Iceberg catalogs as databases with table DDL behind a privilege check, and Nova errors as gRPC statuses with `nova-*` metadata. MySQL wire stays in the 4406 proxy, which reaches the gateway over Flight SQL (ADR-003 addendum). See "Run the gateway" below. Not yet: gateway transactions over Flight SQL, the Nova policy and user stores |
 | `nova-policy` | The Nova policy engine (ADR-003 D1) as the planner's `PolicyProvider`: loads roles, role grants, privileges, and row access and masking policies from Nova governance statements (such as the Ranger migration plan), compiles each policy branch through the Nova planner, and answers table policies, role activation and the store revision. Not yet: the PostgreSQL policy store, privilege checks beyond reads, and use by `nova-gateway` |
 | `nova-testkit` | Dev-only test support: Iceberg Java fixture manifests, the canonical row form shared with the Java reference reader, in-process Ballista clusters, distribution and secret-leak checks, Polaris + MinIO test stack access |
 
@@ -33,16 +33,21 @@ in one JSON file, kept outside Git with the deployment's other files:
   "listen": "127.0.0.1:32010",
   "tls": {"cert": "/run/nova/gateway.crt", "key": "/run/nova/gateway.key"},
   "session_ttl_secs": 3600,
-  "iceberg": {"uri": "https://polaris:8181/api/catalog", "warehouse": "nova",
-              "credential": "<client_id>:<client_secret>", "lake_root": "s3://lake/warehouse",
-              "storage": {"s3.region": "us-east-1"}},
-  "tables": [{"name": "nova.public.emp", "parquet": "/data/emp"},
-             {"name": "nova.sales.orders", "iceberg": "sales.orders"}],
+  "tables": [{"name": "nova.public.emp", "parquet": "/data/emp"}],
+  "databases": [{"name": "lake", "iceberg": {
+      "uri": "https://polaris:8181/api/catalog", "warehouse": "lake",
+      "credential": "<client_id>:<client_secret>", "lake_root": "s3://lake/warehouse",
+      "storage": {"s3.region": "us-east-1"},
+      "ddl_credential": "<client_id>:<client_secret>",
+      "engine_db": "host=pg dbname=nova_engine user=nova_engine password=<secret>"}}],
   "assertion_keys": {"app-2026-12": "<standard base64 Ed25519 public key>"},
   "users": [{"name": "alice", "roles": ["analyst"]},
             {"name": "refresher", "kind": "service", "purposes": ["refresh"], "roles": ["analyst"]}],
   "roles": [{"name": "analyst", "grants": [{"table": "nova.public.emp",
-             "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}]}]
+             "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}]},
+            {"name": "builder", "grants": [{"table": "lake.sales.orders"}],
+             "privileges": [{"privilege": "create", "on": "lake.sales"},
+                            {"privilege": "ownership", "on": "lake.sales.orders"}]}]
 }
 ```
 
@@ -65,17 +70,32 @@ in one JSON file, kept outside Git with the deployment's other files:
   assertions may carry. For tests a user may also have `salt`,
   `password_sha256` (hex `SHA-256(salt || password)`) and `default_role`
   for Basic sign-in. A disabled principal signs in neither way.
-- A table is a Parquet file or directory (`parquet`), or an Iceberg table of
-  the `iceberg` catalog (`iceberg`: `namespace.table`). The gateway reads
-  Iceberg tables as one read-only catalog principal with vended,
+- `tables` are Parquet files or directories (`parquet`) under their full
+  name. A database in `databases` is one Iceberg catalog: its top-level
+  namespaces are its schemas and their tables are its tables, found in the
+  catalog when a query names them, so a table created anywhere is readable
+  once a role is granted it. A listing shows only granted tables. The
+  gateway reads them as one read-only catalog principal with vended,
   table-scoped storage credentials: the file holds the catalog credential
   and no storage key (`storage` takes only `s3.region`, `s3.endpoint` and
-  `s3.path-style-access`). Each query binds the table's current snapshot.
-  Once a snapshot has other columns than at start, queries of the table
-  fail until the gateway restarts, so grants and masks always apply to the
-  columns they were checked against. `AT` and `BEFORE` read earlier snapshots
-  under the same policy; a point the table no longer holds is
+  `s3.path-style-access`). Each query binds the table's current snapshot
+  and current columns. A table
+  with a row filter or masks keeps the columns its policy was compiled
+  against, at gateway start or when first used. Once its columns differ
+  (an `ALTER`, even before any new commit), queries of it are refused
+  (`NOVA_PERMISSION_DENIED`) until the gateway restarts, so the policy
+  always applies to the columns it was checked against. A table with a
+  plain grant follows its current columns. `AT` and `BEFORE` read earlier
+  snapshots under the same policy; a point the table no longer holds is
   `NOVA_SNAPSHOT_EXPIRED`.
+- Table DDL (`CREATE`/`ALTER`/`DROP TABLE` in a catalog database) needs
+  `ddl_credential`, the catalog principal it is sent as, and `engine_db`,
+  the engine database whose commit gate `ALTER TABLE` takes so a schema
+  change never races a data commit; they come together. A role's
+  `privileges` grant `create` on `database.schema`, and `alter`, `drop` or
+  `ownership` on a table, which may not exist yet. Everything else is
+  refused (`NOVA_PERMISSION_DENIED`) before the catalog is contacted. A
+  database without `ddl_credential` takes no DDL.
 - This static policy and principal list stand in for the Nova policy store
   and user store (W3).
 - The process prints `nova-gateway listening on <address>` once it accepts
@@ -173,6 +193,17 @@ cargo-gc, run your usual commands through it once, then:
 cargo gc --unused --dry-run   # list what would go
 cargo gc --unused             # remove what no cargo gc command used
 ```
+
+cargo-gc never removes binaries, and every code change links each test
+target and binary again under a new hash in `target/debug/deps`; old
+copies were most of a grown `target/`. `scripts/cargo.sh` therefore also
+keeps only the newest executable of each name there (with its `.dSYM` and
+`.d`) after every command, which costs at most a relink. `[profile.dev]` in
+`Cargo.toml` keeps line tables only for workspace crates and no debug info
+for dependencies, so backtraces keep line numbers and each executable stays
+small. For local builds also set `CARGO_INCREMENTAL=0`, as CI does: the
+incremental cache is the next largest directory and speeds up only repeated
+edits of one crate.
 
 Good to know:
 
