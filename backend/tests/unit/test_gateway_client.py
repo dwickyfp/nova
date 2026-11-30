@@ -112,6 +112,8 @@ class FakeGateway(flight.FlightServerBase):
                 "nova-code": "NOVA_SYNTAX_ERROR", "nova-sqlstate": "42601",
                 "nova-line": "1", "nova-column": "1", "nova-query-id": "q-err",
                 "nova-retryable": "no",
+                # Non-ASCII goes as binary metadata (nova-gateway, NSQL-ERR-004).
+                "nova-hint-bin": "did you mean café?".encode(),
             })
             raise flight.FlightServerError("syntax error: unexpected SELEC")
         table = pa.table({"n": pa.array([1, 2, 3], pa.int64())})
@@ -197,6 +199,7 @@ def test_a_nova_error_keeps_its_code_sqlstate_and_query_id(server, client) -> No
         "NOVA_SYNTAX_ERROR", "42601", "q-err", "no"
     )
     assert error.fields["line"] == "1" and error.fields["column"] == "1"
+    assert error.hint == "did you mean café?"  # read from nova-hint-bin, UTF-8
 
 
 def test_an_expired_session_asks_for_a_new_assertion(server, client) -> None:

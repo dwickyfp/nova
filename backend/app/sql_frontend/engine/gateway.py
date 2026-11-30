@@ -13,7 +13,8 @@ on that session:
 * ``close``: the ``CloseSession`` action.
 
 A gateway error becomes ``GatewayFailure`` with the ``nova-*`` fields the
-gateway sends (code, SQLSTATE, position, query ID, retry class, hint). An
+gateway sends (code, SQLSTATE, position, query ID, retry class, hint), read
+from ``nova-<name>-bin`` (UTF-8) when a value is not ASCII. An
 expired session raises ``GatewaySessionExpired``: the caller signs a fresh
 assertion and opens a new session, and never replays a statement whose
 outcome is unknown.
@@ -149,6 +150,10 @@ class GatewayFailure(Exception):
     def retryable(self) -> str | None:
         return self.fields.get("retryable")
 
+    @property
+    def hint(self) -> str | None:
+        return self.fields.get("hint")
+
 
 class GatewaySessionExpired(GatewayFailure):
     """The gateway session is gone; sign a new assertion and open another."""
@@ -210,11 +215,16 @@ def _message(error: flight.FlightError, metadata: Mapping[str, list]) -> str:
 def _failure(
     error: flight.FlightError, metadata: Mapping[str, list], *, signing_in: bool
 ) -> GatewayFailure:
-    fields = {
-        name: _text(metadata[f"nova-{name}"][0])
-        for name in NOVA_FIELDS
-        if metadata.get(f"nova-{name}")
-    }
+    fields: dict[str, str] = {}
+    for name in NOVA_FIELDS:
+        # A non-ASCII value (a hint quoting a name such as ``café``) travels as
+        # gRPC binary metadata under ``nova-<name>-bin``, UTF-8 encoded.
+        binary = metadata.get(f"nova-{name}-bin")
+        text = metadata.get(f"nova-{name}")
+        if binary:
+            fields[name] = _text(binary[0])
+        elif text:
+            fields[name] = _text(text[0])
     message = _message(error, metadata)
     if isinstance(error, flight.FlightUnauthenticatedError):
         if signing_in:
