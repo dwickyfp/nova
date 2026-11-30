@@ -58,6 +58,26 @@ pub struct CommitReport {
     pub orphans_removed: usize,
 }
 
+/// What [`Coordinator::begin_idempotent`] found for a request.
+#[derive(Debug)]
+pub enum Begun {
+    /// The first attempt of the request: a new OPEN transaction.
+    New(Box<Txn>),
+    /// A retry: the transaction the first attempt began, in its current state.
+    Existing(Box<Intent>),
+}
+
+/// One transaction handled by [`Coordinator::recover_unfinished`].
+#[derive(Debug, Serialize)]
+pub struct Recovered {
+    pub txn_id: String,
+    pub table: String,
+    pub found: TxnState,
+    /// The report, or why the transaction was left for a later sweep.
+    pub outcome: std::result::Result<CommitReport, String>,
+}
+
+#[derive(Debug)]
 pub struct Txn {
     pub intent: Intent,
     pub ident: TableIdent,
@@ -110,6 +130,8 @@ impl Coordinator {
         for _ in 0..8 {
             match self.load(ident).await {
                 Ok(t) => return Ok(t),
+                // A missing table is not transient: fail now, recover later.
+                Err(e) if e.to_string().contains("TableNotFound") => return Err(e),
                 Err(e) => last = Some(e),
             }
             tokio::time::sleep(delay).await;
@@ -294,6 +316,96 @@ impl Coordinator {
             log::warn!("commit gate of {} not released: {e}", intent.table);
         }
         result
+    }
+
+    /// Begins a transaction for a request carrying an idempotency key. A
+    /// retried request (same key) gets the transaction its first attempt
+    /// began, whatever its state, instead of a second one. Two concurrent
+    /// first attempts race on the key; the loser aborts its own OPEN
+    /// transaction. Needs the PostgreSQL store.
+    pub async fn begin_idempotent(&self, table: &str, operation: &str, key: &str) -> Result<Begun> {
+        if let Some(id) = self.store.idempotent_txn(key).await? {
+            return self.existing(&id, table, operation).await;
+        }
+        let mut txn = self.begin(table, operation).await?;
+        match self
+            .store
+            .claim_idempotency(key, &txn.intent.txn_id)
+            .await?
+        {
+            None => Ok(Begun::New(Box::new(txn))),
+            Some(winner) => {
+                self.abort(&mut txn, "duplicate request (idempotency key)")
+                    .await?;
+                self.existing(&winner, table, operation).await
+            }
+        }
+    }
+
+    async fn existing(&self, txn_id: &str, table: &str, operation: &str) -> Result<Begun> {
+        let intent = self.store.get(txn_id).await?;
+        if intent.table != table || intent.operation != operation {
+            return Err(Error::new(
+                iceberg::ErrorKind::DataInvalid,
+                format!(
+                    "idempotency key reused for a different request ({} on {}, not {operation} on {table})",
+                    intent.operation, intent.table
+                ),
+            ));
+        }
+        Ok(Begun::Existing(Box::new(intent)))
+    }
+
+    /// The recovery sweep: resumes every transaction a coordinator left
+    /// unfinished. COMMITTING, UNKNOWN and COMMITTED intents idle for at
+    /// least `committing_after` are recovered under the commit gate (a live
+    /// coordinator still holding the gate makes this one wait or report
+    /// busy). OPEN intents idle for at least `open_after` are aborted; their
+    /// coordinator, if it still runs, fails its next write of the intent.
+    /// `open_after` must exceed the longest write phase, since an OPEN
+    /// intent is not updated while its files are written.
+    pub async fn recover_unfinished(
+        &self,
+        committing_after: Duration,
+        open_after: Duration,
+    ) -> Result<Vec<Recovered>> {
+        // A dispatch whose transaction is DONE or ABORTED has a known
+        // outcome; a coordinator that died before resolving it must not
+        // freeze the table forever.
+        for (table, txn_id) in self.store.unfreeze_terminal().await? {
+            log::info!("commit gate of {table} unfrozen: {txn_id} is terminal");
+        }
+        let mut todo: Vec<Intent> = self
+            .store
+            .unfinished(committing_after)
+            .await?
+            .into_iter()
+            .filter(|i| i.state != TxnState::Open)
+            .collect();
+        todo.extend(
+            self.store
+                .unfinished(open_after)
+                .await?
+                .into_iter()
+                .filter(|i| i.state == TxnState::Open),
+        );
+        let mut out = Vec::with_capacity(todo.len());
+        for intent in todo {
+            let outcome = self
+                .recover(&intent.txn_id)
+                .await
+                .map_err(|e| e.to_string());
+            if let Err(e) = &outcome {
+                log::warn!("recovery of {} left for later: {e}", intent.txn_id);
+            }
+            out.push(Recovered {
+                txn_id: intent.txn_id,
+                table: intent.table,
+                found: intent.state,
+                outcome,
+            });
+        }
+        Ok(out)
     }
 
     /// Resumes a transaction from its intent alone (after a coordinator crash).
@@ -511,7 +623,14 @@ impl Coordinator {
         Err(err(format!("{CONFLICT}: transaction aborted: {reason}")))
     }
 
+    /// Marks the transaction ABORTED, then deletes its files. The
+    /// compare-and-swap comes first: a coordinator that still holds an older
+    /// copy (for example one a recovery sweep judged dead) can then no longer
+    /// move it to COMMITTING, so no commit can reference the deleted files.
+    /// Files left by a failed delete stay under the ABORTED prefix for GC.
     async fn abort_intent(&self, intent: &mut Intent, reason: &str) -> Result<()> {
+        intent.transition(TxnState::Aborted, reason);
+        self.store.put(intent).await?;
         let io = self.file_io(&intent.table, &intent.write_prefix).await?;
         io.delete_prefix(&intent.write_prefix).await?;
         for a in &intent.attempts {
@@ -519,8 +638,7 @@ impl Coordinator {
                 self.file_io(&intent.table, f).await?.delete(f).await?;
             }
         }
-        intent.transition(TxnState::Aborted, reason);
-        self.store.put(intent).await
+        Ok(())
     }
 
     /// Aborts an OPEN transaction (for example after a failed write job).

@@ -62,6 +62,14 @@ fenced before it sends anything (TX2-005). A known outcome resolves the
 dispatch. An unresolved dispatch whose lease ran out freezes the table for
 every other transaction until that transaction is recovered.
 
+`request_idempotency` maps a write request's idempotency key to the one
+transaction its first attempt began, so a retried request never begins a
+second one. The recovery sweep (`Coordinator::recover_unfinished`) resumes
+what dead coordinators left: it recovers idle COMMITTING and UNKNOWN
+transactions under the commit gate, aborts idle OPEN ones (their coordinator
+then fails its next compare-and-swap), and clears a gate's dispatch once its
+transaction is DONE or ABORTED.
+
 `snapshot_pins` and `snapshot_pin_gates` hold reader pins (Storage Safety
 spec, reader acquisition). A query pins each snapshot it reads, renews the pin
 while it runs and releases it at the end. Snapshot expiry first blocks new pins
