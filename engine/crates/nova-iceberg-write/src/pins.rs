@@ -272,6 +272,25 @@ impl SnapshotPins {
         Ok(n == 1)
     }
 
+    /// Which of `candidates` an active pin holds now (read-only; for a dry
+    /// run, so it blocks nothing and may be stale by the time it returns).
+    pub async fn protected(&self, table: &str, candidates: &[i64]) -> Result<Vec<i64>> {
+        let rows = self
+            .client
+            .query(
+                &format!(
+                    "SELECT DISTINCT snapshot_id FROM {}.snapshot_pins \
+                     WHERE table_name = $1 AND state = 'ACTIVE' AND snapshot_id = ANY($2) \
+                     ORDER BY snapshot_id",
+                    self.schema
+                ),
+                &[&table, &candidates],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+
     /// Starts an expiry of `candidates`: blocks new pins on them, then reads
     /// the active pins. Pins admitted before the block are visible to the
     /// read, so every candidate is either protected or no reader holds it.
