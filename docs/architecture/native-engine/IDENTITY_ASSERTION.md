@@ -157,8 +157,13 @@ gateway would refuse. The Flight SQL client that sends the assertion and runs
 statements on the session is `backend/app/sql_frontend/engine/gateway.py`: it
 streams results batch by batch, reports gateway errors with their `nova-*`
 fields, and raises a separate error for an expired session so the caller can
-sign a new assertion. Until that Nova implementation exists, neither has a
-caller in the product path.
+sign a new assertion. The Engine Port session on top of it is
+`backend/app/sql_frontend/engine/nova.py`: `open_nova_session` signs the
+assertion and opens the gateway session, and `NovaSession` runs statements
+only as the asserted role and refuses any other role, since a role switch
+needs a new assertion. The Nova `connect_as_caller` and
+`connect_as_service_principal` that call it come with the W5 cutover; until
+then none of these has a caller in the product path.
 
 ## Tests both sides run
 
