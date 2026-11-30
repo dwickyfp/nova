@@ -4,7 +4,9 @@
 //! three executors that write with their own storage keys. A first job fails
 //! after one partition left its fragment (an abandoned, duplicate attempt);
 //! the rerun in the same transaction completes, the coordinator commits one
-//! attempt per partition, and the abandoned files are removed. v3 and v2.
+//! attempt per partition, and the abandoned files are removed. v3 and v2,
+//! and a v3 table partitioned by `identity(region), bucket(4, id)`, where every
+//! write task fans its rows out into the table's partitions.
 //!
 //! Run with `cargo test -p nova-iceberg-write --test write_distributed -- --ignored`.
 
@@ -13,7 +15,7 @@ use std::sync::Arc;
 
 use datafusion::arrow::array::{Array, UInt64Array};
 use datafusion::prelude::SessionContext;
-use iceberg::spec::FormatVersion;
+use iceberg::spec::{FormatVersion, Transform};
 use nova_iceberg::{BindOptions, NovaIcebergTableProvider, catalog};
 use nova_iceberg_write::exec::{NovaIcebergWriteTarget, WriteBinding};
 use nova_iceberg_write::intent::TxnState;
@@ -109,11 +111,16 @@ async fn insert_select_runs_on_executors_and_commits_once() {
     ctx.register_table("src", Arc::new(provider)).unwrap();
 
     let mut cases = Vec::new();
-    for (name, fv, inject) in [
-        ("dist_v3", FormatVersion::V3, true),
-        ("dist_v2", FormatVersion::V2, false),
+    let partitioned: &[(&str, &str, Transform)] = &[
+        ("region", "region", Transform::Identity),
+        ("id", "id_bucket", Transform::Bucket(4)),
+    ];
+    for (name, fv, inject, spec) in [
+        ("dist_v3", FormatVersion::V3, true, &[][..]),
+        ("dist_v2", FormatVersion::V2, false, &[][..]),
+        ("dist_v3_part", FormatVersion::V3, false, partitioned),
     ] {
-        fresh_table(&polaris, name, fv).await;
+        fresh_partitioned_table(&polaris, name, fv, spec).await;
         let table = format!("{WRITE_NS}.{name}");
         let mut txn = c.begin(&table, "insert").await.unwrap();
         let binding = WriteBinding::for_txn(&txn, LAKE_PROFILE).unwrap();
@@ -132,7 +139,7 @@ async fn insert_select_runs_on_executors_and_commits_once() {
         // Fragments: every attempt that finished, including the abandoned one.
         let dir = format!("{}/{FRAGMENT_DIR}", txn.intent.write_prefix);
         let all = c.profiles.list_prefix(LAKE_PROFILE, &dir).await.unwrap();
-        let io = c.file_io(&dir).unwrap();
+        let io = c.file_io(&txn.intent.table, &dir).await.unwrap();
         let mut fragments = Vec::new();
         for p in &all {
             let f: Fragment =
@@ -154,6 +161,20 @@ async fn insert_select_runs_on_executors_and_commits_once() {
             );
         }
 
+        if !spec.is_empty() {
+            for f in &chosen {
+                let path = f.file.file_path();
+                assert_eq!(f.file.partition().fields().len(), 2, "{path}");
+                assert!(
+                    path.contains("/region=") && path.contains("/id_bucket="),
+                    "{path}"
+                );
+            }
+            // Four regions times four buckets, at least one file each.
+            let parts: std::collections::HashSet<_> =
+                chosen.iter().map(|f| f.file.partition().clone()).collect();
+            assert_eq!(parts.len(), 16, "partitions written");
+        }
         let r = c
             .commit(
                 &mut txn,

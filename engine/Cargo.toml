@@ -8,6 +8,7 @@ members = [
   "crates/nova-iceberg",
   "crates/nova-iceberg-write",
   "crates/nova-testkit",
+  "crates/nova-gateway",
 ]
 
 [workspace.package]
@@ -36,6 +37,10 @@ iceberg-storage-opendal = { git = "https://github.com/apache/iceberg-rust", rev 
 opendal = { version = "0.59", default-features = false, features = ["services-fs", "services-s3"] }
 prost = "0.14"
 tonic = "0.14"
+# Flight SQL server and client for the gateway; already in the tree through Ballista.
+arrow-flight = { version = "=60.2.0", features = ["flight-sql"] }
+base64 = "0.22"
+tokio-stream = { version = "0.1", features = ["net"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -43,6 +48,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 futures = "0.3"
 async-trait = "0.1"
 log = "0.4"
+# The engine's PostgreSQL store (write intents; NOVA-TXN-002 §5).
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime", "with-serde_json-1"] }
 # Pinned to the version DataFusion 56 uses (ADR-002 §6.1). An upgrade reruns
 # the parser corpus and the validator inventory (NSQL-PARSE-004).
 sqlparser = { version = "=0.63.0", default-features = false, features = ["std"] }
@@ -54,7 +61,9 @@ parquet-variant = "=60.2.0"
 parquet-variant-compute = "=60.2.0"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 chrono-tz = { version = "0.10.4", default-features = false, features = ["std"] }
-uuid = { version = "1.29", default-features = false, features = ["v4", "std"] }
+uuid = { version = "1.29", default-features = false, features = ["v4", "v7", "std"] }
+# NFC for quoted identifiers; already in the tree through url/idna.
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

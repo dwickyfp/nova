@@ -14,7 +14,6 @@ from app.common.user_flags import (
     is_must_change_password,
 )
 from app.core.config import settings
-from app.core.database import db
 from app.core.redis import session_store
 from app.core.security import create_access_token, decrypt_password, encrypt_password
 from app.modules.access_control.role_activation import (
@@ -31,6 +30,14 @@ from app.modules.auth.exceptions import (
     WeakPasswordError,
 )
 from app.sql_frontend.engine import current_engine
+
+
+def _admin(purpose: str = "access_administration"):
+    """Engine administration for this module (default purpose: access_administration)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin(purpose)
+
 
 logger = logging.getLogger(__name__)
 
@@ -141,7 +148,7 @@ class AuthService:
                 event_type="login",
                 user_name=username,
                 action="LOGIN",
-                object_type="USER",
+                object_type="user",
                 object_name=username,
                 status="SUCCESS",
                 session_id=session_id,
@@ -180,7 +187,7 @@ class AuthService:
                 event_type="login",
                 user_name=username,
                 action="LOGIN",
-                object_type="USER",
+                object_type="user",
                 object_name=username,
                 status="SUCCESS",
                 session_id=session_id,
@@ -208,7 +215,7 @@ class AuthService:
             event_type="login",
             user_name=username,
             action="LOGIN",
-            object_type="USER",
+            object_type="user",
             object_name=username,
             status="SUCCESS",
             session_id=session_id,
@@ -281,8 +288,11 @@ class AuthService:
             raise InvalidCredentialsError("Session expired") from None
 
         # Change password in StarRocks via root connection
-        await db.execute_system(
-            f"ALTER USER 'nova_admin' IDENTIFIED BY '{self._escape(new_password)}'"
+        await _admin().change(
+            f"ALTER USER 'nova_admin' IDENTIFIED BY '{self._escape(new_password)}'",
+            action="set_password",
+            object_type="user",
+            object_name="nova_admin",
         )
 
         # Update session with new encrypted password
@@ -327,8 +337,11 @@ class AuthService:
             raise InvalidCredentialsError("Current password is incorrect")
 
         # Change in StarRocks
-        await db.execute_system(
-            f"ALTER USER '{self._escape(username)}' IDENTIFIED BY '{self._escape(new_password)}'"
+        await _admin().change(
+            f"ALTER USER '{self._escape(username)}' IDENTIFIED BY '{self._escape(new_password)}'",
+            action="set_password",
+            object_type="user",
+            object_name=username,
         )
 
         # The requirement is satisfied: clear it so the next login is normal.

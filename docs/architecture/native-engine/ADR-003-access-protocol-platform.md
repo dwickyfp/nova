@@ -69,6 +69,40 @@ All StarRocks tables are copied to Iceberg v3 tables managed by Nova (Polaris ca
 
 Production stays one single-host Compose file, as in the accepted production target. The Rust gateway, scheduler, executors, Polaris and object storage run as services in that file. High availability in roadmap wave W4 means process-level supervision and recovery on that host, not cross-host failover.
 
+## Addendum: storage layer for M1 (2026-11-30)
+
+Two decisions refine D1.4 (the Polaris second layer). The team lead decided
+both on 2026-11-30. The production-shaped catalog stack in
+[`engine/catalog-stack/`](../../../engine/catalog-stack/README.md) implements
+the Polaris side.
+
+1. **One Polaris principal per engine function.** Planner, executor, writer
+   and maintenance each authenticate as their own principal, with a catalog
+   role granted per catalog or namespace. Polaris bounds what each engine
+   process can touch on storage. Per-user and per-role decisions stay in the
+   Nova policy engine; Nova roles are not synchronized into Polaris.
+2. **Executors load their own vended credentials.** Each executor
+   authenticates as the executor principal and loads short-lived,
+   table-scoped storage credentials from Polaris, cached until they expire.
+   Plans and tasks never carry credentials, and engine processes hold no
+   static storage keys. A test asserts that no credential appears in a
+   serialized plan or task.
+
+   Implemented by vended storage profiles in `nova-iceberg`
+   (`StorageProfile::vended`). A process names a profile and holds only the
+   catalog credential of its principal; the scan executor, the write task, the
+   planner and the write coordinator each load a table's credential when they
+   first touch that table and reuse it until five minutes before it expires.
+   A vended profile refuses a static storage key, and the keyed calls
+   (`file_io_for`, `list_prefix`) fail closed on it. Write tasks run as the
+   writer principal through the profile their write binding names; the binding
+   carries the table name, never a credential. The gate is
+   `nova-iceberg-write/tests/vended.rs` against the catalog stack: a
+   distributed `INSERT ... SELECT` and scan on three executors, a scan of every
+   plan and task payload for principal secrets, stack secrets, vended keys and
+   credential property names, a cross-table read and a write with an
+   executor's credential (both denied), and the refresh margin.
+
 ## Changes to existing contracts at cutover
 
 These root-contract statements change when the cutover lands (W5), and the root `AGENTS.md` and scoped guides are updated in that same change:
@@ -87,3 +121,124 @@ Until then they stand as written.
 | W3 | Nova policy engine: grants and roles in PostgreSQL, row access and masking in the planner, audit, and the Ranger→Nova migration tool with its report (D1); the PostgreSQL user store and Flight SQL authentication (D2, D3) |
 | W4 | Workload pools, monitoring and HA on the single host (D5) |
 | W5 | Cutover: user migration, policy migration with an empty or decided report, table migration (D4), proxy on the gateway, StarRocks and Ranger removed |
+
+## Addendum (2026-11-30): MySQL wire through the proxy over Flight SQL
+
+Decision (coordinator, 2026-11-30, option A): the Rust gateway does **not**
+serve MySQL wire. The proxy on port 4406 keeps the MySQL protocol and reaches
+the gateway over Flight SQL, as D2.1 and D2.2 already allow: one wire
+implementation and no new dependency. Lane C owns the proxy side; Lane A
+owns the gateway side (`engine/crates/nova-gateway`). Nothing here is active
+product behavior before the W5 cutover.
+
+### Proxy Flight SQL client contract
+
+1. **Transport.** The proxy talks to the gateway's Flight SQL endpoint on the
+   Compose-internal network, with TLS. The endpoint is never published on a
+   host port.
+2. **Identity.** Each MySQL client connection opens **one** gateway session.
+   The proxy signs the client in against the Nova user store (D3). It then
+   opens the gateway session with Lane C's identity assertion (D3.4):
+   principal, active role, security context version and session. It never
+   relays the client's password. Until the assertion verifier exists, the
+   gateway's `Authenticator` (Basic handshake) is the only sign-in, and it is
+   test-only.
+3. **Statements.** A query goes through `GetFlightInfo` (statement) and then
+   `DoGet` with the returned ticket. A statement without rows (`USE`,
+   `ALTER SESSION`, later `USE ROLE`, DML and DDL) goes through `DoPut`
+   (statement update), which returns the affected row count. Statements of one
+   connection run in order, one at a time, as on MySQL. A MySQL prepared
+   statement maps to a Flight SQL prepared statement. `CreatePreparedStatement`
+   returns the result schema and a `$1..$n` parameter schema. `DoPut` binds
+   one row of values, and `GetFlightInfo` or a prepared update runs it. A
+   statement uses `?` or `$n`. Values are always bound into the plan and never
+   spliced into SQL text (NSQL-LEX-008). A handle belongs to its gateway
+   session.
+4. **Session end.** When the MySQL connection closes, the proxy closes the
+   gateway session with Flight's `CloseSession` action. An open transaction
+   rolls back (NSQL-TXN-010). The
+   gateway also expires idle sessions on its own.
+5. **Query ID.** Every result carries its query ID: `app_metadata` on the
+   `FlightInfo`, and `nova-query-id` on errors. The proxy writes it to its
+   audit and log records.
+
+### Result streaming
+
+Results travel as Arrow record batches. The proxy converts each batch to
+MySQL text or binary rows as it arrives and **never materializes a whole
+result**. Its memory per connection is bounded by one batch. The gateway
+streams the same way. `GetFlightInfo` plans the statement and returns its
+schema, with the row count unknown (`total_records` = -1). `DoGet` runs the
+query and sends batches as execution produces them. Planning errors fail
+`GetFlightInfo`. An error while the rows run ends the `DoGet` stream with a
+status that carries the same `nova-*` fields, so the proxy sends a MySQL
+error packet after the rows it has already sent. A query planned and never
+read stays pending until the session closes, which drops it.
+
+### Error mapping
+
+A Nova error reaches the proxy as a gRPC status. Its message is the Nova
+message, and `nova-code`, `nova-sqlstate`, `nova-line`, `nova-column`,
+`nova-query-id`, `nova-retryable` and `nova-hint` are in the status metadata.
+The proxy builds the MySQL `ERR` packet as follows:
+
+- The **SQLSTATE** is the Nova SQLSTATE, unchanged, so clients see the same
+  SQLSTATE on every protocol (NSQL-ERR-004).
+- The **errno** comes from the table below: the closest MySQL server error, or
+  1105 (`ER_UNKNOWN_ERROR`) where MySQL has none.
+- The **message** is the Nova message followed by
+  `[<nova-code>, query <query id>]`. Names stay quoted as written, and no data
+  values, secrets or policy bodies appear (NSQL-ERR-002).
+- A failed sign-in is errno 1045 (`ER_ACCESS_DENIED_ERROR`) with SQLSTATE
+  `28000`. It never says whether the user exists.
+
+| Nova code | SQLSTATE | MySQL errno | Retry |
+|---|---|---|---|
+| `NOVA_SYNTAX_ERROR` | `42601` | 1064 (`ER_PARSE_ERROR`) | no |
+| `NOVA_FEATURE_UNSUPPORTED` | `0A000` | 1235 (`ER_NOT_SUPPORTED_YET`) | no |
+| `NOVA_COLUMN_NOT_FOUND` | `42703` | 1054 (`ER_BAD_FIELD_ERROR`) | no |
+| `NOVA_TYPE_MISMATCH` | `42804` | 1210 (`ER_WRONG_ARGUMENTS`) | no |
+| `NOVA_PERMISSION_DENIED` | `42501` | 1142 (`ER_TABLEACCESS_DENIED_ERROR`) | no |
+| `NOVA_RESOURCE_EXHAUSTED` | `53000` | 1041 (`ER_OUT_OF_RESOURCES`) | yes |
+| `NOVA_QUERY_CANCELLED` | `57014` | 1317 (`ER_QUERY_INTERRUPTED`) | no |
+| `NOVA_STORAGE_UNAVAILABLE` | `58030` | 1030 (`ER_GET_ERRNO`) | yes |
+| `NOVA_CATALOG_CONFLICT` | `40001` | 1213 (`ER_LOCK_DEADLOCK`) | yes |
+| `NOVA_COMMIT_OUTCOME_UNKNOWN` | `08007` | 1180 (`ER_ERROR_DURING_COMMIT`) | never automatically |
+| `NOVA_STREAM_STALE` | `55000` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+| `NOVA_SNAPSHOT_EXPIRED` | `22023` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+| `NOVA_UNSUPPORTED_ICEBERG_VERSION` | `0A000` | 1235 (`ER_NOT_SUPPORTED_YET`) | no |
+| `NOVA_OBJECT_NOT_FOUND` | `42P01` | 1146 (`ER_NO_SUCH_TABLE`) | no |
+| `NOVA_OBJECT_EXISTS` | `42P07` | 1050 (`ER_TABLE_EXISTS_ERROR`) | no |
+| `NOVA_AMBIGUOUS_NAME` | `42702` | 1052 (`ER_NON_UNIQ_ERROR`) | no |
+| `NOVA_DEPENDENT_OBJECTS` | `2BP01` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+| `NOVA_SYNONYM_NOT_ALLOWED` | `42601` | 1064 (`ER_PARSE_ERROR`) | no |
+| `NOVA_INVALID_PROPERTY` | `22023` | 1231 (`ER_WRONG_VALUE_FOR_VAR`) | no |
+| `NOVA_PROPERTY_CONFLICT` | `42601` | 1064 (`ER_PARSE_ERROR`) | no |
+| `NOVA_DML_NONDETERMINISTIC` | `21000` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+| `NOVA_DDL_IN_TRANSACTION` | `25001` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+| `NOVA_TRANSACTION_ABORTED` | `25P02` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+| `NOVA_SERIALIZATION_CONFLICT` | `40001` | 1213 (`ER_LOCK_DEADLOCK`) | whole transaction |
+| `NOVA_NUMERIC_OUT_OF_RANGE` | `22003` | 1690 (`ER_DATA_OUT_OF_RANGE`) | no |
+| `NOVA_DIVISION_BY_ZERO` | `22012` | 1365 (`ER_DIVISION_BY_ZERO`) | no |
+| `NOVA_INVALID_CAST` | `22018` | 1292 (`ER_TRUNCATED_WRONG_VALUE`) | no |
+| `NOVA_CONSTRAINT_VIOLATION` | `23502` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+| `NOVA_VALUE_TOO_LONG` | `22001` | 1406 (`ER_DATA_TOO_LONG`) | no |
+| `NOVA_INTERNAL_ERROR` | `XX000` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+
+The table is generated from the error catalog (`engine/crates/nova-sql/src/error.rs`).
+A new code needs a row here before the proxy can map it; until then it maps
+to 1105.
+
+### W2 gate items
+
+- **Proxy hop cost.** On the small-query set of the
+  [workload inventory](WORKLOAD_INVENTORY.md), measure latency through the
+  proxy over Flight SQL against direct Flight SQL to the gateway. Report p50
+  and p95 with confidence intervals, so the cost of the Python hop is known
+  early. Lane C runs the proxy side with the benchmark harness in
+  `backend/tests/benchmark/engine/`. The owner sets any threshold from the
+  measured numbers.
+- **Streaming results** (above): done in the gateway; the proxy side follows
+  with Lane C.
+- **Session close**: the `CloseSession` action is served. Transaction
+  rollback on close follows with gateway transactions.

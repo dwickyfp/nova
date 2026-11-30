@@ -10,8 +10,15 @@ metadata uses PostgreSQL; startup never applies these definitions.
 
 from asyncmy.errors import ProgrammingError
 
-from app.core.database import db
 from app.modules.access_control.security_context import SecurityContext
+
+
+def _admin():
+    """Engine administration for this module (system_metadata)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("system_metadata")
+
 
 AI_MODEL_COLUMN_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("logical_alias", "VARCHAR(128)"),
@@ -377,7 +384,7 @@ TASK_ORCHESTRATION_COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
 
 
 async def _column_exists(table: str, column: str) -> bool:
-    result = await db.execute_system(
+    result = await _admin().execute(
         "SELECT COLUMN_NAME FROM information_schema.columns "
         "WHERE TABLE_SCHEMA = 'NOVA_SYSTEM' AND TABLE_NAME = %s "
         "AND COLUMN_NAME = %s",
@@ -387,7 +394,7 @@ async def _column_exists(table: str, column: str) -> bool:
 
 
 async def _is_primary_key_table(table: str) -> bool:
-    result = await db.execute_system(f"SHOW CREATE TABLE NOVA_SYSTEM.{table}")
+    result = await _admin().execute(f"SHOW CREATE TABLE NOVA_SYSTEM.{table}")
     return bool(result["rows"]) and "PRIMARY KEY" in str(result["rows"][0]).upper()
 
 
@@ -397,7 +404,7 @@ async def migrate_task_orchestration_columns() -> None:
         if await _column_exists(table, column):
             continue
         try:
-            await db.execute_system(
+            await _admin().execute(
                 f"ALTER TABLE NOVA_SYSTEM.{table} ADD COLUMN {column} {column_type}"
             )
         except ProgrammingError:
@@ -413,7 +420,7 @@ async def migrate_ai_model_columns() -> None:
         if await _column_exists("CONFIG_AI_MODELS", column):
             continue
         try:
-            await db.execute_system(
+            await _admin().execute(
                 f"ALTER TABLE NOVA_SYSTEM.CONFIG_AI_MODELS ADD COLUMN {column} {column_type}"
             )
         except ProgrammingError:
@@ -423,15 +430,15 @@ async def migrate_ai_model_columns() -> None:
 
 async def migrate_ml_metadata() -> None:
     """Upgrade every mutable ML registry table to its Primary Key shape."""
-    await db.execute_system(ML_RUNS_DDL)
+    await _admin().execute(ML_RUNS_DDL)
     for table, column, column_type in ML_COLUMN_MIGRATIONS:
         if not await _column_exists(table, column):
-            await db.execute_system(
+            await _admin().execute(
                 f"ALTER TABLE NOVA_SYSTEM.{table} ADD COLUMN {column} {column_type}"
             )
     if not await _is_primary_key_table("ML_MODEL_VERSIONS"):
-        await db.execute_system(ML_MODEL_VERSIONS_PK_DDL)
-        await db.execute_system(
+        await _admin().execute(ML_MODEL_VERSIONS_PK_DDL)
+        await _admin().execute(
             "INSERT INTO NOVA_SYSTEM.ML_MODEL_VERSIONS_PK "
             "SELECT model_id,version,status,training_rows,metrics,artifact_uri,"
             "artifact_sha256,artifact_size,task,framework,framework_version,algorithm,"
@@ -439,15 +446,15 @@ async def migrate_ml_metadata() -> None:
             "created_at,created_by "
             "FROM NOVA_SYSTEM.ML_MODEL_VERSIONS"
         )
-        await db.execute_system(
+        await _admin().execute(
             "ALTER TABLE NOVA_SYSTEM.ML_MODEL_VERSIONS RENAME ML_MODEL_VERSIONS_LEGACY"
         )
-        await db.execute_system(
+        await _admin().execute(
             "ALTER TABLE NOVA_SYSTEM.ML_MODEL_VERSIONS_PK RENAME ML_MODEL_VERSIONS"
         )
     if not await _is_primary_key_table("ML_MODELS"):
-        await db.execute_system(ML_MODELS_PK_DDL)
-        await db.execute_system(
+        await _admin().execute(ML_MODELS_PK_DDL)
+        await _admin().execute(
             "INSERT INTO NOVA_SYSTEM.ML_MODELS_PK "
             "SELECT m.model_id,m.model_type,m.model_name,m.target_column,m.feature_columns,"
             "m.hyperparameters,m.training_sql,m.database_name,m.schema_name,m.created_at,"
@@ -458,20 +465,20 @@ async def migrate_ml_metadata() -> None:
             "FROM NOVA_SYSTEM.ML_MODEL_VERSIONS GROUP BY model_id) v "
             "ON m.model_id=v.model_id"
         )
-        await db.execute_system("ALTER TABLE NOVA_SYSTEM.ML_MODELS RENAME ML_MODELS_LEGACY")
-        await db.execute_system("ALTER TABLE NOVA_SYSTEM.ML_MODELS_PK RENAME ML_MODELS")
+        await _admin().execute("ALTER TABLE NOVA_SYSTEM.ML_MODELS RENAME ML_MODELS_LEGACY")
+        await _admin().execute("ALTER TABLE NOVA_SYSTEM.ML_MODELS_PK RENAME ML_MODELS")
     if await _column_exists("ML_MODEL_ALIASES", "owner_name"):
         return
-    await db.execute_system(ML_ALIAS_PK_DDL)
-    await db.execute_system(
+    await _admin().execute(ML_ALIAS_PK_DDL)
+    await _admin().execute(
         "INSERT INTO NOVA_SYSTEM.ML_MODEL_ALIASES_PK "
         "SELECT alias_name, '__legacy__', '', model_id, version, created_at, updated_at "
         "FROM NOVA_SYSTEM.ML_MODEL_ALIASES"
     )
-    await db.execute_system(
+    await _admin().execute(
         "ALTER TABLE NOVA_SYSTEM.ML_MODEL_ALIASES RENAME ML_MODEL_ALIASES_LEGACY"
     )
-    await db.execute_system("ALTER TABLE NOVA_SYSTEM.ML_MODEL_ALIASES_PK RENAME ML_MODEL_ALIASES")
+    await _admin().execute("ALTER TABLE NOVA_SYSTEM.ML_MODEL_ALIASES_PK RENAME ML_MODEL_ALIASES")
 
 
 async def init_task_orchestration() -> None:

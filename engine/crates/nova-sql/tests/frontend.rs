@@ -882,16 +882,27 @@ fn nsql_val_004_changes_is_held() {
     assert_eq!(e.feature_id.as_deref(), Some("query.changes"));
 }
 
-/// NSQL-VAL-005: `SAMPLE` never reaches the planner until rewritten.
+/// NSQL-VAL-005: `SAMPLE` reaches the planner only in the form it rewrites
+/// to a sample operator; every other form is held.
 #[test]
 fn nsql_val_005_sample_is_held() {
+    ok("select * from t sample (10 rows)");
+    ok("select * from t sample (12.5 percent) seed (7) as x");
     rejects(
-        "select * from t sample (10 rows)",
+        "select * from (select a from t) sample (10 rows)",
         ErrorCode::FeatureUnsupported,
     );
+    for sql in [
+        "select * from t sample (10)",
+        "select * from t sample (150 percent)",
+        "select * from t sample (1.5 rows)",
+        "select * from t sample bernoulli (10 percent)",
+    ] {
+        rejects_with_hint(sql, ErrorCode::SyntaxError, "SAMPLE (n ROWS)");
+    }
     rejects(
-        "select * from (select a from t) sample (10)",
-        ErrorCode::FeatureUnsupported,
+        "select * from t sample (10 rows) repeatable (1)",
+        ErrorCode::SynonymNotAllowed,
     );
 }
 

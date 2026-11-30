@@ -5,7 +5,7 @@ from datetime import datetime
 
 import pytest
 
-from app.modules.task_orchestration import execution as execution_module
+from app.core import database as core_database
 from app.modules.task_orchestration.credentials import CredentialUnavailable
 from app.modules.task_orchestration.execution import (
     DelegateExecutor,
@@ -81,8 +81,8 @@ def _install_conn(monkeypatch, *, confirmed_user: str = "bob@%"):
     async def system_conn():
         yield _Conn(cursor)
 
-    monkeypatch.setattr(execution_module.db, "user_conn", user_conn)
-    monkeypatch.setattr(execution_module.db, "system_conn", system_conn)
+    monkeypatch.setattr(core_database.db, "user_conn", user_conn)
+    monkeypatch.setattr(core_database.db, "system_conn", system_conn)
     return statements, logins
 
 
@@ -184,7 +184,7 @@ async def test_worker_login_error_does_not_expose_secret(monkeypatch):
         raise RuntimeError("private-secret leaked by connector")
         yield  # pragma: no cover
 
-    monkeypatch.setattr(execution_module.db, "user_conn", failing_login)
+    monkeypatch.setattr(core_database.db, "user_conn", failing_login)
     executor = DelegateExecutor(
         None, impersonation_user="nova_task_worker", impersonation_password="private-secret"
     )
@@ -257,7 +257,7 @@ async def test_native_poll_releases_system_connection_before_heartbeat(monkeypat
     async def heartbeat():
         assert in_use == 0, "metadata writes must not wait behind a held poll connection"
 
-    monkeypatch.setattr(execution_module.db, "system_conn", system_conn)
+    monkeypatch.setattr(core_database.db, "system_conn", system_conn)
     executor = DelegateExecutor(
         None,
         impersonation_user="nova_task_worker",

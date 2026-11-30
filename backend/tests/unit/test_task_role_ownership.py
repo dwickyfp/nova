@@ -5,6 +5,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.core import database
+from app.core import database as core_database
 from app.modules.task_orchestration import access, router
 from app.modules.task_orchestration.credentials import CredentialUnavailable
 from app.modules.task_orchestration.dag import GraphState
@@ -187,7 +188,7 @@ async def test_manual_session_expired_or_wrong_user_never_delegates(monkeypatch,
 
     monkeypatch.setattr(execution.session_store, "get", AsyncMock(return_value=session))
     connect = AsyncMock()
-    monkeypatch.setattr(execution.db, "user_conn", connect)
+    monkeypatch.setattr(core_database.db, "user_conn", connect)
     executor = DelegateExecutor(None, impersonation_user="worker", impersonation_password="secret")
     with pytest.raises(CredentialUnavailable, match="session expired"):
         async with executor._owner_conn("bob", "exact-session"):
@@ -208,7 +209,7 @@ async def test_manual_uses_exact_session_and_authenticated_account(monkeypatch):
         calls.append((username, password))
         yield "user-connection"
 
-    monkeypatch.setattr(execution.db, "user_conn", connect)
+    monkeypatch.setattr(core_database.db, "user_conn", connect)
     executor = DelegateExecutor(
         None, impersonation_user="worker", impersonation_password="worker-secret"
     )

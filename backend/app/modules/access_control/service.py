@@ -12,7 +12,6 @@ from app.common.audit import write_audit_log
 from app.common.identifiers import check_identifier
 from app.common.sql_guard import CredentialsRedactionError, redact_sql_credentials
 from app.core.config import settings
-from app.core.database import db
 from app.core.metadata_runtime import metadata_db
 from app.integrations.ranger.client import (
     RangerClient,
@@ -32,7 +31,15 @@ from .domain import AccessRequest, ProjectionState, RoleProjection
 from .metadata_repository import AccessControlMetadataRepository
 from .security_context import SecurityContext
 
+
 #: Longest projection message the store keeps.
+def _admin(purpose: str = "access_administration"):
+    """Engine administration for this module (default purpose: access_administration)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin(purpose)
+
+
 _MESSAGE_LIMIT = 2048
 
 
@@ -137,7 +144,7 @@ class AccessControlService:
                 RangerRole(name=name, description=description or "Managed by Nova")
             )
             ranger_created = True
-            await db.execute_system(f"CREATE ROLE IF NOT EXISTS {safe_name}")
+            await _admin().execute(f"CREATE ROLE IF NOT EXISTS {safe_name}")
             await self._record_projection(security, name, ProjectionState.ACTIVE)
             await self._audit_admin(
                 security, action="CREATE_ROLE", object_type="ROLE", object_name=name
@@ -164,7 +171,7 @@ class AccessControlService:
         ranger_role = await self._ranger.get_role(name)
         await self._ranger.delete_role(name)
         try:
-            await db.execute_system(f"DROP ROLE IF EXISTS {safe_name}")
+            await _admin().execute(f"DROP ROLE IF EXISTS {safe_name}")
         except Exception as exc:
             if ranger_role:
                 try:
@@ -196,7 +203,7 @@ class AccessControlService:
         updated = RangerRole.model_validate({**ranger_role, "users": users})
         await self._ranger.put_role(updated)
         try:
-            await db.execute_system(f"GRANT {safe_role} TO USER '{safe_user}'@'{safe_host}'")
+            await _admin().execute(f"GRANT {safe_role} TO USER '{safe_user}'@'{safe_host}'")
         except Exception as exc:
             updated.users = [member for member in updated.users if member.name != username]
             await self._ranger.put_role(updated)
@@ -224,7 +231,7 @@ class AccessControlService:
         updated.users = [member for member in updated.users if member.name != username]
         await self._ranger.put_role(updated)
         try:
-            await db.execute_system(f"REVOKE {safe_role} FROM USER '{safe_user}'@'{safe_host}'")
+            await _admin().execute(f"REVOKE {safe_role} FROM USER '{safe_user}'@'{safe_host}'")
         except Exception as exc:
             await self._ranger.put_role(RangerRole.model_validate(ranger_role))
             raise AccessControlError("Role membership revocation failed") from exc
@@ -253,7 +260,7 @@ class AccessControlService:
             updated.roles.append(RangerRoleMember(name=member_role))
         await self._ranger.put_role(updated)
         try:
-            await db.execute_system(f"GRANT {safe_member} TO ROLE {safe_parent}")
+            await _admin().execute(f"GRANT {safe_member} TO ROLE {safe_parent}")
         except Exception as exc:
             await self._ranger.put_role(previous)
             raise AccessControlError("Role hierarchy provisioning failed") from exc
@@ -280,7 +287,7 @@ class AccessControlService:
         updated.roles = [item for item in updated.roles if item.name != member_role]
         await self._ranger.put_role(updated)
         try:
-            await db.execute_system(f"REVOKE {safe_member} FROM ROLE {safe_parent}")
+            await _admin().execute(f"REVOKE {safe_member} FROM ROLE {safe_parent}")
         except Exception as exc:
             await self._ranger.put_role(previous)
             raise AccessControlError("Role hierarchy revocation failed") from exc
@@ -484,7 +491,7 @@ class AccessControlService:
             raise AccessControlError("Scope role does not exist in Ranger")
         if not all(role in user.get("roles", []) for user in matches):
             raise AccessControlError("Scope role must be assigned to the principal")
-        metadata = await db.execute_system(
+        metadata = await _admin("catalog_metadata").execute(
             f"SELECT COLUMN_NAME FROM `{catalog}`.information_schema.columns "
             "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s",
             [database, table],

@@ -22,7 +22,6 @@ from pydantic import BaseModel, Field, model_validator
 from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
 from app.core.config import settings
-from app.core.database import db
 from app.core.deps import get_current_user, require_role
 from app.core.metadata_db import MetadataConflict, MetadataIntegrityViolation
 from app.core.security import decrypt_password
@@ -37,6 +36,14 @@ from app.modules.intelligence.feature_pit import (
 from app.modules.intelligence.metadata_repository import intelligence_metadata, user_actor
 from app.modules.query.service import query_service
 from app.modules.users.router import ADMIN_ROLES
+
+
+def _admin():
+    """Engine administration for this module (system_metadata)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("system_metadata")
+
 
 router = APIRouter()
 CurrentUser = Annotated[dict, Depends(get_current_user)]
@@ -319,9 +326,9 @@ class FeatureStoreService:
         timestamp = definition["event_timestamp"]
         columns = [*keys, timestamp, *definition["feature_columns"]]
         try:
-            await db.execute_system("CREATE DATABASE IF NOT EXISTS `_NOVA_FEATURES`")
-            await db.execute_system(f"DROP TABLE IF EXISTS {relation}")
-            await db.execute_system(
+            await _admin().execute("CREATE DATABASE IF NOT EXISTS `_NOVA_FEATURES`")
+            await _admin().execute(f"DROP TABLE IF EXISTS {relation}")
+            await _admin().execute(
                 f"CREATE TABLE {relation} DUPLICATE KEY("
                 + ",".join(quote_identifier(column) for column in [*keys, timestamp])
                 + ") DISTRIBUTED BY HASH("
@@ -330,7 +337,7 @@ class FeatureStoreService:
                 + ",".join(quote_identifier(column) for column in columns)
                 + f" FROM {quote_source(definition['source_relation'])}"
             )
-            result = await db.execute_system(f"SELECT COUNT(*) FROM {relation}")
+            result = await _admin().execute(f"SELECT COUNT(*) FROM {relation}")
             count = int(result["rows"][0][0])
         except Exception:
             await self._discard(relation)
@@ -355,7 +362,7 @@ class FeatureStoreService:
     @staticmethod
     async def _discard(relation: str) -> None:
         try:
-            await db.execute_system(f"DROP TABLE IF EXISTS {relation}")
+            await _admin().execute(f"DROP TABLE IF EXISTS {relation}")
         except Exception:
             logger.warning("Feature table cleanup failed")
 

@@ -1,19 +1,26 @@
 //! Helpers for the write tests against the Polaris + MinIO test stack.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use datafusion::arrow::array::{Int32Array, Int64Array, RecordBatch, StringArray};
-use datafusion::arrow::datatypes::{DataType, Field, Schema as ArrowSchema};
+use datafusion::arrow::array::{
+    AsArray, BooleanArray, Int32Array, Int64Array, RecordBatch, StringArray,
+};
+use datafusion::arrow::datatypes::{DataType, Field, Int32Type, Int64Type, Schema as ArrowSchema};
 use datafusion::prelude::{SessionConfig, SessionContext};
-use iceberg::spec::{FormatVersion, NestedField, PrimitiveType, Schema, Type};
+use iceberg::spec::{
+    FormatVersion, NestedField, PartitionSpec, PrimitiveType, Schema, Transform, Type,
+};
 use iceberg::{Catalog, NamespaceIdent, TableCreation, TableIdent};
 use iceberg_catalog_rest::RestCatalog;
 use nova_iceberg::{BindOptions, NovaIcebergTableProvider};
+use nova_iceberg_write::actions::{RowPredicate, RowUpdate};
 use nova_iceberg_write::intent::IntentStore;
 use nova_iceberg_write::rest::{CommitPort, RestCommitPort};
 use nova_iceberg_write::txn::Coordinator;
+
+use serde_json::Value;
 
 use crate::canonical;
 use crate::test_stack::{LAKE_PROFILE, TestStack};
@@ -53,8 +60,26 @@ pub fn orders(ids: std::ops::Range<i64>) -> RecordBatch {
     .unwrap()
 }
 
-/// Drops (with purge) and recreates `writes.<name>`.
+/// Drops (with purge) and recreates `writes.<name>`, unpartitioned.
 pub async fn fresh_table(catalog: &RestCatalog, name: &str, fv: FormatVersion) -> TableIdent {
+    fresh_partitioned_table(catalog, name, fv, &[]).await
+}
+
+/// Drops (with purge) and recreates `writes.<name>`, partitioned by
+/// `(source column, partition name, transform)` fields of `orders`.
+pub async fn fresh_partitioned_table(
+    catalog: &RestCatalog,
+    name: &str,
+    fv: FormatVersion,
+    fields: &[(&str, &str, Transform)],
+) -> TableIdent {
+    let mut spec = PartitionSpec::builder(orders_schema());
+    for (source, target, transform) in fields {
+        spec = spec
+            .add_partition_field(*source, *target, *transform)
+            .unwrap();
+    }
+    let spec = spec.build().unwrap();
     let ns = NamespaceIdent::new(WRITE_NS.into());
     let ident = TableIdent::new(ns.clone(), name.into());
     if catalog.table_exists(&ident).await.unwrap() {
@@ -66,6 +91,7 @@ pub async fn fresh_table(catalog: &RestCatalog, name: &str, fv: FormatVersion) -
             TableCreation::builder()
                 .name(name.into())
                 .schema(orders_schema())
+                .partition_spec(spec)
                 .format_version(fv)
                 // The REST create request carries the version as a property.
                 .properties(HashMap::from([
@@ -144,4 +170,101 @@ pub async fn nova_rows(
             .await
             .unwrap(),
     )
+}
+
+/// Runs Iceberg Java's read-back and compares every snapshot with Nova's reader.
+///
+/// Fails on any violation Iceberg Java reports (summaries, DVs, row lineage
+/// ids, partition membership) and on any snapshot where the rows differ.
+/// `interop` also commits a Java append on that table first. Evidence goes to
+/// `<evidence dir>/<label>`.
+pub async fn java_gate(
+    stack: &TestStack,
+    polaris: &RestCatalog,
+    label: &str,
+    tables: &[&str],
+    interop: Option<&str>,
+) -> Value {
+    let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = crate::cluster::evidence_dir().join(label);
+    let _ = std::fs::remove_dir_all(&out);
+    let mut cmd = std::process::Command::new(engine.join("fixtures/readback.sh"));
+    cmd.arg(&out);
+    if let Some(t) = interop {
+        cmd.args(["--interop-append", t]);
+    }
+    let status = cmd
+        .args(tables)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "Iceberg Java read-back failed");
+    let report: Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+    let mut compared = 0;
+    for t in report["tables"].as_array().unwrap() {
+        let name = t["table"].as_str().unwrap();
+        assert_eq!(
+            t["violations"].as_array().unwrap().len(),
+            0,
+            "{name}: {}",
+            t["violations"]
+        );
+        let dir = out.join(name);
+        for s in t["snapshots"].as_array().unwrap() {
+            let id = s["snapshot_id"].as_i64().unwrap();
+            let java = read_lines(&dir.join(s["rows_file"].as_str().unwrap()));
+            let nova = nova_rows(stack, polaris, name, Some(id), false).await;
+            assert_eq!(nova, java, "{name}@{id}: Nova and Iceberg Java disagree");
+            if let Some(l) = s["lineage_file"].as_str() {
+                let java = read_lines(&dir.join(l));
+                let nova = nova_rows(stack, polaris, name, Some(id), true).await;
+                assert_eq!(nova, java, "{name}@{id}: row lineage disagrees");
+            }
+            compared += 1;
+        }
+    }
+    serde_json::json!({"snapshots_compared": compared, "report": report})
+}
+
+pub fn read_lines(p: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_to_string(p)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(|l| serde_json::to_string(&serde_json::from_str::<Value>(l).unwrap()).unwrap())
+        .collect();
+    v.sort();
+    v
+}
+
+/// A row predicate on `orders` rows: `f(id, region)`.
+pub fn pred(f: impl Fn(i64, &str) -> bool + Send + Sync + 'static) -> RowPredicate {
+    Arc::new(move |b: &RecordBatch| {
+        let id = b.column_by_name("id").unwrap().as_primitive::<Int64Type>();
+        let region = b.column_by_name("region").unwrap().as_string::<i32>();
+        Ok(BooleanArray::from_iter(
+            (0..b.num_rows()).map(|i| Some(f(id.value(i), region.value(i)))),
+        ))
+    })
+}
+
+/// An `orders` update: set `region` (when given) and add `qty_add` to `qty`.
+pub fn set(region: Option<&'static str>, qty_add: i32) -> RowUpdate {
+    Arc::new(move |b: &RecordBatch| {
+        let schema = b.schema();
+        let mut cols = b.columns().to_vec();
+        if let Some(r) = region {
+            let i = schema.index_of("region").unwrap();
+            cols[i] = Arc::new(StringArray::from_iter_values((0..b.num_rows()).map(|_| r)));
+        }
+        if qty_add != 0 {
+            let i = schema.index_of("qty").unwrap();
+            let q = cols[i].as_primitive::<Int32Type>().clone();
+            cols[i] = Arc::new(Int32Array::from_iter(
+                q.iter().map(|v| v.map(|v| v + qty_add)),
+            ));
+        }
+        Ok(RecordBatch::try_new(schema, cols).unwrap())
+    })
 }

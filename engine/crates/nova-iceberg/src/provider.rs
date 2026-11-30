@@ -121,9 +121,10 @@ impl TableProvider for NovaIcebergTableProvider {
             self.binding.snapshot_id,
             planned.metrics
         );
-        Ok(Arc::new(NovaDistributedIcebergScanExec::try_new(
-            planned.descriptor,
-        )?))
+        Ok(Arc::new(
+            NovaDistributedIcebergScanExec::try_new(planned.descriptor)?
+                .with_statistics(planned.statistics)?,
+        ))
     }
 
     fn supports_filters_pushdown(

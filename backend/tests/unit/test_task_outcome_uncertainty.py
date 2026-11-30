@@ -66,7 +66,7 @@ async def test_uncertain_native_attempt_holds_graph_and_never_submits_again(monk
     executor = DelegateExecutor(StaticCredentialProvider({}), poll_timeout=0, poll_interval=0)
     monkeypatch.setattr(executor, "_owner_conn", owner_connection)
     monkeypatch.setattr(
-        "app.modules.task_orchestration.execution.db.system_conn", observer_connection
+        "app.core.database.db.system_conn", observer_connection
     )
     monkeypatch.setattr(executor, "_latest_create_time", AsyncMock(return_value=None))
     observed = (

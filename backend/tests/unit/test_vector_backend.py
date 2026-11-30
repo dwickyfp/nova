@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.modules.intelligence import vector_backend as module
+from app.core import database as core_database
 from app.modules.intelligence.vector_backend import (
     SearchProjection,
     StarRocksVectorBackend,
@@ -41,7 +41,7 @@ async def test_health_reads_both_required_flags(monkeypatch):
         value = "false" if "experimental_gin" in sql else "true"
         return {"rows": [["flag", "[]", value]]}
 
-    monkeypatch.setattr(module.db, "execute_system", execute)
+    monkeypatch.setattr(core_database.db, "execute_system", execute)
     assert await StarRocksVectorBackend().health() == {"vector": True, "full_text": False}
 
 
@@ -56,7 +56,7 @@ async def test_creation_fails_closed_when_capability_is_off(monkeypatch):
         calls.append(sql)
 
     monkeypatch.setattr(backend, "health", health)
-    monkeypatch.setattr(module.db, "execute_system", execute)
+    monkeypatch.setattr(core_database.db, "execute_system", execute)
     with pytest.raises(VectorBackendError, match="must be enabled"):
         await backend.create_index(PROJECTION)
     assert not calls
@@ -73,7 +73,7 @@ async def test_creation_encapsulates_hnsw_and_gin_sql(monkeypatch):
         calls.append(sql)
 
     monkeypatch.setattr(backend, "health", health)
-    monkeypatch.setattr(module.db, "execute_system", execute)
+    monkeypatch.setattr(core_database.db, "execute_system", execute)
     await backend.create_index(PROJECTION)
     assert calls[0] == "CREATE DATABASE IF NOT EXISTS `_NOVA_AI_SEARCH`"
     assert 'USING VECTOR ("index_type"="hnsw"' in calls[1]
@@ -87,7 +87,7 @@ async def test_drop_works_before_the_search_database_exists(monkeypatch):
     async def execute(sql):
         calls.append(sql)
 
-    monkeypatch.setattr(module.db, "execute_system", execute)
+    monkeypatch.setattr(core_database.db, "execute_system", execute)
     await StarRocksVectorBackend().drop_index(PROJECTION)
     assert calls == [
         "CREATE DATABASE IF NOT EXISTS `_NOVA_AI_SEARCH`",

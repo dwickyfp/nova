@@ -41,12 +41,19 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from app.core.database import db
 from app.modules.task_orchestration.execution import (
     _as_dicts,
     _dict_cursor,
     _redact,
 )
+
+
+def _admin(purpose: str = "engine_monitoring"):
+    """Engine administration for this module (default purpose: engine_monitoring)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin(purpose)
+
 
 logger = logging.getLogger(__name__)
 
@@ -280,7 +287,7 @@ async def read_native_config(conn: Any | None = None) -> NativeConfig:
     sql = "ADMIN SHOW FRONTEND CONFIG LIKE '%task%'"
     try:
         if conn is None:
-            async with db.system_conn() as system_conn:
+            async with _admin().connection() as system_conn:
                 return await _read_config_on(system_conn, sql)
         return await _read_config_on(conn, sql)
     except Exception as exc:
@@ -292,11 +299,11 @@ async def fetch_native_runs(task_names: list[str]) -> dict[str, NativeRun]:
     """Read native runs on a pooled system connection, tolerating an unreachable engine.
 
     Connection acquisition is inside the guard: when the FE is down,
-    ``db.system_conn()`` is what raises, and the reconciler must degrade to
+    ``_admin().connection()`` is what raises, and the reconciler must degrade to
     ``UNKNOWN`` rather than propagate (NOVA-44).
     """
     try:
-        async with db.system_conn() as conn:
+        async with _admin().connection() as conn:
             return await read_latest_native_runs(conn, task_names)
     except Exception as exc:
         logger.warning("could not acquire a connection to read native runs: %s", _redact(str(exc)))
@@ -310,7 +317,7 @@ async def fetch_native_schedules(task_names: list[str]) -> dict[str, str]:
     marker, so the caller falls back to its failure counter.
     """
     try:
-        async with db.system_conn() as conn:
+        async with _admin().connection() as conn:
             return await read_native_schedules(conn, task_names)
     except Exception as exc:
         logger.warning(

@@ -13,6 +13,7 @@ import pytest
 from scipy.sparse import csr_matrix
 
 from app.common.ml_intercept import detect_ml_predict, rewrite_ml_predict_projection
+from app.core import database as core_database
 from app.modules.ml_engine.artifacts.store import MemoryArtifactStore
 from app.modules.ml_engine.automl.metrics import higher_is_better
 from app.modules.ml_engine.data.datasource import collect_bounded
@@ -482,7 +483,7 @@ async def test_bootstrap_tenant_migration_is_idempotent(monkeypatch):
 
     monkeypatch.setattr(nova_system, "_column_exists", exists)
     monkeypatch.setattr(nova_system, "_is_primary_key_table", primary)
-    monkeypatch.setattr(nova_system.db, "execute_system", execute)
+    monkeypatch.setattr(core_database.db, "execute_system", execute)
     await nova_system.migrate_ml_metadata()
     await nova_system.migrate_ml_metadata()
     assert sum("ADD COLUMN tenant_name" in sql for sql in statements) == 1

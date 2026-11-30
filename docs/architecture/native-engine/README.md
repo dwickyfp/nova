@@ -12,12 +12,19 @@ product behavior unless it says so.
   the Nova policy engine and Polaris RBAC replacing Ranger, the PostgreSQL user
   store, MySQL wire plus Flight SQL, migration of all tables to Iceberg v3, and
   single-host Compose.
+- [Identity assertion](IDENTITY_ASSERTION.md): the contract by which
+  the app and the MySQL proxy open gateway sessions as a user or service
+  principal without a password (ADR-003 D3.4).
 - [Analysis](analysis/SUMMARY.md): summary, [plan](analysis/PLAN.md),
   [critique](analysis/CRITIQUE.md) and [gap against the codebase](analysis/GAP-VS-CURRENT.md).
 - [Spec source](source/README.md): the v2.0 draft spec, status proposal.
 - [Workload inventory](WORKLOAD_INVENTORY.md) and the [redacted corpus](corpus/README.md).
 - [Benchmark harness](BASELINE.md): tooling only; no StarRocks baseline is run.
 - [C1 exit report](C1_EXIT_REPORT.md): exit gate state and Engine Port coverage.
+- [M1 exit record](M1_EXIT.md): distributed Iceberg reads, handoff items and
+  ICE acceptance cases mapped to their tests.
+- [Ranger → Nova policy migration](RANGER_POLICY_MIGRATION.md): cutover tooling
+  that translates Ranger roles and policies exactly or reports them (ADR-003 D1.6).
 
 ## Phase C1 status
 
