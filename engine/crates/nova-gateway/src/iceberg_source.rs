@@ -1,73 +1,306 @@
-//! Iceberg tables read through the catalog (Polaris) with vended,
-//! table-scoped storage credentials.
+//! Nova databases served from Iceberg catalogs (Polaris): a database is one
+//! catalog, a schema one of its namespaces, a table one of its tables.
 //!
-//! The gateway connects as one read-only catalog principal and holds no
-//! storage key: each table load returns short-lived credentials for that
-//! table's location only (`nova_iceberg::StorageProfile::vended`). A query
-//! binds the table's current snapshot when it is planned, so every query
-//! sees the latest commit and every node of one query reads the same
-//! snapshot, with the table's current columns. A table whose columns changed
-//! since the gateway started (an ALTER, even before any new commit) is
-//! refused with `NOVA_PERMISSION_DENIED` rather than read with columns its
-//! grants were not compiled for. [`IcebergHistory`] serves `AT` and `BEFORE`.
+//! Reads go through one read-only catalog principal per database with
+//! vended, table-scoped storage credentials (`StorageProfile::vended`); the
+//! gateway holds no storage key. Schemas and tables are resolved from the
+//! catalog when a statement names them, so a table created by any writer is
+//! served without a restart. A query binds the table's current snapshot
+//! when it is planned, and every node of one query reads that snapshot.
+//!
+//! A table some role reads through a row filter or column masks keeps the
+//! columns that policy was first compiled against ([`Pins`]): once the
+//! table has other columns, reads of it are refused until the gateway
+//! restarts, so a renamed column is never read unmasked. Other tables
+//! follow their current columns.
+//!
+//! [`IcebergHistory`] serves `AT` and `BEFORE`; [`IcebergDdl`] serves table
+//! DDL as each database's writer principal, after Nova's privilege check.
 
+use std::any::Any;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use arrow::datatypes::SchemaRef;
 use async_trait::async_trait;
-use datafusion::catalog::{Session, TableProvider};
+use datafusion::catalog::{CatalogProvider, SchemaProvider, Session, TableProvider};
+use datafusion::common::TableReference;
 use datafusion::error::{DataFusionError, Result};
 use datafusion::logical_expr::{Expr, TableProviderFilterPushDown, TableType};
 use datafusion::physical_plan::ExecutionPlan;
+use iceberg::spec::{
+    ListType, MapType, NestedField, NestedFieldRef, PartitionSpec, PrimitiveType, Schema,
+    StructType, Transform, Type,
+};
+use iceberg::{Catalog, ErrorKind, NamespaceIdent, TableCreation, TableIdent};
 use iceberg_catalog_rest::RestCatalog;
 use nova_iceberg::catalog::{self, RestCatalogConfig};
 use nova_iceberg::{BindOptions, NovaIcebergTableProvider, StorageProfile, StorageProfiles};
-
-use datafusion::common::TableReference;
-use iceberg::{Catalog, TableIdent};
+use nova_iceberg_write::alter::{INVALID_ALTER, SchemaChange, alter_schema};
+use nova_iceberg_write::intent::IntentStore;
+use nova_iceberg_write::rest::RestCommitPort;
+use nova_iceberg_write::txn::Coordinator;
 use nova_sql::error::{ErrorCode, NovaError, Result as NovaResult};
+use nova_sql::plan::ddl::{NewColumn, NewTable, Partition, TableChange, TableDdl};
 use nova_sql::plan::engine_error;
 use nova_sql::plan::travel::{TimeTravel, TravelPoint};
+use nova_sql::types::NovaType;
 
-use crate::config::IcebergConfig;
+use crate::config::DatabaseConfig;
 
-/// The storage profile name Iceberg tables are read with.
-pub const PROFILE: &str = "lake";
+/// The tables the static policy names, and the columns each
+/// policy-bearing one keeps, by full name.
+#[derive(Debug, Default)]
+pub struct Pins {
+    /// Tables some role is granted.
+    granted: BTreeSet<String>,
+    /// Tables some role reads through a row filter or masks.
+    governed: BTreeSet<String>,
+    pinned: Mutex<HashMap<String, SchemaRef>>,
+}
 
-/// The catalog connection and storage profiles shared by every session.
-pub struct IcebergSource {
+impl Pins {
+    pub fn new(granted: BTreeSet<String>, governed: BTreeSet<String>) -> Self {
+        Pins {
+            granted,
+            governed,
+            pinned: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Whether some role is granted `table`. Listings show only these, so
+    /// a listing never opens a table no role may read.
+    pub fn granted(&self, table: &str) -> bool {
+        self.granted.contains(table)
+    }
+
+    /// Whether `table`'s columns are pinned once seen.
+    pub fn governs(&self, table: &str) -> bool {
+        self.governed.contains(table)
+    }
+
+    /// The pinned columns of `table`, if it has been seen.
+    pub fn get(&self, table: &str) -> Option<SchemaRef> {
+        self.pinned.lock().ok()?.get(table).cloned()
+    }
+
+    /// Pins `schema` the first time a governed table is seen; afterwards,
+    /// whether `schema` is still the pinned one. Other tables always pass.
+    pub fn check(&self, table: &str, schema: &SchemaRef) -> bool {
+        if !self.governs(table) {
+            return true;
+        }
+        let Ok(mut pinned) = self.pinned.lock() else {
+            return false;
+        };
+        pinned
+            .entry(table.to_owned())
+            .or_insert_with(|| schema.clone())
+            == schema
+    }
+}
+
+fn columns_changed(table: &str) -> NovaError {
+    NovaError::new(
+        ErrorCode::PermissionDenied,
+        format!("the access policy for table {table} cannot be applied"),
+    )
+    .with_hint(
+        "the table's columns changed since its row filter or masks were compiled; the \
+         gateway serves it again after a restart",
+    )
+}
+
+fn nova(e: NovaError) -> DataFusionError {
+    DataFusionError::External(Box::new(e))
+}
+
+/// A catalog error, without its text: it may name storage locations.
+fn unavailable(what: &str) -> NovaError {
+    NovaError::new(
+        ErrorCode::StorageUnavailable,
+        format!("the catalog could not {what}"),
+    )
+}
+
+/// The writer side of a database: a catalog connection and the commit
+/// coordinator, as the DDL principal.
+struct Writer {
     catalog: Arc<RestCatalog>,
-    pub profiles: Arc<StorageProfiles>,
+    coordinator: Coordinator,
+}
+
+/// One database's catalog connection and storage profile.
+pub struct IcebergSource {
+    database: String,
+    catalog: Arc<RestCatalog>,
+    profiles: Arc<StorageProfiles>,
+    profile: String,
+    pins: Arc<Pins>,
+    writer: Option<Writer>,
+}
+
+impl fmt::Debug for IcebergSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IcebergSource")
+            .field("database", &self.database)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The storage profile a database's tables are read with.
+pub fn profile_name(database: &str) -> String {
+    format!("lake.{database}")
+}
+
+/// The vended storage profile of a database's reader principal.
+pub fn read_profile(config: &DatabaseConfig) -> StorageProfile {
+    let i = &config.iceberg;
+    let mut profile = StorageProfile::vended(i.lake_root.clone(), rest(config, &i.credential));
+    for (k, v) in &i.storage {
+        profile = profile.with_private_prop(k.clone(), v.clone());
+    }
+    profile
+}
+
+fn rest(config: &DatabaseConfig, credential: &str) -> RestCatalogConfig {
+    let i = &config.iceberg;
+    RestCatalogConfig {
+        uri: i.uri.clone(),
+        warehouse: i.warehouse.clone(),
+        credential: credential.to_owned(),
+        scope: i.scope.clone(),
+    }
 }
 
 impl IcebergSource {
-    /// Connects to the catalog. The error never quotes the credential.
-    pub async fn connect(config: &IcebergConfig) -> Result<Self, String> {
-        let rest = RestCatalogConfig {
-            uri: config.uri.clone(),
-            warehouse: config.warehouse.clone(),
-            credential: config.credential.clone(),
-            scope: config.scope.clone(),
+    /// Connects to the database's catalog, and as its writer when it takes
+    /// DDL. Errors never quote a credential.
+    pub async fn connect(
+        config: &DatabaseConfig,
+        profiles: Arc<StorageProfiles>,
+        pins: Arc<Pins>,
+    ) -> Result<Self, String> {
+        let refused = || {
+            format!(
+                "the iceberg catalog of database {} cannot be reached or refused the credential",
+                config.name
+            )
         };
-        let catalog = catalog::connect(&rest)
+        let catalog = catalog::connect(&rest(config, &config.iceberg.credential))
             .await
-            .map_err(|_| "the iceberg catalog cannot be reached or refused the credential")?;
-        let mut profile = StorageProfile::vended(config.lake_root.clone(), rest);
-        for (k, v) in &config.storage {
-            profile = profile.with_private_prop(k.clone(), v.clone());
-        }
+            .map_err(|_| refused())?;
+        let writer = match (&config.iceberg.ddl_credential, &config.iceberg.engine_db) {
+            (Some(credential), Some(db)) => {
+                let rest = rest(config, credential);
+                let catalog = catalog::connect(&rest).await.map_err(|_| refused())?;
+                let port = RestCommitPort::connect(&rest)
+                    .await
+                    .map_err(|_| refused())?;
+                let store = IntentStore::postgres(db).await.map_err(|_| {
+                    format!(
+                        "the engine database of database {} cannot be reached",
+                        config.name
+                    )
+                })?;
+                let mut profile = StorageProfile::vended(config.iceberg.lake_root.clone(), rest);
+                for (k, v) in &config.iceberg.storage {
+                    profile = profile.with_private_prop(k.clone(), v.clone());
+                }
+                let name = profile_name(&config.name);
+                Some(Writer {
+                    catalog,
+                    coordinator: Coordinator {
+                        port: Arc::new(port),
+                        store,
+                        profiles: StorageProfiles::new().with_profile(&name, profile),
+                        profile: name,
+                    },
+                })
+            }
+            _ => None,
+        };
         Ok(IcebergSource {
+            database: config.name.clone(),
             catalog,
-            profiles: Arc::new(StorageProfiles::new().with_profile(PROFILE, profile)),
+            profiles,
+            profile: profile_name(&config.name),
+            pins,
+            writer,
         })
+    }
+
+    /// Runs a catalog listing from a synchronous DataFusion call. Outside a
+    /// multi-thread runtime it lists nothing: a listing hides, never shows.
+    fn list<T>(&self, f: impl std::future::Future<Output = iceberg::Result<Vec<T>>>) -> Vec<T> {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return vec![];
+        };
+        if handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread {
+            return vec![];
+        }
+        tokio::task::block_in_place(|| handle.block_on(f)).unwrap_or_default()
+    }
+
+    /// The table `namespace.name` as it is now; `None` if it does not exist.
+    async fn open(self: &Arc<Self>, namespace: &str, name: &str) -> Result<Option<IcebergTable>> {
+        let ident = TableIdent::new(NamespaceIdent::new(namespace.to_owned()), name.to_owned());
+        let full = format!("{}.{namespace}.{name}", self.database);
+        let loaded = match self.catalog.load_table(&ident).await {
+            Ok(t) => t,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(_) => return Err(nova(unavailable("load the table"))),
+        };
+        let location = loaded
+            .metadata_location()
+            .ok_or_else(|| nova(unavailable("give the table's metadata")))?
+            .to_owned();
+        let ident = format!("{namespace}.{name}");
+        let probe = self
+            .bind_at(&ident, &location, &BindOptions::default())
+            .await?;
+        let current = probe.schema();
+        // A policy-bearing table whose columns changed keeps the pinned
+        // ones: its current snapshot is refused, earlier snapshots with
+        // those columns stay readable (time travel).
+        let (schema, stale) = if self.pins.check(&full, &current) {
+            (current, false)
+        } else {
+            (self.pins.get(&full).unwrap_or(current), true)
+        };
+        Ok(Some(IcebergTable {
+            source: self.clone(),
+            ident,
+            full,
+            schema,
+            stale,
+            probe,
+        }))
+    }
+
+    async fn bind_at(
+        &self,
+        ident: &str,
+        location: &str,
+        options: &BindOptions,
+    ) -> Result<NovaIcebergTableProvider> {
+        NovaIcebergTableProvider::bind(&self.profiles, &self.profile, ident, location, options)
+            .await
     }
 
     async fn bind(&self, ident: &str, options: &BindOptions) -> Result<NovaIcebergTableProvider> {
         NovaIcebergTableProvider::bind_from_catalog(
             self.catalog.as_ref(),
             &self.profiles,
-            PROFILE,
+            &self.profile,
             ident,
             options,
         )
@@ -75,12 +308,88 @@ impl IcebergSource {
     }
 }
 
-/// One Iceberg table; each scan binds its current snapshot.
+/// A database: its schemas are the catalog's namespaces.
+#[derive(Debug)]
+pub struct IcebergDatabase(pub Arc<IcebergSource>);
+
+impl CatalogProvider for IcebergDatabase {
+    /// The catalog's top-level namespaces.
+    fn schema_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .0
+            .list(self.0.catalog.list_namespaces(None))
+            .into_iter()
+            .filter_map(|n| match n.as_ref().as_slice() {
+                [one] => Some(one.clone()),
+                _ => None,
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn schema(&self, name: &str) -> Option<Arc<dyn SchemaProvider>> {
+        Some(Arc::new(IcebergSchema {
+            source: self.0.clone(),
+            namespace: name.to_owned(),
+        }))
+    }
+}
+
+/// A schema: its tables are the namespace's tables.
+#[derive(Debug)]
+struct IcebergSchema {
+    source: Arc<IcebergSource>,
+    namespace: String,
+}
+
+#[async_trait]
+impl SchemaProvider for IcebergSchema {
+    /// The namespace's tables that some role is granted.
+    fn table_names(&self) -> Vec<String> {
+        let ns = NamespaceIdent::new(self.namespace.clone());
+        let prefix = format!("{}.{}.", self.source.database, self.namespace);
+        let mut names: Vec<String> = self
+            .source
+            .list(self.source.catalog.list_tables(&ns))
+            .into_iter()
+            .map(|t| t.name().to_owned())
+            .filter(|n| self.source.pins.granted(&format!("{prefix}{n}")))
+            .collect();
+        names.sort();
+        names
+    }
+
+    async fn table(&self, name: &str) -> Result<Option<Arc<dyn TableProvider>>> {
+        Ok(self
+            .source
+            .open(&self.namespace, name)
+            .await?
+            .map(|t| Arc::new(t) as Arc<dyn TableProvider>))
+    }
+
+    fn table_exist(&self, name: &str) -> bool {
+        let ns = NamespaceIdent::new(self.namespace.clone());
+        self.source
+            .list(self.source.catalog.list_tables(&ns))
+            .iter()
+            .any(|t| t.name() == name)
+    }
+}
+
+/// One Iceberg table as a statement found it; each scan binds its current
+/// snapshot.
 pub struct IcebergTable {
     source: Arc<IcebergSource>,
+    /// `namespace.table`.
     ident: String,
-    /// The columns at gateway start, which grants were compiled against.
+    /// `database.namespace.table`.
+    full: String,
+    /// The columns when the statement was planned (the pinned ones for a
+    /// policy-bearing table).
     schema: SchemaRef,
+    /// The current snapshot has other columns than the pinned ones.
+    stale: bool,
     /// Answers filter pushdown, which depends only on the columns.
     probe: NovaIcebergTableProvider,
 }
@@ -88,20 +397,8 @@ pub struct IcebergTable {
 impl fmt::Debug for IcebergTable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("IcebergTable")
-            .field("ident", &self.ident)
+            .field("table", &self.full)
             .finish_non_exhaustive()
-    }
-}
-
-impl IcebergTable {
-    pub async fn open(source: Arc<IcebergSource>, ident: &str) -> Result<Self> {
-        let probe = source.bind(ident, &BindOptions::default()).await?;
-        Ok(IcebergTable {
-            schema: probe.schema(),
-            source,
-            ident: ident.to_owned(),
-            probe,
-        })
     }
 }
 
@@ -122,27 +419,22 @@ impl TableProvider for IcebergTable {
         filters: &[Expr],
         limit: Option<usize>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
+        if self.stale {
+            return Err(nova(columns_changed(&self.full)));
+        }
         let options = BindOptions {
             target_partitions: state.config().target_partitions() as u32,
             ..BindOptions::default()
         };
         let current = self.source.bind(&self.ident, &options).await?;
         if current.schema() != self.schema {
-            // Its grants (row filter, masks) were compiled against the
-            // columns at start: refused, never read under new names.
-            return Err(DataFusionError::External(Box::new(
+            return Err(nova(
                 NovaError::new(
-                    ErrorCode::PermissionDenied,
-                    format!(
-                        "the access policy for table {} cannot be applied",
-                        self.ident
-                    ),
+                    ErrorCode::CatalogConflict,
+                    format!("table {} changed while the query was planned", self.full),
                 )
-                .with_hint(
-                    "the table's columns changed since the gateway started; it serves the \
-                     table again after a restart",
-                ),
-            )));
+                .with_hint("run the query again"),
+            ));
         }
         current.scan(state, projection, filters, limit).await
     }
@@ -151,6 +443,12 @@ impl TableProvider for IcebergTable {
         &self,
         filters: &[&Expr],
     ) -> Result<Vec<TableProviderFilterPushDown>> {
+        if self.stale {
+            return Ok(vec![
+                TableProviderFilterPushDown::Unsupported;
+                filters.len()
+            ]);
+        }
         self.probe.supports_filters_pushdown(filters)
     }
 }
@@ -175,7 +473,7 @@ impl TimeTravel for IcebergHistory {
         point: TravelPoint,
         before: bool,
     ) -> NovaResult<Arc<dyn TableProvider>> {
-        let any: &dyn std::any::Any = provider.as_ref();
+        let any: &dyn Any = provider.as_ref();
         let Some(iceberg) = any.downcast_ref::<IcebergTable>() else {
             return Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,
@@ -241,25 +539,304 @@ impl IcebergTable {
         let location = loaded
             .metadata_location()
             .ok_or_else(|| NovaError::new(ErrorCode::StorageUnavailable, "no table metadata"))?;
-        let bound = NovaIcebergTableProvider::bind(
-            &self.source.profiles,
-            PROFILE,
-            &self.ident,
-            location,
-            &BindOptions {
-                snapshot_id: Some(snapshot),
-                ..BindOptions::default()
-            },
-        )
-        .await
-        .map_err(engine_error)?;
-        // Grants were compiled against the table's columns at start.
-        if bound.schema() != self.schema {
+        let bound = self
+            .source
+            .bind_at(
+                &self.ident,
+                location,
+                &BindOptions {
+                    snapshot_id: Some(snapshot),
+                    ..BindOptions::default()
+                },
+            )
+            .await
+            .map_err(engine_error)?;
+        // A policy-bearing table is read only with the columns its policy
+        // was compiled against.
+        if let Some(pinned) = self.source.pins.get(&self.full)
+            && bound.schema() != pinned
+        {
             return Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,
-                "that snapshot has other columns than the table the gateway serves",
+                "that snapshot has other columns than the ones the table's policy was compiled against",
             ));
         }
         Ok(Arc::new(bound))
+    }
+}
+
+/// Table DDL on catalog databases, as each database's writer principal.
+/// Nova has authorized the statement; the writer principal bounds what
+/// the gateway can touch in the catalog.
+#[derive(Debug)]
+pub struct IcebergDdl {
+    sources: BTreeMap<String, Arc<IcebergSource>>,
+}
+
+impl IcebergDdl {
+    pub fn new(sources: BTreeMap<String, Arc<IcebergSource>>) -> Self {
+        IcebergDdl { sources }
+    }
+
+    fn writer(&self, table: &TableReference) -> NovaResult<(&Writer, TableIdent)> {
+        let (Some(database), Some(schema)) = (table.catalog(), table.schema()) else {
+            return Err(NovaError::new(
+                ErrorCode::SyntaxError,
+                "a table needs a database and schema",
+            ));
+        };
+        let writer = self
+            .sources
+            .get(database)
+            .and_then(|s| s.writer.as_ref())
+            .ok_or_else(|| {
+                NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    format!("database {database} does not take DDL"),
+                )
+            })?;
+        Ok((
+            writer,
+            TableIdent::new(
+                NamespaceIdent::new(schema.to_owned()),
+                table.table().to_owned(),
+            ),
+        ))
+    }
+}
+
+fn not_found(table: &TableReference) -> NovaError {
+    NovaError::new(
+        ErrorCode::ObjectNotFound,
+        format!("table {table} does not exist"),
+    )
+}
+
+/// The Iceberg type of a Nova type; nested fields get ids from `next`.
+fn iceberg_type(t: &NovaType, next: &mut i32) -> NovaResult<Type> {
+    let mut id = || {
+        *next += 1;
+        *next
+    };
+    Ok(Type::Primitive(match t {
+        NovaType::Boolean => PrimitiveType::Boolean,
+        NovaType::SmallInt | NovaType::Int => {
+            if matches!(t, NovaType::SmallInt) {
+                return Err(NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    "a SMALLINT column is not served yet",
+                )
+                .with_hint("use INT; the table format has no 16-bit integer"));
+            }
+            PrimitiveType::Int
+        }
+        NovaType::BigInt => PrimitiveType::Long,
+        NovaType::Decimal { precision, scale } => PrimitiveType::Decimal {
+            precision: u32::from(*precision),
+            scale: u32::from(*scale),
+        },
+        NovaType::Real => PrimitiveType::Float,
+        NovaType::Double => PrimitiveType::Double,
+        NovaType::Varchar(_) => PrimitiveType::String,
+        NovaType::Binary => PrimitiveType::Binary,
+        NovaType::Date => PrimitiveType::Date,
+        NovaType::Time => PrimitiveType::Time,
+        NovaType::Timestamp { nanos: false } => PrimitiveType::Timestamp,
+        NovaType::Timestamp { nanos: true } => PrimitiveType::TimestampNs,
+        NovaType::TimestampTz { nanos: false } => PrimitiveType::Timestamptz,
+        NovaType::TimestampTz { nanos: true } => PrimitiveType::TimestamptzNs,
+        NovaType::Uuid => PrimitiveType::Uuid,
+        NovaType::Array(item) => {
+            let element = id();
+            let ty = iceberg_type(item, next)?;
+            return Ok(Type::List(ListType::new(
+                NestedField::list_element(element, ty, false).into(),
+            )));
+        }
+        NovaType::Map(k, v) => {
+            let (key, value) = (id(), id());
+            let kt = iceberg_type(k, next)?;
+            let vt = iceberg_type(v, next)?;
+            return Ok(Type::Map(MapType::new(
+                NestedField::map_key_element(key, kt).into(),
+                NestedField::map_value_element(value, vt, false).into(),
+            )));
+        }
+        NovaType::Struct(fields) => {
+            let ids: Vec<i32> = fields.iter().map(|_| id()).collect();
+            let mut out: Vec<NestedFieldRef> = vec![];
+            for (f, fid) in fields.iter().zip(ids) {
+                let ty = iceberg_type(&f.data_type, next)?;
+                out.push(NestedField::optional(fid, f.name.value.clone(), ty).into());
+            }
+            return Ok(Type::Struct(StructType::new(out)));
+        }
+        NovaType::Variant | NovaType::Geometry | NovaType::Geography => {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("a {t} column in a table is not served yet"),
+            ));
+        }
+    }))
+}
+
+fn iceberg_schema(columns: &[NewColumn]) -> NovaResult<Schema> {
+    // Top-level fields take ids 1..n; nested fields follow.
+    let mut next = columns.len() as i32;
+    let mut fields: Vec<NestedFieldRef> = vec![];
+    for (i, c) in columns.iter().enumerate() {
+        let ty = iceberg_type(&c.data_type, &mut next)?;
+        let mut f = NestedField::new(i as i32 + 1, c.name.clone(), ty, !c.nullable);
+        if let Some(doc) = &c.comment {
+            f = f.with_doc(doc);
+        }
+        fields.push(f.into());
+    }
+    Schema::builder()
+        .with_fields(fields)
+        .build()
+        .map_err(|_| NovaError::new(ErrorCode::SyntaxError, "the table's columns are not valid"))
+}
+
+fn partition_spec(schema: &Schema, partition_by: &[Partition]) -> NovaResult<PartitionSpec> {
+    let mut spec = PartitionSpec::builder(schema.clone());
+    for p in partition_by {
+        let (column, suffix, transform) = match p {
+            Partition::Identity(c) => (c, String::new(), Transform::Identity),
+            Partition::Year(c) => (c, "_year".into(), Transform::Year),
+            Partition::Month(c) => (c, "_month".into(), Transform::Month),
+            Partition::Day(c) => (c, "_day".into(), Transform::Day),
+            Partition::Hour(c) => (c, "_hour".into(), Transform::Hour),
+            Partition::Bucket(n, c) => (c, "_bucket".into(), Transform::Bucket(*n)),
+            Partition::Truncate(w, c) => (c, "_trunc".into(), Transform::Truncate(*w)),
+        };
+        spec = spec
+            .add_partition_field(column, format!("{column}{suffix}"), transform)
+            .map_err(|_| {
+                NovaError::new(
+                    ErrorCode::TypeMismatch,
+                    format!("column {column} cannot be partitioned that way"),
+                )
+                .with_hint("each transform takes the column types the table format allows")
+            })?;
+    }
+    spec.build().map_err(|_| {
+        NovaError::new(
+            ErrorCode::PropertyConflict,
+            "the partition transforms conflict",
+        )
+    })
+}
+
+/// The primitive Iceberg type an added or retyped column takes.
+fn primitive(t: &NovaType) -> NovaResult<PrimitiveType> {
+    match iceberg_type(t, &mut 0)? {
+        Type::Primitive(p) => Ok(p),
+        _ => Err(NovaError::new(
+            ErrorCode::FeatureUnsupported,
+            "adding a nested column is not served yet",
+        )),
+    }
+}
+
+#[async_trait]
+impl TableDdl for IcebergDdl {
+    async fn create_table(&self, table: &TableReference, definition: &NewTable) -> NovaResult<()> {
+        let (writer, ident) = self.writer(table)?;
+        let schema = iceberg_schema(&definition.columns)?;
+        let spec = partition_spec(&schema, &definition.partition_by)?;
+        let creation = TableCreation::builder()
+            .name(ident.name().to_owned())
+            .schema(schema)
+            .partition_spec(spec)
+            .properties([("format-version".to_owned(), "3".to_owned())])
+            .build();
+        match writer
+            .catalog
+            .create_table(ident.namespace(), creation)
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(e) => Err(match e.kind() {
+                ErrorKind::TableAlreadyExists => NovaError::new(
+                    ErrorCode::ObjectExists,
+                    format!("table {table} already exists"),
+                ),
+                ErrorKind::NamespaceNotFound => NovaError::new(
+                    ErrorCode::ObjectNotFound,
+                    format!(
+                        "schema {}.{} does not exist",
+                        table.catalog().unwrap_or_default(),
+                        table.schema().unwrap_or_default()
+                    ),
+                ),
+                _ => unavailable("create the table"),
+            }),
+        }
+    }
+
+    async fn alter_table(&self, table: &TableReference, change: &TableChange) -> NovaResult<()> {
+        let (writer, ident) = self.writer(table)?;
+        match writer.catalog.table_exists(&ident).await {
+            Ok(true) => {}
+            Ok(false) => return Err(not_found(table)),
+            Err(_) => return Err(unavailable("load the table")),
+        }
+        let change = match change {
+            TableChange::AddColumn(c) => SchemaChange::AddColumn {
+                name: c.name.clone(),
+                ty: primitive(&c.data_type)?,
+                doc: c.comment.clone(),
+            },
+            TableChange::DropColumn(name) => SchemaChange::DropColumn { name: name.clone() },
+            TableChange::RenameColumn { from, to } => SchemaChange::RenameColumn {
+                from: from.clone(),
+                to: to.clone(),
+            },
+            TableChange::SetDataType { column, to } => SchemaChange::WidenColumn {
+                name: column.clone(),
+                to: primitive(to)?,
+            },
+            TableChange::DropNotNull(name) => SchemaChange::MakeOptional { name: name.clone() },
+        };
+        let name = format!("{}.{}", ident.namespace().join("."), ident.name());
+        alter_schema(&writer.coordinator, &name, &[change])
+            .await
+            .map(|_| ())
+            .map_err(|e| {
+                let text = e.to_string();
+                match text.split_once(INVALID_ALTER) {
+                    Some((_, why)) => {
+                        let why = why.trim_start_matches(':').trim().to_owned();
+                        let code = if why.starts_with("no column") {
+                            ErrorCode::ColumnNotFound
+                        } else if why.ends_with("already exists") {
+                            ErrorCode::AmbiguousName
+                        } else {
+                            ErrorCode::FeatureUnsupported
+                        };
+                        NovaError::new(code, format!("table {table}: {}", why.replace('\'', "")))
+                    }
+                    None => unavailable("change the table"),
+                }
+            })
+    }
+
+    async fn drop_table(&self, table: &TableReference) -> NovaResult<()> {
+        let (writer, ident) = self.writer(table)?;
+        // The files stay for the retention window; the catalog forgets the
+        // table.
+        match writer.catalog.drop_table(&ident).await {
+            Ok(()) => Ok(()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound
+                ) =>
+            {
+                Err(not_found(table))
+            }
+            Err(_) => Err(unavailable("drop the table")),
+        }
     }
 }
