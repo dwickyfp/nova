@@ -105,6 +105,14 @@ Decision Q5: a policy body is one top-level `CASE` whose branches test only
   with `filterExpr` set to the branch expression rewritten over the attached
   columns. `TRUE` means no filter; `FALSE` means no rows.
 - `ELSE` applies to every role that no branch names.
+- A branch also applies to every role that inherits a role it names,
+  directly or over several levels, so a role never reads more through
+  inheritance than the role it inherits from. When several branches apply to
+  the active role, row filters combine with `AND`; a mask uses the branch that
+  reveals least (`NULL`, a constant, `MASK_SHAPE`, `MASK_YEAR`, `MASK_HASH`,
+  another expression of the argument, the argument itself), the earlier on a
+  tie. ELSE applies when no branch names the active role or a role it
+  inherits.
 - A role named in two branches is a compile error (the first-match order would
   otherwise be hidden in Ranger).
 - A branch expression may use the policy arguments, literals, comparison and
