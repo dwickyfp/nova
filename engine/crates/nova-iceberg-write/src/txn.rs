@@ -123,7 +123,7 @@ impl Coordinator {
         let base = self.load(&ident).await?;
         let txn_id = Uuid::now_v7().to_string();
         let md = base.metadata();
-        let intent = Intent {
+        let mut intent = Intent {
             txn_id: txn_id.clone(),
             table: table.to_string(),
             operation: operation.to_string(),
@@ -140,8 +140,9 @@ impl Coordinator {
             attempts: vec![],
             committed_snapshot_id: None,
             history: vec![format!("OPEN on base {:?}", md.current_snapshot_id())],
+            version: 0,
         };
-        self.store.put(&intent)?;
+        self.store.put(&mut intent).await?;
         Ok(Txn {
             intent,
             ident,
@@ -257,13 +258,13 @@ impl Coordinator {
                 .map_err(err)?,
         );
         intent.transition(TxnState::Committing, "file set fixed");
-        self.store.put(intent)?;
+        self.store.put(intent).await?;
         self.run_attempts(&txn.ident, intent, &change).await
     }
 
     /// Resumes a transaction from its intent alone (after a coordinator crash).
     pub async fn recover(&self, txn_id: &str) -> Result<CommitReport> {
-        let mut intent = self.store.get(txn_id)?;
+        let mut intent = self.store.get(txn_id).await?;
         let ident = parse_ident(&intent.table)?;
         match intent.state {
             TxnState::Committing | TxnState::Unknown => {
@@ -312,7 +313,7 @@ impl Coordinator {
                 intent
                     .history
                     .push("attempts exhausted; left for recovery".into());
-                self.store.put(intent)?;
+                self.store.put(intent).await?;
                 return Err(err(format!(
                     "transaction {} not committed after {MAX_ATTEMPTS} attempts; recover it later",
                     intent.txn_id
@@ -335,7 +336,7 @@ impl Coordinator {
                 metadata_files: produced.written.clone(),
                 outcome: "SENT".into(),
             });
-            self.store.put(intent)?;
+            self.store.put(intent).await?;
             let outcome = self
                 .port
                 .commit(ident, produced.requirements, produced.updates)
@@ -351,12 +352,12 @@ impl Coordinator {
                 Ok(CommitOutcome::Conflict(m)) => {
                     attempt.outcome =
                         format!("CONFLICT {}", m.chars().take(120).collect::<String>());
-                    self.store.put(intent)?;
+                    self.store.put(intent).await?;
                 }
                 Ok(CommitOutcome::Unknown(m)) => {
                     attempt.outcome = format!("UNKNOWN {m}");
                     intent.transition(TxnState::Unknown, "commit outcome unknown");
-                    self.store.put(intent)?;
+                    self.store.put(intent).await?;
                     // Reconcile: the next loop iteration reloads and looks for the
                     // marker before producing anything new.
                     let t = self.reload(ident).await?;
@@ -364,7 +365,7 @@ impl Coordinator {
                         return self.mark_committed(intent, id, "reconciled: landed").await;
                     }
                     intent.transition(TxnState::Committing, "reconciled: not on main");
-                    self.store.put(intent)?;
+                    self.store.put(intent).await?;
                 }
                 Err(e) => {
                     attempt.outcome = format!("REJECTED {e}");
@@ -384,7 +385,7 @@ impl Coordinator {
     ) -> Result<CommitReport> {
         intent.committed_snapshot_id = Some(snapshot_id);
         intent.transition(TxnState::Committed, note);
-        self.store.put(intent)?;
+        self.store.put(intent).await?;
         self.finish(intent).await
     }
 
@@ -425,7 +426,7 @@ impl Coordinator {
             }
         }
         intent.transition(TxnState::Done, &format!("{removed} orphan files removed"));
-        self.store.put(intent)?;
+        self.store.put(intent).await?;
         Ok(report(intent, removed))
     }
 
@@ -452,7 +453,7 @@ impl Coordinator {
             intent.history.push(format!(
                 "conflict ({reason}) but attempts {live:?} may still land; not aborting"
             ));
-            self.store.put(intent)?;
+            self.store.put(intent).await?;
             return Err(err(format!(
                 "{CONFLICT}: {reason}; attempts {live:?} unresolved"
             )));
@@ -470,7 +471,7 @@ impl Coordinator {
             }
         }
         intent.transition(TxnState::Aborted, reason);
-        self.store.put(intent)
+        self.store.put(intent).await
     }
 
     /// Aborts an OPEN transaction (for example after a failed write job).

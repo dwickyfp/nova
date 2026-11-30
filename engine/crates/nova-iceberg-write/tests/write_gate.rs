@@ -446,7 +446,7 @@ async fn nova_writes_read_back_identically_in_iceberg_java() {
             let e = result.expect_err(name).to_string();
             assert!(e.contains(CONFLICT) && e.contains("aborted"), "{name}: {e}");
             // Our transaction left nothing behind; only the other writer's change landed.
-            let intents = c.store.all().unwrap();
+            let intents = c.store.all().await.unwrap();
             let ours = intents
                 .values()
                 .rfind(|x| x.state == TxnState::Aborted)

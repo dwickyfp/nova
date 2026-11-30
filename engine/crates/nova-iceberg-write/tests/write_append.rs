@@ -160,7 +160,7 @@ async fn append_commits_exactly_once_under_faults() {
         .await;
         assert!(crashed.is_err(), "the coordinator should have hung");
         let txn_id = txn.intent.txn_id.clone();
-        let stored = c.store.get(&txn_id).unwrap();
+        let stored = c.store.get(&txn_id).await.unwrap();
         assert_eq!(stored.state, TxnState::Committing);
         assert_eq!(stored.attempts.len(), 1);
         let fresh = Coordinator {
@@ -232,7 +232,7 @@ async fn append_commits_exactly_once_under_faults() {
             .unwrap();
         assert!(left.is_empty(), "{left:?}");
         assert_eq!(
-            c.store.get(&txn.intent.txn_id).unwrap().state,
+            c.store.get(&txn.intent.txn_id).await.unwrap().state,
             TxnState::Aborted
         );
     }

@@ -96,6 +96,17 @@ impl CatalogStack {
         }
     }
 
+    /// The engine database (`nova_engine`) as its data-only login, as a
+    /// libpq-style configuration string. Holds a password: never print it.
+    pub fn engine_db_config(&self) -> String {
+        format!(
+            "host={} port={} dbname=nova_engine user=nova_engine_app password={}",
+            self.get("NOVA_ENGINE_DB_HOST"),
+            self.get("NOVA_ENGINE_DB_PORT"),
+            self.get("NOVA_ENGINE_DB_APP_PASSWORD")
+        )
+    }
+
     /// Every secret of the stack (passwords, keys, principal secrets), for
     /// leak scans. Never print these.
     pub fn secrets(&self) -> Vec<(String, String)> {
