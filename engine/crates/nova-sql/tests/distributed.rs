@@ -280,6 +280,38 @@ fn nsql_fn_005_one_current_timestamp_across_workers() {
     });
 }
 
+/// NSQL-TYPE-007 on executors: casts between `TIMESTAMPTZ` and wall-clock
+/// values use the session time zone on every executor, and a DST gap fails
+/// there as it does locally.
+#[test]
+fn session_zone_casts_hold_on_executors() {
+    with_runtime(|| async {
+        let data = data_dir();
+        let (mut local, mut distributed) = sessions(&data).await;
+        let sql = "select id, \
+             date_add(hour, id, timestamp '2024-07-01 12:00:00')::timestamptz::varchar, \
+             date_add(hour, id, timestamptz '2024-07-01 12:00:00+00:00')::date::varchar \
+             from sales order by id";
+        let gap = "select date_add(minute, 150 + id * 0, timestamp '2024-03-31 00:00:00')::timestamptz from sales";
+        for s in [&mut local, &mut distributed] {
+            outcome(s, "alter session set timezone = 'Asia/Jakarta'")
+                .await
+                .unwrap();
+        }
+        let want = outcome(&mut local, sql).await.unwrap();
+        assert!(want[0].contains("2024-07-01T13:00:00+07:00"), "{want:?}");
+        assert!(want[11].contains("2024-07-02"), "{want:?}");
+        assert_eq!(outcome(&mut distributed, sql).await.unwrap(), want);
+        for s in [&mut local, &mut distributed] {
+            outcome(s, "alter session set timezone = 'Europe/Berlin'")
+                .await
+                .unwrap();
+            assert_eq!(outcome(s, gap).await, Err(ErrorCode::InvalidCast));
+        }
+        std::fs::remove_dir_all(&data).ok();
+    });
+}
+
 /// NSQL-EXPR-003 on executors: a table file that is gone is a storage
 /// error, locally and distributed, never `NULL`s from `TRY_CAST`.
 #[test]
