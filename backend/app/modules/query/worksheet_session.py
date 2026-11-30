@@ -357,7 +357,7 @@ class HeldRun:
 
     async def run(self) -> list[QueryResult]:
         """Run the checked script on one connection held as the caller."""
-        from app.core.database import db
+        from app.sql_frontend.engine import current_engine
 
         if self.state is None:
             self.state = WorksheetState(
@@ -365,9 +365,10 @@ class HeldRun:
             )
         try:
             password = decrypt_password(self.encrypted_password)
-            async with db.user_conn(
-                username=self.username, password=password, database=None
-            ) as connection:
+            async with current_engine().connect_as_caller(
+                self.username, password
+            ) as session:
+                connection = session.handle
                 with holding(connection):
                     self.notices += await _apply_state(connection, self.state, self.role)
                     await self._statements(connection)

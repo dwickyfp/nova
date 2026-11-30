@@ -19,7 +19,6 @@ from app.common.ml_intercept import (
     rewrite_ml_predict_projection,
 )
 from app.common.sql_guard import CredentialsRedactionError
-from app.core.database import db
 from app.core.exceptions import ForbiddenSQLError, StarRocksError
 from app.modules.query.dialect.force_password_change import parse_force_password_change
 from app.modules.query.dialect.ml_model import parse_create_ml_model
@@ -29,6 +28,7 @@ from app.modules.query.sql_pipeline import prepare_stage_sql, redact_for_output
 from app.modules.task_orchestration.ddl import TaskDDLError, parse_create_task
 from app.modules.task_orchestration.lowering import TaskLoweringError, persist_lowered_task
 from app.sql_frontend.context import ExecutionContext
+from app.sql_frontend.engine import current_engine
 from app.sql_frontend.errors import CapabilityUnsupportedError, SemanticError
 from app.sql_frontend.execution.executor import ActionHandler, SQLExecutor
 from app.sql_frontend.execution.stages import StageRuntime
@@ -320,12 +320,13 @@ class FeatureAdapters:
         return await self._audit_sink(**kwargs)
 
     def executor(self) -> SQLExecutor:
-        from app.sql_frontend.execution.transactions import TransactionRunner
         from app.sql_frontend.planning.execution import StreamPayload
 
         executor = SQLExecutor(
             self.execute_engine,
-            transactions=TransactionRunner(self._transaction_connection, self._transaction_audit),
+            transactions=current_engine().transaction_runner(
+                self._transaction_connection, self._transaction_audit
+            ),
         )
         handlers: dict[type, Callable[..., Awaitable[QueryResult]]] = {
             TaskPayload: self._execute_create_task,
@@ -566,10 +567,10 @@ class FeatureAdapters:
     async def _transaction_connection(self, context):
         if not context.encrypted_password:
             raise SemanticError("Dedicated authenticated transaction connection is unavailable")
-        async with db.user_conn(
+        async with current_engine().connect_as_caller(
             context.username, self._decrypt(context.encrypted_password)
-        ) as conn:
-            yield conn
+        ) as session:
+            yield session.handle
 
     async def _transaction_audit(self, context, outcome, completed, failed):
         await self._audit(
