@@ -71,6 +71,18 @@ pub(crate) fn apply(
     role: &str,
     current: (&str, &str),
 ) -> Result<LogicalPlan> {
+    apply_noting(plan, provider, role, current, &mut vec![])
+}
+
+/// [`apply`], also noting each table whose policy is not empty, by its
+/// full name, once.
+pub(crate) fn apply_noting(
+    plan: LogicalPlan,
+    provider: &dyn PolicyProvider,
+    role: &str,
+    current: (&str, &str),
+    governed: &mut Vec<String>,
+) -> Result<LogicalPlan> {
     let mut error: Option<NovaError> = None;
     let out = plan.transform_up_with_subqueries(|node| {
         let LogicalPlan::TableScan(scan) = &node else {
@@ -88,6 +100,10 @@ pub(crate) fn apply(
         };
         if policy.is_empty() {
             return Ok(Transformed::no(node));
+        }
+        let name = table.to_string();
+        if !governed.contains(&name) {
+            governed.push(name);
         }
         match wrap(node, policy) {
             Ok(p) => Ok(Transformed::yes(p)),

@@ -98,7 +98,9 @@ fn execute(role: Option<&str>, sql: &str) -> nova_sql::error::Result<Vec<String>
             let rt = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .unwrap();
-            let batches = rt.block_on(session(role.as_deref()).collect(&sql))?;
+            // The statement path clients use, which also runs EXPLAIN.
+            let mut s = session(role.as_deref());
+            let batches = rt.block_on(s.execute(&sql))?;
             let options = FormatOptions::default().with_null("NULL");
             let mut rows = Vec::new();
             for b in &batches {
@@ -383,5 +385,62 @@ fn nsql_expr_003_try_cast_still_fails_on_permission_errors() {
         (Some("unreachable"), ErrorCode::StorageUnavailable),
     ] {
         assert_eq!(execute(role, sql).unwrap_err().code, code, "{role:?}");
+    }
+}
+
+/// NSQL-SESS-006: `EXPLAIN` shows the query's own plan. A policy's row
+/// filter and masks never appear; a `nova_policy` row names the table it
+/// applies to. It is authorized like the query and fails closed.
+#[test]
+fn nsql_sess_006_explain_redacts_policy_expressions() {
+    let sql = "explain select name, salary from emp where salary > 150";
+    let plan = rows("analyst", sql);
+    let text = plan.join("\n");
+    assert!(plan[0].starts_with("logical_plan|"), "{text}");
+    assert!(
+        text.contains("TableScan: emp projection=[name, salary]"),
+        "{text}"
+    );
+    // The query's own filter shows; the analyst row filter (dept = 'eng')
+    // and the salary mask do not.
+    assert!(text.contains("150"), "{text}");
+    assert!(!text.contains("eng") && !text.contains("dept"), "{text}");
+    assert!(!text.to_lowercase().contains("null"), "{text}");
+    assert_eq!(
+        plan.iter()
+            .filter(|r| r.starts_with("nova_policy|"))
+            .collect::<Vec<_>>(),
+        ["nova_policy|the active role's access policy applies to nova.public.emp"]
+    );
+    // Same for EXPLAIN LOGICAL; a role without policy gets no policy row.
+    assert_eq!(
+        rows("analyst", &sql.replace("explain", "explain logical")),
+        plan
+    );
+    assert!(
+        rows("admin", sql)
+            .iter()
+            .all(|r| !r.starts_with("nova_policy|"))
+    );
+
+    // Fails closed as the query would.
+    let code = |role: Option<&str>, sql: &str| execute(role, sql).unwrap_err().code;
+    assert_eq!(
+        code(Some("unreachable"), sql),
+        ErrorCode::StorageUnavailable
+    );
+    assert_eq!(code(None, sql), ErrorCode::PermissionDenied);
+    // Plans that name storage, and ANALYZE, are not served yet.
+    for sql in [
+        "explain physical select * from emp",
+        "explain distributed select * from emp",
+        "explain analyze select * from emp",
+        "explain delete from emp",
+    ] {
+        assert_eq!(
+            code(Some("admin"), sql),
+            ErrorCode::FeatureUnsupported,
+            "{sql}"
+        );
     }
 }
