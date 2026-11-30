@@ -9,6 +9,7 @@ use std::time::Instant;
 use datafusion::arrow::compute::{CastOptions, cast_with_options};
 use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::arrow::record_batch::{RecordBatch, RecordBatchOptions};
+use datafusion::common::Statistics;
 use datafusion::common::tree_node::TreeNodeRecursion;
 use datafusion::error::{DataFusionError, Result};
 use datafusion::execution::TaskContext;
@@ -45,6 +46,8 @@ pub struct NovaDistributedIcebergScanExec {
     schema: SchemaRef,
     properties: Arc<PlanProperties>,
     metrics: ExecutionPlanMetricsSet,
+    /// Planner statistics; unknown for an exec decoded from the wire.
+    statistics: Arc<Statistics>,
 }
 
 impl NovaDistributedIcebergScanExec {
@@ -81,10 +84,23 @@ impl NovaDistributedIcebergScanExec {
         );
         Ok(Self {
             descriptor: Arc::new(descriptor),
+            statistics: Arc::new(Statistics::new_unknown(&schema)),
             schema,
             properties: Arc::new(properties),
             metrics: ExecutionPlanMetricsSet::new(),
         })
+    }
+
+    /// Attaches the planner's statistics for the optimizer. They must have
+    /// one column entry per output column.
+    pub fn with_statistics(mut self, statistics: Statistics) -> Result<Self> {
+        if statistics.column_statistics.len() != self.schema.fields().len() {
+            return Err(DataFusionError::Internal(
+                "scan statistics do not match the scan schema".into(),
+            ));
+        }
+        self.statistics = Arc::new(statistics);
+        Ok(self)
     }
 
     pub fn descriptor(&self) -> &ScanDescriptor {
@@ -131,6 +147,14 @@ impl ExecutionPlan for NovaDistributedIcebergScanExec {
     /// Per partition: `output_rows`, `elapsed_compute` (time spent polling
     /// the reader, including decode), `scan_wall_time` (first poll to end,
     /// including waits on storage) and `bytes_scanned`.
+    /// The whole scan's statistics; per partition they are not known.
+    fn partition_statistics(&self, partition: Option<usize>) -> Result<Arc<Statistics>> {
+        match partition {
+            None => Ok(self.statistics.clone()),
+            Some(_) => Ok(Arc::new(Statistics::new_unknown(&self.schema))),
+        }
+    }
+
     fn metrics(&self) -> Option<MetricsSet> {
         Some(self.metrics.clone_inner())
     }
