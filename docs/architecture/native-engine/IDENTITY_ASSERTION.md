@@ -79,19 +79,28 @@ never replayed on the new session (root AGENTS.md, state and effects).
 
 ## Verification order
 
-The gateway checks, in this order, and stops at the first failure:
+The gateway checks, in this order, and stops at the first failure. The audit
+reason for each step is in brackets.
 
-1. The header is exactly the one above and `kid` names a configured public key.
-2. The signature verifies.
-3. `iss`, `aud`, `iat`, `exp` and the 60-second lifetime hold, and `iat` is
-   not earlier than the gateway process's start.
-4. `jti` has not been used. Used IDs are kept in gateway memory until their
-   `exp`; the cache is not persisted, which the start-time rule in step 3
-   makes safe across a restart.
-5. `sub` exists and is enabled; a `service` assertion names a configured
-   purpose for that principal.
-6. `PolicyProvider::may_activate(sub, role)` allows exactly that role: an
-   exact match, with no role hierarchy, default-role or case substitution.
+1. The header is exactly `alg`, `typ` and `kid` with the values above
+   [`bad_header`], and `kid` names a configured public key [`unknown_kid`].
+2. The signature verifies [`bad_signature`].
+3. The claims are exactly the contract's set, `iss` and `aud` match, `role`
+   is not empty, and only a `service` assertion has `purpose`
+   [`bad_claims`].
+4. `exp` is at most 60 seconds after `iat` [`bad_lifetime`], `iat` is not more
+   than 5 seconds in the future [`not_yet_valid`], `exp` has not passed
+   [`expired`], and `iat` is not earlier than the gateway process's start
+   [`before_start`].
+5. `jti` has not been used [`replayed`]. Used IDs are kept in gateway memory
+   until their `exp`; the cache is not persisted, which the start-time rule in
+   step 4 makes safe across a restart.
+6. `sub` exists, is enabled and is of the asserted `kind`
+   [`unknown_principal`]; a `service` assertion names a purpose configured
+   for that principal [`bad_purpose`].
+7. `PolicyProvider::may_activate(sub, role)` allows exactly that role: an
+   exact match, with no role hierarchy, default-role or case substitution
+   [`role_not_granted`].
 
 Every failure returns `Unauthenticated` with the same message, "invalid
 identity assertion". The reason (for example `expired`, `replayed`,
@@ -142,13 +151,20 @@ gateway session is bound to the `scv` it was opened with:
 
 The Engine Port is where the app builds assertions: a Nova implementation of
 `connect_as_caller` and `connect_as_service_principal` signs one and opens the
-gateway session. No other code signs assertions.
+gateway session. No other code signs assertions. The signer is
+`backend/app/sql_frontend/engine/assertion.py`; it refuses to sign anything the
+gateway would refuse. Until that Nova implementation exists it has no caller
+in the product path.
 
 ## Tests both sides run
 
-The same vectors, checked in under `engine/crates/nova-gateway/tests/` and
-`backend/tests/unit/`, are signed by the Python signer and verified by the
-gateway:
+The shared vectors are in `backend/tests/fixtures/identity_assertion/vectors.json`.
+They are signed by the Python signer with a test-only key, and they hold the
+public key, the gateway start time, the verification time, and the users and
+role grants to verify against. Each case states the expected outcome and the
+audit reason. `backend/tests/unit/test_identity_assertion.py` rebuilds the
+file and checks every case in the order above; the gateway's tests verify the
+same file, in order, with one replay cache. The cases cover:
 
 - a valid user assertion and a valid service assertion open a session;
 - an assertion signed by an unknown `kid`, or with `alg` other than `EdDSA`,
