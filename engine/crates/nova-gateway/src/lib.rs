@@ -23,6 +23,7 @@ pub mod assertion;
 pub mod auth;
 pub mod config;
 pub mod flight;
+pub mod iceberg_source;
 pub mod sessions;
 pub mod static_policy;
 pub mod status;

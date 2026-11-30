@@ -594,3 +594,192 @@ mod asserted {
         std::fs::remove_dir_all(&dir).ok();
     }
 }
+
+/// Iceberg tables through the catalog stack (Polaris, PostgreSQL, MinIO with
+/// STS): the gateway reads as one principal with vended credentials, each
+/// query sees the latest commit, and the static policy governs them.
+mod iceberg_stack {
+    use super::*;
+    use ::iceberg::Catalog;
+    use ::iceberg::spec::FormatVersion;
+    use nova_iceberg::{StorageProfiles, catalog};
+    use nova_iceberg_write::alter::{SchemaChange, alter_schema};
+    use nova_iceberg_write::intent::{IntentStore, TxnState};
+    use nova_iceberg_write::producer::Change;
+    use nova_iceberg_write::rest::RestCommitPort;
+    use nova_iceberg_write::txn::Coordinator;
+    use nova_testkit::catalog_stack::{CatalogStack, EXECUTOR, WRITER};
+    use nova_testkit::write_support::{WRITE_NS, fresh_table, orders};
+
+    const LAKE_WRITE: &str = "lake_write";
+
+    async fn append(c: &Coordinator, table: &str, ids: std::ops::Range<i64>) {
+        let mut txn = c.begin(table, "append").await.unwrap();
+        let files = c
+            .write_local(&txn, "a", false, vec![orders(ids)])
+            .await
+            .unwrap();
+        let r = c
+            .commit(
+                &mut txn,
+                Change {
+                    added_data: files,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.state, TxnState::Done);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn the_gateway_reads_iceberg_tables_with_vended_credentials() {
+        let stack = CatalogStack::load();
+        let writer = catalog::connect(&stack.catalog_config(WRITER))
+            .await
+            .unwrap();
+        let c = Coordinator {
+            port: Arc::new(
+                RestCommitPort::connect(&stack.catalog_config(WRITER))
+                    .await
+                    .unwrap(),
+            ),
+            store: IntentStore::postgres(&stack.engine_db_config())
+                .await
+                .unwrap(),
+            profiles: StorageProfiles::new()
+                .with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None)),
+            profile: LAKE_WRITE.into(),
+        };
+        // A fresh stack has no namespace yet.
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let name = format!("gateway_{}", uuid::Uuid::now_v7().simple());
+        fresh_table(&writer, &name, FormatVersion::V3).await;
+        let table = format!("{WRITE_NS}.{name}");
+        append(&c, &table, 0..100).await;
+
+        // The gateway reads as the executor principal: no storage key in
+        // its file, only the catalog credential.
+        let dir = dir();
+        let read = stack.catalog_config(EXECUTOR);
+        let text = serde_json::json!({
+            "listen": "127.0.0.1:0",
+            "iceberg": {"uri": read.uri, "warehouse": read.warehouse,
+                        "credential": read.credential, "scope": read.scope,
+                        "lake_root": stack.lake_root(),
+                        "storage": {"s3.region": "us-east-1", "s3.path-style-access": "true"}},
+            "tables": [{"name": "nova.sales.orders", "iceberg": table}],
+            "users": [
+                {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
+                 "default_role": "analyst", "roles": ["analyst"]},
+                {"name": "bob", "salt": "0c0d", "password_sha256": password_hash("0c0d", "bob-pw"),
+                 "default_role": "reader", "roles": ["reader"]}
+            ],
+            "roles": [
+                {"name": "analyst", "grants": [{"table": "nova.sales.orders",
+                  "row_filter": "region = 'north'", "masks": {"qty": "NULL"}}]},
+                {"name": "reader", "grants": []}
+            ]
+        });
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, text.to_string()).unwrap();
+        let (mut child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let totals = "select count(*), count(qty), min(region), max(region) from nova.sales.orders";
+        assert_eq!(
+            query(&mut alice, totals).await,
+            Ok(vec!["25|0|north|north".into()])
+        );
+        // The next query binds the latest commit.
+        append(&c, &table, 100..200).await;
+        assert_eq!(
+            query(&mut alice, totals).await,
+            Ok(vec!["50|0|north|north".into()])
+        );
+        assert_eq!(
+            tables(&mut alice, false).await,
+            Ok(vec!["nova.sales.orders TABLE".into()])
+        );
+
+        let mut bob = FlightSqlServiceClient::new(channel.clone());
+        bob.handshake("bob", "bob-pw").await.unwrap();
+        assert_eq!(
+            query(&mut bob, "select count(*) from nova.sales.orders").await,
+            Err(Code::PermissionDenied)
+        );
+
+        // Renaming the masked column must not unmask it under its new name:
+        // once a snapshot has other columns than at start, the gateway
+        // refuses the table until it restarts.
+        alter_schema(
+            &c,
+            &table,
+            &[SchemaChange::RenameColumn {
+                from: "qty".into(),
+                to: "quantity".into(),
+            }],
+        )
+        .await
+        .unwrap();
+        // Reads bind a snapshot with its own schema: still qty, masked.
+        assert_eq!(
+            query(&mut alice, totals).await,
+            Ok(vec!["50|0|north|north".into()])
+        );
+        // A snapshot written under the new schema changes the columns.
+        let renamed = Arc::new(Schema::new(vec![
+            Field::new("id", DataType::Int64, false),
+            Field::new("region", DataType::Utf8, true),
+            Field::new("quantity", DataType::Int32, true),
+        ]));
+        let batch = RecordBatch::try_new(
+            renamed,
+            vec![
+                Arc::new(arrow::array::Int64Array::from(vec![200_i64])),
+                Arc::new(StringArray::from(vec!["north"])),
+                Arc::new(Int32Array::from(vec![7])),
+            ],
+        )
+        .unwrap();
+        let mut txn = c.begin(&table, "append").await.unwrap();
+        let files = c.write_local(&txn, "a", false, vec![batch]).await.unwrap();
+        c.commit(
+            &mut txn,
+            Change {
+                added_data: files,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(query(&mut alice, totals).await.is_err());
+        assert!(
+            query(&mut alice, "select quantity from nova.sales.orders")
+                .await
+                .is_err()
+        );
+
+        child.kill().ok();
+        child.wait().ok();
+        let mut logs = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut logs).unwrap();
+        for (key, value) in stack.secrets() {
+            assert!(!logs.contains(&value), "the gateway's output carries {key}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

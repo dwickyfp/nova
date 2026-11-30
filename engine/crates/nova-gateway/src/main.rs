@@ -17,9 +17,21 @@ use nova_gateway::static_policy::build;
 use nova_gateway::{FlightSqlGateway, Sessions};
 use tonic::transport::{Identity, Server, ServerTlsConfig};
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    match run().await {
+/// Stack of each runtime thread. Planning recurses over the plan tree, and
+/// an Iceberg scan plans inside it; the 2 MiB default overflows on
+/// ordinary queries.
+const THREAD_STACK: usize = 16 << 20;
+
+fn main() -> ExitCode {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(THREAD_STACK)
+        .build();
+    let result = match runtime {
+        Ok(rt) => rt.block_on(run()),
+        Err(_) => Err("the runtime cannot start".to_owned()),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("nova-gateway: {e}");
