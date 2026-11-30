@@ -7,7 +7,13 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from app.core.database import db
+
+def _admin():
+    """Engine administration for this module (system_metadata)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("system_metadata")
+
 
 _INDEX_ID = re.compile(r"^[0-9a-f]{32}$")
 _DATABASE = "_NOVA_AI_SEARCH"
@@ -41,7 +47,7 @@ class StarRocksVectorBackend:
 
     async def health(self) -> dict[str, bool]:
         async def enabled(name: str) -> bool:
-            result = await db.execute_system(f'ADMIN SHOW FRONTEND CONFIG LIKE "{name}"')
+            result = await _admin().execute(f'ADMIN SHOW FRONTEND CONFIG LIKE "{name}"')
             return bool(result["rows"]) and str(result["rows"][0][2]).lower() == "true"
 
         return {
@@ -74,9 +80,9 @@ class StarRocksVectorBackend:
             if projection.lexical_only
             else "embedding ARRAY<FLOAT> NOT NULL, "
         )
-        await db.execute_system(f"CREATE DATABASE IF NOT EXISTS `{_DATABASE}`")
+        await _admin().execute(f"CREATE DATABASE IF NOT EXISTS `{_DATABASE}`")
         try:
-            await db.execute_system(
+            await _admin().execute(
                 f"CREATE TABLE {table} ("
                 "source_key VARCHAR(512) NOT NULL, content STRING NOT NULL, metadata JSON, "
                 f"{embedding_column}content_hash VARCHAR(64) NOT NULL, "
@@ -96,8 +102,8 @@ class StarRocksVectorBackend:
     async def drop_index(self, projection: SearchProjection) -> None:
         # StarRocks rejects DROP TABLE IF EXISTS in a database that does not
         # exist yet, which failed the very first index build on a new cluster.
-        await db.execute_system(f"CREATE DATABASE IF NOT EXISTS `{_DATABASE}`")
-        await db.execute_system(f"DROP TABLE IF EXISTS {projection.table()}")
+        await _admin().execute(f"CREATE DATABASE IF NOT EXISTS `{_DATABASE}`")
+        await _admin().execute(f"DROP TABLE IF EXISTS {projection.table()}")
 
     @staticmethod
     def vector_sql(projection: SearchProjection, vector: list[float], top_k: int) -> str:
@@ -124,10 +130,10 @@ class StarRocksVectorBackend:
         )
 
     async def search(self, projection: SearchProjection, vector: list[float], top_k: int) -> dict:
-        return await db.execute_system(self.vector_sql(projection, vector, top_k))
+        return await _admin().execute(self.vector_sql(projection, vector, top_k))
 
     async def explain(self, projection: SearchProjection, vector: list[float], top_k: int) -> dict:
-        return await db.execute_system("EXPLAIN " + self.vector_sql(projection, vector, top_k))
+        return await _admin().execute("EXPLAIN " + self.vector_sql(projection, vector, top_k))
 
 
 vector_backend = StarRocksVectorBackend()
