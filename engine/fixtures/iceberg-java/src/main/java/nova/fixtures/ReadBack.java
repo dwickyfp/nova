@@ -135,19 +135,103 @@ public final class ReadBack {
             sum.containsKey("nova.txn-id") ? "\"" + sum.get("nova.txn-id") + "\"" : "null",
             s.snapshotId(), lineageRef));
       }
+      int statisticsBlobs = checkStatistics(t, violations);
       if (md.formatVersion() >= 3 && prevEnd != null && md.nextRowId() < prevEnd)
         violations.add("table next-row-id " + md.nextRowId() + " below assigned " + prevEnd);
       if (!firstTable) report.append(',');
       firstTable = false;
       report.append(String.format(
           "{\"table\":\"%s\",\"format_version\":%d,\"metadata_reparsed\":true,\"next_row_id\":%d,"
-              + "\"partition_checked_files\":%d,\"violations\":%s,\"snapshots\":[%s]}",
-          name, md.formatVersion(), md.nextRowId(), partitionChecked.size(), jsonList(violations),
-          snaps));
+              + "\"partition_checked_files\":%d,\"statistics_blobs_checked\":%d,\"violations\":%s,"
+              + "\"snapshots\":[%s]}",
+          name, md.formatVersion(), md.nextRowId(), partitionChecked.size(), statisticsBlobs,
+          jsonList(violations), snaps));
     }
     report.append("]}");
     Files.writeString(out.resolve("report.json"), report.toString());
     catalog.close();
+  }
+
+  /**
+   * Checks every theta-sketch blob of the table's statistics files: Iceberg Java's Puffin reader
+   * reads it, DataSketches Java wraps it, and its retained hashes must be exactly the hashes below
+   * its theta of the snapshot's live values, each hashed as Iceberg updates a sketch (the non-null
+   * value's single-value binary form); its {@code ndv} property must be the sketch's estimate.
+   */
+  private static int checkStatistics(Table t, List<String> violations) throws Exception {
+    int checked = 0;
+    for (org.apache.iceberg.StatisticsFile sf : t.statisticsFiles()) {
+      org.apache.iceberg.io.InputFile in = t.io().newInputFile(sf.path());
+      try (org.apache.iceberg.puffin.PuffinReader r = org.apache.iceberg.puffin.Puffin.read(in)
+          .withFileSize(sf.fileSizeInBytes())
+          .withFooterSize(sf.fileFooterSizeInBytes())
+          .build()) {
+        List<org.apache.iceberg.puffin.BlobMetadata> blobs = r.fileMetadata().blobs();
+        if (blobs.size() != sf.blobMetadata().size())
+          violations.add(sf.path() + ": footer has " + blobs.size() + " blobs, metadata "
+              + sf.blobMetadata().size());
+        for (org.apache.iceberg.util.Pair<org.apache.iceberg.puffin.BlobMetadata, java.nio.ByteBuffer> p
+            : r.readAll(blobs)) {
+          org.apache.iceberg.puffin.BlobMetadata b = p.first();
+          if (!b.type().equals("apache-datasketches-theta-v1")) continue;
+          checked++;
+          Snapshot snap = t.snapshot(b.snapshotId());
+          Schema schema = t.schemas().get(snap.schemaId());
+          org.apache.iceberg.types.Types.NestedField f = schema.findField(b.inputFields().get(0));
+          java.nio.ByteBuffer buf = p.second();
+          byte[] bytes = new byte[buf.remaining()];
+          buf.duplicate().get(bytes);
+          org.apache.datasketches.theta.Sketch nova =
+              org.apache.datasketches.theta.Sketches.wrapSketch(
+                  org.apache.datasketches.memory.Memory.wrap(bytes));
+          // Every live value's hash, as UpdateSketch.update hashes the bytes
+          // Iceberg updates with (the value's single-value form).
+          java.util.Set<Long> exact = new java.util.HashSet<>();
+          Schema projected = schema.select(f.name());
+          InternalRecordWrapper internal = new InternalRecordWrapper(projected.asStruct());
+          try (CloseableIterable<Record> rows =
+              IcebergGenerics.read(t).useSnapshot(b.snapshotId()).select(f.name()).build()) {
+            for (Record rec : rows) {
+              Object v = internal.wrap(rec).get(0, Object.class);
+              if (v == null) continue;
+              java.nio.ByteBuffer vb =
+                  org.apache.iceberg.types.Conversions.toByteBuffer(f.type(), v);
+              byte[] raw = new byte[vb.remaining()];
+              vb.duplicate().get(raw);
+              if (raw.length == 0) continue; // UpdateSketch ignores empty input
+              exact.add(
+                  org.apache.datasketches.hash.MurmurHash3.hash(
+                          raw, org.apache.datasketches.thetacommon.ThetaUtil.DEFAULT_UPDATE_SEED)[0]
+                      >>> 1);
+            }
+          }
+          // A theta sketch keeps exactly the hashes below its theta. Which
+          // theta it ends at depends on the update order, so the check is
+          // against the true hash set, not against a sketch Java builds.
+          long theta = nova.getThetaLong();
+          java.util.Set<Long> want = new java.util.HashSet<>();
+          for (long h : exact) if (h < theta) want.add(h);
+          String where = sf.path() + " field " + f.name();
+          if (exact.size() < 4096 && nova.isEstimationMode())
+            violations.add(where + ": estimating with " + exact.size() + " distinct values");
+          if (!hashes(nova).equals(want))
+            violations.add(where + ": retained hashes are not the live values' hashes below theta ("
+                + nova.getRetainedEntries(true) + " vs " + want.size() + ")");
+          String ndv = b.properties().get("ndv");
+          if (ndv == null || Long.parseLong(ndv) != (long) nova.getEstimate())
+            violations.add(where + ": ndv " + ndv + " != the sketch's estimate "
+                + (long) nova.getEstimate());
+        }
+      }
+    }
+    return checked;
+  }
+
+  private static java.util.Set<Long> hashes(org.apache.datasketches.theta.Sketch s) {
+    java.util.Set<Long> out = new java.util.HashSet<>();
+    org.apache.datasketches.theta.HashIterator it = s.iterator();
+    while (it.next()) out.add(it.get());
+    return out;
   }
 
   /** Reports {@code f} when one of its rows belongs to another partition than the file's. */
