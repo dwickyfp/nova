@@ -1,0 +1,169 @@
+"""The Engine Port (ADR-001 S4): one StarRocks implementation, no behavior change."""
+
+from __future__ import annotations
+
+import ast
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+
+from app.core.exceptions import StarRocksError
+from app.modules.query.repository import QueryRepository, QueryResult
+from app.sql_frontend.engine import (
+    EngineSession,
+    StarRocksEngine,
+    StarRocksSession,
+    current_engine,
+)
+from app.sql_frontend.execution.transactions import TransactionRunner
+
+APP = Path(__file__).resolve().parents[2] / "app"
+
+#: Modules whose caller sessions go through the port. A later group PR adds its
+#: modules here when it migrates them.
+MIGRATED = (
+    "modules/query/repository.py",
+    "modules/query/worksheet_session.py",
+    "sql_frontend/execution/adapters.py",
+)
+
+
+class _Connection:
+    closed = False
+
+
+def _patch_user_conn(monkeypatch, opened: list):
+    from app.core.database import db
+
+    @asynccontextmanager
+    async def user_conn(username, password, database=None):
+        connection = _Connection()
+        opened.append((username, password, database, connection))
+        try:
+            yield connection
+        finally:
+            connection.closed = True
+
+    monkeypatch.setattr(db, "user_conn", user_conn)
+
+
+def test_one_engine_and_it_is_starrocks() -> None:
+    engine = current_engine()
+    assert isinstance(engine, StarRocksEngine)
+    assert engine is current_engine()
+    assert engine.name == "starrocks"
+
+
+async def test_connect_as_caller_opens_the_callers_own_login(monkeypatch) -> None:
+    opened: list = []
+    _patch_user_conn(monkeypatch, opened)
+
+    async with current_engine().connect_as_caller("analyst", "secret", database="sales") as s:
+        assert isinstance(s, EngineSession)
+        assert s.principal == "analyst"
+        handle = s.handle
+        assert not handle.closed
+
+    assert opened == [("analyst", "secret", "sales", handle)]
+    assert handle.closed
+
+
+async def test_session_closes_when_the_caller_fails(monkeypatch) -> None:
+    opened: list = []
+    _patch_user_conn(monkeypatch, opened)
+
+    with pytest.raises(RuntimeError):
+        async with current_engine().connect_as_caller("analyst", "secret"):
+            raise RuntimeError("caller failed")
+    assert opened[0][3].closed
+
+
+def test_session_never_shows_its_handle_or_password() -> None:
+    session = StarRocksSession("analyst", object())
+    assert repr(session) == "StarRocksSession(principal='analyst')"
+    assert not hasattr(session, "__dict__")
+
+
+async def test_execute_requires_exactly_one_role() -> None:
+    session = StarRocksSession("analyst", _Connection())
+    with pytest.raises(StarRocksError, match="explicit active role"):
+        await session.execute("SELECT 1", role="")
+
+
+async def test_execute_runs_the_existing_statement_path(monkeypatch) -> None:
+    seen: dict = {}
+
+    async def execute_on(conn, sql, **kwargs):
+        seen.update(conn=conn, sql=sql, **kwargs)
+        return QueryResult(executed_sql=sql)
+
+    monkeypatch.setattr(QueryRepository, "_execute_on", staticmethod(execute_on))
+    handle = _Connection()
+    result = await StarRocksSession("analyst", handle).execute(
+        "SELECT 1", role="analyst_role", database="sales", max_rows=10
+    )
+    assert result.executed_sql == "SELECT 1"
+    assert seen["conn"] is handle
+    assert (seen["role"], seen["database"], seen["max_rows"]) == ("analyst_role", "sales", 10)
+    assert seen["row_sink"] is None and seen["parameters"] is None
+
+
+def test_output_schema_and_transactions_use_the_existing_owners() -> None:
+    from app.sql_frontend.errors import SemanticError
+
+    engine = current_engine()
+    with pytest.raises(SemanticError, match="Query output schema is unavailable"):
+        engine.output_schema(QueryResult(error="refused"))
+
+    async def audit(*_args):
+        return None
+
+    @asynccontextmanager
+    async def open_session(_context):
+        yield _Connection()
+
+    runner = engine.transaction_runner(open_session, audit)
+    assert isinstance(runner, TransactionRunner)
+    assert runner.open_connection is open_session and runner.audit is audit
+
+
+async def test_capabilities_come_from_the_existing_resolver(monkeypatch) -> None:
+    from app.sql_frontend.capabilities import starrocks as capabilities
+
+    marker = capabilities.capability_provider.for_version("4.1.4")
+
+    async def resolve():
+        return marker
+
+    monkeypatch.setattr(capabilities, "resolve_engine_capabilities", resolve)
+    assert await current_engine().capabilities() is marker
+
+
+def test_catalog_is_the_callers_catalog_provider() -> None:
+    from app.sql_frontend.binding.starrocks import StarRocksCatalogProvider
+    from app.sql_frontend.context import ExecutionContext
+
+    context = ExecutionContext(username="analyst", role="analyst_role")
+    provider = current_engine().catalog(context, lambda: "secret")
+    assert isinstance(provider, StarRocksCatalogProvider)
+    assert provider.context is context
+
+
+def _calls_user_conn(source: str) -> list[int]:
+    lines = []
+    for node in ast.walk(ast.parse(source)):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "user_conn"
+        ):
+            lines.append(node.lineno)
+    return lines
+
+
+@pytest.mark.parametrize("module", MIGRATED)
+def test_migrated_modules_open_caller_sessions_through_the_port(module: str) -> None:
+    source = (APP / module).read_text(encoding="utf-8")
+    assert _calls_user_conn(source) == [], f"{module} opens a caller session past the port"
+    assert "asyncmy.connect(" not in source

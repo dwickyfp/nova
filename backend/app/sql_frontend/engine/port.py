@@ -1,0 +1,88 @@
+"""The Engine Port: the boundary between Nova's Python app and its SQL engine.
+
+ADR-001 (docs/architecture/native-engine/ADR-001-engine-strategy.md) keeps the
+app, Studio and Dataviz in Python and moves the engine and SQL layer to Rust
+later. This port is the call surface that move keeps stable: the app asks the
+engine for a session *as the caller*, runs SQL that ``sql_frontend`` already
+parsed, bound and authorized, reads catalog metadata and output schemas as the
+caller, asks which capabilities the engine proves, and runs proven
+transactions. It holds no parser, binder or planner logic; those stay in
+``sql_frontend`` until an approved Rust frontend replaces it.
+
+Identity rules from the root contract hold at this boundary:
+
+* a session is opened with the caller's own engine login, never a root,
+  system or service credential substituted for the caller;
+* every statement names exactly one active role (``execute`` refuses none);
+* credentials pass through and are never kept on the session or in results.
+
+StarRocks (``app.sql_frontend.engine.starrocks``) is the only implementation.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from app.modules.query.repository import QueryResult, RowSink
+    from app.sql_frontend.binding.models import BoundColumn
+    from app.sql_frontend.capabilities.starrocks import EngineCapabilities
+    from app.sql_frontend.context import ExecutionContext
+    from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
+    from app.sql_frontend.parameters import BoundParameters
+
+
+@runtime_checkable
+class EngineSession(Protocol):
+    """One authenticated engine session, held as one caller.
+
+    ``handle`` is the implementation's live session. Only that implementation
+    and the existing owners that still drive the session themselves (the
+    worksheet state, the MySQL proxy and composite transactions) may use it;
+    new code calls ``execute``.
+    """
+
+    @property
+    def principal(self) -> str: ...
+
+    @property
+    def handle(self) -> Any: ...
+
+    async def execute(
+        self,
+        sql: str,
+        *,
+        role: str,
+        database: str | None = None,
+        max_rows: int | None = None,
+        row_sink: RowSink | None = None,
+        parameters: BoundParameters | None = None,
+    ) -> QueryResult: ...
+
+
+class Engine(Protocol):
+    """The SQL engine Nova runs governed user SQL on."""
+
+    @property
+    def name(self) -> str: ...
+
+    def connect_as_caller(
+        self, username: str, password: str, *, database: str | None = None
+    ) -> AbstractAsyncContextManager[EngineSession]: ...
+
+    async def capabilities(self) -> EngineCapabilities: ...
+
+    def catalog(
+        self, context: ExecutionContext, password: Callable[[], str]
+    ) -> Any: ...
+
+    def output_schema(self, result: QueryResult) -> tuple[BoundColumn, ...]: ...
+
+    def transaction_runner(
+        self,
+        open_session: Callable[[ExecutionContext], AbstractAsyncContextManager[Any]],
+        audit: AuditCallback,
+    ) -> TransactionRunner: ...
+
