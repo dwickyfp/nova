@@ -638,9 +638,11 @@ fraction is a `DOUBLE`. `CURRENT_USER()` fails when the session has no
 signed-in user, as `CURRENT_ROLE()` does without an active role. `AVG` over
 an integer is `DECIMAL(38,4)`. A name outside the list is
 `NOVA_OBJECT_NOT_FOUND` with a `did you mean` hint, a synonym is
-`NOVA_SYNONYM_NOT_ALLOWED`, and a §4 function not yet planned
-(`CURRENT_QUERY_ID`, which needs the gateway's query ID) is
-`NOVA_FEATURE_UNSUPPORTED`. `FLATTEN` called in an expression is
+`NOVA_SYNONYM_NOT_ALLOWED`. Every §4 function is planned (NSQL-FN-001).
+Each statement a session runs gets a time-ordered (version 7) UUID query ID:
+`CURRENT_QUERY_ID()` returns it while the statement runs, and every error
+the statement raises carries it with a position (NSQL-ERR-001). `FLATTEN`
+called in an expression is
 `NOVA_SYNTAX_ERROR`, since it is a table function. A call that would match
 its signature only by casting an argument from one type family to another
 (string, number, date and time, boolean, binary) is `NOVA_TYPE_MISMATCH`, so

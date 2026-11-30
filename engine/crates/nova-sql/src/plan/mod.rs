@@ -42,7 +42,7 @@ use datafusion::sql::parser::Statement as DfStatement;
 use sqlparser::ast::{Ident, ObjectName, ObjectNamePart, Query};
 
 use crate::ast::{ParsedStatement, PropertyChange, PropertyValue, Statement, Use};
-use crate::error::{ErrorCode, NovaError, Result};
+use crate::error::{ErrorCode, NovaError, Position, Result};
 use crate::features::Phase;
 use crate::parser::NovaParser;
 use crate::validate::{ValidationContext, validate};
@@ -64,6 +64,8 @@ pub struct NovaSession {
     policy: Option<Arc<dyn policy::PolicyProvider>>,
     /// Session parameters set by `ALTER SESSION SET`, by upper-case key.
     parameters: BTreeMap<String, PropertyValue>,
+    /// The ID of the latest statement.
+    query_id: std::sync::Mutex<Option<String>>,
 }
 
 impl Default for NovaSession {
@@ -116,6 +118,7 @@ impl NovaSession {
             context::current_database("nova"),
             context::current_schema("public"),
             context::uuid_random(),
+            context::current_query_id(None),
         ] {
             ctx.register_udf(f);
         }
@@ -124,6 +127,7 @@ impl NovaSession {
             role: None,
             policy: None,
             parameters: BTreeMap::new(),
+            query_id: std::sync::Mutex::new(None),
         }
     }
 
@@ -232,12 +236,42 @@ impl NovaSession {
 
     /// Runs one query and collects its batches.
     pub async fn collect(&self, sql: &str) -> Result<Vec<RecordBatch>> {
-        self.sql(sql).await?.collect().await.map_err(engine_error)
+        let id = self.begin_statement();
+        let run = async {
+            let df = self.sql(sql).await?;
+            df.collect()
+                .await
+                .map_err(|e| engine_error(e).at_if_unset(Some(Position::new(1, 1))))
+        };
+        run.await.map_err(|e| tagged(e, &id))
+    }
+
+    /// The ID of the latest statement this session started, if any.
+    pub fn query_id(&self) -> Option<String> {
+        self.query_id.lock().ok().and_then(|q| q.clone())
+    }
+
+    /// Starts a statement: a new time-ordered query ID, which
+    /// `CURRENT_QUERY_ID()` returns while it runs and its errors carry.
+    fn begin_statement(&self) -> String {
+        let id = uuid::Uuid::now_v7().to_string();
+        self.ctx
+            .register_udf(context::current_query_id(Some(id.clone())));
+        if let Ok(mut q) = self.query_id.lock() {
+            *q = Some(id.clone());
+        }
+        id
     }
 
     /// Runs one statement: `USE DATABASE` and `USE SCHEMA` change where
-    /// unqualified names resolve; a query returns its batches.
+    /// unqualified names resolve; a query returns its batches. Every error
+    /// carries the statement's query ID and a position.
     pub async fn execute(&mut self, sql: &str) -> Result<Vec<RecordBatch>> {
+        let id = self.begin_statement();
+        self.run_statement(sql).await.map_err(|e| tagged(e, &id))
+    }
+
+    async fn run_statement(&mut self, sql: &str) -> Result<Vec<RecordBatch>> {
         let stmt = NovaParser::new().parse_one(sql)?;
         validate(
             &stmt,
@@ -246,6 +280,14 @@ impl NovaSession {
                 in_transaction: false,
             },
         )?;
+        let position = stmt.position;
+        self.run_parsed(&stmt)
+            .await
+            .map_err(|e| e.at_if_unset(Some(position)))
+    }
+
+    /// Runs a validated statement.
+    async fn run_parsed(&mut self, stmt: &ParsedStatement) -> Result<Vec<RecordBatch>> {
         match &stmt.statement {
             Statement::Use(Use::Database(name)) => {
                 let parts = parts(name);
@@ -283,13 +325,15 @@ impl NovaSession {
                 Ok(vec![])
             }
             Statement::Query(_) => {
-                let plan = self.plan(&stmt).await?;
+                let plan = self.plan(stmt).await?;
                 let df = self
                     .ctx
                     .execute_logical_plan(plan)
                     .await
                     .map_err(engine_error)?;
-                df.collect().await.map_err(engine_error)
+                df.collect()
+                    .await
+                    .map_err(|e| engine_error(e).at_if_unset(Some(stmt.position)))
             }
             other => Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,
@@ -436,6 +480,15 @@ fn in_zone(plan: LogicalPlan, zone: &str) -> datafusion::common::Result<LogicalP
         })
         .collect::<datafusion::common::Result<Vec<_>>>()?;
     LogicalPlanBuilder::from(plan).project(columns)?.build()
+}
+
+/// `e` with the statement's query ID, unless it has one.
+fn tagged(e: NovaError, id: &str) -> NovaError {
+    if e.query_id.is_some() {
+        e
+    } else {
+        e.with_query_id(id)
+    }
 }
 
 /// The parts of a name as stored: unquoted parts fold to lower case.

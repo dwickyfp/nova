@@ -282,3 +282,79 @@ fn nsql_type_008_dst_gap_and_overlap() {
         Ok("2024-03-31T04:30:00".into())
     );
 }
+
+/// Runs `statements` on one session; returns each statement's query ID and
+/// the last one's result or error.
+fn with_ids(
+    statements: &[&str],
+) -> (
+    Vec<String>,
+    Result<Vec<RecordBatch>, nova_sql::error::NovaError>,
+) {
+    let statements: Vec<String> = statements.iter().map(|s| s.to_string()).collect();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let mut s = session();
+            let mut ids = vec![];
+            let mut last = Ok(vec![]);
+            for sql in &statements {
+                last = rt.block_on(s.execute(sql));
+                ids.push(s.query_id().unwrap());
+            }
+            (ids, last)
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// `CURRENT_QUERY_ID()` is the ID of the running statement; every statement
+/// gets its own.
+#[test]
+fn current_query_id_names_the_statement() {
+    let (ids, last) = with_ids(&["select 1", "select current_query_id()"]);
+    let b = last.unwrap();
+    let shown =
+        arrow::util::display::ArrayFormatter::try_new(b[0].column(0).as_ref(), &Default::default())
+            .unwrap()
+            .value(0)
+            .to_string();
+    assert_eq!(shown, ids[1]);
+    assert_ne!(ids[0], ids[1]);
+    // A UUID version 7: time-ordered.
+    assert_eq!(ids[1].len(), 36);
+    assert_eq!(&ids[1][14..15], "7");
+}
+
+/// NSQL-ERR-001: an error from a running statement carries its code,
+/// SQLSTATE, line and column, the statement's query ID and its retry class.
+#[test]
+fn nsql_err_001_statement_errors_carry_query_id() {
+    for sql in [
+        "select nope from t",
+        "select 1 / (v - v) from t",
+        "select v from t where 1 = (select v from t union all select v from t)",
+    ] {
+        let (ids, last) = with_ids(&[sql]);
+        let e = last.unwrap_err();
+        let fields = e.fields();
+        let get = |k: &str| {
+            fields
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_else(|| panic!("{sql}: no {k}"))
+        };
+        assert_eq!(get("query_id"), ids[0], "{sql}");
+        assert_eq!(get("code"), e.code.as_str(), "{sql}");
+        assert_eq!(get("sqlstate"), e.code.sqlstate(), "{sql}");
+        assert_eq!(get("sqlstate").len(), 5, "{sql}");
+        get("line");
+        get("column");
+        get("retryable");
+    }
+}
