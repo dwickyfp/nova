@@ -1,6 +1,6 @@
 //! Error catalog and format (ADR-002 §5).
 
-mod support;
+use crate::support;
 
 use nova_sql::{CommitOutcome, ErrorCode, NovaError, Position, Retry};
 

@@ -17,23 +17,29 @@ ENGINE="$(cd "$(dirname "$0")/.." && pwd)"
 
 # Each code change links a new copy of a test or binary executable under a
 # new hash in target/debug/deps (`<name>-<16 hex>`, plus `.dSYM` on macOS);
-# cargo-gc never removes binaries. Keeps the newest copy of each name and
-# removes the older ones with their debug info and dep-info. Removing one
-# only costs a relink.
+# cargo-gc never removes binaries. Keeps the newest copy of each target and
+# removes the older ones with their debug info and dep-info. A target is the
+# name plus its root source file from the dep-info, since every crate's
+# integration tests are named `it` and a crate's lib tests and binary can
+# share a name. Removing one only costs a relink.
 prune_executables() {
   local deps="${CARGO_TARGET_DIR:-$ENGINE/target}/debug/deps"
   [ -d "$deps" ] || return 0
-  local seen=" " name stem freed=0
-  # Newest first, so the first file of each name is the one kept.
+  local seen="|" name key root freed=0
+  # Newest first, so the first file of each target is the one kept.
   while IFS= read -r name; do
     [ -f "$deps/$name" ] && [ -x "$deps/$name" ] || continue
-    stem="${name%-*}"
+    root=""
+    if [ -f "$deps/$name.d" ]; then
+      root="$(head -n 1 "$deps/$name.d" | awk '{print $2}')"
+    fi
+    key="${name%-*} $root"
     case "$seen" in
-    *" $stem "*)
+    *"|$key|"*)
       rm -rf -- "$deps/$name" "$deps/$name.dSYM" "$deps/$name.d"
       freed=$((freed + 1))
       ;;
-    *) seen="$seen$stem " ;;
+    *) seen="$seen$key|" ;;
     esac
   done < <(ls -t "$deps" | grep -E '^[A-Za-z0-9_]+-[0-9a-f]{16}$' || true)
   if [ "$freed" -gt 0 ]; then

@@ -15,8 +15,8 @@ rules apply; this guide adds the engine contracts.
   pinned exactly in `Cargo.toml`; an upgrade is its own pull request and
   reruns the parser corpus and validator inventory. After reviewing the new
   output, regenerate the golden corpus with
-  `NOVA_UPDATE_GOLDEN=1 cargo test -p nova-sql --test corpus` and update
-  `PINNED_SQLPARSER` in `tests/corpus.rs`.
+  `NOVA_UPDATE_GOLDEN=1 cargo test -p nova-sql --test it corpus::` and update
+  `PINNED_SQLPARSER` in `tests/it/corpus.rs`.
 - The admission validator (`src/validate.rs`) destructures every allowed
   upstream struct without `..`. Do not add `..` or a passing wildcard arm; a
   new field or variant is classified as handled, rewritten or rejected.
@@ -24,6 +24,11 @@ rules apply; this guide adds the engine contracts.
   an ID `pass` only when its whole case passes, `frontend` when only the
   parser/validator half does.
 - Keep the debug target lean: no release builds unless measuring.
+- A crate has at most one integration-test binary: `tests/it/main.rs` with a
+  module per area (`autotests = false` and one `[[test]] name = "it"`).
+  Each extra `tests/*.rs` binary links the whole stack again (about 350 MB).
+  Select a module with a name filter: `cargo test -p <crate> --test it
+  <module>::`.
 - Iceberg writes are Nova code in `nova-iceberg-write` on public iceberg-rust
   core types; no upstream contribution and no vendored fork. Every commit
   persists its intent first, carries the transaction marker and requires

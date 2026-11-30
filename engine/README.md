@@ -227,7 +227,8 @@ keeps only the newest executable of each name there (with its `.dSYM` and
 `.d`) after every command, which costs at most a relink. `[profile.dev]` in
 `Cargo.toml` keeps line tables only for workspace crates and no debug info
 for dependencies, so backtraces keep line numbers and each executable stays
-small. For local builds also set `CARGO_INCREMENTAL=0`, as CI does: the
+small. Each crate links one integration-test binary (`tests/it/`), not
+one per test file. For local builds also set `CARGO_INCREMENTAL=0`, as CI does: the
 incremental cache is the next largest directory and speeds up only repeated
 edits of one crate.
 
@@ -254,5 +255,5 @@ proves it and, for an ID that is not `pass`, the lane and wave that closes it
 Print coverage per family with:
 
 ```sh
-cargo test -p nova-sql --test conformance_registry coverage_report -- --nocapture
+cargo test -p nova-sql --test it conformance_registry::coverage_report -- --nocapture
 ```

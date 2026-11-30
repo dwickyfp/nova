@@ -6,6 +6,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+# One integration-test binary (tests/it): each extra binary links the
+# whole stack again.
+autotests = false
 
 [dependencies]
 sqlparser = { workspace = true }
@@ -32,3 +35,7 @@ ballista-executor = { workspace = true }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

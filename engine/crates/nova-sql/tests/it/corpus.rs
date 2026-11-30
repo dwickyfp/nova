@@ -5,9 +5,9 @@
 //! display and an AST fingerprint) and what `NovaParser` plus the validator
 //! decide. An sqlparser upgrade changes the file name and fails here until
 //! the new output is reviewed and regenerated with
-//! `NOVA_UPDATE_GOLDEN=1 cargo test -p nova-sql --test corpus`.
+//! `NOVA_UPDATE_GOLDEN=1 cargo test -p nova-sql --test it corpus::`.
 
-mod support;
+use crate::support;
 
 use std::fmt::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
