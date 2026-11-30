@@ -28,6 +28,9 @@ MIGRATED = (
     "sql_frontend/execution/adapters.py",
     "proxy/auth.py",
     "modules/viz/dataset_service.py",
+    "core/deps.py",
+    "modules/explorer/repository.py",
+    "modules/objects/repository.py",
 )
 
 

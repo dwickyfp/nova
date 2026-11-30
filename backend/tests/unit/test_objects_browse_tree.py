@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 import asyncmy.errors
 import pytest
 
+from app.core import database
 from app.modules.objects import repository as repo_module
 from app.modules.objects.repository import ObjectRepository
 
@@ -114,7 +115,7 @@ async def test_an_unsafe_role_is_refused_before_any_statement(monkeypatch):
             statements.append(sql)
 
     monkeypatch.setattr(repo_module, "decrypt_password", lambda value: "pw")
-    monkeypatch.setattr(repo_module.db, "user_conn", lambda username, password: Conn())
+    monkeypatch.setattr(database.db, "user_conn", lambda username, password: Conn())
     with pytest.raises(InvalidIdentifierError):
         await ObjectRepository().list_table_types(
             "sales", username="u", encrypted_password="e", role="ANALYST; DROP",
