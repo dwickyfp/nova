@@ -15,7 +15,7 @@ ADR approves a cutover.
 |---|---|
 | `nova-sql` | The Nova SQL frontend: error catalog, `NovaDialect`, `NovaParser` and the Nova AST, the admission validator, the feature registry, the canonical function registry and `NovaSession`, which plans validated queries with DataFusion through the Nova planner hooks |
 | `nova-iceberg` | Iceberg scan: pins a snapshot, plans row-group-aligned ranges with filter pruning, the distributed scan exec (deletion vectors, position/equality deletes, row lineage), Ballista codecs, per-process storage profiles (plans carry profile names, never credentials) and REST catalog resolution |
-| `nova-iceberg-write` | Nova-internal Iceberg writes on iceberg-rust core types: snapshot producer, REST commit with outcome classification, durable intents, transaction coordinator (UNKNOWN_COMMIT reconciliation, recovery, orphan cleanup), distributed INSERT through Ballista, INSERT OVERWRITE, copy-on-write and merge-on-read DELETE/UPDATE (v3 deletion vectors, v2 position deletes), row lineage, compaction. Unpartitioned tables only so far |
+| `nova-iceberg-write` | Nova-internal Iceberg writes on iceberg-rust core types: snapshot producer, REST commit with outcome classification, durable intents, transaction coordinator (UNKNOWN_COMMIT reconciliation, recovery, orphan cleanup), distributed INSERT through Ballista, INSERT OVERWRITE, copy-on-write and merge-on-read DELETE/UPDATE (v3 deletion vectors, v2 position deletes), row lineage, compaction. Partitioned tables with any single-column transform (identity, bucket, truncate, year, month, day, hour), written into the default spec |
 | `nova-testkit` | Dev-only test support: Iceberg Java fixture manifests, the canonical row form shared with the Java reference reader, in-process Ballista clusters, distribution and secret-leak checks, Polaris + MinIO test stack access |
 
 The workspace keeps a few modular crates and adds one only when it owns a
@@ -44,7 +44,8 @@ fixtures/generate.sh                     # test tables + reference rows in targe
 cargo test --workspace --locked -- --ignored
 ```
 
-The stack tests (`write_append`, `write_distributed`, `write_gate`) run
+The stack tests (`write_append`, `write_distributed`, `write_gate`,
+`write_partitioned`) run
 against `engine/test-stack/`: Polaris and MinIO as their own Compose project
 (`nova-engine-test`, ports 29110/29111 and 28191/28192 on 127.0.0.1). It never
 touches the Nova `docker` project:
