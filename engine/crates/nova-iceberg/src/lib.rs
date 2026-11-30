@@ -23,4 +23,4 @@ pub use codec::{NovaLogicalCodec, NovaPhysicalCodec, PayloadObserver};
 pub use exec::{NovaDistributedIcebergScanExec, NovaSliceableResolver};
 pub use planner::BindOptions;
 pub use provider::NovaIcebergTableProvider;
-pub use storage::{StorageProfile, StorageProfiles};
+pub use storage::{ObjectInfo, StorageProfile, StorageProfiles};

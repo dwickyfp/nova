@@ -100,6 +100,21 @@ impl Intent {
     }
 }
 
+/// One audited maintenance run (`maintenance_runs`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaintenanceRun {
+    pub run_id: String,
+    pub table: String,
+    /// `EXPIRE_SNAPSHOTS` or `REMOVE_ORPHANS`.
+    pub kind: String,
+    pub dry_run: bool,
+    /// `DONE`, `DRY_RUN`, `ABORTED` or `FAILED`.
+    pub outcome: String,
+    pub reason: Option<String>,
+    pub stats: serde_json::Value,
+    pub started_at_ms: i64,
+}
+
 /// Where intents are kept.
 #[derive(Clone)]
 pub enum IntentStore {
@@ -211,6 +226,86 @@ impl IntentStore {
                 ErrorKind::FeatureUnsupported,
                 "snapshot pins need the PostgreSQL store",
             )),
+        }
+    }
+
+    /// Appends one maintenance run to the audit (PostgreSQL store only;
+    /// maintenance refuses to run unaudited).
+    pub async fn record_maintenance(&self, run: &MaintenanceRun) -> Result<()> {
+        match self {
+            Self::Postgres(s) => {
+                let stats = run.stats.to_string();
+                s.client
+                    .execute(
+                        &format!(
+                            "INSERT INTO {}.maintenance_runs (run_id, table_name, kind, dry_run, \
+                               outcome, reason, stats, started_at) \
+                             VALUES ($1, $2, $3, $4, $5, $6, ($7::text)::jsonb, \
+                               to_timestamp($8::float8 / 1000))",
+                            s.schema
+                        ),
+                        &[
+                            &run.run_id,
+                            &run.table,
+                            &run.kind,
+                            &run.dry_run,
+                            &run.outcome,
+                            &run.reason,
+                            &stats,
+                            &(run.started_at_ms as f64),
+                        ],
+                    )
+                    .await
+                    .map_err(pg)?;
+                Ok(())
+            }
+            Self::File(_) => Err(Error::new(
+                ErrorKind::FeatureUnsupported,
+                "table maintenance needs the PostgreSQL store (its audit)",
+            )),
+        }
+    }
+
+    /// The audited maintenance runs of `table`, newest first.
+    pub async fn maintenance_runs(&self, table: &str) -> Result<Vec<MaintenanceRun>> {
+        match self {
+            Self::Postgres(s) => {
+                let rows = s
+                    .client
+                    .query(
+                        &format!(
+                            "SELECT run_id, table_name, kind, dry_run, outcome, reason, \
+                               stats::text, (extract(epoch FROM started_at) * 1000)::float8 \
+                             FROM {}.maintenance_runs WHERE table_name = $1 \
+                             ORDER BY started_at DESC, run_id DESC",
+                            s.schema
+                        ),
+                        &[&table],
+                    )
+                    .await
+                    .map_err(pg)?;
+                rows.iter()
+                    .map(|r| {
+                        let stats: String = r.get(6);
+                        Ok(MaintenanceRun {
+                            run_id: r.get(0),
+                            table: r.get(1),
+                            kind: r.get(2),
+                            dry_run: r.get(3),
+                            outcome: r.get(4),
+                            reason: r.get(5),
+                            stats: serde_json::from_str(&stats).map_err(|e| {
+                                Error::new(
+                                    ErrorKind::DataInvalid,
+                                    format!("maintenance stats: {e}"),
+                                )
+                            })?,
+                            started_at_ms: r.get::<_, f64>(7) as i64,
+                        })
+                    })
+                    .collect()
+            }
+            Self::File(_) => Ok(vec![]),
         }
     }
 

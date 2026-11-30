@@ -272,6 +272,24 @@ impl SnapshotPins {
         Ok(n == 1)
     }
 
+    /// Metadata files that active pins on `table` read (kept by the orphan
+    /// sweep even when the table's metadata log no longer lists them).
+    pub async fn active_metadata_locations(&self, table: &str) -> Result<Vec<String>> {
+        let rows = self
+            .client
+            .query(
+                &format!(
+                    "SELECT DISTINCT metadata_location FROM {}.snapshot_pins \
+                     WHERE table_name = $1 AND state = 'ACTIVE'",
+                    self.schema
+                ),
+                &[&table],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+
     /// Which of `candidates` an active pin holds now (read-only; for a dry
     /// run, so it blocks nothing and may be stale by the time it returns).
     pub async fn protected(&self, table: &str, candidates: &[i64]) -> Result<Vec<i64>> {
