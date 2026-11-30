@@ -69,6 +69,25 @@ All StarRocks tables are copied to Iceberg v3 tables managed by Nova (Polaris ca
 
 Production stays one single-host Compose file, as in the accepted production target. The Rust gateway, scheduler, executors, Polaris and object storage run as services in that file. High availability in roadmap wave W4 means process-level supervision and recovery on that host, not cross-host failover.
 
+## Addendum: storage layer for M1 (2026-11-30)
+
+Two decisions refine D1.4 (the Polaris second layer). The team lead decided
+both on 2026-11-30. The production-shaped catalog stack in
+[`engine/catalog-stack/`](../../../engine/catalog-stack/README.md) implements
+the Polaris side.
+
+1. **One Polaris principal per engine function.** Planner, executor, writer
+   and maintenance each authenticate as their own principal, with a catalog
+   role granted per catalog or namespace. Polaris bounds what each engine
+   process can touch on storage. Per-user and per-role decisions stay in the
+   Nova policy engine; Nova roles are not synchronized into Polaris.
+2. **Executors load their own vended credentials.** Each executor
+   authenticates as the executor principal and loads short-lived,
+   table-scoped storage credentials from Polaris, cached until they expire.
+   Plans and tasks never carry credentials, and engine processes hold no
+   static storage keys. A test asserts that no credential appears in a
+   serialized plan or task.
+
 ## Changes to existing contracts at cutover
 
 These root-contract statements change when the cutover lands (W5), and the root `AGENTS.md` and scoped guides are updated in that same change:

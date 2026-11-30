@@ -19,7 +19,9 @@ mod context;
 mod datetime;
 mod functions;
 mod lower;
+mod object;
 pub mod policy;
+mod sample;
 mod semantics;
 pub mod types;
 mod variant;
@@ -35,9 +37,9 @@ use datafusion::logical_expr::planner::ExprPlanner;
 use datafusion::optimizer::{Analyzer, AnalyzerRule};
 use datafusion::prelude::{DataFrame, SessionConfig, SessionContext};
 use datafusion::sql::parser::Statement as DfStatement;
-use sqlparser::ast::Query;
+use sqlparser::ast::{Ident, ObjectName, ObjectNamePart, Query};
 
-use crate::ast::{ParsedStatement, Statement};
+use crate::ast::{ParsedStatement, Statement, Use};
 use crate::error::{ErrorCode, NovaError, Result};
 use crate::features::Phase;
 use crate::parser::NovaParser;
@@ -91,7 +93,11 @@ impl NovaSession {
             .with_analyzer_rules(analyzer_rules)
             .build();
         let ctx = SessionContext::new_with_state(state);
-        for f in variant::udfs().into_iter().chain(datetime::udfs()) {
+        for f in variant::udfs()
+            .into_iter()
+            .chain(datetime::udfs())
+            .chain(object::udfs())
+        {
             ctx.register_udf(f);
         }
         for name in ["greatest", "least"] {
@@ -158,6 +164,7 @@ impl NovaSession {
             .at(stmt.position));
         };
         let mut query = query.as_ref().clone();
+        let samples = sample::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         lower::lower_expressions(&mut query, &stmt.type_refs)
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         while let Some(probe) = lower::find_expansion(&query) {
@@ -166,6 +173,7 @@ impl NovaSession {
                 .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         }
         let plan = self.plan_query(query).await?;
+        let plan = sample::apply(plan, &samples).map_err(engine_error)?;
         match &self.policy {
             None => Ok(plan),
             Some(provider) => {
@@ -213,6 +221,117 @@ impl NovaSession {
     pub async fn collect(&self, sql: &str) -> Result<Vec<RecordBatch>> {
         self.sql(sql).await?.collect().await.map_err(engine_error)
     }
+
+    /// Runs one statement: `USE DATABASE` and `USE SCHEMA` change where
+    /// unqualified names resolve; a query returns its batches.
+    pub async fn execute(&mut self, sql: &str) -> Result<Vec<RecordBatch>> {
+        let stmt = NovaParser::new().parse_one(sql)?;
+        validate(
+            &stmt,
+            &ValidationContext {
+                release: Phase::V1,
+                in_transaction: false,
+            },
+        )?;
+        match &stmt.statement {
+            Statement::Use(Use::Database(name)) => {
+                let parts = parts(name);
+                let [database] = parts.as_slice() else {
+                    return Err(NovaError::new(
+                        ErrorCode::SyntaxError,
+                        "USE DATABASE takes a one-part name",
+                    )
+                    .at(stmt.position));
+                };
+                self.use_schema(database, "public")
+                    .map_err(|e| e.at(stmt.position))?;
+                Ok(vec![])
+            }
+            Statement::Use(Use::Schema(name)) => {
+                let parts = parts(name);
+                let (database, schema) = match parts.as_slice() {
+                    [schema] => (self.current().0, schema.clone()),
+                    [database, schema] => (database.clone(), schema.clone()),
+                    _ => {
+                        return Err(NovaError::new(
+                            ErrorCode::SyntaxError,
+                            "USE SCHEMA takes a schema or database.schema name",
+                        )
+                        .at(stmt.position));
+                    }
+                };
+                self.use_schema(&database, &schema)
+                    .map_err(|e| e.at(stmt.position))?;
+                Ok(vec![])
+            }
+            Statement::Query(_) => {
+                let plan = self.plan(&stmt).await?;
+                let df = self
+                    .ctx
+                    .execute_logical_plan(plan)
+                    .await
+                    .map_err(engine_error)?;
+                df.collect().await.map_err(engine_error)
+            }
+            other => Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!(
+                    "the session does not run {} statements yet",
+                    other.kind_name()
+                ),
+            )
+            .at(stmt.position)),
+        }
+    }
+
+    /// The database and schema unqualified names resolve in.
+    pub fn current(&self) -> (String, String) {
+        let state = self.ctx.state();
+        let c = &state.config_options().catalog;
+        (c.default_catalog.clone(), c.default_schema.clone())
+    }
+
+    /// Resolves unqualified names in `database.schema`, which must exist.
+    fn use_schema(&mut self, database: &str, schema: &str) -> Result<()> {
+        let Some(catalog) = self.ctx.catalog(database) else {
+            return Err(NovaError::new(
+                ErrorCode::ObjectNotFound,
+                format!("database {database} does not exist"),
+            ));
+        };
+        if catalog.schema(schema).is_none() {
+            return Err(NovaError::new(
+                ErrorCode::ObjectNotFound,
+                format!("schema {database}.{schema} does not exist"),
+            ));
+        }
+        {
+            let state = self.ctx.state_ref();
+            let mut state = state.write();
+            let options = state.config_mut().options_mut();
+            options.catalog.default_catalog = database.to_owned();
+            options.catalog.default_schema = schema.to_owned();
+        }
+        self.ctx.register_udf(context::current_database(database));
+        self.ctx.register_udf(context::current_schema(schema));
+        Ok(())
+    }
+}
+
+/// The parts of a name as stored: unquoted parts fold to lower case.
+fn parts(name: &ObjectName) -> Vec<String> {
+    name.0
+        .iter()
+        .map(|p| match p {
+            ObjectNamePart::Identifier(Ident {
+                value,
+                quote_style: None,
+                ..
+            }) => value.to_lowercase(),
+            ObjectNamePart::Identifier(id) => id.value.clone(),
+            other => other.to_string(),
+        })
+        .collect()
 }
 
 /// Maps an engine error to the Nova catalog. Messages name the failing
@@ -296,6 +415,13 @@ fn arrow_error(a: &ArrowError) -> NovaError {
         // A numeric value that does not fit its target type: Arrow reports
         // it as a cast error with this wording.
         ArrowError::CastError(m) if m.starts_with("Can't cast value") || m.contains("verflow") => {
+            NovaError::new(
+                ErrorCode::NumericOutOfRange,
+                "a value is out of range for its type",
+            )
+        }
+        // A decimal with more digits than its precision.
+        ArrowError::InvalidArgumentError(m) if m.contains("too large to store in a Decimal") => {
             NovaError::new(
                 ErrorCode::NumericOutOfRange,
                 "a value is out of range for its type",

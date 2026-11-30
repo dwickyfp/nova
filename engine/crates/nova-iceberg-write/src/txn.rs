@@ -20,7 +20,7 @@ use std::time::Duration;
 use iceberg::io::FileIO;
 use iceberg::spec::MAIN_BRANCH;
 use iceberg::table::Table;
-use iceberg::{Error, ErrorKind, Result, TableIdent};
+use iceberg::{Error, Result, TableIdent};
 use nova_iceberg::StorageProfiles;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -151,24 +151,24 @@ impl Coordinator {
         batches: Vec<datafusion::arrow::record_batch::RecordBatch>,
     ) -> Result<Vec<SpecFile>> {
         let md = txn.base.metadata();
-        if !md.default_partition_spec().is_unpartitioned() {
-            return Err(Error::new(
-                ErrorKind::FeatureUnsupported,
-                "Nova writer: partitioned tables are not supported yet",
-            ));
-        }
+        let spec = md.default_partition_spec().clone();
+        let spec_id = spec.spec_id();
         let schema = files::write_schema(md.current_schema(), with_lineage)?;
         let io = self.file_io(&txn.intent.write_prefix)?;
         let opts = files::WriteOptions::from_table(md)?;
-        let written =
-            files::write_data_files(&io, schema, &txn.intent.write_prefix, name, &opts, batches)
-                .await?;
+        let written = files::write_data_files(
+            &io,
+            schema,
+            spec,
+            &txn.intent.write_prefix,
+            name,
+            &opts,
+            batches,
+        )
+        .await?;
         Ok(written
             .into_iter()
-            .map(|file| SpecFile {
-                file,
-                spec_id: md.default_partition_spec_id(),
-            })
+            .map(|file| SpecFile { file, spec_id })
             .collect())
     }
 

@@ -9,6 +9,7 @@
 //! decides which attempt per partition commits. Plans carry the profile name
 //! and prefix only, never storage configuration.
 
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::Arc;
 
@@ -47,7 +48,7 @@ use nova_iceberg::{
 use prost::Message;
 use uuid::Uuid;
 
-use crate::files::{self, DataWriter};
+use crate::files::{self, TableWriter};
 use crate::producer::SpecFile;
 use crate::txn::{FRAGMENT_DIR, Fragment, Txn};
 
@@ -80,7 +81,17 @@ pub struct WriteBinding {
     /// Partition count of the whole write (0: this exec's own count).
     #[prost(uint32, tag = "10")]
     pub total_partitions: u32,
+    /// The table's write properties the writer honours (compression codec,
+    /// target file size). No credentials: storage comes from the profile.
+    #[prost(btree_map = "string, string", tag = "11")]
+    pub write_properties: BTreeMap<String, String>,
 }
+
+/// Table properties a write task reads (see [`files::WriteOptions`]).
+const WRITE_PROPERTIES: [&str; 2] = [
+    "write.parquet.compression-codec",
+    "write.target-file-size-bytes",
+];
 
 fn dfe(e: impl fmt::Display) -> DataFusionError {
     DataFusionError::External(e.to_string().into())
@@ -90,11 +101,12 @@ impl WriteBinding {
     pub fn for_txn(txn: &Txn, storage_profile: &str) -> Result<Self> {
         let md = txn.base.metadata();
         let spec = md.default_partition_spec();
-        if !spec.is_unpartitioned() {
-            return Err(DataFusionError::NotImplemented(
-                "Nova writer: partitioned tables are not supported yet".into(),
-            ));
-        }
+        // Fail at planning, not in a task, on properties the writer rejects.
+        files::WriteOptions::from_table(md).map_err(dfe)?;
+        let write_properties = WRITE_PROPERTIES
+            .iter()
+            .filter_map(|k| md.properties().get(*k).map(|v| (k.to_string(), v.clone())))
+            .collect();
         let arrow = files::arrow_schema(md.current_schema()).map_err(dfe)?;
         // The target schema without Iceberg field-id metadata, as SQL sees it.
         let plain = ArrowSchema::new(
@@ -120,6 +132,7 @@ impl WriteBinding {
             fail_partition_after_fragment: 0,
             global_partitions: vec![],
             total_partitions: 0,
+            write_properties,
         })
     }
 }
@@ -298,15 +311,24 @@ impl ExecutionPlan for NovaIcebergWriteExec {
             let schema: Schema = serde_json::from_str(&b.iceberg_schema_json).map_err(dfe)?;
             let schema = Arc::new(schema);
             let spec: PartitionSpec = serde_json::from_str(&b.partition_spec_json).map_err(dfe)?;
+            let spec = Arc::new(spec);
+            let props: HashMap<String, String> = b.write_properties.clone().into_iter().collect();
+            let opts = files::WriteOptions::from_properties(&props).map_err(dfe)?;
             let fv = match b.format_version {
                 3 => FormatVersion::V3,
                 _ => FormatVersion::V2,
             };
             let attempt = Uuid::now_v7().simple().to_string();
             let name = format!("p{partition:05}-{attempt}");
-            let mut w = DataWriter::new(&io, schema.clone(), &b.write_prefix, &name)
-                .await
-                .map_err(dfe)?;
+            let mut w = TableWriter::new(
+                &io,
+                schema.clone(),
+                spec.clone(),
+                &b.write_prefix,
+                &name,
+                &opts,
+            )
+            .map_err(dfe)?;
             while let Some(batch) = input.next().await {
                 w.write(&batch?).await.map_err(dfe)?;
             }

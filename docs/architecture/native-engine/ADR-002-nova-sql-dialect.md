@@ -638,9 +638,28 @@ fraction is a `DOUBLE`. `CURRENT_USER()` fails when the session has no
 signed-in user, as `CURRENT_ROLE()` does without an active role. `AVG` over
 an integer is `DECIMAL(38,4)`. A name outside the list is
 `NOVA_OBJECT_NOT_FOUND` with a `did you mean` hint, a synonym is
-`NOVA_SYNONYM_NOT_ALLOWED`, and a §4 function not yet lowered (the object and
-mask functions, `OBJECT_AGG`, `PERCENTILE_DISC`, `CURRENT_QUERY_ID`) is
-`NOVA_FEATURE_UNSUPPORTED`.
+`NOVA_SYNONYM_NOT_ALLOWED`, and a §4 function not yet planned (`FLATTEN`, a
+table function, and `CURRENT_QUERY_ID`, which needs the gateway's query ID)
+is `NOVA_FEATURE_UNSUPPORTED`. `PERCENTILE_DISC(p)` returns the
+`ceil(p × n)`-th non-`NULL` value in the `WITHIN GROUP` order (at least the
+first). `p` must be a literal from 0 to 1, and the function is not yet
+available with `OVER`. `OBJECT_AGG(k, v)` builds one object per group from
+its non-`NULL` pairs; a key repeated in a group is
+`NOVA_CONSTRAINT_VIOLATION`.
+
+Object functions (`plan/object.rs`) leave out a pair whose key or value is
+SQL `NULL` and keep a JSON `null`. A key given twice, or an `OBJECT_INSERT`
+of an existing key without `TRUE` as the fourth argument, is
+`NOVA_CONSTRAINT_VIOLATION`. `OBJECT_KEYS` returns `ARRAY(VARCHAR)` in the
+variant's key order, and `NULL` for a variant that is not an object.
+`OBJECT_INSERT` and `OBJECT_DELETE` on such a variant are
+`NOVA_TYPE_MISMATCH`. The masks follow Ranger's semantics:
+
+- `MASK_SHAPE` replaces upper-case letters with `X`, lower-case letters with
+  `x` and digits with `n`, for any script.
+- `MASK_HASH` is the hex SHA-256 of the value's text.
+- `MASK_YEAR` keeps only the year: the first instant of that year, in the
+  argument's type.
 
 Date and time functions (`plan/datetime.rs`) follow these rules:
 
@@ -685,6 +704,27 @@ replaces each masked column with its mask, cast to the column's type. The
 hook fails closed. A provider error, a missing active role or a mask for an
 unknown column fails the query. `CURRENT_ROLE()` returns the session's
 active role.
+
+Sampling (`plan/sample.rs`). The validator admits only the dialect's
+form on a named table: `SAMPLE (n ROWS)` or `SAMPLE (p PERCENT)` with
+`0 ≤ p ≤ 100`, an optional `SEED (s)`, and the alias after the clause. A
+sample on a subquery or table function stays held (NSQL-VAL-005).
+`TABLESAMPLE` and `REPEATABLE` are rejected synonyms, and method keywords are
+syntax errors. The lowering pass wraps the table in an internal derived table.
+After planning, the operator goes under it: `n ROWS` sorts on a sample key
+and keeps `n` rows, and `p PERCENT` keeps each row whose key is below
+`p/100`. Without a seed the key is `RANDOM()`. With `SEED (s)` it is a hash
+of `s` and the row's values: Arrow row encoding, FNV-1a and a splitmix64
+finish, all portable. The same seed on the same snapshot therefore gives the
+same sample on any machine.
+
+Session statements (`NovaSession::execute`): `USE DATABASE d` resolves
+unqualified names in `d.public`, and `USE SCHEMA s` or `USE SCHEMA d.s` in
+that schema. Both fail with `NOVA_OBJECT_NOT_FOUND` and leave the session
+unchanged when the target does not exist. `CURRENT_DATABASE()` and
+`CURRENT_SCHEMA()` follow them, and an unresolved name is never looked up in
+another schema. `USE ROLE` waits for the Nova policy store, since it must
+check the role's grants.
 
 DataFusion's `enable_ident_normalization` stays on, which gives the lowercase
 folding of Q1 without Nova code. Platform statements (DDL, stream, task,

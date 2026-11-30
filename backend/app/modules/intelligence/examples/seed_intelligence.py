@@ -22,7 +22,6 @@ from pathlib import Path
 import yaml  # type: ignore[import-untyped]
 
 from app.core.config import settings
-from app.core.database import db
 from app.core.security import encrypt_password
 from app.modules.agents.semantic.compiler import SemanticCompiler
 from app.modules.agents.semantic.ir import SemanticModelIR
@@ -44,6 +43,13 @@ from app.modules.intelligence.semantic_views import (
     SemanticViewVersionCreate,
     semantic_view_service,
 )
+from app.sql_frontend.engine import current_engine
+
+
+def _admin():
+    """Engine administration for this module (system_metadata)."""
+    return current_engine().admin("system_metadata")
+
 
 DEMO_NAME = "nova_sales_360"
 EXAMPLE = Path(__file__).resolve().parents[2] / "agents/examples/nova_sales.ossie.yaml"
@@ -104,7 +110,7 @@ async def _wait_search(name: str, user: dict) -> dict:
 
 
 async def seed(embedding_alias: str | None = None) -> dict[str, str]:
-    await db.init_system_pool()
+    await current_engine().admin("engine_lifecycle").start()
     user = _user()
     try:
         entities = {item.name: item for item in await entity_registry.list(user)}
@@ -226,7 +232,7 @@ async def seed(embedding_alias: str | None = None) -> dict[str, str]:
                 ), user,
             )
             training_id = result["id"]
-        first_order = await db.execute_system("SELECT order_id FROM NOVA_DEMO.orders LIMIT 1")
+        first_order = await _admin().execute("SELECT order_id FROM NOVA_DEMO.orders LIMIT 1")
         if first_order["rows"]:
             await feature_store.lookup(
                 group_name,
@@ -243,7 +249,7 @@ async def seed(embedding_alias: str | None = None) -> dict[str, str]:
             "role": "ACCOUNTADMIN (assigned to nova_admin)",
         }
     finally:
-        await db.close_system_pool()
+        await current_engine().admin("engine_lifecycle").stop()
 
 
 def main() -> None:

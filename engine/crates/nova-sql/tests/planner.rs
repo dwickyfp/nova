@@ -637,7 +637,7 @@ fn unknown_and_unavailable_functions() {
         ErrorCode::ObjectNotFound
     );
     assert_eq!(
-        fails("select object_keys(parse_json('{}'))"),
+        fails("select current_query_id()"),
         ErrorCode::FeatureUnsupported
     );
 }
@@ -823,4 +823,243 @@ fn text_to_dates_and_timestamps() {
     assert_eq!(e.code, ErrorCode::InvalidCast);
     assert!(!e.message.contains("31/02"), "{}", e.message);
     assert_eq!(fails("select to_date('nope')"), ErrorCode::InvalidCast);
+}
+
+/// `OBJECT_CONSTRUCT`, `OBJECT_KEYS`, `OBJECT_INSERT` and `OBJECT_DELETE`.
+#[test]
+fn object_functions() {
+    assert_eq!(
+        rows(
+            "select to_json(object_construct('n', name, 's', salary, 'gone', null, \
+             'j', parse_json('null'))) as o from emp where name = 'ana'"
+        ),
+        ["{\"j\":null,\"n\":\"ana\",\"s\":300}"]
+    );
+    assert_eq!(
+        rows(
+            "select object_keys(parse_json('{\"b\": 1, \"a\": {\"c\": 2}}')) as k, \
+             object_keys(parse_json('[1]')) as n"
+        ),
+        ["[a, b]|NULL"]
+    );
+    assert_eq!(
+        rows(
+            "select to_json(object_insert(parse_json('{\"a\": 1}'), 'b', 2)) as i, \
+             to_json(object_insert(parse_json('{\"a\": 1}'), 'a', 'x', true)) as u, \
+             to_json(object_delete(parse_json('{\"a\": 1, \"b\": {\"c\": 2}, \"d\": 3}'), 'a', 'd')) as d"
+        ),
+        ["{\"a\":1,\"b\":2}|{\"a\":\"x\"}|{\"b\":{\"c\":2}}"]
+    );
+    assert_eq!(
+        fails("select object_construct('a', 1, 'a', 2)"),
+        ErrorCode::ConstraintViolation
+    );
+    let e = error("select object_insert(parse_json('{\"a\": 1}'), 'a', 2)");
+    assert_eq!(e.code, ErrorCode::ConstraintViolation);
+    assert!(e.hint.is_some());
+    assert_eq!(
+        fails("select object_delete(parse_json('[1]'), 'a')"),
+        ErrorCode::TypeMismatch
+    );
+    assert_eq!(
+        fails("select object_construct(1, 2)"),
+        ErrorCode::TypeMismatch
+    );
+}
+
+/// Ranger mask semantics: `MASK_SHAPE`, `MASK_HASH` and `MASK_YEAR`.
+#[test]
+fn mask_functions() {
+    assert_eq!(
+        rows(
+            "select mask_shape('Ab-9 é') as s, mask_shape(null) as n, \
+             mask_hash('abc') as h, mask_year(date '2024-07-19') as y, \
+             mask_year(timestamp '2024-07-19 10:00:00') as t"
+        ),
+        [
+            "Xx-n x|NULL|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\
+             |2024-01-01|2024-01-01T00:00:00"
+        ]
+    );
+    assert_eq!(fails("select mask_year('2024')"), ErrorCode::TypeMismatch);
+}
+
+/// `PERCENTILE_DISC` returns an actual value of the group: the first whose
+/// cumulative share reaches the fraction. NULLs are ignored.
+#[test]
+fn percentile_disc() {
+    assert_eq!(
+        sorted(
+            "select dept, percentile_disc(0.5) within group (order by salary) as m, \
+             percentile_disc(0) within group (order by salary) as lo, \
+             percentile_disc(1) within group (order by salary desc) as d \
+             from emp group by dept"
+        ),
+        ["eng|200|200|200", "ops|150|100|100"]
+    );
+    assert_eq!(
+        rows("select percentile_disc(0.5) within group (order by x) as m from n"),
+        ["1"]
+    );
+    assert_eq!(
+        rows("select percentile_disc(0.5) within group (order by x) as m from n where x > 10"),
+        ["NULL"]
+    );
+    assert_eq!(
+        fails("select percentile_disc(1.5) within group (order by salary) from emp"),
+        ErrorCode::InvalidProperty
+    );
+    assert_eq!(
+        fails("select percentile_disc(0.5) from emp"),
+        ErrorCode::SyntaxError
+    );
+}
+
+/// `OBJECT_AGG` builds one object per group from its non-NULL pairs.
+#[test]
+fn object_agg() {
+    assert_eq!(
+        sorted("select dept, to_json(object_agg(name, salary)) as o from emp group by dept"),
+        [
+            "eng|{\"ana\":300,\"bo\":200}",
+            "ops|{\"cy\":100,\"di\":250,\"ed\":150}"
+        ]
+    );
+    assert_eq!(
+        rows(
+            "select to_json(object_agg(k, parse_json(v))) as o \
+             from (values ('a', '[1]'), ('b', null), (null, '2')) as t(k, v)"
+        ),
+        ["{\"a\":[1]}"]
+    );
+    assert_eq!(
+        fails("select object_agg(dept, salary) from emp"),
+        ErrorCode::ConstraintViolation
+    );
+}
+
+/// NSQL-LEX-007: non-reserved keywords work as column names in a query.
+#[test]
+fn nsql_lex_007_non_reserved_keywords_as_names() {
+    assert_eq!(
+        rows(
+            "select stream, task, snapshot as stage from \
+             (values (1, 2, 3)) as t(stream, task, snapshot) where stream = 1"
+        ),
+        ["1|2|3"]
+    );
+    assert_eq!(run("select 1 as policy, 2 as stage").0, ["policy", "stage"]);
+}
+
+/// NSQL-EXPR-002: for every castable pair, a value that does not convert is
+/// `NULL` under `TRY_CAST` and fails under `CAST`; a value that converts is
+/// the same under both.
+#[test]
+fn nsql_expr_002_try_cast_matrix() {
+    let failing = [
+        ("'x'", "SMALLINT"),
+        ("'x'", "INT"),
+        ("'x'", "BIGINT"),
+        ("'x'", "DECIMAL(10,2)"),
+        ("'x'", "REAL"),
+        ("'x'", "DOUBLE"),
+        ("'x'", "BOOLEAN"),
+        ("'x'", "DATE"),
+        ("'x'", "TIME"),
+        ("'x'", "TIMESTAMP"),
+        ("'x'", "TIMESTAMPTZ"),
+        ("'x'", "UUID"),
+        ("'2024-02-30'", "DATE"),
+        ("'99999999999'", "INT"),
+        ("99999999999", "INT"),
+        ("70000", "SMALLINT"),
+        ("123.456", "DECIMAL(4,2)"),
+        ("1e30", "BIGINT"),
+        ("parse_json('\"x\"')", "INT"),
+        ("parse_json('[1]')", "DATE"),
+    ];
+    for (value, to) in failing {
+        assert_eq!(
+            rows(&format!("select try_cast({value} as {to}) as v")),
+            ["NULL"],
+            "try_cast({value} as {to})"
+        );
+        let code = fails(&format!("select cast({value} as {to}) as v"));
+        assert!(
+            matches!(code, ErrorCode::InvalidCast | ErrorCode::NumericOutOfRange),
+            "cast({value} as {to}): {code:?}"
+        );
+    }
+    let converting = [
+        ("'12'", "INT", "12"),
+        ("'1.25'", "DECIMAL(10,2)", "1.25"),
+        ("'true'", "BOOLEAN", "true"),
+        ("'2024-02-29'", "DATE", "2024-02-29"),
+        ("'10:11:12'", "TIME", "10:11:12"),
+        ("'2024-02-29 10:11:12'", "TIMESTAMP", "2024-02-29T10:11:12"),
+        ("12", "VARCHAR", "12"),
+        ("parse_json('7')", "INT", "7"),
+        (
+            "cast('{A1A2A3A4-B1B2-C1C2-D1D2-D3D4D5D6D7D8}' as UUID)",
+            "VARCHAR",
+            "a1a2a3a4-b1b2-c1c2-d1d2-d3d4d5d6d7d8",
+        ),
+    ];
+    for (value, to, want) in converting {
+        for f in ["cast", "try_cast"] {
+            assert_eq!(
+                rows(&format!("select {f}({value} as {to}) as v")),
+                [want],
+                "{f}({value} as {to})"
+            );
+        }
+    }
+}
+
+/// NSQL-QRY-012: `SAMPLE (n ROWS)` returns `n` rows (all, when there are
+/// fewer); with `SEED` the sample repeats on the same data.
+#[test]
+fn nsql_qry_012_sample() {
+    for (n, want) in [(0, "0"), (3, "3"), (5, "5"), (10, "5")] {
+        assert_eq!(
+            rows(&format!("select count(*) as c from emp sample ({n} rows)")),
+            [want],
+            "{n} rows"
+        );
+    }
+    assert_eq!(
+        rows("select count(*) as c from emp sample (100 percent)"),
+        ["5"]
+    );
+    assert_eq!(
+        rows("select count(*) as c from emp sample (0 percent)"),
+        ["0"]
+    );
+    let seeded = |seed: i64| {
+        sorted(&format!(
+            "select e.name from emp sample (2 rows) seed ({seed}) as e"
+        ))
+    };
+    for seed in [1, 7, 42] {
+        let first = seeded(seed);
+        assert_eq!(first.len(), 2);
+        assert_eq!(seeded(seed), first, "seed {seed}");
+    }
+    let distinct: std::collections::BTreeSet<_> = (0..20).map(seeded).collect();
+    assert!(distinct.len() > 1, "every seed chose the same rows");
+    let percent = |seed: i64| {
+        sorted(&format!(
+            "select name from emp sample (50 percent) seed ({seed})"
+        ))
+    };
+    assert_eq!(percent(3), percent(3));
+    // The sample applies to its own table only.
+    assert_eq!(
+        rows(
+            "select count(*) as c from emp sample (1 rows) seed (5) \
+             join emp as all_emp on emp.dept = all_emp.dept"
+        )
+        .len(),
+        1
+    );
 }

@@ -44,8 +44,8 @@ q.table_flatten	OK:Query	SELECT * FROM TABLE(FLATTEN(INPUT => PARSE_JSON('[1,2]'
 q.cte_recursive	OK:Query	WITH RECURSIVE r (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 5) SELECT * FROM r	3e042590f173b5cc	OK:query
 q.minus	OK:Query	SELECT a FROM t MINUS SELECT a FROM u	280e711e6a9eddf3	ERR:NOVA_SYNONYM_NOT_ALLOWED
 q.union_by_name	OK:Query	SELECT a, b FROM t UNION ALL BY NAME SELECT b, a FROM u	ebb3496f96a4c78a	OK:query
-q.sample_rows	OK:Query	SELECT * FROM t SAMPLE (10 ROWS)	c88736cd607612d9	ERR:NOVA_FEATURE_UNSUPPORTED
-q.sample_block_seed	OK:Query	SELECT * FROM t TABLESAMPLE SYSTEM (5) SEED (42)	71ee2d9d570800bf	ERR:NOVA_SYNONYM_NOT_ALLOWED
+q.sample_rows	OK:Query	SELECT * FROM t SAMPLE (10 ROWS)	1e542ccd3662534e	OK:query
+q.sample_block_seed	OK:Query	SELECT * FROM t TABLESAMPLE SYSTEM (5) SEED (42)	a8b7defe689509ae	ERR:NOVA_SYNONYM_NOT_ALLOWED
 q.select_exclude	OK:Query	SELECT * EXCLUDE (a, b) FROM t	339cba45d2ab50b8	OK:query
 q.select_rename	OK:Query	SELECT * RENAME (a AS x) FROM t	d4751b677dba0563	OK:query
 q.select_replace	OK:Query	SELECT * REPLACE (UPPER(b) AS b) FROM t	af678cbe40a24af3	OK:query

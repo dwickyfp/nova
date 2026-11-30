@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.core import database as core_database
 from app.modules.auth import service as service_module
 from app.modules.auth.service import AuthService
 
@@ -90,7 +91,16 @@ async def test_change_password_clears_the_flag(service, monkeypatch):
 
     monkeypatch.setattr(service, "verify_credentials", verify)
     monkeypatch.setattr(service_module, "clear_must_change_password", clear)
-    monkeypatch.setattr(service_module.db, "execute_system", execute_system)
+    monkeypatch.setattr(core_database.db, "execute_system", execute_system)
+    from app.common import audit
+
+    audit_rows: list[dict] = []
+
+    async def write_audit_log(**event):
+        audit_rows.append(event)
+        return "qid"
+
+    monkeypatch.setattr(audit, "write_audit_log", write_audit_log)
 
     from app.modules.access_control.security_context import SecurityContext
     result = await service.change_password(
@@ -100,3 +110,9 @@ async def test_change_password_clears_the_flag(service, monkeypatch):
 
     assert result["status"] == "PASSWORD_CHANGED"
     assert cleared == ["dwicky"]
+    # The engine password change is an audited access-administration action,
+    # recorded without the statement or the new password.
+    assert [(r["event_type"], r["action"], r["object_name"]) for r in audit_rows] == [
+        ("security_admin", "set_password", "dwicky")
+    ]
+    assert "NewPass123!" not in repr(audit_rows)

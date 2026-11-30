@@ -71,7 +71,7 @@ async def test_scope_validation_checks_metadata_and_membership(monkeypatch):
     users = AsyncMock(return_value=[{"username": "alice", "roles": ["marketing"]}])
     metadata = AsyncMock(return_value={"rows": [["city"]]})
     monkeypatch.setattr("app.modules.users.service.user_service.list_users", users)
-    monkeypatch.setattr("app.modules.access_control.service.db.execute_system", metadata)
+    monkeypatch.setattr("app.core.database.db.execute_system", metadata)
     arguments = ("alice", "marketing", "default_catalog", "analytics", "sales")
     await service._validate_scope(*arguments, [("city", "city", ["Jakarta"])])
     with pytest.raises(AccessControlError, match="column"):

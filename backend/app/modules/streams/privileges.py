@@ -35,6 +35,14 @@ from typing import Any
 from app.modules.streams.codec import quote_identifier
 from app.modules.streams.schemas import StreamError
 
+
+def _admin(purpose: str = "object_lifecycle"):
+    """Engine administration for this module (default purpose: object_lifecycle)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin(purpose)
+
+
 logger = logging.getLogger(__name__)
 
 #: Prefix of the names that only exist inside a privilege proof.
@@ -101,9 +109,7 @@ async def require_create_privilege(caller: Any, database: str) -> None:
         )
     if error is None:
         # The engine accepted zero replicas: remove what it created.
-        from app.core.database import db
-
-        await db.execute_system(f"DROP TABLE IF EXISTS {qualified} FORCE")
+        await _admin().execute(f"DROP TABLE IF EXISTS {qualified} FORCE")
         logger.warning("stream CREATE proof in %s created a table; it was dropped", database)
         raise _unverified(f"CREATE TABLE in {database}")
     if not _NO_REPLICAS.search(error):
