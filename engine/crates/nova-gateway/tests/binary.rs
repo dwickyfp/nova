@@ -600,7 +600,8 @@ mod asserted {
 /// query sees the latest commit, and the static policy governs them.
 mod iceberg_stack {
     use super::*;
-    use iceberg::spec::FormatVersion;
+    use ::iceberg::Catalog;
+    use ::iceberg::spec::FormatVersion;
     use nova_iceberg::{StorageProfiles, catalog};
     use nova_iceberg_write::alter::{SchemaChange, alter_schema};
     use nova_iceberg_write::intent::{IntentStore, TxnState};
@@ -651,6 +652,14 @@ mod iceberg_stack {
                 .with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None)),
             profile: LAKE_WRITE.into(),
         };
+        // A fresh stack has no namespace yet.
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
         let name = format!("gateway_{}", uuid::Uuid::now_v7().simple());
         fresh_table(&writer, &name, FormatVersion::V3).await;
         let table = format!("{WRITE_NS}.{name}");
