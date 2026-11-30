@@ -20,6 +20,7 @@ import importlib
 import pytest
 
 from app.common.secret_keys import MissingSecretError
+from app.core import database as core_database
 from app.core.config import settings
 
 VALID_SECRET_KEY = "unit-test-signing-key-not-for-deployment"
@@ -56,7 +57,7 @@ def entrypoint_module(monkeypatch):
     def _load(module_name: str):
         module = importlib.import_module(module_name)
         spy = _DbInitSpy()
-        monkeypatch.setattr(module, "db", spy)
+        monkeypatch.setattr(core_database, "db", spy)
         return module, spy
 
     return _load
@@ -128,4 +129,5 @@ def test_every_entrypoint_calls_the_shared_helper():
         assert source.index("require_configured_secrets") < source.index(
             "open_process_metadata"
         ), module_name
-        assert "init_system_pool" in inspect.getsource(module), module_name
+        # The engine's administrative pool opens through the Engine Port.
+        assert "_engine_lifecycle().start()" in inspect.getsource(module), module_name

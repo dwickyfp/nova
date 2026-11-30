@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
+from app.core import database as core_database
 from app.core.config import settings
 from app.core.redis import SessionStore
 from app.integrations.ranger.client import RangerClient
@@ -347,7 +348,6 @@ async def test_ranger_policy_lookup_handles_managed_names_with_slashes() -> None
 
 @pytest.mark.asyncio
 async def test_assign_role_syncs_new_user_before_ranger_membership(monkeypatch) -> None:
-    from app.modules.access_control import service as service_module
 
     class Ranger:
         synced = False
@@ -374,7 +374,7 @@ async def test_assign_role_syncs_new_user_before_ranger_membership(monkeypatch) 
     async def no_audit(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr(service_module, "db", DB())
+    monkeypatch.setattr(core_database, "db", DB())
     monkeypatch.setattr(service, "_audit_admin", no_audit)
     await service.assign_role(
         SecurityContext(principal="nova_admin", active_role="ACCOUNTADMIN"),
@@ -615,7 +615,7 @@ async def test_accountadmin_mutations_rejected_before_ranger_or_engine(
 
     ranger = AsyncMock()
     execute = AsyncMock()
-    monkeypatch.setattr("app.modules.access_control.service.db.execute_system", execute)
+    monkeypatch.setattr("app.core.database.db.execute_system", execute)
     service = AccessControlService(ranger=ranger)
     ranger.reset_mock()
     security = SecurityContext(principal="nova_admin", active_role="ACCOUNTADMIN")

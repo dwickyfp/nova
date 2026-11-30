@@ -29,7 +29,6 @@ from asyncmy.converters import through
 
 from app.common.identifiers import check_identifier
 from app.common.sql_guard import redact_sql_credentials
-from app.core.database import db
 from app.core.exceptions import StarRocksError
 from app.modules.query.provenance import current_dataset_query
 from app.sql_frontend.parameters import BoundParameters, driver_parameters
@@ -280,46 +279,10 @@ def _worker_session(connected: Any, username: str) -> bool:
 
 
 class QueryRepository:
-    """Execute SQL against StarRocks.
+    """Execute SQL against the engine as an authenticated user (RBAC-respecting).
 
-    Two modes:
-    - execute_as_system: admin connection (for metadata queries)
-    - execute_as_user: user connection (RBAC-respecting)
+    Engine administration goes through ``current_engine().admin(purpose)``.
     """
-
-    async def execute_as_system(
-        self,
-        sql: str,
-        database: str | None = None,
-    ) -> QueryResult:
-        """Execute SQL as system admin."""
-        start = time.monotonic()
-        try:
-            async with db.system_conn() as conn:
-                if database:
-                    await conn.select_db(database)
-                async with conn.cursor(asyncmy.cursors.DictCursor) as cur:
-                    await cur.execute(sql)
-                    elapsed = (time.monotonic() - start) * 1000
-
-                    if cur.description:
-                        columns = [desc[0] for desc in cur.description]
-                        raw_rows = await cur.fetchall()
-                        rows = [list(r.values()) for r in raw_rows]
-                        return QueryResult(
-                            columns=columns,
-                            rows=rows,
-                            row_count=len(rows),
-                            elapsed_ms=round(elapsed, 2),
-                            executed_sql=sql,
-                        )
-                    return QueryResult(
-                        affected_rows=cur.rowcount,
-                        elapsed_ms=round(elapsed, 2),
-                        executed_sql=sql,
-                    )
-        except asyncmy.errors.DatabaseError as e:
-            raise _starrocks_error(e) from e
 
     async def execute_as_user(
         self,

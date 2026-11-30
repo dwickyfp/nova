@@ -9,7 +9,8 @@
 //! - An enum arm that is not listed is rejected. A variant added upstream
 //!   therefore rejects the statement; it is never passed through.
 //! - Clauses the planner would drop silently are rejected until a rewrite
-//!   exists: `AT`/`BEFORE`, `CHANGES`, `SAMPLE` (NSQL-VAL-003..005) and
+//!   exists: `AT`/`BEFORE`, `CHANGES`, and `SAMPLE` other than on a named
+//!   table (NSQL-VAL-003..005), and
 //!   `CONNECT BY` (NSQL-VAL-006).
 //!
 //! The validator reads only the statement text. It never looks up objects, so
@@ -26,9 +27,10 @@ use sqlparser::ast::{
     OrderBy, OrderByExpr, OrderByKind, Query, RenameSelectItem, ReplaceSelectElement,
     ReplaceSelectItem, Select, SelectFlavor, SelectItem, SelectItemQualifiedWildcardKind, SetExpr,
     SetOperator, Spanned, TableAlias, TableAliasColumnDef, TableFactor, TableFunctionArgs,
-    TableObject, TableSampleKind, TableSampleModifier, TableVersion, TableWithJoins, UnaryOperator,
-    Update, UpdateTableFromKind, Value, ValueWithSpan, Values, WildcardAdditionalOptions,
-    WindowFrame, WindowFrameBound, WindowSpec, WindowType, With,
+    TableObject, TableSample, TableSampleKind, TableSampleModifier, TableSampleQuantity,
+    TableSampleSeed, TableSampleSeedModifier, TableSampleUnit, TableVersion, TableWithJoins,
+    UnaryOperator, Update, UpdateTableFromKind, Value, ValueWithSpan, Values,
+    WildcardAdditionalOptions, WindowFrame, WindowFrameBound, WindowSpec, WindowType, With,
 };
 use sqlparser::tokenizer::Span;
 
@@ -1054,14 +1056,76 @@ impl Validator<'_> {
         }
     }
 
-    fn sample(&self, s: &Option<TableSampleKind>, span: Span) -> Result<()> {
+    /// `SAMPLE (n ROWS | p PERCENT) [SEED (s)]` on a table (grammar/query.md
+    /// §2.2); the planner rewrites it to a sample operator. Any other form
+    /// is held: it would otherwise reach the planner and be dropped.
+    fn sample(&self, s: &Option<TableSampleKind>, span: Span, on_table: bool) -> Result<()> {
         let sample = match s {
             None => return Ok(()),
             Some(TableSampleKind::BeforeTableAlias(t) | TableSampleKind::AfterTableAlias(t)) => t,
         };
-        match sample.modifier {
-            TableSampleModifier::TableSample => Err(synonym(span, "tablesample", "SAMPLE")),
-            TableSampleModifier::Sample => Err(not_rewritten(span, "SAMPLE", None)),
+        let TableSample {
+            modifier,
+            name,
+            quantity,
+            seed,
+            bucket,
+            offset,
+        } = sample.as_ref();
+        if *modifier == TableSampleModifier::TableSample {
+            return Err(synonym(span, "tablesample", "SAMPLE"));
+        }
+        if !on_table {
+            return Err(not_rewritten(
+                span,
+                "SAMPLE on a subquery or table function",
+                None,
+            ));
+        }
+        let shape = || {
+            syntax(span, "this SAMPLE form is not Nova SQL")
+                .with_hint("use SAMPLE (n ROWS) or SAMPLE (p PERCENT), with an optional SEED (s)")
+        };
+        if name.is_some() || bucket.is_some() || offset.is_some() {
+            return Err(shape());
+        }
+        let Some(TableSampleQuantity {
+            parenthesized: true,
+            value,
+            unit: Some(unit),
+        }) = quantity
+        else {
+            return Err(shape());
+        };
+        let number = match value {
+            Expr::Value(ValueWithSpan {
+                value: Value::Number(n, _),
+                ..
+            }) => n.parse::<f64>().ok(),
+            _ => None,
+        };
+        let fits = match unit {
+            TableSampleUnit::Rows => number.is_some_and(|n| n >= 0.0 && n.fract() == 0.0),
+            TableSampleUnit::Percent => number.is_some_and(|p| (0.0..=100.0).contains(&p)),
+        };
+        if !fits {
+            return Err(shape());
+        }
+        match seed {
+            None => Ok(()),
+            Some(TableSampleSeed {
+                modifier: TableSampleSeedModifier::Repeatable,
+                ..
+            }) => Err(synonym(span, "repeatable", "SEED")),
+            Some(TableSampleSeed {
+                modifier: TableSampleSeedModifier::Seed,
+                value:
+                    ValueWithSpan {
+                        value: Value::Number(n, _),
+                        ..
+                    },
+            }) if n.parse::<i64>().is_ok() => Ok(()),
+            Some(_) => Err(shape()),
         }
     }
 
@@ -1151,7 +1215,7 @@ impl Validator<'_> {
                             .with_hint("use AT (TIMESTAMP => ...) or AT (SNAPSHOT => ...)"));
                     }
                 }
-                self.sample(sample, span)?;
+                self.sample(sample, span, args.is_none())?;
                 if let Some(TableFunctionArgs { args, settings }) = args {
                     if settings.is_some() {
                         return Err(not_nova(span, "SETTINGS"));
@@ -1168,7 +1232,7 @@ impl Validator<'_> {
                 alias,
                 sample,
             } => {
-                self.sample(sample, span)?;
+                self.sample(sample, span, false)?;
                 self.query(subquery)?;
                 self.opt_alias(alias)
             }

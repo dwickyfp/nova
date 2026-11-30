@@ -20,13 +20,13 @@ use std::time::Duration;
 use iceberg::io::FileIO;
 use iceberg::spec::MAIN_BRANCH;
 use iceberg::table::Table;
-use iceberg::{Error, ErrorKind, Result, TableIdent};
+use iceberg::{Error, Result, TableIdent};
 use nova_iceberg::StorageProfiles;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::files::{self, StoredChange, StoredFile, err};
-use crate::intent::{Attempt, Intent, IntentStore, TxnState};
+use crate::intent::{Attempt, GATE_BUSY, Intent, IntentStore, Lease, TxnState};
 use crate::producer::{self, CONFLICT, Change, SpecFile, TXN_PROPERTY, find_txn_snapshot};
 use crate::rest::{CommitOutcome, CommitPort};
 
@@ -58,6 +58,26 @@ pub struct CommitReport {
     pub orphans_removed: usize,
 }
 
+/// What [`Coordinator::begin_idempotent`] found for a request.
+#[derive(Debug)]
+pub enum Begun {
+    /// The first attempt of the request: a new OPEN transaction.
+    New(Box<Txn>),
+    /// A retry: the transaction the first attempt began, in its current state.
+    Existing(Box<Intent>),
+}
+
+/// One transaction handled by [`Coordinator::recover_unfinished`].
+#[derive(Debug, Serialize)]
+pub struct Recovered {
+    pub txn_id: String,
+    pub table: String,
+    pub found: TxnState,
+    /// The report, or why the transaction was left for a later sweep.
+    pub outcome: std::result::Result<CommitReport, String>,
+}
+
+#[derive(Debug)]
 pub struct Txn {
     pub intent: Intent,
     pub ident: TableIdent,
@@ -80,15 +100,22 @@ fn is_conflict(e: &Error) -> bool {
 }
 
 impl Coordinator {
-    pub fn file_io(&self, location: &str) -> Result<FileIO> {
+    /// Storage access to `location`, a file of `table` (`namespace.name`): the
+    /// profile's key, or the table's credential vended to this process.
+    pub async fn file_io(&self, table: &str, location: &str) -> Result<FileIO> {
         self.profiles
-            .file_io_for(&self.profile, location)
+            .table_file_io(&self.profile, table, location)
+            .await
             .map_err(err)
     }
 
     pub async fn load(&self, ident: &TableIdent) -> Result<Table> {
         // The profile root bounds every location this coordinator touches.
-        let io = self.profiles.profile_file_io(&self.profile).map_err(err)?;
+        let io = self
+            .profiles
+            .table_io(&self.profile, &ident.to_string())
+            .await
+            .map_err(err)?;
         let table = self.port.load(ident, &io).await?;
         self.profiles
             .check_location(&self.profile, table.metadata().location())
@@ -103,6 +130,8 @@ impl Coordinator {
         for _ in 0..8 {
             match self.load(ident).await {
                 Ok(t) => return Ok(t),
+                // A missing table is not transient: fail now, recover later.
+                Err(e) if e.to_string().contains("TableNotFound") => return Err(e),
                 Err(e) => last = Some(e),
             }
             tokio::time::sleep(delay).await;
@@ -116,7 +145,7 @@ impl Coordinator {
         let base = self.load(&ident).await?;
         let txn_id = Uuid::now_v7().to_string();
         let md = base.metadata();
-        let intent = Intent {
+        let mut intent = Intent {
             txn_id: txn_id.clone(),
             table: table.to_string(),
             operation: operation.to_string(),
@@ -133,8 +162,9 @@ impl Coordinator {
             attempts: vec![],
             committed_snapshot_id: None,
             history: vec![format!("OPEN on base {:?}", md.current_snapshot_id())],
+            version: 0,
         };
-        self.store.put(&intent)?;
+        self.store.put(&mut intent).await?;
         Ok(Txn {
             intent,
             ident,
@@ -151,24 +181,26 @@ impl Coordinator {
         batches: Vec<datafusion::arrow::record_batch::RecordBatch>,
     ) -> Result<Vec<SpecFile>> {
         let md = txn.base.metadata();
-        if !md.default_partition_spec().is_unpartitioned() {
-            return Err(Error::new(
-                ErrorKind::FeatureUnsupported,
-                "Nova writer: partitioned tables are not supported yet",
-            ));
-        }
+        let spec = md.default_partition_spec().clone();
+        let spec_id = spec.spec_id();
         let schema = files::write_schema(md.current_schema(), with_lineage)?;
-        let io = self.file_io(&txn.intent.write_prefix)?;
+        let io = self
+            .file_io(&txn.intent.table, &txn.intent.write_prefix)
+            .await?;
         let opts = files::WriteOptions::from_table(md)?;
-        let written =
-            files::write_data_files(&io, schema, &txn.intent.write_prefix, name, &opts, batches)
-                .await?;
+        let written = files::write_data_files(
+            &io,
+            schema,
+            spec,
+            &txn.intent.write_prefix,
+            name,
+            &opts,
+            batches,
+        )
+        .await?;
         Ok(written
             .into_iter()
-            .map(|file| SpecFile {
-                file,
-                spec_id: md.default_partition_spec_id(),
-            })
+            .map(|file| SpecFile { file, spec_id })
             .collect())
     }
 
@@ -176,12 +208,12 @@ impl Coordinator {
     /// partition (the lowest attempt id), and checks every partition reported.
     pub async fn collect_fragments(&self, txn: &Txn) -> Result<(Vec<SpecFile>, u64)> {
         let dir = format!("{}/{FRAGMENT_DIR}", txn.intent.write_prefix);
-        let io = self.file_io(&dir)?;
+        let io = self.file_io(&txn.intent.table, &dir).await?;
         let mut chosen: BTreeMap<usize, Fragment> = BTreeMap::new();
         let mut partitions = None;
         for path in self
             .profiles
-            .list_prefix(&self.profile, &dir)
+            .table_list_prefix(&self.profile, &txn.intent.table, &dir)
             .await
             .map_err(err)?
         {
@@ -248,13 +280,137 @@ impl Coordinator {
                 .map_err(err)?,
         );
         intent.transition(TxnState::Committing, "file set fixed");
-        self.store.put(intent)?;
-        self.run_attempts(&txn.ident, intent, &change).await
+        self.store.put(intent).await?;
+        self.gated(&txn.ident, intent, &change).await
+    }
+
+    /// Longest wait for another transaction's commit gate on the same table.
+    const GATE_WAIT: Duration = Duration::from_secs(120);
+
+    /// Runs the commit attempts holding the table's commit gate, waiting
+    /// (bounded) while another transaction holds it.
+    async fn gated(
+        &self,
+        ident: &TableIdent,
+        intent: &mut Intent,
+        change: &Change,
+    ) -> Result<CommitReport> {
+        let started = std::time::Instant::now();
+        let mut delay = Duration::from_millis(50);
+        let lease = loop {
+            match self.store.acquire_gate(&intent.table, &intent.txn_id).await {
+                Ok(l) => break l,
+                Err(e)
+                    if e.to_string().contains(GATE_BUSY) && started.elapsed() < Self::GATE_WAIT =>
+                {
+                    tokio::time::sleep(delay).await;
+                    delay = (delay * 2).min(Duration::from_secs(2));
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        let result = self.run_attempts(ident, intent, change, lease).await;
+        // An unresolved dispatch keeps the gate frozen for recovery. A failed
+        // release only lets the lease run out.
+        if let Err(e) = self.store.release(&intent.table, lease).await {
+            log::warn!("commit gate of {} not released: {e}", intent.table);
+        }
+        result
+    }
+
+    /// Begins a transaction for a request carrying an idempotency key. A
+    /// retried request (same key) gets the transaction its first attempt
+    /// began, whatever its state, instead of a second one. Two concurrent
+    /// first attempts race on the key; the loser aborts its own OPEN
+    /// transaction. Needs the PostgreSQL store.
+    pub async fn begin_idempotent(&self, table: &str, operation: &str, key: &str) -> Result<Begun> {
+        if let Some(id) = self.store.idempotent_txn(key).await? {
+            return self.existing(&id, table, operation).await;
+        }
+        let mut txn = self.begin(table, operation).await?;
+        match self
+            .store
+            .claim_idempotency(key, &txn.intent.txn_id)
+            .await?
+        {
+            None => Ok(Begun::New(Box::new(txn))),
+            Some(winner) => {
+                self.abort(&mut txn, "duplicate request (idempotency key)")
+                    .await?;
+                self.existing(&winner, table, operation).await
+            }
+        }
+    }
+
+    async fn existing(&self, txn_id: &str, table: &str, operation: &str) -> Result<Begun> {
+        let intent = self.store.get(txn_id).await?;
+        if intent.table != table || intent.operation != operation {
+            return Err(Error::new(
+                iceberg::ErrorKind::DataInvalid,
+                format!(
+                    "idempotency key reused for a different request ({} on {}, not {operation} on {table})",
+                    intent.operation, intent.table
+                ),
+            ));
+        }
+        Ok(Begun::Existing(Box::new(intent)))
+    }
+
+    /// The recovery sweep: resumes every transaction a coordinator left
+    /// unfinished. COMMITTING, UNKNOWN and COMMITTED intents idle for at
+    /// least `committing_after` are recovered under the commit gate (a live
+    /// coordinator still holding the gate makes this one wait or report
+    /// busy). OPEN intents idle for at least `open_after` are aborted; their
+    /// coordinator, if it still runs, fails its next write of the intent.
+    /// `open_after` must exceed the longest write phase, since an OPEN
+    /// intent is not updated while its files are written.
+    pub async fn recover_unfinished(
+        &self,
+        committing_after: Duration,
+        open_after: Duration,
+    ) -> Result<Vec<Recovered>> {
+        // A dispatch whose transaction is DONE or ABORTED has a known
+        // outcome; a coordinator that died before resolving it must not
+        // freeze the table forever.
+        for (table, txn_id) in self.store.unfreeze_terminal().await? {
+            log::info!("commit gate of {table} unfrozen: {txn_id} is terminal");
+        }
+        let mut todo: Vec<Intent> = self
+            .store
+            .unfinished(committing_after)
+            .await?
+            .into_iter()
+            .filter(|i| i.state != TxnState::Open)
+            .collect();
+        todo.extend(
+            self.store
+                .unfinished(open_after)
+                .await?
+                .into_iter()
+                .filter(|i| i.state == TxnState::Open),
+        );
+        let mut out = Vec::with_capacity(todo.len());
+        for intent in todo {
+            let outcome = self
+                .recover(&intent.txn_id)
+                .await
+                .map_err(|e| e.to_string());
+            if let Err(e) = &outcome {
+                log::warn!("recovery of {} left for later: {e}", intent.txn_id);
+            }
+            out.push(Recovered {
+                txn_id: intent.txn_id,
+                table: intent.table,
+                found: intent.state,
+                outcome,
+            });
+        }
+        Ok(out)
     }
 
     /// Resumes a transaction from its intent alone (after a coordinator crash).
     pub async fn recover(&self, txn_id: &str) -> Result<CommitReport> {
-        let mut intent = self.store.get(txn_id)?;
+        let mut intent = self.store.get(txn_id).await?;
         let ident = parse_ident(&intent.table)?;
         match intent.state {
             TxnState::Committing | TxnState::Unknown => {
@@ -264,7 +420,7 @@ impl Coordinator {
                         .map_err(err)?;
                 let change = stored.to_change(table.metadata())?;
                 intent.history.push("recovering".into());
-                self.run_attempts(&ident, &mut intent, &change).await
+                self.gated(&ident, &mut intent, &change).await
             }
             TxnState::Committed => self.finish(&mut intent).await,
             TxnState::Open => {
@@ -282,6 +438,7 @@ impl Coordinator {
         ident: &TableIdent,
         intent: &mut Intent,
         change: &Change,
+        lease: Lease,
     ) -> Result<CommitReport> {
         let commit_uuid = Uuid::new_v4();
         let props = BTreeMap::from([(TXN_PROPERTY.to_string(), intent.txn_id.clone())]);
@@ -303,7 +460,7 @@ impl Coordinator {
                 intent
                     .history
                     .push("attempts exhausted; left for recovery".into());
-                self.store.put(intent)?;
+                self.store.put(intent).await?;
                 return Err(err(format!(
                     "transaction {} not committed after {MAX_ATTEMPTS} attempts; recover it later",
                     intent.txn_id
@@ -318,7 +475,11 @@ impl Coordinator {
                     }
                     Err(e) => return Err(e),
                 };
-            // Persist the attempt before sending it.
+            // Fence, then persist the attempt, then send it. A coordinator
+            // that lost the gate stops here; its intent stays recoverable.
+            self.store
+                .dispatch(&intent.table, &intent.txn_id, lease)
+                .await?;
             intent.attempts.push(Attempt {
                 number,
                 snapshot_id: produced.snapshot_id,
@@ -326,12 +487,18 @@ impl Coordinator {
                 metadata_files: produced.written.clone(),
                 outcome: "SENT".into(),
             });
-            self.store.put(intent)?;
+            self.store.put(intent).await?;
             let outcome = self
                 .port
                 .commit(ident, produced.requirements, produced.updates)
                 .await;
             let attempt = intent.attempts.last_mut().unwrap();
+            if !matches!(outcome, Ok(CommitOutcome::Unknown(_))) {
+                // A known outcome: the next dispatch (or another transaction) may go.
+                self.store
+                    .resolve(&intent.table, &intent.txn_id, lease)
+                    .await?;
+            }
             match outcome {
                 Ok(CommitOutcome::Committed) => {
                     attempt.outcome = "COMMITTED".into();
@@ -342,20 +509,24 @@ impl Coordinator {
                 Ok(CommitOutcome::Conflict(m)) => {
                     attempt.outcome =
                         format!("CONFLICT {}", m.chars().take(120).collect::<String>());
-                    self.store.put(intent)?;
+                    self.store.put(intent).await?;
                 }
                 Ok(CommitOutcome::Unknown(m)) => {
                     attempt.outcome = format!("UNKNOWN {m}");
                     intent.transition(TxnState::Unknown, "commit outcome unknown");
-                    self.store.put(intent)?;
+                    self.store.put(intent).await?;
                     // Reconcile: the next loop iteration reloads and looks for the
                     // marker before producing anything new.
                     let t = self.reload(ident).await?;
-                    if let Some(id) = find_txn_snapshot(&t, &intent.txn_id) {
+                    let landed = find_txn_snapshot(&t, &intent.txn_id);
+                    self.store
+                        .resolve(&intent.table, &intent.txn_id, lease)
+                        .await?;
+                    if let Some(id) = landed {
                         return self.mark_committed(intent, id, "reconciled: landed").await;
                     }
                     intent.transition(TxnState::Committing, "reconciled: not on main");
-                    self.store.put(intent)?;
+                    self.store.put(intent).await?;
                 }
                 Err(e) => {
                     attempt.outcome = format!("REJECTED {e}");
@@ -375,7 +546,7 @@ impl Coordinator {
     ) -> Result<CommitReport> {
         intent.committed_snapshot_id = Some(snapshot_id);
         intent.transition(TxnState::Committed, note);
-        self.store.put(intent)?;
+        self.store.put(intent).await?;
         self.finish(intent).await
     }
 
@@ -392,11 +563,11 @@ impl Coordinator {
                     .map(|k| k.split('#').next().unwrap_or_default()),
             )
             .collect();
-        let io = self.file_io(&intent.write_prefix)?;
+        let io = self.file_io(&intent.table, &intent.write_prefix).await?;
         let mut removed = 0;
         for path in self
             .profiles
-            .list_prefix(&self.profile, &intent.write_prefix)
+            .table_list_prefix(&self.profile, &intent.table, &intent.write_prefix)
             .await
             .map_err(err)?
         {
@@ -410,13 +581,13 @@ impl Coordinator {
         for a in &intent.attempts {
             if Some(a.snapshot_id) != committed {
                 for f in &a.metadata_files {
-                    io_for_delete(self, f)?.delete(f).await?;
+                    self.file_io(&intent.table, f).await?.delete(f).await?;
                     removed += 1;
                 }
             }
         }
         intent.transition(TxnState::Done, &format!("{removed} orphan files removed"));
-        self.store.put(intent)?;
+        self.store.put(intent).await?;
         Ok(report(intent, removed))
     }
 
@@ -443,7 +614,7 @@ impl Coordinator {
             intent.history.push(format!(
                 "conflict ({reason}) but attempts {live:?} may still land; not aborting"
             ));
-            self.store.put(intent)?;
+            self.store.put(intent).await?;
             return Err(err(format!(
                 "{CONFLICT}: {reason}; attempts {live:?} unresolved"
             )));
@@ -452,16 +623,22 @@ impl Coordinator {
         Err(err(format!("{CONFLICT}: transaction aborted: {reason}")))
     }
 
+    /// Marks the transaction ABORTED, then deletes its files. The
+    /// compare-and-swap comes first: a coordinator that still holds an older
+    /// copy (for example one a recovery sweep judged dead) can then no longer
+    /// move it to COMMITTING, so no commit can reference the deleted files.
+    /// Files left by a failed delete stay under the ABORTED prefix for GC.
     async fn abort_intent(&self, intent: &mut Intent, reason: &str) -> Result<()> {
-        let io = self.file_io(&intent.write_prefix)?;
+        intent.transition(TxnState::Aborted, reason);
+        self.store.put(intent).await?;
+        let io = self.file_io(&intent.table, &intent.write_prefix).await?;
         io.delete_prefix(&intent.write_prefix).await?;
         for a in &intent.attempts {
             for f in &a.metadata_files {
-                io_for_delete(self, f)?.delete(f).await?;
+                self.file_io(&intent.table, f).await?.delete(f).await?;
             }
         }
-        intent.transition(TxnState::Aborted, reason);
-        self.store.put(intent)
+        Ok(())
     }
 
     /// Aborts an OPEN transaction (for example after a failed write job).
@@ -471,10 +648,6 @@ impl Coordinator {
         }
         self.abort_intent(&mut txn.intent, reason).await
     }
-}
-
-fn io_for_delete(c: &Coordinator, path: &str) -> Result<FileIO> {
-    c.file_io(path)
 }
 
 fn report(intent: &Intent, removed: usize) -> CommitReport {

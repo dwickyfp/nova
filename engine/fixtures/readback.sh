@@ -12,7 +12,12 @@ tools="$engine/.tools"
 mvn="$tools/apache-maven-3.9.11/bin/mvn"
 [ -x "$mvn" ] || { echo "run engine/fixtures/generate.sh once to install Maven" >&2; exit 1; }
 proj="$engine/fixtures/iceberg-java"
-(cd "$proj" && "$mvn" -q -B -o -Dmaven.repo.local="$tools/m2" dependency:build-classpath -Dmdep.outputFile=cp.txt)
+# Jars generate.sh resolved through a mirror (NOVA_MAVEN_MIRROR) are recorded
+# under that mirror; an offline resolve needs the same settings to use them.
+settings=()
+[ -f "$tools/settings.xml" ] && settings=(-s "$tools/settings.xml")
+(cd "$proj" && "$mvn" -q -B -o ${settings[@]+"${settings[@]}"} -Dmaven.repo.local="$tools/m2" \
+  dependency:build-classpath -Dmdep.outputFile=cp.txt)
 classes="$engine/target/fixtures-classes"
 mkdir -p "$classes"
 javac -d "$classes" -cp "$(cat "$proj/cp.txt")" "$proj"/src/main/java/nova/fixtures/*.java

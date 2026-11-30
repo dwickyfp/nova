@@ -625,20 +625,15 @@ fn integer_average_and_grouping() {
     );
 }
 
-/// A name outside the registry is `NOVA_OBJECT_NOT_FOUND` with a hint; a
-/// canonical function not yet available is `NOVA_FEATURE_UNSUPPORTED`.
+/// A name outside the registry is `NOVA_OBJECT_NOT_FOUND` with a hint.
 #[test]
-fn unknown_and_unavailable_functions() {
+fn unknown_functions() {
     let e = error("select uper(name) from emp");
     assert_eq!(e.code, ErrorCode::ObjectNotFound);
     assert_eq!(e.hint.as_deref(), Some("did you mean upper?"));
     assert_eq!(
         fails("select frobnicate(name) from emp"),
         ErrorCode::ObjectNotFound
-    );
-    assert_eq!(
-        fails("select object_keys(parse_json('{}'))"),
-        ErrorCode::FeatureUnsupported
     );
 }
 
@@ -823,4 +818,485 @@ fn text_to_dates_and_timestamps() {
     assert_eq!(e.code, ErrorCode::InvalidCast);
     assert!(!e.message.contains("31/02"), "{}", e.message);
     assert_eq!(fails("select to_date('nope')"), ErrorCode::InvalidCast);
+}
+
+/// `OBJECT_CONSTRUCT`, `OBJECT_KEYS`, `OBJECT_INSERT` and `OBJECT_DELETE`.
+#[test]
+fn object_functions() {
+    assert_eq!(
+        rows(
+            "select to_json(object_construct('n', name, 's', salary, 'gone', null, \
+             'j', parse_json('null'))) as o from emp where name = 'ana'"
+        ),
+        ["{\"j\":null,\"n\":\"ana\",\"s\":300}"]
+    );
+    assert_eq!(
+        rows(
+            "select object_keys(parse_json('{\"b\": 1, \"a\": {\"c\": 2}}')) as k, \
+             object_keys(parse_json('[1]')) as n"
+        ),
+        ["[a, b]|NULL"]
+    );
+    assert_eq!(
+        rows(
+            "select to_json(object_insert(parse_json('{\"a\": 1}'), 'b', 2)) as i, \
+             to_json(object_insert(parse_json('{\"a\": 1}'), 'a', 'x', true)) as u, \
+             to_json(object_delete(parse_json('{\"a\": 1, \"b\": {\"c\": 2}, \"d\": 3}'), 'a', 'd')) as d"
+        ),
+        ["{\"a\":1,\"b\":2}|{\"a\":\"x\"}|{\"b\":{\"c\":2}}"]
+    );
+    assert_eq!(
+        fails("select object_construct('a', 1, 'a', 2)"),
+        ErrorCode::ConstraintViolation
+    );
+    let e = error("select object_insert(parse_json('{\"a\": 1}'), 'a', 2)");
+    assert_eq!(e.code, ErrorCode::ConstraintViolation);
+    assert!(e.hint.is_some());
+    assert_eq!(
+        fails("select object_delete(parse_json('[1]'), 'a')"),
+        ErrorCode::TypeMismatch
+    );
+    assert_eq!(
+        fails("select object_construct(1, 2)"),
+        ErrorCode::TypeMismatch
+    );
+}
+
+/// Ranger mask semantics: `MASK_SHAPE`, `MASK_HASH` and `MASK_YEAR`.
+#[test]
+fn mask_functions() {
+    assert_eq!(
+        rows(
+            "select mask_shape('Ab-9 é') as s, mask_shape(null) as n, \
+             mask_hash('abc') as h, mask_year(date '2024-07-19') as y, \
+             mask_year(timestamp '2024-07-19 10:00:00') as t"
+        ),
+        [
+            "Xx-n x|NULL|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\
+             |2024-01-01|2024-01-01T00:00:00"
+        ]
+    );
+    assert_eq!(fails("select mask_year('2024')"), ErrorCode::TypeMismatch);
+}
+
+/// `PERCENTILE_DISC` returns an actual value of the group: the first whose
+/// cumulative share reaches the fraction. NULLs are ignored.
+#[test]
+fn percentile_disc() {
+    assert_eq!(
+        sorted(
+            "select dept, percentile_disc(0.5) within group (order by salary) as m, \
+             percentile_disc(0) within group (order by salary) as lo, \
+             percentile_disc(1) within group (order by salary desc) as d \
+             from emp group by dept"
+        ),
+        ["eng|200|200|200", "ops|150|100|100"]
+    );
+    assert_eq!(
+        rows("select percentile_disc(0.5) within group (order by x) as m from n"),
+        ["1"]
+    );
+    assert_eq!(
+        rows("select percentile_disc(0.5) within group (order by x) as m from n where x > 10"),
+        ["NULL"]
+    );
+    assert_eq!(
+        fails("select percentile_disc(1.5) within group (order by salary) from emp"),
+        ErrorCode::InvalidProperty
+    );
+    assert_eq!(
+        fails("select percentile_disc(0.5) from emp"),
+        ErrorCode::SyntaxError
+    );
+}
+
+/// `OBJECT_AGG` builds one object per group from its non-NULL pairs.
+#[test]
+fn object_agg() {
+    assert_eq!(
+        sorted("select dept, to_json(object_agg(name, salary)) as o from emp group by dept"),
+        [
+            "eng|{\"ana\":300,\"bo\":200}",
+            "ops|{\"cy\":100,\"di\":250,\"ed\":150}"
+        ]
+    );
+    assert_eq!(
+        rows(
+            "select to_json(object_agg(k, parse_json(v))) as o \
+             from (values ('a', '[1]'), ('b', null), (null, '2')) as t(k, v)"
+        ),
+        ["{\"a\":[1]}"]
+    );
+    assert_eq!(
+        fails("select object_agg(dept, salary) from emp"),
+        ErrorCode::ConstraintViolation
+    );
+}
+
+/// NSQL-LEX-007: non-reserved keywords work as column names in a query.
+#[test]
+fn nsql_lex_007_non_reserved_keywords_as_names() {
+    assert_eq!(
+        rows(
+            "select stream, task, snapshot as stage from \
+             (values (1, 2, 3)) as t(stream, task, snapshot) where stream = 1"
+        ),
+        ["1|2|3"]
+    );
+    assert_eq!(run("select 1 as policy, 2 as stage").0, ["policy", "stage"]);
+}
+
+/// NSQL-LEX-004: two quoted names equal after NFC normalization are the
+/// same name, so they are duplicates where a name must be unique.
+#[test]
+fn nsql_lex_004_nfc_duplicate_names() {
+    // "é" precomposed (U+00E9) and as e + combining acute (U+0065 U+0301).
+    let (composed, decomposed) = ("\u{e9}", "e\u{301}");
+    assert_ne!(composed, decomposed);
+    assert_eq!(
+        fails(&format!(
+            "select 1 as \"{composed}\", 2 as \"{decomposed}\""
+        )),
+        ErrorCode::AmbiguousName
+    );
+    assert_eq!(
+        fails(&format!(
+            "select 1 from (values (1)) as \"{composed}\"(a), (values (2)) as \"{decomposed}\"(a)"
+        )),
+        ErrorCode::AmbiguousName
+    );
+    // Either spelling refers to the same column, which is named in NFC.
+    let (names, values) = run(&format!(
+        "select \"{decomposed}\" from (select 1 as \"{composed}\") as t"
+    ));
+    assert_eq!(names, [composed]);
+    assert_eq!(values, ["1"]);
+    // String literals are values, not names, and keep their code points.
+    assert_eq!(rows(&format!("select length('{decomposed}')::int")), ["2"]);
+}
+
+/// Rows of `(id, v)` with `v` a VARIANT: an array, an empty array, an
+/// object, a scalar and NULL.
+const DOCS: &str = "(select 1 as id, parse_json('[10, 20]') as v \
+     union all select 2, parse_json('[]') \
+     union all select 3, parse_json('{\"b\": 2, \"a\": {\"c\": [1, {\"d\": 3}]}}') \
+     union all select 4, parse_json('7') \
+     union all select 5, parse_json(null)) as t";
+
+/// NSQL-QRY-010: `LATERAL FLATTEN` over arrays, objects, nested paths and
+/// `OUTER => TRUE`.
+#[test]
+fn nsql_qry_010_lateral_flatten() {
+    let cols = "t.id, f.key, f.path, f.index, to_json(f.value), to_json(f.this)";
+    // Arrays give one row per element with its index; objects one per key,
+    // in key order. A scalar and NULL have no elements.
+    assert_eq!(
+        sorted(&format!(
+            "select {cols} from {DOCS}, lateral flatten(input => t.v) f"
+        )),
+        [
+            "1|NULL|[0]|0|10|[10,20]",
+            "1|NULL|[1]|1|20|[10,20]",
+            r#"3|a|a|NULL|{"c":[1,{"d":3}]}|{"a":{"c":[1,{"d":3}]},"b":2}"#,
+            r#"3|b|b|NULL|2|{"a":{"c":[1,{"d":3}]},"b":2}"#,
+        ]
+    );
+    // A nested path flattens the value there; paths start from it.
+    assert_eq!(
+        sorted(&format!(
+            "select t.id, f.path, to_json(f.value) from {DOCS}, \
+             lateral flatten(input => t.v, path => 'a.c') f"
+        )),
+        ["3|a.c[0]|1", r#"3|a.c[1]|{"d":3}"#]
+    );
+    // OUTER => TRUE keeps every input row: one row of NULLs where there is
+    // nothing to expand, with `this` the value that was not expandable.
+    assert_eq!(
+        sorted(&format!(
+            "select t.id, f.key, f.path, f.index, to_json(f.value), to_json(f.this) \
+             from {DOCS}, lateral flatten(input => t.v, outer => true) f where t.id <> 1 and t.id <> 3"
+        )),
+        [
+            "2|NULL|NULL|NULL|NULL|[]",
+            "4|NULL|NULL|NULL|NULL|7",
+            "5|NULL|NULL|NULL|NULL|NULL"
+        ]
+    );
+    // RECURSIVE expands every level; MODE limits which containers expand.
+    assert_eq!(
+        sorted(&format!(
+            "select f.path from {DOCS}, lateral flatten(input => t.v, recursive => true) f \
+             where t.id = 3"
+        )),
+        ["a", "a.c", "a.c[0]", "a.c[1]", "a.c[1].d", "b"]
+    );
+    assert_eq!(
+        sorted(&format!(
+            "select f.path from {DOCS}, \
+             lateral flatten(input => t.v, recursive => true, mode => object) f where t.id = 3"
+        )),
+        ["a", "a.c", "b"]
+    );
+    assert!(
+        rows(&format!(
+            "select f.path from {DOCS}, lateral flatten(input => t.v, mode => array) f where t.id = 3"
+        ))
+        .is_empty()
+    );
+    // `value` is a VARIANT: paths and casts work on it.
+    assert_eq!(
+        rows(&format!(
+            "select f.value:c[1]:d::int from {DOCS}, lateral flatten(input => t.v) f \
+             where f.key = 'a'"
+        )),
+        ["3"]
+    );
+    // `seq` tells the input rows apart; unqualified output names resolve.
+    assert_eq!(
+        rows(&format!(
+            "select count(distinct seq)::int, count(*)::int from {DOCS}, \
+             lateral flatten(input => t.v) where id in (1, 3)"
+        )),
+        ["2|4"]
+    );
+    // An ARRAY flattens like a variant array; flattens chain left to right.
+    assert_eq!(
+        sorted(
+            "select a.index, b.index, to_json(b.value) from \
+             table(flatten(input => array_construct(array_construct(1, 2), array_construct(3)))) a, \
+             lateral flatten(input => a.value) b"
+        ),
+        ["0|0|1", "0|1|2", "1|0|3"]
+    );
+    // Errors.
+    assert_eq!(
+        fails("select flatten(input => parse_json('[1]'))"),
+        ErrorCode::SyntaxError
+    );
+    assert_eq!(
+        fails(&format!("select 1 from {DOCS}, flatten(input => t.v) f")),
+        ErrorCode::SyntaxError
+    );
+    assert_eq!(
+        fails(&format!(
+            "select 1 from {DOCS}, lateral flatten(input => t.id) f"
+        )),
+        ErrorCode::TypeMismatch
+    );
+    assert_eq!(
+        fails(&format!(
+            "select 1 from {DOCS}, lateral flatten(input => t.v, path => 'a..b') f"
+        )),
+        ErrorCode::InvalidProperty
+    );
+    assert_eq!(
+        fails(&format!(
+            "select 1 from {DOCS}, lateral flatten(input => t.v, colour => true) f"
+        )),
+        ErrorCode::SyntaxError
+    );
+}
+
+/// NSQL-QRY-011: `TABLE(FLATTEN(...))` returns the same rows as the lateral
+/// form, and over a constant needs no other relation.
+#[test]
+fn nsql_qry_011_table_flatten() {
+    let cols = "t.id, f.seq is not null, f.key, f.path, f.index, to_json(f.value), to_json(f.this)";
+    for args in [
+        "input => t.v",
+        "input => t.v, outer => true",
+        "input => t.v, recursive => true",
+    ] {
+        assert_eq!(
+            sorted(&format!(
+                "select {cols} from {DOCS}, table(flatten({args})) f"
+            )),
+            sorted(&format!(
+                "select {cols} from {DOCS}, lateral flatten({args}) f"
+            )),
+            "{args}"
+        );
+    }
+    assert_eq!(
+        run(
+            "select index, to_json(value) from table(flatten(input => parse_json('[\"x\", \"y\"]')))"
+        ),
+        (
+            vec!["index".to_owned(), "to_json(flatten.value)".to_owned()],
+            vec![r#"0|"x""#.to_owned(), r#"1|"y""#.to_owned()]
+        )
+    );
+}
+
+/// NSQL-FN-007: a call that matches a signature only through a cast from one
+/// type family to another is rejected, not resolved by a hidden cast.
+#[test]
+fn nsql_fn_007_no_overload_by_hidden_cast() {
+    for sql in [
+        "select round('1.5')",
+        "select abs('3')",
+        "select upper(salary) from emp",
+        "select lpad(salary, 5, '0') from emp",
+        "select sum(name) from emp",
+        "select ln('2')",
+    ] {
+        assert_eq!(fails(sql), ErrorCode::TypeMismatch, "{sql}");
+    }
+    // Widening inside a family stays implicit, and an explicit cast picks
+    // the overload.
+    assert_eq!(
+        rows(
+            "select round(salary)::int, round(1.25::double, 1)::varchar, upper(name) \
+              from emp where name = 'ana'"
+        ),
+        ["300|1.3|ANA"]
+    );
+    assert_eq!(rows("select round('1.5'::decimal(2,1))::varchar"), ["2"]);
+    assert_eq!(rows("select greatest(1, 2.5)::varchar"), ["2.5"]);
+}
+
+/// NSQL-FN-001: every canonical function of ADR-002 §4 resolves in a
+/// session: a call may fail on its arguments, never on its name.
+#[test]
+fn nsql_fn_001_every_canonical_function_resolves() {
+    use nova_sql::functions::{FUNCTIONS, Kind};
+    let unresolved_name = |e: &nova_sql::error::NovaError| {
+        e.code == ErrorCode::ObjectNotFound
+            || e.message.contains("does not exist")
+            || e.message.contains("not available")
+    };
+    // The check catches a name that does not resolve.
+    assert!(unresolved_name(
+        &execute("select frobnicate()").unwrap_err()
+    ));
+    let mut unresolved = Vec::new();
+    for f in FUNCTIONS {
+        let name = f.name.to_lowercase();
+        let sql = match f.kind {
+            Kind::Scalar => format!("select {name}()"),
+            Kind::Aggregate => format!("select {name}() from emp"),
+            Kind::Window => format!("select {name}() over (order by salary) from emp"),
+            // FLATTEN is planned in FROM (NSQL-QRY-010).
+            Kind::Table => continue,
+        };
+        if let Err(e) = execute(&sql)
+            && unresolved_name(&e)
+        {
+            unresolved.push(format!("{name}: {}", e.message));
+        }
+    }
+    assert!(unresolved.is_empty(), "{unresolved:#?}");
+}
+
+/// NSQL-EXPR-002: for every castable pair, a value that does not convert is
+/// `NULL` under `TRY_CAST` and fails under `CAST`; a value that converts is
+/// the same under both.
+#[test]
+fn nsql_expr_002_try_cast_matrix() {
+    let failing = [
+        ("'x'", "SMALLINT"),
+        ("'x'", "INT"),
+        ("'x'", "BIGINT"),
+        ("'x'", "DECIMAL(10,2)"),
+        ("'x'", "REAL"),
+        ("'x'", "DOUBLE"),
+        ("'x'", "BOOLEAN"),
+        ("'x'", "DATE"),
+        ("'x'", "TIME"),
+        ("'x'", "TIMESTAMP"),
+        ("'x'", "TIMESTAMPTZ"),
+        ("'x'", "UUID"),
+        ("'2024-02-30'", "DATE"),
+        ("'99999999999'", "INT"),
+        ("99999999999", "INT"),
+        ("70000", "SMALLINT"),
+        ("123.456", "DECIMAL(4,2)"),
+        ("1e30", "BIGINT"),
+        ("parse_json('\"x\"')", "INT"),
+        ("parse_json('[1]')", "DATE"),
+    ];
+    for (value, to) in failing {
+        assert_eq!(
+            rows(&format!("select try_cast({value} as {to}) as v")),
+            ["NULL"],
+            "try_cast({value} as {to})"
+        );
+        let code = fails(&format!("select cast({value} as {to}) as v"));
+        assert!(
+            matches!(code, ErrorCode::InvalidCast | ErrorCode::NumericOutOfRange),
+            "cast({value} as {to}): {code:?}"
+        );
+    }
+    let converting = [
+        ("'12'", "INT", "12"),
+        ("'1.25'", "DECIMAL(10,2)", "1.25"),
+        ("'true'", "BOOLEAN", "true"),
+        ("'2024-02-29'", "DATE", "2024-02-29"),
+        ("'10:11:12'", "TIME", "10:11:12"),
+        ("'2024-02-29 10:11:12'", "TIMESTAMP", "2024-02-29T10:11:12"),
+        ("12", "VARCHAR", "12"),
+        ("parse_json('7')", "INT", "7"),
+        (
+            "cast('{A1A2A3A4-B1B2-C1C2-D1D2-D3D4D5D6D7D8}' as UUID)",
+            "VARCHAR",
+            "a1a2a3a4-b1b2-c1c2-d1d2-d3d4d5d6d7d8",
+        ),
+    ];
+    for (value, to, want) in converting {
+        for f in ["cast", "try_cast"] {
+            assert_eq!(
+                rows(&format!("select {f}({value} as {to}) as v")),
+                [want],
+                "{f}({value} as {to})"
+            );
+        }
+    }
+}
+
+/// NSQL-QRY-012: `SAMPLE (n ROWS)` returns `n` rows (all, when there are
+/// fewer); with `SEED` the sample repeats on the same data.
+#[test]
+fn nsql_qry_012_sample() {
+    for (n, want) in [(0, "0"), (3, "3"), (5, "5"), (10, "5")] {
+        assert_eq!(
+            rows(&format!("select count(*) as c from emp sample ({n} rows)")),
+            [want],
+            "{n} rows"
+        );
+    }
+    assert_eq!(
+        rows("select count(*) as c from emp sample (100 percent)"),
+        ["5"]
+    );
+    assert_eq!(
+        rows("select count(*) as c from emp sample (0 percent)"),
+        ["0"]
+    );
+    let seeded = |seed: i64| {
+        sorted(&format!(
+            "select e.name from emp sample (2 rows) seed ({seed}) as e"
+        ))
+    };
+    for seed in [1, 7, 42] {
+        let first = seeded(seed);
+        assert_eq!(first.len(), 2);
+        assert_eq!(seeded(seed), first, "seed {seed}");
+    }
+    let distinct: std::collections::BTreeSet<_> = (0..20).map(seeded).collect();
+    assert!(distinct.len() > 1, "every seed chose the same rows");
+    let percent = |seed: i64| {
+        sorted(&format!(
+            "select name from emp sample (50 percent) seed ({seed})"
+        ))
+    };
+    assert_eq!(percent(3), percent(3));
+    // The sample applies to its own table only.
+    assert_eq!(
+        rows(
+            "select count(*) as c from emp sample (1 rows) seed (5) \
+             join emp as all_emp on emp.dept = all_emp.dept"
+        )
+        .len(),
+        1
+    );
 }

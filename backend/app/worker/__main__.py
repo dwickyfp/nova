@@ -25,7 +25,6 @@ import redis.exceptions
 
 from app.common.secret_keys import require_configured_secrets
 from app.core.config import settings
-from app.core.database import db
 from app.core.metadata_process import (
     close_process_metadata,
     load_runtime_settings,
@@ -41,6 +40,13 @@ from app.worker.supervisor import PARENT_PID_ENV, ROLES, supervise_processes
 if TYPE_CHECKING:
     from app.modules.agents.automations import AutomationWorker
     from app.modules.task_orchestration.worker_service import WorkerService
+
+def _engine_lifecycle():
+    """The engine's administrative pool, opened and closed through the Engine Port."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("engine_lifecycle")
+
 
 logger = logging.getLogger(__name__)
 SHUTDOWN_SECONDS = 30.0
@@ -292,8 +298,8 @@ async def _run(role: str = "task") -> None:
             return
         cleanup.push_async_callback(close_process_metadata, metadata, service)
         if role != "outbox":
-            cleanup.push_async_callback(db.close_system_pool)
-            await db.init_system_pool()
+            cleanup.push_async_callback(_engine_lifecycle().stop)
+            await _engine_lifecycle().start()
         client = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
         cleanup.push_async_callback(client.aclose)
         if role != "outbox":

@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use arrow::array::FixedSizeBinaryArray;
+use arrow::array::{AsArray, FixedSizeBinaryArray, StringArray};
 use arrow::datatypes::{DataType, FieldRef};
 use datafusion::common::{Result as DfResult, ScalarValue};
 use datafusion::logical_expr::{
@@ -27,6 +27,8 @@ struct SessionValue {
     name: &'static str,
     value: Option<String>,
     missing: &'static str,
+    /// The error when there is no value.
+    code: ErrorCode,
     signature: Signature,
 }
 
@@ -35,6 +37,18 @@ fn session_value(name: &'static str, value: Option<String>, missing: &'static st
         name,
         value,
         missing,
+        code: ErrorCode::PermissionDenied,
+        signature: Signature::nullary(Volatility::Stable),
+    })
+}
+
+/// `CURRENT_QUERY_ID()`: the ID of the running statement.
+pub(crate) fn current_query_id(id: Option<String>) -> ScalarUDF {
+    ScalarUDF::new_from_impl(SessionValue {
+        name: "current_query_id",
+        value: id,
+        missing: "no statement is running",
+        code: ErrorCode::FeatureUnsupported,
         signature: Signature::nullary(Volatility::Stable),
     })
 }
@@ -75,10 +89,7 @@ impl ScalarUDFImpl for SessionValue {
     fn invoke_with_args(&self, _args: ScalarFunctionArgs) -> DfResult<ColumnarValue> {
         match &self.value {
             Some(v) => Ok(ColumnarValue::Scalar(ScalarValue::Utf8(Some(v.clone())))),
-            None => Err(nova(NovaError::new(
-                ErrorCode::PermissionDenied,
-                self.missing,
-            ))),
+            None => Err(nova(NovaError::new(self.code, self.missing))),
         }
     }
 }
@@ -118,5 +129,101 @@ impl ScalarUDFImpl for UuidRandom {
         let ids = (0..args.number_rows.max(1)).map(|_| uuid::Uuid::new_v4().into_bytes());
         let array = FixedSizeBinaryArray::try_from_iter(ids)?;
         Ok(ColumnarValue::Array(Arc::new(array)))
+    }
+}
+
+/// A cast from text to `UUID`: the hyphenated, simple, braced or URN form.
+/// `TRY_CAST` gives `NULL` for text that is not a UUID.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct UuidFromText {
+    safe: bool,
+    signature: Signature,
+}
+
+pub(crate) fn uuid_from_text(safe: bool) -> ScalarUDF {
+    ScalarUDF::new_from_impl(UuidFromText {
+        safe,
+        signature: Signature::string(1, Volatility::Immutable),
+    })
+}
+
+impl ScalarUDFImpl for UuidFromText {
+    fn name(&self) -> &str {
+        if self.safe {
+            "nova$try_uuid_from_text"
+        } else {
+            "nova$uuid_from_text"
+        }
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, _arg_types: &[DataType]) -> DfResult<DataType> {
+        Ok(DataType::FixedSizeBinary(16))
+    }
+
+    fn return_field_from_args(&self, _args: ReturnFieldArgs) -> DfResult<FieldRef> {
+        Ok(Arc::new(arrow_field("uuid", &NovaType::Uuid)))
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> DfResult<ColumnarValue> {
+        let input = args.args[0].to_array(args.number_rows)?;
+        let text = arrow::compute::cast(&input, &DataType::Utf8)?;
+        let ids = text
+            .as_string::<i32>()
+            .iter()
+            .map(|s| match s.map(uuid::Uuid::try_parse) {
+                None => Ok(None),
+                Some(Ok(id)) => Ok(Some(id.into_bytes())),
+                Some(Err(_)) if self.safe => Ok(None),
+                Some(Err(_)) => Err(nova(NovaError::new(
+                    ErrorCode::InvalidCast,
+                    "a value is not a valid uuid",
+                ))),
+            })
+            .collect::<DfResult<Vec<_>>>()?;
+        let array = FixedSizeBinaryArray::try_from_sparse_iter_with_size(ids.into_iter(), 16)?;
+        Ok(ColumnarValue::Array(Arc::new(array)))
+    }
+}
+
+/// A cast from `UUID` to text: the lower-case hyphenated form.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct UuidToText {
+    signature: Signature,
+}
+
+pub(crate) fn uuid_to_text() -> ScalarUDF {
+    ScalarUDF::new_from_impl(UuidToText {
+        signature: Signature::any(1, Volatility::Immutable),
+    })
+}
+
+impl ScalarUDFImpl for UuidToText {
+    fn name(&self) -> &str {
+        "nova$uuid_to_text"
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, _arg_types: &[DataType]) -> DfResult<DataType> {
+        Ok(DataType::Utf8)
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> DfResult<ColumnarValue> {
+        let input = args.args[0].to_array(args.number_rows)?;
+        let ids = input.as_fixed_size_binary();
+        let text: StringArray = ids
+            .iter()
+            .map(|b| {
+                b.and_then(|b| uuid::Uuid::from_slice(b).ok())
+                    .map(|id| id.hyphenated().to_string())
+            })
+            .collect();
+        Ok(ColumnarValue::Array(Arc::new(text)))
     }
 }

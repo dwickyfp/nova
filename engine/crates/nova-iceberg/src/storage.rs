@@ -4,16 +4,48 @@
 //! configuration. Each process (client, scheduler, executor) resolves the name
 //! against profiles it loaded itself, so credentials stay in the process that
 //! owns them and never travel in a plan, a task or a log line.
+//!
+//! A vended profile holds no storage key at all. The process authenticates to
+//! the catalog as its own principal and loads each table's short-lived,
+//! table-scoped storage credentials itself (ADR-003, M1 addendum Q2). They are
+//! cached per table until shortly before they expire.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use datafusion::error::{DataFusionError, Result};
 use datafusion::prelude::SessionConfig;
 use iceberg::io::{FileIO, FileIOBuilder, LocalFsStorageFactory};
+use iceberg::{Catalog, TableIdent};
+use iceberg_catalog_rest::RestCatalog;
 use iceberg_storage_opendal::OpenDalStorageFactory;
+use tokio::sync::{Mutex, OnceCell};
+
+use crate::catalog::{self, RestCatalogConfig};
+use crate::planner::ice;
+
+/// Storage properties a vended credential may set. Anything else the catalog
+/// returns (or the catalog client's own configuration) stays out of the `FileIO`.
+const VENDED_KEYS: [&str; 4] = [
+    "s3.access-key-id",
+    "s3.secret-access-key",
+    "s3.session-token",
+    "s3.session-token-expires-at-ms",
+];
+/// Non-secret settings taken from the catalog's response unless the profile sets them.
+const VENDED_SETTINGS: [&str; 4] = [
+    "s3.endpoint",
+    "s3.region",
+    "client.region",
+    "s3.path-style-access",
+];
+const EXPIRES_AT: &str = "s3.session-token-expires-at-ms";
+/// Default margin before expiry at which a cached credential is reloaded.
+pub const DEFAULT_REFRESH_BEFORE: Duration = Duration::from_secs(300);
 
 /// Where a profile's files live.
 #[derive(Clone, Debug)]
@@ -32,6 +64,27 @@ pub struct StorageProfile {
     /// Storage properties handed to `FileIO`. These may hold credentials and are
     /// never serialized, printed or copied into a plan.
     private_props: BTreeMap<String, String>,
+    /// Set for a profile whose credentials are vended per table by the catalog.
+    vending: Option<Arc<Vending>>,
+    /// Reload a cached vended credential this long before it expires.
+    refresh_before: Duration,
+}
+
+/// Per-table credential vending through the REST catalog, as this process's
+/// own principal.
+struct Vending {
+    config: RestCatalogConfig,
+    catalog: OnceCell<Arc<RestCatalog>>,
+    cache: Mutex<HashMap<String, Vended>>,
+    loads: AtomicU64,
+}
+
+#[derive(Clone)]
+struct Vended {
+    /// The table's storage properties: its vended key plus settings.
+    props: BTreeMap<String, String>,
+    file_io: FileIO,
+    expires_at_ms: u64,
 }
 
 impl StorageProfile {
@@ -40,6 +93,8 @@ impl StorageProfile {
         Self {
             root: Root::Local(root.into()),
             private_props: BTreeMap::new(),
+            vending: None,
+            refresh_before: DEFAULT_REFRESH_BEFORE,
         }
     }
 
@@ -50,7 +105,32 @@ impl StorageProfile {
         Self {
             root: Root::S3(root),
             private_props: BTreeMap::new(),
+            vending: None,
+            refresh_before: DEFAULT_REFRESH_BEFORE,
         }
+    }
+
+    /// An S3 profile for `s3://bucket/prefix` without a storage key: each table's
+    /// credentials are loaded from the catalog with `catalog` (this process's
+    /// principal), scoped to that table and cached until shortly before they
+    /// expire. Non-secret settings (`s3.endpoint`, `s3.region`,
+    /// `s3.path-style-access`) may be set with [`Self::with_private_prop`] and
+    /// override the catalog's; a storage key may not.
+    pub fn vended(root: impl Into<String>, catalog: RestCatalogConfig) -> Self {
+        let mut p = Self::s3(root);
+        p.vending = Some(Arc::new(Vending {
+            config: catalog,
+            catalog: OnceCell::new(),
+            cache: Mutex::new(HashMap::new()),
+            loads: AtomicU64::new(0),
+        }));
+        p
+    }
+
+    /// Sets how long before expiry a cached vended credential is reloaded.
+    pub fn with_refresh_before(mut self, margin: Duration) -> Self {
+        self.refresh_before = margin;
+        self
     }
 
     /// Adds a private storage property (for example an object-store secret).
@@ -61,14 +141,105 @@ impl StorageProfile {
 
     /// A `FileIO` with this profile's private configuration. It stays in the
     /// calling process; callers check locations with [`StorageProfiles`] first.
-    pub fn file_io(&self) -> FileIO {
+    pub fn file_io(&self) -> Result<FileIO> {
+        if self.vending.is_some() {
+            return Err(DataFusionError::Plan(
+                "this storage profile has no storage key; its credentials are vended per table"
+                    .into(),
+            ));
+        }
+        Ok(self.build_file_io(self.private_props.clone()))
+    }
+
+    fn build_file_io(&self, props: impl IntoIterator<Item = (String, String)>) -> FileIO {
         let builder = match &self.root {
             Root::Local(_) => FileIOBuilder::new(Arc::new(LocalFsStorageFactory)),
             Root::S3(_) => FileIOBuilder::new(Arc::new(OpenDalStorageFactory::S3 {
                 customized_credential_load: None,
             })),
         };
-        builder.with_props(self.private_props.clone()).build()
+        builder.with_props(props).build()
+    }
+
+    /// The `FileIO` for one table: this profile's own for a keyed profile, or
+    /// the table's vended credentials for a vended one.
+    async fn table_file_io(&self, table: &str) -> Result<FileIO> {
+        match &self.vending {
+            None => self.file_io(),
+            Some(v) => Ok(self.load_vended(v, table).await?.file_io),
+        }
+    }
+
+    /// The table's vended credential, from the cache unless it expires within
+    /// the refresh margin.
+    async fn load_vended(&self, v: &Vending, table: &str) -> Result<Vended> {
+        if VENDED_KEYS
+            .iter()
+            .any(|k| self.private_props.contains_key(*k))
+        {
+            return Err(DataFusionError::Plan(
+                "a vended storage profile must not hold a storage key".into(),
+            ));
+        }
+        let mut cache = v.cache.lock().await;
+        let margin = self.refresh_before.as_millis() as u64;
+        if let Some(c) = cache.get(table)
+            && c.expires_at_ms > now_ms().saturating_add(margin)
+        {
+            return Ok(c.clone());
+        }
+        let ident = TableIdent::from_strs(table.split('.'))
+            .map_err(|e| DataFusionError::Plan(format!("invalid table name '{table}': {e}")))?;
+        let catalog = v
+            .catalog
+            .get_or_try_init(|| catalog::connect_vending(&v.config))
+            .await?;
+        let loaded = catalog.load_table(&ident).await.map_err(ice)?;
+        v.loads.fetch_add(1, Ordering::Relaxed);
+        let location = loaded.metadata().location().to_string();
+        self.check_location(&location)?;
+        let config = loaded.file_io().config();
+        // The most specific credential covering the table, else the response config.
+        let creds = config
+            .storage_credentials()
+            .iter()
+            .filter(|c| location.starts_with(c.prefix().trim_end_matches('/')))
+            .max_by_key(|c| c.prefix().len())
+            .map(|c| c.config())
+            .unwrap_or(config.props());
+        let mut props: BTreeMap<String, String> = BTreeMap::new();
+        for k in VENDED_SETTINGS {
+            if let Some(val) = config.props().get(k).or_else(|| creds.get(k)) {
+                props.insert(k.to_string(), val.clone());
+            }
+        }
+        for k in VENDED_KEYS {
+            if let Some(val) = creds.get(k) {
+                props.insert(k.to_string(), val.clone());
+            }
+        }
+        if !props.contains_key("s3.session-token") {
+            return Err(DataFusionError::Plan(format!(
+                "the catalog vended no session credential for {table}"
+            )));
+        }
+        let expires_at_ms = props
+            .get(EXPIRES_AT)
+            .and_then(|e| e.parse::<u64>().ok())
+            .ok_or_else(|| {
+                DataFusionError::Plan(format!(
+                    "the catalog's credential for {table} has no expiry; refusing to cache it"
+                ))
+            })?;
+        // The profile's own non-secret settings win (for example a reachable endpoint).
+        props.extend(self.private_props.clone());
+        let vended = Vended {
+            file_io: self.build_file_io(props.clone()),
+            props,
+            expires_at_ms,
+        };
+        cache.insert(table.to_string(), vended.clone());
+        Ok(vended)
     }
 
     /// Fails unless `location` resolves under this profile's root. Plans are
@@ -104,7 +275,12 @@ impl StorageProfile {
     }
 
     /// Lists the objects under `prefix`; see [`StorageProfiles::list_prefix`].
-    async fn list_prefix(&self, prefix: &str) -> Result<Vec<String>> {
+    /// `props` are the profile's own, or a table's vended ones.
+    async fn list_prefix(
+        &self,
+        prefix: &str,
+        props: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
         let dir = format!("{}/", prefix.trim_end_matches('/'));
         let (op, rel, base) = match &self.root {
             Root::Local(_) => {
@@ -121,7 +297,7 @@ impl StorageProfile {
                     .strip_prefix(&format!("s3://{bucket}/"))
                     .ok_or_else(|| denied(prefix))?
                     .to_string();
-                let get = |k: &str| self.private_props.get(k).cloned().unwrap_or_default();
+                let get = |k: &str| props.get(k).cloned().unwrap_or_default();
                 let mut b = opendal::services::S3::default()
                     .disable_config_load()
                     .bucket(bucket)
@@ -129,7 +305,10 @@ impl StorageProfile {
                     .region(&get("s3.region"))
                     .access_key_id(&get("s3.access-key-id"))
                     .secret_access_key(&get("s3.secret-access-key"));
-                if let Some(endpoint) = self.private_props.get("s3.endpoint") {
+                if let Some(token) = props.get("s3.session-token") {
+                    b = b.session_token(token);
+                }
+                if let Some(endpoint) = props.get("s3.endpoint") {
                     b = b.endpoint(endpoint);
                 }
                 let op = opendal::Operator::new(b).map_err(list_error)?;
@@ -166,6 +345,7 @@ impl fmt::Debug for StorageProfile {
                 "private_prop_keys",
                 &self.private_props.keys().collect::<Vec<_>>(),
             )
+            .field("vended", &self.vending.as_ref().map(|v| &v.config))
             .finish()
     }
 }
@@ -188,10 +368,70 @@ impl StorageProfiles {
 
     /// Resolves `name` to a `FileIO`, checking that `location` is inside the
     /// profile. Unknown profiles fail closed.
+    /// Fails for a vended profile; use [`Self::table_file_io`].
     pub fn file_io_for(&self, name: &str, location: &str) -> Result<FileIO> {
         let profile = self.profile(name)?;
         profile.check_location(location)?;
-        Ok(profile.file_io())
+        profile.file_io()
+    }
+
+    /// Resolves `name` to a `FileIO` for `table` (`namespace.name`), checking
+    /// that `location` is inside the profile. A vended profile loads (or reuses
+    /// until near expiry) the table's own credentials as this process's
+    /// principal; a keyed profile returns its `FileIO`.
+    pub async fn table_file_io(&self, name: &str, table: &str, location: &str) -> Result<FileIO> {
+        let profile = self.profile(name)?;
+        profile.check_location(location)?;
+        profile.table_file_io(table).await
+    }
+
+    /// How many tables hold a cached vended credential in profile `name`.
+    pub fn vended_cached(&self, name: &str) -> Result<usize> {
+        let profile = self.profile(name)?;
+        Ok(profile
+            .vending
+            .as_ref()
+            .and_then(|v| v.cache.try_lock().ok().map(|c| c.len()))
+            .unwrap_or(0))
+    }
+
+    /// True when any cached vended key, secret or session token of these
+    /// profiles occurs in `bytes`. For leak checks: the values never leave.
+    pub fn contains_vended_secret(&self, bytes: &[u8]) -> bool {
+        self.profiles
+            .values()
+            .filter_map(|p| p.vending.as_ref())
+            .any(|v| {
+                let Ok(cache) = v.cache.try_lock() else {
+                    return false;
+                };
+                cache.values().any(|c| {
+                    VENDED_KEYS[..3]
+                        .iter()
+                        .filter_map(|k| c.props.get(*k))
+                        .any(|s| {
+                            let n = s.as_bytes();
+                            !n.is_empty() && bytes.windows(n.len()).any(|w| w == n)
+                        })
+                })
+            })
+    }
+
+    /// The `FileIO` for `table` before its location is known (for example to
+    /// load its metadata). A vended profile checks the table's location against
+    /// the root when it loads the credential; a keyed profile's caller checks it.
+    pub async fn table_io(&self, name: &str, table: &str) -> Result<FileIO> {
+        self.profile(name)?.table_file_io(table).await
+    }
+
+    /// How many times this process loaded vended credentials for profile `name`
+    /// (0 for a keyed profile).
+    pub fn vended_loads(&self, name: &str) -> Result<u64> {
+        Ok(self
+            .profile(name)?
+            .vending
+            .as_ref()
+            .map_or(0, |v| v.loads.load(Ordering::Relaxed)))
     }
 
     /// Checks one more location against an already resolved profile.
@@ -201,16 +441,41 @@ impl StorageProfiles {
 
     /// Lists every object under `prefix` (a directory of this profile), as full
     /// locations. Writers use it to find orphaned files of a transaction.
+    /// Fails for a vended profile; use [`Self::table_list_prefix`].
     pub async fn list_prefix(&self, name: &str, prefix: &str) -> Result<Vec<String>> {
         let profile = self.profile(name)?;
         profile.check_location(prefix)?;
-        profile.list_prefix(prefix).await
+        if profile.vending.is_some() {
+            return Err(DataFusionError::Plan(
+                "this storage profile is vended per table; list through the table".into(),
+            ));
+        }
+        profile.list_prefix(prefix, &profile.private_props).await
+    }
+
+    /// Lists every object under `prefix` (a directory of `table`), with the
+    /// table's vended credential for a vended profile.
+    pub async fn table_list_prefix(
+        &self,
+        name: &str,
+        table: &str,
+        prefix: &str,
+    ) -> Result<Vec<String>> {
+        let profile = self.profile(name)?;
+        profile.check_location(prefix)?;
+        match &profile.vending {
+            None => profile.list_prefix(prefix, &profile.private_props).await,
+            Some(v) => {
+                let vended = profile.load_vended(v, table).await?;
+                profile.list_prefix(prefix, &vended.props).await
+            }
+        }
     }
 
     /// The profile's `FileIO`, for a caller that checks each location itself
     /// (for example a writer loading table metadata from a catalog).
     pub fn profile_file_io(&self, name: &str) -> Result<FileIO> {
-        Ok(self.profile(name)?.file_io())
+        self.profile(name)?.file_io()
     }
 
     /// The root URI of a configured profile.
@@ -234,6 +499,12 @@ impl StorageProfiles {
             )
         })
     }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 fn local_path(location: &str) -> Result<PathBuf> {
@@ -313,6 +584,45 @@ mod tests {
         assert!(!ok("s3://bucket/warehouse//a"));
         assert!(!ok("s3://other/warehouse/a"));
         assert!(!ok("s3a://bucket/warehouse/a"));
+    }
+
+    #[tokio::test]
+    async fn vended_profiles_never_use_a_static_key() {
+        let catalog = RestCatalogConfig {
+            uri: "http://127.0.0.1:9/api/catalog".into(),
+            warehouse: "nova".into(),
+            credential: "id:secret-value".into(),
+            scope: "PRINCIPAL_ROLE:ALL".into(),
+        };
+        let profiles = StorageProfiles::new()
+            .with_profile("v", StorageProfile::vended("s3://lake/wh", catalog.clone()))
+            .with_profile(
+                "keyed",
+                StorageProfile::vended("s3://lake/wh", catalog)
+                    .with_private_prop("s3.secret-access-key", "static"),
+            );
+        let loc = "s3://lake/wh/ns/t/metadata/v1.json";
+        assert!(profiles.file_io_for("v", loc).is_err());
+        assert!(profiles.profile_file_io("v").is_err());
+        assert!(profiles.list_prefix("v", "s3://lake/wh/ns").await.is_err());
+        // A static key in a vended profile fails before any catalog call.
+        let e = profiles
+            .table_file_io("keyed", "ns.t", loc)
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("must not hold a storage key"), "{e}");
+        // Locations are still bounded by the root.
+        assert!(
+            profiles
+                .table_file_io("v", "ns.t", "s3://lake/other/x")
+                .await
+                .is_err()
+        );
+        let shown = format!("{profiles:?}");
+        assert!(
+            !shown.contains("secret-value") && !shown.contains("static"),
+            "{shown}"
+        );
     }
 
     #[test]

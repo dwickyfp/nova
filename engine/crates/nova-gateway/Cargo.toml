@@ -1,0 +1,27 @@
+[package]
+name = "nova-gateway"
+description = "The Nova engine gateway: client protocols (Flight SQL) over Nova SQL sessions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nova-sql = { path = "../nova-sql" }
+arrow = { workspace = true }
+datafusion = { workspace = true }
+arrow-flight = { workspace = true }
+async-trait = { workspace = true }
+base64 = { workspace = true }
+futures = { workspace = true }
+prost = { workspace = true }
+tokio = { workspace = true }
+tonic = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio-stream = { workspace = true }
+
+[lints]
+workspace = true
