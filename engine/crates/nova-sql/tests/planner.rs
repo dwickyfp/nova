@@ -872,9 +872,19 @@ fn mask_functions() {
              mask_year(timestamp '2024-07-19 10:00:00') as t"
         ),
         [
-            "Xx-n x|NULL|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\
+            "Xx-0 é|NULL|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\
              |2024-01-01|2024-01-01T00:00:00"
         ]
+    );
+    // MASK_SHAPE keeps its argument's type, as StarRocks' Ranger MASK casts
+    // back: a number masks to zero; text the type cannot read is NULL.
+    assert_eq!(
+        rows(
+            "select mask_shape(80) as i, mask_shape(-5) as n, \
+             mask_shape(cast(150.25 as decimal(10,2))) as d, \
+             mask_shape(date '1990-05-17') as t, mask_shape(true) as b"
+        ),
+        ["0|0|0.00|NULL|NULL"]
     );
     assert_eq!(fails("select mask_year('2024')"), ErrorCode::TypeMismatch);
 }
