@@ -1,0 +1,115 @@
+# DML and transaction grammar
+
+Target grammar from [ADR-002](../ADR-002-nova-sql-dialect.md). Notation and
+lexical rules are in [README.md](README.md). Every write to a managed table
+commits one Iceberg v3 snapshot; row-level changes are written as deletion
+vectors.
+
+## 1. INSERT `[v1]`
+
+```ebnf
+dml_stmt     ::= insert_stmt | update_stmt | delete_stmt | merge_stmt
+
+insert_stmt  ::= INSERT [ OVERWRITE ] INTO object_name
+                 [ '(' list(column_name) ')' | BY NAME ]
+                 ( VALUES list('(' list(expr_or_default) ')') | query )
+expr_or_default ::= expr | DEFAULT
+```
+
+- Without a column list, values are matched by position to all columns.
+  `BY NAME` matches the query's output columns to table columns by name;
+  table columns that are not named get their default.
+- `INSERT OVERWRITE` replaces the whole content of the table in one snapshot.
+  Readers see the old or the new content, never a mix. There is no partial
+  overwrite of selected partitions in v1.
+- A column omitted from the list gets its `write-default`, or `NULL`. A
+  `NOT NULL` column with neither is an error before any data is written.
+- Multi-table insert (`INSERT ALL`, `INSERT FIRST`) is `[P2]`: it needs a
+  multi-table commit.
+
+## 2. UPDATE `[v1]`
+
+```ebnf
+update_stmt ::= UPDATE object_name [ alias ]
+                SET list(column_name '=' expr_or_default)
+                [ FROM list(from_item) ]
+                [ WHERE expr ]
+```
+
+If one target row matches more than one source row through `FROM`, the
+statement fails with `NOVA_DML_NONDETERMINISTIC` and writes nothing. No
+parameter turns this check off.
+
+## 3. DELETE `[v1]`
+
+```ebnf
+delete_stmt ::= DELETE FROM object_name [ alias ]
+                [ USING list(from_item) ]
+                [ WHERE expr ]
+```
+
+`DELETE` without `WHERE` is allowed and removes every row; Studio and the
+assistant ask for confirmation before running it, as with other destructive
+statements. `TRUNCATE TABLE` is not part of the dialect (use `DELETE FROM t`
+or `INSERT OVERWRITE`).
+
+## 4. MERGE `[v1]`
+
+```ebnf
+merge_stmt   ::= MERGE INTO object_name [ alias ]
+                 USING ( object_name [ time_travel ] | '(' query ')' ) [ alias ]
+                 ON expr
+                 merge_when+
+merge_when   ::= WHEN MATCHED [ AND expr ] THEN matched_action
+               | WHEN NOT MATCHED [ BY TARGET ] [ AND expr ] THEN not_matched_action
+               | WHEN NOT MATCHED BY SOURCE [ AND expr ] THEN matched_action      -- [P2]
+matched_action ::= UPDATE SET list(column_name '=' expr_or_default)
+                 | UPDATE ALL BY NAME
+                 | DELETE
+not_matched_action ::= INSERT [ '(' list(column_name) ')' ] VALUES '(' list(expr_or_default) ')'
+                     | INSERT ALL BY NAME
+```
+
+- `WHEN` branches are tried in order; the first branch whose condition holds
+  applies.
+- If a target row matches more than one source row, the statement fails with
+  `NOVA_DML_NONDETERMINISTIC`, the same rule as `UPDATE`.
+- `UPDATE ALL BY NAME` sets every target column that has a source column of the
+  same name. `INSERT ALL BY NAME` inserts by name and uses defaults for the
+  other columns. A source column without a target column is an error.
+
+## 5. Transactions `[v1]`
+
+```ebnf
+transaction_stmt ::= BEGIN
+                   | COMMIT
+                   | ROLLBACK
+```
+
+Rules (decision Q4):
+
+1. **Autocommit.** Outside `BEGIN`, each statement commits on its own.
+2. **No DDL inside a transaction.** Between `BEGIN` and `COMMIT` only queries
+   and DML are accepted. Any other statement (DDL, `GRANT`, `USE`,
+   `ALTER SESSION`, `COPY INTO`, `EXECUTE TASK`) fails with
+   `NOVA_DDL_IN_TRANSACTION`. There is no implicit commit.
+3. **A failed statement aborts the transaction.** After any error inside a
+   transaction, every statement except `ROLLBACK` fails with
+   `NOVA_TRANSACTION_ABORTED`, and `COMMIT` on an aborted transaction rolls
+   back and reports it. Partial commit is impossible.
+4. **One target table.** A transaction may write to one table, plus the
+   offsets of the streams it reads. DML to a second table fails with
+   `NOVA_FEATURE_UNSUPPORTED` until the multi-table transaction protocol
+   passes its gates.
+5. **Isolation.** Each statement reads a consistent snapshot taken at its
+   start. Statements in one transaction see the transaction's own earlier
+   writes. A write conflict at `COMMIT` fails with
+   `NOVA_SERIALIZATION_CONFLICT` (SQLSTATE `40001`); the client may retry the
+   whole transaction.
+6. **Unknown outcome.** When the commit outcome cannot be confirmed, the
+   statement fails with `NOVA_COMMIT_OUTCOME_UNKNOWN` (SQLSTATE `08007`). Nova
+   never retries it automatically; the outcome is checked by query ID.
+7. **One spelling.** `START TRANSACTION`, `BEGIN TRANSACTION`, `BEGIN WORK`,
+   `COMMIT WORK`, `END` and named transactions are rejected with
+   `NOVA_SYNONYM_NOT_ALLOWED`.
+8. A session that disconnects with an open transaction rolls it back.

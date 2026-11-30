@@ -1,0 +1,170 @@
+# Governance grammar
+
+Target grammar from [ADR-002](../ADR-002-nova-sql-dialect.md). Notation and
+names are in [README.md](README.md).
+
+The root contract still applies to every statement here: StarRocks
+authenticates users until an approved replacement exists, Ranger is the only
+policy store and decision point, each session has exactly one active role,
+and `ACCOUNTADMIN` cannot be dropped, altered, renamed or have its privileges
+revoked. Every governed action and every refusal produces a redacted audit
+event.
+
+## 1. Roles and users `[v1]`
+
+```ebnf
+create_role ::= CREATE [ OR REPLACE ] ROLE [ IF NOT EXISTS ] role_name property*
+-- properties: COMMENT
+create_user ::= CREATE [ OR REPLACE ] USER [ IF NOT EXISTS ] user_name property*
+-- properties: DEFAULT_ROLE = role_name, MUST_CHANGE_PASSWORD = boolean,
+--             DISABLED = boolean, COMMENT
+user_action ::= SET property+ | UNSET list(property_key)
+              | RESET PASSWORD                       -- issues a one-time credential flow
+```
+
+- Passwords are never written in SQL text. `RESET PASSWORD` starts Nova's
+  credential-entry flow and returns no secret.
+- `DEFAULT_ROLE` is the role a new session starts with. A session with no
+  valid default role fails closed.
+- `CREATE OR REPLACE ROLE accountadmin`, `DROP ROLE accountadmin`,
+  `ALTER ROLE accountadmin ...` and any `REVOKE ... FROM ROLE accountadmin`
+  fail with `NOVA_PERMISSION_DENIED` and the reason `protected role`.
+
+## 2. Grants `[v1]`
+
+```ebnf
+grant_stmt  ::= GRANT privileges ON grant_target TO ROLE role_name [ WITH GRANT OPTION ]
+              | GRANT ROLE role_name TO ( ROLE role_name | USER user_name )
+              | GRANT OWNERSHIP ON grant_target TO ROLE role_name
+                [ ( KEEP | DROP ) CURRENT GRANTS ]
+revoke_stmt ::= REVOKE [ GRANT OPTION FOR ] privileges ON grant_target FROM ROLE role_name
+              | REVOKE ROLE role_name FROM ( ROLE role_name | USER user_name )
+
+privileges   ::= ALL | list(privilege)
+privilege    ::= SELECT | INSERT | UPDATE | DELETE
+               | USAGE | CREATE kind | MONITOR | OPERATE | APPLY | READ | WRITE
+grant_target ::= kind object_name                 -- kind: ddl.md section 1
+               | ALL show_kind IN ( DATABASE database_name | SCHEMA schema_name )
+               | FUTURE show_kind IN ( DATABASE database_name | SCHEMA schema_name )
+               | ACCOUNT
+-- show_kind (ddl.md section 7) is the plural spelling, for example TABLES
+
+show_grants  ::= SHOW GRANTS ( ON grant_target | TO ROLE role_name | TO USER user_name
+                             | OF ROLE role_name )
+```
+
+- A privilege that does not apply to the target kind (table below) is
+  `NOVA_INVALID_PROPERTY`.
+- `ROLE` is always written after `TO` and `FROM`; the grantee kind is never
+  implied.
+- `ALL ... IN` and `FUTURE ... IN` compile to one Ranger policy with a
+  wildcard resource. Both therefore cover existing **and** future objects in
+  the scope. The documentation states this difference from per-object grants.
+- `GRANT` and `REVOKE` change Ranger policies through Nova's access control
+  service; the result reports the Ranger policy revision.
+- There is no `USE SECONDARY ROLES`; privileges never combine across roles in
+  one statement.
+
+Privileges per kind:
+
+| Kind | Privileges |
+|---|---|
+| `DATABASE`, `SCHEMA` | `USAGE`, `CREATE <kind>`, `MONITOR` |
+| `TABLE` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` |
+| `VIEW`, `DYNAMIC TABLE`, `STREAM`, `SEMANTIC VIEW` | `SELECT` |
+| `STAGE` | `READ`, `WRITE`, `USAGE` |
+| `TASK`, `PIPE`, `DYNAMIC TABLE` | `OPERATE`, `MONITOR` |
+| `CONNECTION`, `MODEL` | `USAGE` |
+| `ROW ACCESS POLICY`, `MASKING POLICY` | `APPLY` |
+| `ACCOUNT` | `CREATE DATABASE`, `CREATE ROLE`, `CREATE USER`, `CREATE CONNECTION`, `MONITOR` |
+
+## 3. Row access policy `[v1.x]`
+
+```ebnf
+create_row_access_policy ::= CREATE [ OR REPLACE ] ROW ACCESS POLICY [ IF NOT EXISTS ] object_name
+                             ON '(' list(identifier data_type) ')'
+                             property*
+                             AS role_case
+-- properties: COMMENT
+
+role_case     ::= CASE role_branch+ ELSE branch_expr END
+role_branch   ::= WHEN role_test THEN branch_expr
+role_test     ::= CURRENT_ROLE '(' ')' '=' role_name
+                | CURRENT_ROLE '(' ')' IN '(' list(role_name) ')'
+branch_expr   ::= expr                 -- restricted, see below
+
+attach_row_access ::= ALTER TABLE object_name ADD ROW ACCESS POLICY object_name
+                      ON '(' list(column_name) ')'
+detach_row_access ::= ALTER TABLE object_name DROP ROW ACCESS POLICY object_name
+```
+
+Decision Q5: a policy body is one top-level `CASE` whose branches test only
+`CURRENT_ROLE()`. Nova compiles it to Ranger and evaluates nothing itself.
+
+- Each `WHEN` branch becomes one Ranger row-filter item for the named roles,
+  with `filterExpr` set to the branch expression rewritten over the attached
+  columns. `TRUE` means no filter; `FALSE` means no rows.
+- `ELSE` applies to every role that no branch names.
+- A role named in two branches is a compile error (the first-match order would
+  otherwise be hidden in Ranger).
+- A branch expression may use the policy arguments, literals, comparison and
+  boolean operators, `IN` lists, `IS NULL`, `BETWEEN`, `LIKE` and the
+  deterministic scalar functions on the policy allowlist. It may not use
+  subqueries, table references, UDFs, `CURRENT_USER()`, other context
+  functions, or session parameters.
+- Anything else, including `IS_ROLE_IN_SESSION`, mapping tables, nested `CASE`
+  on roles or a body that is not a `CASE`, fails with
+  `NOVA_FEATURE_UNSUPPORTED` and a hint naming the allowed form.
+- Roles are identifiers, bound and checked at `CREATE`. A missing role is
+  `NOVA_OBJECT_NOT_FOUND`.
+- One row access policy per table in v1.x.
+
+## 4. Masking policy `[v1.x]`
+
+```ebnf
+create_masking_policy ::= CREATE [ OR REPLACE ] MASKING POLICY [ IF NOT EXISTS ] object_name
+                          ON '(' identifier data_type ')'
+                          property*
+                          AS role_case
+-- properties: COMMENT
+
+attach_mask ::= ALTER TABLE object_name ALTER COLUMN column_name SET MASKING POLICY object_name
+detach_mask ::= ALTER TABLE object_name ALTER COLUMN column_name UNSET MASKING POLICY
+```
+
+The result type is the argument type. Each branch maps to one Ranger data mask
+item:
+
+| Branch expression | Ranger `dataMaskType` |
+|---|---|
+| the argument itself | `MASK_NONE` |
+| `NULL` | `MASK_NULL` |
+| `MASK_SHAPE(arg)` | `MASK` |
+| `MASK_HASH(arg)` | `MASK_HASH` |
+| `MASK_YEAR(arg)` | `MASK_DATE_SHOW_YEAR` |
+| another expression over `arg` that passes the policy function allowlist | `CUSTOM` with `valueExpr` |
+
+The same restrictions as row access policies apply. The column type must match
+the policy argument type exactly; there is no implicit cast.
+
+## 5. Tags `[P2]`
+
+```ebnf
+create_tag ::= CREATE [ OR REPLACE ] TAG [ IF NOT EXISTS ] object_name property*
+-- properties: ALLOWED_VALUES = ( list(string_literal) ), COMMENT
+set_tags   ::= ALTER kind object_name SET TAGS '=' '(' list(object_name '=' string_literal) ')'
+unset_tags ::= ALTER kind object_name UNSET TAGS '(' list(object_name) ')'
+tag_mask   ::= ALTER TAG object_name SET MASKING POLICY object_name
+```
+
+Decision Q6: tags and tag-based masking arrive in phase 2, together with the
+Ranger tag service and tag synchronization. In v1 and v1.x the parser
+recognizes these forms and the `TAGS` property, and the validator rejects
+them with `NOVA_FEATURE_UNSUPPORTED`.
+
+## 6. Secure view `[P2]`
+
+`CREATE SECURE VIEW` is reserved (grammar in [ddl.md](ddl.md)). It needs its
+own engine design: the definition is hidden from non-owners, and the
+optimizer must not move user predicates or functions across the view
+boundary.
