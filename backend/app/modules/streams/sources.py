@@ -193,11 +193,13 @@ async def writer_conn() -> AsyncIterator[Any]:
             "Streams need the stream writer account (STREAM_WRITER_USER), which is not set "
             "up on this deployment",
         )
-    from app.core.database import db
+    from app.sql_frontend.engine import current_engine
 
     try:
-        connection = db.user_conn(settings.STREAM_WRITER_USER, settings.STREAM_WRITER_PASSWORD)
-        conn = await connection.__aenter__()
+        connection = current_engine().connect_as_service_principal(
+            settings.STREAM_WRITER_USER, settings.STREAM_WRITER_PASSWORD, purpose="stream_writer"
+        )
+        conn = (await connection.__aenter__()).handle
     except Exception:
         raise StreamError(
             "STREAM_CHANGE_TRACKING_UNAVAILABLE", "The stream writer account could not connect"

@@ -34,6 +34,10 @@ if TYPE_CHECKING:
 SERVER_STATUS_AUTOCOMMIT = 1 << 1
 
 
+#: The service principals Nova runs engine work as, by purpose.
+SERVICE_PURPOSES = frozenset({"task_worker_impersonation", "stream_writer"})
+
+
 class StarRocksSession:
     """A caller's own StarRocks connection (MySQL protocol, autocommit)."""
 
@@ -102,6 +106,30 @@ class StarRocksEngine:
     ) -> AbstractAsyncContextManager[StarRocksSession]:
         """Open a session with the caller's own login; the role is set per statement."""
         return self._connect(username, password, database)
+
+    @asynccontextmanager
+    async def _connect_service(
+        self, principal: str, password: str, purpose: str
+    ) -> AsyncIterator[StarRocksSession]:
+        from app.core.database import db
+
+        if purpose not in SERVICE_PURPOSES:
+            raise ValueError(f"Unknown service-principal purpose: {purpose!r}")
+        async with db.user_conn(principal, password) as conn:
+            yield StarRocksSession(principal, conn)
+
+    def connect_as_service_principal(
+        self, principal: str, password: str, *, purpose: str
+    ) -> AbstractAsyncContextManager[StarRocksSession]:
+        """Open a session as one of Nova's own engine accounts, never for a caller's data.
+
+        Only the purposes in ``SERVICE_PURPOSES`` exist. Each keeps its own
+        identity and authorization checks: the task worker validates the owner
+        and impersonates it with ``EXECUTE AS``; the stream writer journals
+        stream changes in the same engine transaction as the data. A caller's
+        data access uses ``connect_as_caller``.
+        """
+        return self._connect_service(principal, password, purpose)
 
     def adopt_authenticated(
         self, principal: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter

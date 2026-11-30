@@ -398,9 +398,12 @@ class DelegateExecutor:
             impersonation_password = self._impersonation_password
             if impersonation_password is None:
                 raise CredentialUnavailable("task worker account is not configured")
-            connection = db.user_conn(self._impersonation_user, impersonation_password)
+            connection = current_engine().connect_as_service_principal(
+                self._impersonation_user, impersonation_password,
+                purpose="task_worker_impersonation",
+            )
             try:
-                conn = await connection.__aenter__()
+                conn = (await connection.__aenter__()).handle
             except Exception:
                 # Connector errors can contain connection parameters. Neither
                 # the public failure nor its traceback may include the secret.
