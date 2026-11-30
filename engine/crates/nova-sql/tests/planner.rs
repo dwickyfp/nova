@@ -951,6 +951,35 @@ fn nsql_lex_007_non_reserved_keywords_as_names() {
     assert_eq!(run("select 1 as policy, 2 as stage").0, ["policy", "stage"]);
 }
 
+/// NSQL-LEX-004: two quoted names equal after NFC normalization are the
+/// same name, so they are duplicates where a name must be unique.
+#[test]
+fn nsql_lex_004_nfc_duplicate_names() {
+    // "é" precomposed (U+00E9) and as e + combining acute (U+0065 U+0301).
+    let (composed, decomposed) = ("\u{e9}", "e\u{301}");
+    assert_ne!(composed, decomposed);
+    assert_eq!(
+        fails(&format!(
+            "select 1 as \"{composed}\", 2 as \"{decomposed}\""
+        )),
+        ErrorCode::AmbiguousName
+    );
+    assert_eq!(
+        fails(&format!(
+            "select 1 from (values (1)) as \"{composed}\"(a), (values (2)) as \"{decomposed}\"(a)"
+        )),
+        ErrorCode::AmbiguousName
+    );
+    // Either spelling refers to the same column, which is named in NFC.
+    let (names, values) = run(&format!(
+        "select \"{decomposed}\" from (select 1 as \"{composed}\") as t"
+    ));
+    assert_eq!(names, [composed]);
+    assert_eq!(values, ["1"]);
+    // String literals are values, not names, and keep their code points.
+    assert_eq!(rows(&format!("select length('{decomposed}')::int")), ["2"]);
+}
+
 /// NSQL-EXPR-002: for every castable pair, a value that does not convert is
 /// `NULL` under `TRY_CAST` and fails under `CAST`; a value that converts is
 /// the same under both.

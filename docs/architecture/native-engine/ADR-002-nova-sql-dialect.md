@@ -738,6 +738,11 @@ Arrow time zone of the column changes, never the stored instant
 which applies the output formats and the statement timeout where results
 leave the engine.
 
+Quoted identifiers are put in Unicode NFC right after tokenizing, so two
+spellings of one name compare equal everywhere and collide where a name must
+be unique (NSQL-LEX-004). Unquoted identifiers are ASCII, and string literals
+keep their code points.
+
 DataFusion's `enable_ident_normalization` stays on, which gives the lowercase
 folding of Q1 without Nova code. Platform statements (DDL, stream, task,
 dynamic table, policy, grant, maintenance) never reach `SqlToRel`; they go to

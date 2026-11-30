@@ -3559,6 +3559,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "datafusion",
+ "icu_normalizer",
  "parquet-variant",
  "parquet-variant-compute",
  "sqlparser",
