@@ -196,11 +196,15 @@ def _text(value: Any) -> str:
     return value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value)
 
 
+#: What a failed Flight call raises: gRPC ``INVALID_ARGUMENT``,
+#: ``UNIMPLEMENTED`` and the like arrive as Arrow errors, not ``FlightError``.
+_CALL_ERRORS = (flight.FlightError, pa.ArrowException)
+
 #: How the Flight client wraps a plain gRPC status message.
 _GRPC_MESSAGE = re.compile(r"with message: (.*?)(?:\. gRPC client debug context:|$)", re.S)
 
 
-def _message(error: flight.FlightError, metadata: Mapping[str, list]) -> str:
+def _message(error: Exception, metadata: Mapping[str, list]) -> str:
     """The server's own message, without the client library's wrapping."""
     arrow = metadata.get("x-arrow-status-message-bin")
     if arrow:
@@ -213,7 +217,7 @@ def _message(error: flight.FlightError, metadata: Mapping[str, list]) -> str:
 
 
 def _failure(
-    error: flight.FlightError, metadata: Mapping[str, list], *, signing_in: bool
+    error: Exception, metadata: Mapping[str, list], *, signing_in: bool
 ) -> GatewayFailure:
     fields: dict[str, str] = {}
     for name in NOVA_FIELDS:
@@ -324,7 +328,7 @@ class GatewaySession:
             return
         self._closed = True
         # Already gone is fine: the gateway expires idle sessions itself.
-        with contextlib.suppress(flight.FlightError):
+        with contextlib.suppress(*_CALL_ERRORS):
             list(
                 self._client._flight.do_action(
                     flight.Action("CloseSession", b""), self._options()
@@ -366,7 +370,7 @@ class GatewayClient:
     def _call(self, call: Any, *, signing_in: bool = False) -> Any:
         try:
             return call()
-        except flight.FlightError as error:
+        except _CALL_ERRORS as error:
             raise _failure(error, self._recorder.latest, signing_in=signing_in) from None
 
     def open_session(self, assertion: str) -> GatewaySession:
