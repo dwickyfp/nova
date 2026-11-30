@@ -175,6 +175,17 @@ cargo gc --unused --dry-run   # list what would go
 cargo gc --unused             # remove what no cargo gc command used
 ```
 
+cargo-gc never removes binaries, and every code change links each test
+target and binary again under a new hash in `target/debug/deps`; old
+copies were most of a grown `target/`. `scripts/cargo.sh` therefore also
+keeps only the newest executable of each name there (with its `.dSYM` and
+`.d`) after every command, which costs at most a relink. `[profile.dev]` in
+`Cargo.toml` keeps line tables only for workspace crates and no debug info
+for dependencies, so backtraces keep line numbers and each executable stays
+small. For local builds also set `CARGO_INCREMENTAL=0`, as CI does: the
+incremental cache is the next largest directory and speeds up only repeated
+edits of one crate.
+
 Good to know:
 
 - Switching to a branch with a different `Cargo.lock` removes what only the
