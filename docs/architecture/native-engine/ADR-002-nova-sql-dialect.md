@@ -638,6 +638,17 @@ any argument is `NULL`, and `EQUAL_NULL(a, b)` lowers to
 the columns in scope. Until LANG-002 freezes the decimal rule table, decimal
 result scales are DataFusion 56's.
 
+Policy enforcement (`plan/policy.rs`; owner decision 2026-11-30: a Nova
+policy engine replaces Ranger for the Rust engine). `NovaSession` takes a
+`PolicyProvider`, which the Nova policy engine implements against the Nova
+policy store. For each table a query reads, the provider returns the active
+role's row filter and column masks. The planner wraps each table scan before
+optimization: a `Filter` for the row filter, and a `Projection` that
+replaces each masked column with its mask, cast to the column's type. The
+hook fails closed. A provider error, a missing active role or a mask for an
+unknown column fails the query. `CURRENT_ROLE()` returns the session's
+active role.
+
 DataFusion's `enable_ident_normalization` stays on, which gives the lowercase
 folding of Q1 without Nova code. Platform statements (DDL, stream, task,
 dynamic table, policy, grant, maintenance) never reach `SqlToRel`; they go to

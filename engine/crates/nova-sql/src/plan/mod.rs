@@ -16,6 +16,7 @@
 //! Nova's. The conformance tests in `tests/planner.rs` check the results.
 
 mod lower;
+pub mod policy;
 mod semantics;
 pub mod types;
 mod variant;
@@ -52,6 +53,8 @@ pub(crate) fn internal(trace: impl Into<String>) -> DataFusionError {
 /// A DataFusion session with the Nova planner hooks.
 pub struct NovaSession {
     ctx: SessionContext,
+    role: Option<String>,
+    policy: Option<Arc<dyn policy::PolicyProvider>>,
 }
 
 impl Default for NovaSession {
@@ -93,7 +96,31 @@ impl NovaSession {
                 ctx.register_udf(semantics::null_strict(f));
             }
         }
-        NovaSession { ctx }
+        ctx.register_udf(policy::current_role(None));
+        NovaSession {
+            ctx,
+            role: None,
+            policy: None,
+        }
+    }
+
+    /// Sets the active role: `CURRENT_ROLE()` and the policies follow it.
+    pub fn set_role(&mut self, role: impl Into<String>) {
+        let role = role.into();
+        self.ctx
+            .register_udf(policy::current_role(Some(role.clone())));
+        self.role = Some(role);
+    }
+
+    /// The active role, if one is set.
+    pub fn role(&self) -> Option<&str> {
+        self.role.as_deref()
+    }
+
+    /// Applies row filters and column masks from `provider` to every query.
+    /// With a provider set, a query without an active role fails closed.
+    pub fn set_policy_provider(&mut self, provider: Arc<dyn policy::PolicyProvider>) {
+        self.policy = Some(provider);
     }
 
     /// The underlying context, to register tables and catalogs.
@@ -121,7 +148,20 @@ impl NovaSession {
             lower::apply_expansion(&mut query, columns.schema())
                 .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         }
-        self.plan_query(query).await
+        let plan = self.plan_query(query).await?;
+        match &self.policy {
+            None => Ok(plan),
+            Some(provider) => {
+                let Some(role) = &self.role else {
+                    return Err(NovaError::new(
+                        ErrorCode::PermissionDenied,
+                        "the session has no active role",
+                    )
+                    .with_hint("USE ROLE <role> first"));
+                };
+                policy::apply(plan, provider.as_ref(), role)
+            }
+        }
     }
 
     async fn plan_query(&self, query: Query) -> Result<LogicalPlan> {
