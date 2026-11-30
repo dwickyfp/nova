@@ -18,6 +18,7 @@
 mod context;
 mod datetime;
 pub mod distributed;
+mod explain;
 mod flatten;
 mod functions;
 mod listing;
@@ -284,6 +285,18 @@ impl NovaSession {
         stmt: &ParsedStatement,
         params: &Parameters,
     ) -> Result<LogicalPlan> {
+        let plan = self.plan_ungoverned(stmt, params).await?;
+        let (plan, _) = self.govern(plan)?;
+        self.in_session_zone(plan)
+    }
+
+    /// The query's plan before the role's policies apply. Never run: only
+    /// `EXPLAIN` shows it, after [`Self::govern`] has authorized it.
+    async fn plan_ungoverned(
+        &self,
+        stmt: &ParsedStatement,
+        params: &Parameters,
+    ) -> Result<LogicalPlan> {
         let Statement::Query(query) = &stmt.statement else {
             return Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,
@@ -308,21 +321,35 @@ impl NovaSession {
         }
         let plan = self.plan_query(query).await?;
         let plan = sample::apply(plan, &samples).map_err(engine_error)?;
-        let plan = flatten::apply(plan, flattens).map_err(engine_error)?;
-        let plan = match &self.policy {
-            None => plan,
-            Some(provider) => {
-                let Some(role) = &self.role else {
-                    return Err(NovaError::new(
-                        ErrorCode::PermissionDenied,
-                        "the session has no active role",
-                    )
-                    .with_hint("USE ROLE <role> first"));
-                };
-                let (database, schema) = self.current();
-                policy::apply(plan, provider.as_ref(), role, (&database, &schema))?
-            }
+        flatten::apply(plan, flattens).map_err(engine_error)
+    }
+
+    /// Applies the active role's policies; returns the plan and the tables
+    /// whose policy is not empty. Without an active role it fails closed.
+    fn govern(&self, plan: LogicalPlan) -> Result<(LogicalPlan, Vec<String>)> {
+        let Some(provider) = &self.policy else {
+            return Ok((plan, vec![]));
         };
+        let Some(role) = &self.role else {
+            return Err(NovaError::new(
+                ErrorCode::PermissionDenied,
+                "the session has no active role",
+            )
+            .with_hint("USE ROLE <role> first"));
+        };
+        let (database, schema) = self.current();
+        let mut governed = vec![];
+        let plan = policy::apply_noting(
+            plan,
+            provider.as_ref(),
+            role,
+            (&database, &schema),
+            &mut governed,
+        )?;
+        Ok((plan, governed))
+    }
+
+    fn in_session_zone(&self, plan: LogicalPlan) -> Result<LogicalPlan> {
         match self.time_zone() {
             None => Ok(plan),
             Some(zone) => in_zone(plan, &zone).map_err(engine_error),
@@ -523,6 +550,16 @@ impl NovaSession {
                             r.map_err(|e| engine_error(e).at_if_unset(Some(position)))
                         }),
                     ),
+                })
+            }
+            Statement::Explain(explain) => {
+                let batch = self
+                    .explain(stmt, explain, params)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Rows {
+                    schema: batch.schema(),
+                    stream: Box::pin(futures::stream::iter([Ok(batch)])),
                 })
             }
             other => Err(NovaError::new(
