@@ -24,6 +24,7 @@ use crate::error::{ErrorCode, NovaError};
 use crate::functions::{self as registry, DATE_UNITS};
 use crate::parser::INTERNAL_PREFIX;
 
+use super::datetime;
 use super::variant::VARIANT_GET;
 
 /// How the planner provides a canonical function.
@@ -64,9 +65,32 @@ fn provision(canonical: &str) -> Provision {
         "DATE_FROM_PARTS" => Renamed("make_date"),
         "APPROX_COUNT_DISTINCT" => Renamed("approx_distinct"),
         "APPROX_PERCENTILE" => Renamed("approx_percentile_cont"),
-        "IFF" | "EQUAL_NULL" | "MOD" | "SIGN" | "COUNT_IF" | "SHA2" | "REGEXP_SUBSTR"
-        | "STRUCT_CONSTRUCT" | "LISTAGG" | "MIN_BY" | "MAX_BY" | "DATE_TRUNC" | "DATE_PART"
-        | "GET_PATH" | "TO_VARCHAR" => Lowered,
+        "IFF"
+        | "EQUAL_NULL"
+        | "MOD"
+        | "SIGN"
+        | "COUNT_IF"
+        | "SHA2"
+        | "REGEXP_SUBSTR"
+        | "STRUCT_CONSTRUCT"
+        | "LISTAGG"
+        | "MIN_BY"
+        | "MAX_BY"
+        | "DATE_TRUNC"
+        | "DATE_PART"
+        | "GET_PATH"
+        | "TO_VARCHAR"
+        | "DATE_ADD"
+        | "DATE_DIFF"
+        | "LAST_DAY"
+        | "TIMESTAMP_FROM_PARTS"
+        | "CONVERT_TIMEZONE"
+        | "TO_DATE"
+        | "TO_TIMESTAMP"
+        | "TO_TIMESTAMPTZ"
+        | "TRY_TO_DATE"
+        | "TRY_TO_TIMESTAMP"
+        | "TRY_TO_TIMESTAMPTZ" => Lowered,
         "PARSE_JSON" | "TRY_PARSE_JSON" | "TO_JSON" | "VARIANT_TYPE" | "IS_ARRAY" | "IS_OBJECT"
         | "IS_VARIANT_NULL" | "CURRENT_ROLE" | "CURRENT_USER" | "CURRENT_DATABASE"
         | "CURRENT_SCHEMA" | "UUID_RANDOM" => Nova,
@@ -515,6 +539,54 @@ fn lower(f: &mut Function, canonical: &str) -> Result<Expr, NovaError> {
             let mut args = vec![a.remove(0)];
             args.extend(path_keys(&path)?);
             call(VARIANT_GET, args)
+        }
+        "DATE_ADD" | "DATE_DIFF" => {
+            let mut a = positional(f, canonical)?;
+            arity(&a, canonical, &[3])?;
+            a[0] = unit_string(&a[0], canonical)?;
+            let internal = if canonical == "DATE_ADD" {
+                datetime::DATE_ADD
+            } else {
+                datetime::DATE_DIFF
+            };
+            call(internal, a)
+        }
+        "LAST_DAY" => {
+            let mut a = positional(f, canonical)?;
+            arity(&a, canonical, &[1, 2])?;
+            let unit = if a.len() == 2 {
+                let u = unit_string(&a.remove(1), canonical)?;
+                let ok = matches!(&u, Expr::Value(v) if matches!(&v.value,
+                    Value::SingleQuotedString(s) if datetime::LAST_DAY_UNITS
+                        .iter()
+                        .any(|l| l.eq_ignore_ascii_case(s))));
+                if !ok {
+                    return Err(err(
+                        ErrorCode::SyntaxError,
+                        "last_day takes YEAR, QUARTER, MONTH or WEEK",
+                    ));
+                }
+                u
+            } else {
+                string("month")
+            };
+            call(datetime::LAST_DAY, vec![unit, a.remove(0)])
+        }
+        "TIMESTAMP_FROM_PARTS" => {
+            let a = positional(f, canonical)?;
+            arity(&a, canonical, &[6, 7])?;
+            call(datetime::TIMESTAMP_FROM_PARTS, a)
+        }
+        "CONVERT_TIMEZONE" => {
+            let a = positional(f, canonical)?;
+            arity(&a, canonical, &[2])?;
+            call(datetime::CONVERT_TIMEZONE, a)
+        }
+        "TO_DATE" | "TO_TIMESTAMP" | "TO_TIMESTAMPTZ" | "TRY_TO_DATE" | "TRY_TO_TIMESTAMP"
+        | "TRY_TO_TIMESTAMPTZ" => {
+            let a = positional(f, canonical)?;
+            arity(&a, canonical, &[1, 2])?;
+            call(datetime::parse_function(canonical).unwrap_or_default(), a)
         }
         // DataFusion's signum is a float; SIGN is -1, 0 or 1 as an INT.
         "SIGN" => {

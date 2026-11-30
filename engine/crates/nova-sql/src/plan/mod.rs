@@ -16,6 +16,7 @@
 //! Nova's. The conformance tests in `tests/planner.rs` check the results.
 
 mod context;
+mod datetime;
 mod functions;
 mod lower;
 pub mod policy;
@@ -90,7 +91,7 @@ impl NovaSession {
             .with_analyzer_rules(analyzer_rules)
             .build();
         let ctx = SessionContext::new_with_state(state);
-        for f in variant::udfs() {
+        for f in variant::udfs().into_iter().chain(datetime::udfs()) {
             ctx.register_udf(f);
         }
         for name in ["greatest", "least"] {
