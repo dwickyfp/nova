@@ -92,9 +92,15 @@ benchmark needs them. If a name is itself sensitive, delete that line.
 After a clean check, share the two files. They go under
 `docs/architecture/native-engine/corpus/`.
 
-## Run the StarRocks baseline (S3)
+## Run the harness (S3)
 
-The baseline runs the BI cases in [`cases.py`](cases.py) through the normal
+No StarRocks baseline is run: the owner decided on 2026-11-30 that the engine
+change needs no StarRocks tests. The harness is tooling for measuring the Nova
+engine later. `EnginePortExecutor` in [`runner.py`](runner.py) runs the same
+cases directly through the Engine Port (`app.sql_frontend.engine`) as one
+caller with one role, for any engine that implements the port.
+
+The command below runs the BI cases in [`cases.py`](cases.py) through the normal
 product path: the user signs in through `/auth/login` and every statement goes
 through `POST /query/execute`, so the Nova SQL frontend, Ranger and audit
 apply. It needs a running Nova backend, StarRocks and Ranger. It never starts,
@@ -124,5 +130,5 @@ best-effort cold sample; a warm-up pass; closed-loop runs at each concurrency;
 and open-loop runs at each arrival rate. It refuses to start when the engine
 query cache is on. The output directory gets `environment.json`,
 `raw_results.jsonl`, `summary.json` and `report.md`. The report states
-correctness first and is "not signed off" until the owner signs it in
+correctness first and is "not signed off"; see
 [BASELINE.md](../../../../docs/architecture/native-engine/BASELINE.md).

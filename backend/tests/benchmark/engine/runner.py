@@ -277,3 +277,49 @@ class HttpExecutor:
             engine_ms=last.get("engine_ms"),
             truncated=bool(last.get("truncated")),
         )
+
+
+class EnginePortExecutor:
+    """Runs SQL through the Engine Port (``app.sql_frontend.engine``) as one caller.
+
+    The harness can then drive any ``Engine`` implementation, including a
+    future Nova engine, with the same cases, oracle and report. Each run opens
+    the caller's own session and names exactly one role, as the product does
+    per request. SQL here is benchmark SQL that the caller's governance already
+    allows; the port does no parsing or authorization of its own.
+    """
+
+    def __init__(
+        self, engine: Any, *, username: str, password: str, role: str,
+        database: str | None = None, max_rows: int = 5000,
+    ) -> None:
+        if not role:
+            raise ValueError("The Engine Port executor needs exactly one active role")
+        self._engine = engine
+        self._username = username
+        self._password = password
+        self._role = role
+        self._database = database
+        self._max_rows = max_rows
+
+    def __repr__(self) -> str:  # never the password
+        return f"EnginePortExecutor(username={self._username!r}, role={self._role!r})"
+
+    async def run(self, sql: str) -> Execution:
+        try:
+            async with self._engine.connect_as_caller(self._username, self._password) as session:
+                result = await session.execute(
+                    sql, role=self._role, database=self._database, max_rows=self._max_rows
+                )
+        except Exception as error:  # an engine refusal is a measured outcome, not a crash
+            code = getattr(error, "engine_code", None)
+            return Execution(False, error_code=f"ENGINE_{code}" if code else type(error).__name__)
+        if result.error:
+            return Execution(False, error_code=result.error_code or "QUERY_ERROR")
+        return Execution(
+            True,
+            columns=tuple(result.columns or ()),
+            rows=tuple(tuple(row) for row in result.rows or ()),
+            engine_ms=result.engine_roundtrip_ms,
+            truncated=bool(result.truncated),
+        )

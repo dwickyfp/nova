@@ -1,20 +1,21 @@
-# StarRocks BI baseline (C1 S3)
+# Engine benchmark harness (C1 S3)
 
-Status: **not run, not signed off.** The harness is ready, but StarRocks,
-Ranger and the Nova backend were not running on the shared host when it was
-delivered. Starting them is the owner's decision. This page records each
-baseline run and its sign-off.
+Status: **tooling only; no StarRocks baseline is run.** On 2026-11-30 the
+owner decided that no StarRocks tests are needed for the engine change and
+that work focuses on Nova, so the StarRocks baseline was removed from the C1
+exit gate. The harness stays as tooling for measuring the Nova engine later.
 
-The harness is in [`backend/tests/benchmark/engine/`](../../../backend/tests/benchmark/engine/README.md#run-the-starrocks-baseline-s3)
+The harness is in [`backend/tests/benchmark/engine/`](../../../backend/tests/benchmark/engine/README.md#run-the-harness-s3)
 and follows [BENCHMARK_PROTOCOL](source/BENCHMARK_PROTOCOL.md). It is
-engine-agnostic: a later engine runs the same cases through the same product
-path, and its results are compared with this baseline.
+engine-agnostic. It runs cases through Nova's HTTP Query API (`HttpExecutor`)
+or directly through the Engine Port (`EnginePortExecutor`), so a Nova engine
+that implements the port runs the same cases, oracle and report.
 
 ## What the harness measures
 
 | Protocol item | Implementation |
 |---|---|
-| B3 environment manifest | `environment.json`: run group id, Nova git SHA, engine version, client host CPU and memory, dataset row counts and their hash, a hash of the query fixtures, controls and sign-off state. Fields that only apply to Iceberg or Ballista (snapshot ids, executor sizing, object store) are not applicable to the native StarRocks baseline. |
+| B3 environment manifest | `environment.json`: run group id, Nova git SHA, engine version, client host CPU and memory, dataset row counts and their hash, a hash of the query fixtures, controls and sign-off state. Fields that only apply to Iceberg or Ballista (snapshot ids, executor sizing, object store) do not apply to a run without Iceberg. |
 | B6.1 latency-sensitive BI | Ten cases over the TPC-H lab dataset: session probe, KPI, Top-K, time intelligence with month-over-month change, crossfilter, two grouped aggregates (one with a 4-way join), drill-through, ordered preview and catalog metadata. Each case has deterministic filter variants. |
 | B7 load shapes | Closed loop with N clients (default 1, 8, 32, 64) for a fixed duration, and open loop at fixed arrival rates. Open-loop latency counts from the scheduled release, and requests over the in-flight bound are recorded as not admitted. |
 | B8 cache regimes | `COLD_BEST_EFFORT` (the first execution of each variant in a run; engine caches cannot be cleared through the product path) and `WARM` (after warm-up). The engine query cache must be off, or the run refuses to start. Nova's Query API has no result cache. |
@@ -41,7 +42,8 @@ case set is replaced by the redacted Nova corpus once the
 
 | Date | Run group | Commit | Engine | Path and role | Result | Sign-off |
 |---|---|---|---|---|---|---|
-| — | — | — | — | — | Not run | — |
+| — | — | — | — | — | No StarRocks run (owner decision, 2026-11-30) | — |
 
-The C1 exit gate needs a signed-off run with p50/p95/p99 per class at 8, 32
-and 64 clients, cold and warm, with the result cache off.
+The C1 exit gate no longer needs a baseline run. A later run against the Nova
+engine records p50/p95/p99 per class at 8, 32 and 64 clients, cold and warm,
+with the result cache off.

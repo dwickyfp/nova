@@ -357,3 +357,75 @@ def test_write_outputs_creates_every_artifact(tmp_path) -> None:
     assert names == {"environment.json", "raw_results.jsonl", "summary.json", "report.md"}
     summary = json.loads((tmp_path / "summary.json").read_text())
     assert summary["groups"] and summary["throughput_qps"] > 0
+
+
+class _FakeSession:
+    def __init__(self, result=None, error=None):
+        self.result, self.error, self.calls = result, error, []
+
+    async def execute(self, sql, **kwargs):
+        self.calls.append((sql, kwargs))
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+class _FakeEngine:
+    def __init__(self, session):
+        self.session, self.logins = session, []
+
+    def connect_as_caller(self, username, password, *, database=None):
+        from contextlib import asynccontextmanager
+
+        @asynccontextmanager
+        async def opened():
+            self.logins.append((username, password))
+            yield self.session
+
+        return opened()
+
+
+async def test_engine_port_executor_runs_as_the_caller_with_one_role():
+    from app.modules.query.repository import QueryResult
+    from tests.benchmark.engine.runner import EnginePortExecutor
+
+    result = QueryResult(columns=["n"], rows=[[1]], truncated=False)
+    result.engine_roundtrip_ms = 4.5
+    session = _FakeSession(result)
+    engine = _FakeEngine(session)
+    executor = EnginePortExecutor(
+        engine, username="steward", password="pw", role="analyst", database="NOVA_TPCH_LAB",
+        max_rows=10,
+    )
+    execution = await executor.run("SELECT 1 AS n")
+    assert execution.success and execution.columns == ("n",) and execution.rows == ((1,),)
+    assert execution.engine_ms == 4.5
+    assert engine.logins == [("steward", "pw")]
+    assert session.calls == [("SELECT 1 AS n", {
+        "role": "analyst", "database": "NOVA_TPCH_LAB", "max_rows": 10})]
+    assert "pw" not in repr(executor)
+
+
+async def test_engine_port_executor_records_refusals_as_outcomes():
+    from app.core.exceptions import StarRocksError
+    from app.modules.query.repository import QueryResult
+    from tests.benchmark.engine.runner import EnginePortExecutor
+
+    refused = EnginePortExecutor(
+        _FakeEngine(_FakeSession(error=StarRocksError("denied", engine_code=1045))),
+        username="u", password="p", role="r",
+    )
+    assert (await refused.run("SELECT 1")).error_code == "ENGINE_1045"
+    failed = EnginePortExecutor(
+        _FakeEngine(_FakeSession(QueryResult(error="bad", error_code="syntax_error"))),
+        username="u", password="p", role="r",
+    )
+    assert (await failed.run("SELEC 1")) == runner_execution(False, "syntax_error")
+    with pytest.raises(ValueError, match="one active role"):
+        EnginePortExecutor(_FakeEngine(None), username="u", password="p", role="")
+
+
+def runner_execution(success, code):
+    from tests.benchmark.engine.runner import Execution
+
+    return Execution(success, error_code=code)
