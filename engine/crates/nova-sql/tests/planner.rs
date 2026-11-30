@@ -937,3 +937,81 @@ fn object_agg() {
         ErrorCode::ConstraintViolation
     );
 }
+
+/// NSQL-LEX-007: non-reserved keywords work as column names in a query.
+#[test]
+fn nsql_lex_007_non_reserved_keywords_as_names() {
+    assert_eq!(
+        rows(
+            "select stream, task, snapshot as stage from \
+             (values (1, 2, 3)) as t(stream, task, snapshot) where stream = 1"
+        ),
+        ["1|2|3"]
+    );
+    assert_eq!(run("select 1 as policy, 2 as stage").0, ["policy", "stage"]);
+}
+
+/// NSQL-EXPR-002: for every castable pair, a value that does not convert is
+/// `NULL` under `TRY_CAST` and fails under `CAST`; a value that converts is
+/// the same under both.
+#[test]
+fn nsql_expr_002_try_cast_matrix() {
+    let failing = [
+        ("'x'", "SMALLINT"),
+        ("'x'", "INT"),
+        ("'x'", "BIGINT"),
+        ("'x'", "DECIMAL(10,2)"),
+        ("'x'", "REAL"),
+        ("'x'", "DOUBLE"),
+        ("'x'", "BOOLEAN"),
+        ("'x'", "DATE"),
+        ("'x'", "TIME"),
+        ("'x'", "TIMESTAMP"),
+        ("'x'", "TIMESTAMPTZ"),
+        ("'x'", "UUID"),
+        ("'2024-02-30'", "DATE"),
+        ("'99999999999'", "INT"),
+        ("99999999999", "INT"),
+        ("70000", "SMALLINT"),
+        ("123.456", "DECIMAL(4,2)"),
+        ("1e30", "BIGINT"),
+        ("parse_json('\"x\"')", "INT"),
+        ("parse_json('[1]')", "DATE"),
+    ];
+    for (value, to) in failing {
+        assert_eq!(
+            rows(&format!("select try_cast({value} as {to}) as v")),
+            ["NULL"],
+            "try_cast({value} as {to})"
+        );
+        let code = fails(&format!("select cast({value} as {to}) as v"));
+        assert!(
+            matches!(code, ErrorCode::InvalidCast | ErrorCode::NumericOutOfRange),
+            "cast({value} as {to}): {code:?}"
+        );
+    }
+    let converting = [
+        ("'12'", "INT", "12"),
+        ("'1.25'", "DECIMAL(10,2)", "1.25"),
+        ("'true'", "BOOLEAN", "true"),
+        ("'2024-02-29'", "DATE", "2024-02-29"),
+        ("'10:11:12'", "TIME", "10:11:12"),
+        ("'2024-02-29 10:11:12'", "TIMESTAMP", "2024-02-29T10:11:12"),
+        ("12", "VARCHAR", "12"),
+        ("parse_json('7')", "INT", "7"),
+        (
+            "cast('{A1A2A3A4-B1B2-C1C2-D1D2-D3D4D5D6D7D8}' as UUID)",
+            "VARCHAR",
+            "a1a2a3a4-b1b2-c1c2-d1d2-d3d4d5d6d7d8",
+        ),
+    ];
+    for (value, to, want) in converting {
+        for f in ["cast", "try_cast"] {
+            assert_eq!(
+                rows(&format!("select {f}({value} as {to}) as v")),
+                [want],
+                "{f}({value} as {to})"
+            );
+        }
+    }
+}

@@ -306,6 +306,13 @@ fn arrow_error(a: &ArrowError) -> NovaError {
                 "a value is out of range for its type",
             )
         }
+        // A decimal with more digits than its precision.
+        ArrowError::InvalidArgumentError(m) if m.contains("too large to store in a Decimal") => {
+            NovaError::new(
+                ErrorCode::NumericOutOfRange,
+                "a value is out of range for its type",
+            )
+        }
         ArrowError::CastError(_) | ArrowError::ParseError(_) => NovaError::new(
             ErrorCode::InvalidCast,
             "a value cannot be converted to the target type",

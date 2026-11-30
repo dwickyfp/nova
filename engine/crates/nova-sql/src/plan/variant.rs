@@ -33,7 +33,7 @@ use parquet_variant_compute::{
 use crate::error::{ErrorCode, NovaError};
 
 use super::semantics::{nova, rewrite_plan};
-use super::types::{is_variant, variant_field};
+use super::types::{is_uuid, is_variant, variant_field};
 
 /// `nova$variant_get(v, key, ...)`: the variant at a path of literal keys
 /// (strings) and indexes (integers).
@@ -538,7 +538,24 @@ impl NovaVariantCasts {
                 signature: Signature::any(1, Volatility::Immutable),
             })
             .call(vec![inner.as_ref().clone()]),
-            (false, false) => return Ok(Transformed::no(expr)),
+            (false, false) => {
+                let text = |f: &Field| {
+                    matches!(
+                        f.data_type(),
+                        DataType::Utf8 | DataType::Utf8View | DataType::LargeUtf8
+                    )
+                };
+                if is_uuid(target) && text(&source) {
+                    super::context::uuid_from_text(safe).call(vec![inner.as_ref().clone()])
+                } else if is_uuid(&source) && text(target) {
+                    Expr::Cast(Cast::new(
+                        Box::new(super::context::uuid_to_text().call(vec![inner.as_ref().clone()])),
+                        target.data_type().clone(),
+                    ))
+                } else {
+                    return Ok(Transformed::no(expr));
+                }
+            }
         };
         Ok(Transformed::yes(call))
     }
