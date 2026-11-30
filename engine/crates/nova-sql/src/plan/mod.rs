@@ -99,6 +99,9 @@ pub struct NovaSession {
     user_parameters: BTreeMap<String, PropertyValue>,
     /// The ID of the latest statement.
     query_id: std::sync::Mutex<Option<String>>,
+    /// The open transaction, if any: whether a statement in it failed,
+    /// which aborts it (dml.md §5). Its rows streams set it too.
+    transaction: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Default for NovaSession {
@@ -167,6 +170,7 @@ impl NovaSession {
             account_parameters: BTreeMap::new(),
             user_parameters: BTreeMap::new(),
             query_id: std::sync::Mutex::new(None),
+            transaction: None,
         }
     }
 
@@ -455,7 +459,7 @@ impl NovaSession {
     /// `IDENTIFIER(:name)` parameters.
     pub async fn execute_stream_with(&mut self, sql: &str, params: &Parameters) -> Result<Output> {
         let id = self.begin_statement();
-        match self.run_statement(sql, params).await {
+        match self.run_in_transaction(sql, params).await {
             Ok(Output::Rows { schema, stream }) => Ok(Output::Rows {
                 schema,
                 stream: Box::pin(stream.map(move |r| r.map_err(|e| tagged(e, &id)))),
@@ -465,13 +469,69 @@ impl NovaSession {
         }
     }
 
+    /// Runs a statement under the transaction rules of dml.md §5: in an
+    /// aborted transaction only `ROLLBACK` runs, and `COMMIT` rolls back
+    /// and says so; any failure inside a transaction aborts it.
+    async fn run_in_transaction(&mut self, sql: &str, params: &Parameters) -> Result<Output> {
+        use std::sync::atomic::Ordering;
+        if let Some(aborted) = &self.transaction
+            && aborted.load(Ordering::SeqCst)
+        {
+            let stmt = NovaParser::new().parse_one(sql)?;
+            return match stmt.statement {
+                Statement::Rollback => {
+                    self.transaction = None;
+                    Ok(Output::Done)
+                }
+                Statement::Commit => {
+                    self.transaction = None;
+                    Err(NovaError::new(
+                        ErrorCode::TransactionAborted,
+                        "the transaction was aborted, so COMMIT rolled it back",
+                    )
+                    .with_hint("run the transaction again"))
+                }
+                _ => Err(NovaError::new(
+                    ErrorCode::TransactionAborted,
+                    "the transaction is aborted; only ROLLBACK is accepted",
+                )
+                .with_hint("ROLLBACK, then run the transaction again")),
+            };
+        }
+        let out = self.run_statement(sql, params).await;
+        let Some(aborted) = self.transaction.clone() else {
+            return out;
+        };
+        match out {
+            Err(e) => {
+                aborted.store(true, Ordering::SeqCst);
+                Err(e)
+            }
+            Ok(Output::Rows { schema, stream }) => Ok(Output::Rows {
+                schema,
+                stream: Box::pin(stream.map(move |r| {
+                    if r.is_err() {
+                        aborted.store(true, Ordering::SeqCst);
+                    }
+                    r
+                })),
+            }),
+            Ok(Output::Done) => Ok(Output::Done),
+        }
+    }
+
+    /// Whether a transaction is open on the session.
+    pub fn in_transaction(&self) -> bool {
+        self.transaction.is_some()
+    }
+
     async fn run_statement(&mut self, sql: &str, params: &Parameters) -> Result<Output> {
         let stmt = NovaParser::new().parse_one(sql)?;
         validate(
             &stmt,
             &ValidationContext {
                 release: Phase::V1,
-                in_transaction: false,
+                in_transaction: self.transaction.is_some(),
             },
         )?;
         let position = stmt.position;
@@ -551,6 +611,16 @@ impl NovaSession {
                         }),
                     ),
                 })
+            }
+            // Nothing is written yet, so ending a transaction only ends it;
+            // outside one, COMMIT and ROLLBACK do nothing (autocommit).
+            Statement::Begin => {
+                self.transaction = Some(Arc::new(std::sync::atomic::AtomicBool::new(false)));
+                Ok(Output::Done)
+            }
+            Statement::Commit | Statement::Rollback => {
+                self.transaction = None;
+                Ok(Output::Done)
             }
             Statement::Explain(explain) => {
                 let batch = self
