@@ -14,16 +14,13 @@
 //! Run with `cargo test -p nova-iceberg-write --test write_gate -- --ignored`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::Arc;
 
-use datafusion::arrow::array::{AsArray, BooleanArray, Int32Array, RecordBatch, StringArray};
-use datafusion::arrow::datatypes::{Int32Type, Int64Type};
 use iceberg::spec::FormatVersion;
 use iceberg::{Catalog, TableIdent};
 use iceberg_catalog_rest::RestCatalog;
 use nova_iceberg::catalog;
-use nova_iceberg_write::actions::{self, RowPredicate, RowUpdate};
+use nova_iceberg_write::actions::{self, RowPredicate};
 use nova_iceberg_write::intent::TxnState;
 use nova_iceberg_write::producer::{CONFLICT, Change};
 use nova_iceberg_write::rest::{Fault, FaultyPort};
@@ -35,35 +32,6 @@ use serde_json::Value;
 
 type Row = (String, i32); // region, qty
 type Lineage = (i64, i64); // _row_id, _last_updated_sequence_number
-
-fn pred(f: impl Fn(i64, &str) -> bool + Send + Sync + 'static) -> RowPredicate {
-    Arc::new(move |b: &RecordBatch| {
-        let id = b.column_by_name("id").unwrap().as_primitive::<Int64Type>();
-        let region = b.column_by_name("region").unwrap().as_string::<i32>();
-        Ok(BooleanArray::from_iter(
-            (0..b.num_rows()).map(|i| Some(f(id.value(i), region.value(i)))),
-        ))
-    })
-}
-
-fn set(region: Option<&'static str>, qty_add: i32) -> RowUpdate {
-    Arc::new(move |b: &RecordBatch| {
-        let schema = b.schema();
-        let mut cols = b.columns().to_vec();
-        if let Some(r) = region {
-            let i = schema.index_of("region").unwrap();
-            cols[i] = Arc::new(StringArray::from_iter_values((0..b.num_rows()).map(|_| r)));
-        }
-        if qty_add != 0 {
-            let i = schema.index_of("qty").unwrap();
-            let q = cols[i].as_primitive::<Int32Type>().clone();
-            cols[i] = Arc::new(Int32Array::from_iter(
-                q.iter().map(|v| v.map(|v| v + qty_add)),
-            ));
-        }
-        Ok(RecordBatch::try_new(schema, cols).unwrap())
-    })
-}
 
 /// The table as Nova reads it: id -> (row, lineage).
 async fn state(
@@ -197,63 +165,6 @@ async fn append(c: &Coordinator, table: &str, ids: std::ops::Range<i64>) -> Comm
     )
     .await
     .unwrap()
-}
-
-/// Runs Iceberg Java's read-back and compares every snapshot with Nova's reader.
-async fn java_gate(
-    stack: &TestStack,
-    polaris: &RestCatalog,
-    tables: &[&str],
-    interop: &str,
-) -> Value {
-    let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let out = cluster::evidence_dir().join("java-readback");
-    let _ = std::fs::remove_dir_all(&out);
-    let status = std::process::Command::new(engine.join("fixtures/readback.sh"))
-        .arg(&out)
-        .args(["--interop-append", interop])
-        .args(tables)
-        .stdout(std::process::Stdio::null())
-        .status()
-        .unwrap();
-    assert!(status.success(), "Iceberg Java read-back failed");
-    let report: Value =
-        serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
-    let mut compared = 0;
-    for t in report["tables"].as_array().unwrap() {
-        let name = t["table"].as_str().unwrap();
-        assert_eq!(
-            t["violations"].as_array().unwrap().len(),
-            0,
-            "{name}: {}",
-            t["violations"]
-        );
-        let dir = out.join(name);
-        for s in t["snapshots"].as_array().unwrap() {
-            let id = s["snapshot_id"].as_i64().unwrap();
-            let java = read_lines(&dir.join(s["rows_file"].as_str().unwrap()));
-            let nova = nova_rows(stack, polaris, name, Some(id), false).await;
-            assert_eq!(nova, java, "{name}@{id}: Nova and Iceberg Java disagree");
-            if let Some(l) = s["lineage_file"].as_str() {
-                let java = read_lines(&dir.join(l));
-                let nova = nova_rows(stack, polaris, name, Some(id), true).await;
-                assert_eq!(nova, java, "{name}@{id}: row lineage disagrees");
-            }
-            compared += 1;
-        }
-    }
-    serde_json::json!({"snapshots_compared": compared, "report": report})
-}
-
-fn read_lines(p: &Path) -> Vec<String> {
-    let mut v: Vec<String> = std::fs::read_to_string(p)
-        .unwrap()
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(|l| serde_json::to_string(&serde_json::from_str::<Value>(l).unwrap()).unwrap())
-        .collect();
-    v.sort();
-    v
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -572,7 +483,14 @@ async fn nova_writes_read_back_identically_in_iceberg_java() {
     }
 
     // ---- Iceberg Java read-back, metadata checks and an interop append ----
-    let java = java_gate(&stack, &polaris, &[&t3, &t2, &tc], &t3).await;
+    let java = java_gate(
+        &stack,
+        &polaris,
+        "java-readback",
+        &[&t3, &t2, &tc],
+        Some(&t3),
+    )
+    .await;
     let final_rows = state(&stack, &polaris, &t3, true).await;
     assert!(
         final_rows.contains_key(&900_000),

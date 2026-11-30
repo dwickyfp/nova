@@ -160,6 +160,33 @@ pub async fn start_in_process_with(
     client(&url, profiles, observer).await
 }
 
+/// A scheduler and executors inside this process, each role with its own
+/// storage profiles: `executor_profiles(i)` builds executor `i`'s, so
+/// executors share no credential cache.
+pub async fn start_in_process_roles(
+    client_profiles: StorageProfiles,
+    scheduler_profiles: StorageProfiles,
+    executor_profiles: impl Fn(usize) -> StorageProfiles,
+    executors: usize,
+    vcores: usize,
+    evidence: &Path,
+    observer: Option<Arc<dyn PayloadObserver>>,
+) -> Result<SessionContext> {
+    let url = start_scheduler(scheduler_profiles, observer.clone()).await?;
+    for i in 0..executors {
+        start_executor(
+            &url,
+            executor_profiles(i),
+            &format!("exec-{i}"),
+            evidence,
+            vcores,
+            observer.clone(),
+        )
+        .await?;
+    }
+    client(&url, client_profiles, observer).await
+}
+
 /// Directory for test evidence files under `engine/target/test-evidence`.
 pub fn evidence_dir() -> PathBuf {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-evidence");

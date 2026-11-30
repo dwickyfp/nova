@@ -16,7 +16,6 @@ from typing import TypeVar
 
 from fastapi import HTTPException
 
-from app.core.database import db
 from app.core.metadata_scope import scoped_transaction
 from app.modules.intelligence.contracts import fingerprint, utc_now
 from app.modules.intelligence.engine_repository import metadata_lock
@@ -26,6 +25,14 @@ from app.modules.ontology.metadata_repository import (
     OntologyReadBoundExceeded,
 )
 from app.modules.ontology.schema import ONTOLOGY_TABLES
+
+
+def _admin():
+    """Engine administration for this module (system_metadata)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("system_metadata")
+
 
 R = TypeVar("R", bound=OntologyRecord)
 
@@ -54,7 +61,7 @@ class RevisionRepository:
         return "NOVA_SYSTEM." + self.tables[kind]
 
     async def latest(self, kind: str, record_id: str, model: type[R]) -> R | None:
-        result = await db.execute_system(
+        result = await _admin().execute(
             f"SELECT payload,revision FROM {self._table(kind)} WHERE id=%s "
             "ORDER BY revision DESC LIMIT 2",
             [record_id],
@@ -63,7 +70,7 @@ class RevisionRepository:
         return model.model_validate(_decode(result["rows"][0][0])) if result["rows"] else None
 
     async def revision(self, kind: str, record_id: str, revision: int, model: type[R]) -> R | None:
-        result = await db.execute_system(
+        result = await _admin().execute(
             f"SELECT payload,revision FROM {self._table(kind)} WHERE id=%s AND revision=%s "
             "LIMIT 2",
             [record_id, revision],
@@ -77,7 +84,7 @@ class RevisionRepository:
         if not ids:
             return {}
         marks = ",".join(["%s"] * len(ids))
-        result = await db.execute_system(
+        result = await _admin().execute(
             "SELECT payload,branches FROM (SELECT id,payload,"
             "COUNT(*) OVER (PARTITION BY id,revision) AS branches,"
             "ROW_NUMBER() OVER (PARTITION BY id ORDER BY revision DESC) AS rn "
@@ -92,7 +99,7 @@ class RevisionRepository:
         return {record.id: record for record in records}
 
     async def history(self, kind: str, record_id: str, model: type[R]) -> list[R]:
-        result = await db.execute_system(
+        result = await _admin().execute(
             f"SELECT payload,revision FROM {self._table(kind)} WHERE id=%s "
             "ORDER BY revision DESC LIMIT 100",
             [record_id],
@@ -101,7 +108,7 @@ class RevisionRepository:
 
     async def current(self, kind: str, model: type[R]) -> list[R]:
         """The newest revision of every record of one kind."""
-        result = await db.execute_system(
+        result = await _admin().execute(
             "SELECT payload,branches FROM (SELECT id,payload,"
             "COUNT(*) OVER (PARTITION BY id,revision) AS branches,"
             "ROW_NUMBER() OVER (PARTITION BY id ORDER BY revision DESC) AS rn "
@@ -122,7 +129,7 @@ class RevisionRepository:
         """The newest revision of every record whose top-level ``field`` equals ``value``."""
         if not field.isidentifier():
             raise ValueError("Unsupported field")
-        result = await db.execute_system(
+        result = await _admin().execute(
             "SELECT payload,branches FROM (SELECT id,payload,"
             "COUNT(*) OVER (PARTITION BY id,revision) AS branches,"
             "ROW_NUMBER() OVER (PARTITION BY id ORDER BY revision DESC) AS rn "
@@ -146,7 +153,7 @@ class RevisionRepository:
         interrupted multi-record write can be replayed safely.
         """
         async with metadata_lock(f"{self.namespace}:{kind}:{record.id}") as lock:
-            result = await db.execute_system(
+            result = await _admin().execute(
                 f"SELECT payload,revision FROM {self._table(kind)} WHERE id=%s "
                 "ORDER BY revision DESC LIMIT 2",
                 [record.id],
@@ -170,7 +177,7 @@ class RevisionRepository:
             record = record.model_copy(
                 update={"revision": expected_revision + 1, "updated_at": utc_now()}
             )
-            await db.execute_system(
+            await _admin().execute(
                 f"INSERT INTO {self._table(kind)} "
                 "(id,revision,operation_id,actor,active_role,security_context_version,"
                 "payload,created_at) VALUES (%s,%s,%s,%s,%s,%s,%s,NOW())",
@@ -234,7 +241,7 @@ class RevisionRepository:
                 if not await lock.renew():
                     raise HTTPException(status_code=409, detail="Metadata lease expired; retry")
                 chunk = rows[start:start + BATCH_ROWS]
-                await db.execute_system(
+                await _admin().execute(
                     f"INSERT INTO {self._table(kind)} "
                     "(id,revision,operation_id,actor,active_role,security_context_version,"
                     "payload,created_at) VALUES "

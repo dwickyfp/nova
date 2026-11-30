@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from app.core import database as core_database
 from app.modules.task_orchestration.credentials import (
     CredentialUnavailable,
     OwnerCredentialProvider,
@@ -771,8 +772,8 @@ class TestEngineObservationResilience:
         async def _no_wait(self, conn, name, *, watermark, heartbeat=None):
             return ExecutionResult(query_id="q1", state="FINISHED")
 
-        monkeypatch.setattr(execution_module.db, "system_conn", _Ctx)
-        monkeypatch.setattr(execution_module.db, "user_conn", lambda *a, **k: _Ctx())
+        monkeypatch.setattr(core_database.db, "system_conn", _Ctx)
+        monkeypatch.setattr(core_database.db, "user_conn", lambda *a, **k: _Ctx())
         monkeypatch.setattr(
             execution_module.DelegateExecutor, "_latest_create_time", failing_watermark
         )

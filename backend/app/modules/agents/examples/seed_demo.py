@@ -13,25 +13,32 @@ from __future__ import annotations
 import asyncio
 import sys
 
-from app.core.database import db
 from app.modules.agents.repository import agent_repository
 from app.modules.intelligence.semantic_views import semantic_view_service
 
+
 #: Owner is a Nova/StarRocks user name. Root is the local default; pass another
 #: as the first argument to seed under a different account.
+def _engine_lifecycle():
+    """The engine's administrative pool, opened and closed through the Engine Port."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("engine_lifecycle")
+
+
 DEFAULT_OWNER = "root"
 
 
 async def seed(owner: str, view_id: str) -> tuple[str, str]:
     """Create an agent bound to a published View. Return View and agent IDs."""
-    await db.init_system_pool()
+    await _engine_lifecycle().start()
     await agent_repository.ensure_schema()
     view = await semantic_view_service._get(view_id)
     if (
         not view or view.get("status") != "ACTIVE"
         or not view.get("active_version") or view.get("owner_name") != owner
     ):
-        await db.close_system_pool()
+        await _engine_lifecycle().stop()
         raise ValueError("Use a published Semantic View owned by this user")
 
     agent = await agent_repository.create_agent(
@@ -70,7 +77,7 @@ async def seed(owner: str, view_id: str) -> tuple[str, str]:
             "visibility": "private",
         },
     )
-    await db.close_system_pool()
+    await _engine_lifecycle().stop()
     return view_id, agent["agent_id"]
 
 

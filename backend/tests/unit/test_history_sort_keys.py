@@ -1,6 +1,7 @@
 from unittest.mock import AsyncMock
 
 from app.common import history_sort_keys as migration
+from app.core import database as core_database
 
 
 async def test_only_existing_mismatched_tables_are_migrated(monkeypatch):
@@ -13,7 +14,7 @@ async def test_only_existing_mismatched_tables_are_migrated(monkeypatch):
             ]
         }
     )
-    monkeypatch.setattr(migration.db, "execute_system", execute)
+    monkeypatch.setattr(core_database.db, "execute_system", execute)
     plan = await migration.history_sort_key_plan()
     assert len(plan) == 1
     assert plan[0]["table"] == "CONFIG_WORKSPACE_FILE_VERSIONS"
@@ -32,7 +33,7 @@ async def test_completed_migration_is_audited_and_rerun_is_noop(monkeypatch):
         ]
     )
     audit = AsyncMock()
-    monkeypatch.setattr(migration.db, "execute_system", execute)
+    monkeypatch.setattr(core_database.db, "execute_system", execute)
     monkeypatch.setattr(migration, "write_audit_log", audit)
     assert await migration.apply_history_sort_keys(actor="tester") == [
         "CONFIG_WORKSPACE_FILE_VERSIONS"

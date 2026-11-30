@@ -365,7 +365,7 @@ class TestFrontendConfigRead:
 
     async def test_config_read_tolerates_unavailable_engine(self, monkeypatch):
         """A refused/unavailable engine is a tolerated result, not a crash."""
-        import app.modules.task_orchestration.native as native_module
+        from app.core import database as core_database
 
         class _Boom:
             async def __aenter__(self):
@@ -374,7 +374,7 @@ class TestFrontendConfigRead:
             async def __aexit__(self, *exc):
                 return False
 
-        monkeypatch.setattr(native_module.db, "system_conn", lambda: _Boom())
+        monkeypatch.setattr(core_database.db, "system_conn", lambda: _Boom())
         config = await read_native_config()
         assert config.available is False
         assert config.max_task_consecutive_fail_count is None

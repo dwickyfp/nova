@@ -17,7 +17,6 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
-from app.core.database import db
 from app.core.deps import get_current_user, require_role
 from app.core.metadata_db import (
     MetadataConflict,
@@ -47,6 +46,14 @@ from app.observability.metrics import (
     SEARCH_POLL_ERRORS,
     SEARCH_RECONCILIATION_ERRORS,
 )
+
+
+def _admin():
+    """Engine administration for this module (system_metadata)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("system_metadata")
+
 
 router = APIRouter()
 CurrentUser = Annotated[dict, Depends(get_current_user)]
@@ -451,7 +458,7 @@ class SearchService:
         while True:
             if offset >= _MAX_SOURCE_ROWS:
                 raise ValueError("Search source exceeds reconciliation limit")
-            result = await db.execute_system(
+            result = await _admin().execute(
                 f"SELECT {select} FROM {source} ORDER BY {ordering} LIMIT {offset},{_BATCH_SIZE}"
             )
             rows = result["rows"]
@@ -639,7 +646,7 @@ class SearchService:
             while True:
                 if count > _MAX_SOURCE_ROWS or time.monotonic() - started > _BUILD_TIMEOUT_SECONDS:
                     raise ValueError("Search build budget exceeded")
-                result = await db.execute_system(
+                result = await _admin().execute(
                     f"SELECT {select} FROM {source} ORDER BY {ordering} LIMIT {count},{_BATCH_SIZE}"
                 )
                 rows = result["rows"]
@@ -668,7 +675,7 @@ class SearchService:
                 reusable: set[str] = set()
                 if previous_table and model:
                     marks = ",".join("%s" for _ in source_keys)
-                    existing = await db.execute_system(
+                    existing = await _admin().execute(
                         f"SELECT source_key,content_hash FROM {previous_table} "
                         f"WHERE source_key IN ({marks})",
                         source_keys,
@@ -697,7 +704,7 @@ class SearchService:
                         zip(definition["filter_columns"], row[key_count + contents :], strict=True)
                     )
                     if source_key in reusable:
-                        await db.execute_system(
+                        await _admin().execute(
                             f"INSERT INTO {projection.table()} "
                             "(source_key,content,metadata,embedding,content_hash,model_id,"
                             "model_revision,indexed_at) SELECT %s,%s,parse_json(%s),"
@@ -719,7 +726,7 @@ class SearchService:
                     literal = (
                         "NULL" if vector is None else "[" + ",".join(str(x) for x in vector) + "]"
                     )
-                    await db.execute_system(
+                    await _admin().execute(
                         f"INSERT INTO {projection.table()} "
                         "(source_key,content,metadata,embedding,content_hash,model_id,"
                         "model_revision,indexed_at) VALUES "
@@ -915,7 +922,7 @@ class SearchService:
             clause = "content MATCH_ANY %s"
             if filter_sql:
                 clause += " AND " + filter_sql
-            result = await db.execute_system(
+            result = await _admin().execute(
                 f"SELECT source_key,content,metadata FROM {projection.table()} "
                 f"WHERE {clause} ORDER BY source_key LIMIT {limit}",
                 [body.query, *filter_params],
@@ -931,7 +938,7 @@ class SearchService:
             sql = vector_backend.vector_sql(projection, vector, limit)
             if filter_sql:
                 sql = sql.replace(" ORDER BY ", f" WHERE {filter_sql} ORDER BY ", 1)
-            result = await db.execute_system(sql, filter_params)
+            result = await _admin().execute(sql, filter_params)
             semantic = [
                 SearchCandidate(row[0], row[1], _json(row[2]) or {}, float(row[3]))
                 for row in result["rows"]

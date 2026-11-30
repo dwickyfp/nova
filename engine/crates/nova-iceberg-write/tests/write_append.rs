@@ -97,7 +97,7 @@ async fn append_commits_exactly_once_under_faults() {
     let dead = &r.attempts[0].metadata_files;
     for f in dead {
         assert!(
-            !c.file_io(f).unwrap().exists(f).await.unwrap(),
+            !c.file_io(&table, f).await.unwrap().exists(f).await.unwrap(),
             "{f} left behind"
         );
     }
