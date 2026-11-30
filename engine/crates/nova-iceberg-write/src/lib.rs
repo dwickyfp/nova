@@ -4,14 +4,19 @@
 //!   v3 row ids) because iceberg-rust keeps its producer crate-private.
 //! - [`rest`] sends REST commits and classifies their outcome.
 //! - [`dv`] writes and reads v3 deletion vectors (Puffin `deletion-vector-v1`).
-//!
 //! - [`files`] writes data files into the table's default partition spec.
+//! - [`txn`] and [`intent`] run transactions with durable intents, the
+//!   per-table commit gate and recovery on the PostgreSQL engine store;
+//!   [`pins`] holds reader snapshot pins.
+//! - [`actions`] and [`merge`] run DELETE, UPDATE and MERGE (copy-on-write
+//!   and merge-on-read); [`alter`] runs ALTER TABLE schema and partition
+//!   evolution.
 //!
-//! Not wired into the Nova product path yet (see `engine/AGENTS.md`). Limits:
-//! writes use the default spec only (rewrites move rows into it), and a
-//! JSON-file intent store (PostgreSQL in M2).
+//! Not wired into the Nova product path yet (see `engine/AGENTS.md`). Writes
+//! use the default spec only (rewrites move rows into it).
 
 pub mod actions;
+pub mod alter;
 pub mod dv;
 pub mod exec;
 pub mod files;
