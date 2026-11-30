@@ -20,6 +20,7 @@ mod datetime;
 pub mod distributed;
 mod flatten;
 mod functions;
+mod listing;
 mod lower;
 mod object;
 mod params;
@@ -46,6 +47,7 @@ use datafusion::sql::parser::Statement as DfStatement;
 use futures::{Stream, StreamExt, TryStreamExt};
 use sqlparser::ast::{Ident, ObjectName, ObjectNamePart, Query};
 
+pub use listing::ListedTable;
 pub use params::Parameters;
 
 use crate::ast::{Describe, ParsedStatement, PropertyChange, PropertyValue, Statement, Use};

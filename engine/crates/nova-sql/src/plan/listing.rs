@@ -1,0 +1,108 @@
+//! The tables a session's active role may read, for catalog listings
+//! (Flight SQL `GetCatalogs`, `GetDbSchemas`, `GetTables`).
+//!
+//! A listing shows what a read would allow and nothing more: a table is
+//! listed when the policy provider grants the active role a policy on it,
+//! with the schema a `SELECT *` of it would return under that policy.
+//! A table the provider refuses (`NOVA_PERMISSION_DENIED`) is left out;
+//! any other provider error, or a provider without an active role, fails
+//! the whole listing. A database or schema is listed only when it holds a
+//! listed table.
+
+use arrow::datatypes::SchemaRef;
+use datafusion::common::TableReference;
+use datafusion::datasource::provider_as_source;
+use datafusion::logical_expr::{LogicalPlanBuilder, TableType};
+
+use crate::error::{ErrorCode, NovaError, Result};
+
+use super::{NovaSession, engine_error, policy};
+
+/// A table the active role may read.
+#[derive(Debug, Clone)]
+pub struct ListedTable {
+    pub database: String,
+    pub schema: String,
+    pub name: String,
+    /// `TABLE` or `VIEW`.
+    pub table_type: &'static str,
+    /// The columns a read returns under the role's policy.
+    pub columns: SchemaRef,
+}
+
+impl NovaSession {
+    /// The tables the active role may read, in name order.
+    pub async fn readable_tables(&self) -> Result<Vec<ListedTable>> {
+        let role = match (&self.policy, &self.role) {
+            (Some(_), None) => {
+                return Err(NovaError::new(
+                    ErrorCode::PermissionDenied,
+                    "the session has no active role",
+                )
+                .with_hint("USE ROLE <role> first"));
+            }
+            (_, role) => role.clone(),
+        };
+        let mut out = vec![];
+        let mut databases = self.ctx.catalog_names();
+        databases.sort();
+        for database in databases {
+            let Some(catalog) = self.ctx.catalog(&database) else {
+                continue;
+            };
+            let mut schemas = catalog.schema_names();
+            schemas.sort();
+            for schema_name in schemas {
+                let Some(schema) = catalog.schema(&schema_name) else {
+                    continue;
+                };
+                let mut tables = schema.table_names();
+                tables.sort();
+                for name in tables {
+                    let Some(table) = schema.table(&name).await.map_err(engine_error)? else {
+                        continue;
+                    };
+                    let reference = TableReference::full(
+                        database.as_str(),
+                        schema_name.as_str(),
+                        name.as_str(),
+                    );
+                    let table_type = match table.table_type() {
+                        TableType::View => "VIEW",
+                        TableType::Base | TableType::Temporary => "TABLE",
+                    };
+                    let plan = LogicalPlanBuilder::scan(
+                        reference.clone(),
+                        provider_as_source(table),
+                        None,
+                    )
+                    .and_then(|b| b.build())
+                    .map_err(engine_error)?;
+                    let plan = match (&self.policy, &role) {
+                        (Some(provider), Some(role)) => {
+                            match policy::apply(
+                                plan,
+                                provider.as_ref(),
+                                role,
+                                (&database, &schema_name),
+                            ) {
+                                Ok(plan) => plan,
+                                Err(e) if e.code == ErrorCode::PermissionDenied => continue,
+                                Err(e) => return Err(e),
+                            }
+                        }
+                        _ => plan,
+                    };
+                    out.push(ListedTable {
+                        database: database.clone(),
+                        schema: schema_name.clone(),
+                        name,
+                        table_type,
+                        columns: plan.schema().inner().clone(),
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+}

@@ -271,3 +271,12 @@ to 1105.
   signature holds, never the token. It passes the shared vectors
   (`backend/tests/fixtures/identity_assertion/vectors.json`) and the
   process accepts assertions when its configuration has `assertion_keys`.
+- **Catalog listings**: Flight SQL `GetCatalogs`, `GetDbSchemas` and
+  `GetTables` (with `include_schema`) list what the session's active role
+  may read, computed when the ticket is read. A table the policy refuses is
+  not listed; a database or schema is listed only when it holds a listed
+  table. With `include_schema`, a table's Arrow schema is the one a
+  `SELECT *` returns under the role's policy (a masked column can become
+  nullable). A provider failure or a session without an active role fails
+  the listing instead of returning a partial one
+  (`NovaSession::readable_tables`).
