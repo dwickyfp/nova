@@ -11,6 +11,9 @@ credentials, as the identity assertion contract requires.
 
 from __future__ import annotations
 
+import os
+import shutil
+import tempfile
 import threading
 
 import pyarrow as pa
@@ -90,13 +93,17 @@ class _NoAuth(flight.ServerAuthHandler):
 
 class FakeGateway(flight.FlightServerBase):
     def __init__(self) -> None:
+        # A Unix socket of its own instead of a loopback TCP port, so no other
+        # server or process in the run can ever be on this test's address.
+        self._directory = tempfile.mkdtemp(prefix="nova-flight-")
+        self.uri = "grpc+unix://" + os.path.join(self._directory, "gateway.sock")
         self.sessions: set[str] = set()
         self.accepted_assertion = "signed.assertion.value"
         self.statements: list[tuple[str, str]] = []
         self.closed: list[str] = []
         self.results: dict[bytes, pa.Table] = {}
         super().__init__(
-            "grpc://127.0.0.1:0", auth_handler=_NoAuth(), middleware={"calls": _Calls(self)}
+            self.uri, auth_handler=_NoAuth(), middleware={"calls": _Calls(self)}
         )
 
     def _token(self, context) -> str:
@@ -154,11 +161,12 @@ def server():
         yield fake
     finally:
         fake.shutdown()
+        shutil.rmtree(fake._directory, ignore_errors=True)
 
 
 @pytest.fixture
 def client(server):
-    connected = GatewayClient(f"grpc://127.0.0.1:{server.port}", timeout_seconds=5)
+    connected = GatewayClient(server.uri, timeout_seconds=5)
     try:
         yield connected
     finally:

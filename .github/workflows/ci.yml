@@ -551,6 +551,49 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  gateway-e2e:
+    # W2 exit: Studio's and Dataviz's query path on the Nova engine, set inside
+    # the test only, against the nova-gateway binary built from this commit.
+    # No Docker and no StarRocks. The product engine stays StarRocks until W5.
+    name: Nova gateway end to end
+    needs: [changes]
+    if: (needs.changes.outputs.backend == 'true' || needs.changes.outputs.engine == 'true') && needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        working-directory: engine
+        run: rustup toolchain install
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+
+      - name: Build nova-gateway
+        working-directory: engine
+        run: cargo build --locked -p nova-gateway --bin nova-gateway
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        working-directory: backend
+        run: uv sync --locked
+
+      - name: End-to-end tests
+        working-directory: backend
+        env:
+          NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+        run: uv run pytest tests/integration/test_nova_gateway_e2e.py -m gateway -v -rs
+
   backend-integration:
     name: Backend integration (L3, real engine)
     needs: [changes, backend-unit]

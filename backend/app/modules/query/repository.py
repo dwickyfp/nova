@@ -255,6 +255,21 @@ def _worksheet_connection(connected: Any) -> bool:
     return is_worksheet_connection(connected)
 
 
+def _runs_its_own_statements(session: Any) -> bool:
+    """An engine session other than StarRocks', which executes statements itself.
+
+    The executor below speaks StarRocks' session SQL (``SET ROLE``, profile
+    variables), so only a StarRocks session, or a raw driver connection, runs
+    through it. The marker is compared with ``is True`` because a test double
+    answers every attribute.
+    """
+    from app.sql_frontend.engine.starrocks import StarRocksSession
+
+    return getattr(session, "is_engine_session", False) is True and not isinstance(
+        session, StarRocksSession
+    )
+
+
 def _worker_session(connected: Any, username: str) -> bool:
     from app.modules.query.service import delegated_connection_for
 
@@ -314,6 +329,11 @@ class QueryRepository:
             # by then would leave its reply unread on the client's engine
             # session, and every later statement would read the wrong packets.
             await asyncio.sleep(0)
+            if _runs_its_own_statements(connected):
+                return await connected.execute(
+                    sql, role=role, database=database, max_rows=max_rows,
+                    row_sink=row_sink, parameters=parameters,
+                )
             return await self._execute_on(
                 connected,
                 sql,
@@ -332,6 +352,11 @@ class QueryRepository:
             from app.sql_frontend.engine import current_engine
 
             async with current_engine().connect_as_caller(username, password) as session:
+                if _runs_its_own_statements(session):
+                    return await session.execute(
+                        sql, role=role, database=database, max_rows=max_rows,
+                        row_sink=row_sink, parameters=parameters,
+                    )
                 return await self._execute_on(
                     session,
                     sql,
