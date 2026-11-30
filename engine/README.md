@@ -14,6 +14,9 @@ ADR approves a cutover.
 | Crate | Owns |
 |---|---|
 | `nova-sql` | The Nova SQL frontend: error catalog, and in later changes the dialect, parser, admission validator, canonical names and planner hooks |
+| `nova-iceberg` | Iceberg scan: pins a snapshot, plans row-group-aligned ranges with filter pruning, the distributed scan exec (deletion vectors, position/equality deletes, row lineage), Ballista codecs, per-process storage profiles (plans carry profile names, never credentials) and REST catalog resolution |
+| `nova-iceberg-write` | Nova-internal Iceberg writes on iceberg-rust core types: snapshot producer, REST commit with outcome classification, durable intents, transaction coordinator (UNKNOWN_COMMIT reconciliation, recovery, orphan cleanup), distributed INSERT through Ballista, INSERT OVERWRITE, copy-on-write and merge-on-read DELETE/UPDATE (v3 deletion vectors, v2 position deletes), row lineage, compaction. Unpartitioned tables only so far |
+| `nova-testkit` | Dev-only test support: Iceberg Java fixture manifests, the canonical row form shared with the Java reference reader, in-process Ballista clusters, distribution and secret-leak checks, Polaris + MinIO test stack access |
 
 The workspace keeps a few modular crates and adds one only when it owns a
 distinct contract.
@@ -30,6 +33,22 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo deny check            # licenses, sources, bans and RustSec advisories
 ```
+
+Tests that need the Iceberg Java fixtures or the Polaris + MinIO test stack
+are `#[ignore]`d, so CI runs the rest. `engine/fixtures/` holds the Iceberg
+Java 1.12 programs that write the test tables and act as the reference reader
+(test-only, never used at runtime). They need a JDK 17:
+
+```sh
+fixtures/generate.sh                     # test tables + reference rows in target/fixtures
+cargo test --workspace --locked -- --ignored
+```
+
+The stack tests (`write_append`, `write_distributed`, `write_gate`) read the
+stack's settings from the env file named by `NOVA_ENGINE_TEST_STACK_ENV`
+(default `engine/test-stack/.env`). The file holds secrets: keep it out of
+Git and never print it. `NOVA_ENGINE_FIXTURES` and
+`NOVA_ENGINE_POLARIS_FIXTURES` point at fixtures in another directory.
 
 CI runs the same commands in the `engine` job of `.github/workflows/ci.yml`
 and uploads a CycloneDX SBOM per crate.

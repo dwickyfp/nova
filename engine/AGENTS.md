@@ -18,6 +18,16 @@ rules apply; this guide adds the engine contracts.
   an ID `pass` only when its whole case passes, `frontend` when only the
   parser/validator half does.
 - Keep the debug target lean: no release builds unless measuring.
+- Iceberg writes are Nova code in `nova-iceberg-write` on public iceberg-rust
+  core types; no upstream contribution and no vendored fork. Every commit
+  persists its intent first, carries the transaction marker and requires
+  `main` at its parent; an unknown outcome is reconciled from the table, never
+  retried blindly.
+- Plans and task messages carry storage profile names only. Credentials are
+  resolved in each process from its own profiles; tests prove no secret
+  reaches a serialized plan.
+- Correctness oracle: Iceberg Java 1.12 (`fixtures/`). A scan or write change
+  reruns the fixture and stack gates (`cargo test -- --ignored`).
 
 Validation for any change here: `cargo fmt --all --check`,
 `cargo clippy --workspace --all-targets --locked -- -D warnings`,

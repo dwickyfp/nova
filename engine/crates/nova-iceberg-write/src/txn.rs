@@ -1,0 +1,488 @@
+//! The write transaction coordinator.
+//!
+//! Lifecycle: `begin` records an OPEN intent and a private write prefix;
+//! writers put every file of the transaction under that prefix; `commit`
+//! fixes the file set (COMMITTING) before any catalog call and then runs
+//! attempts. Every attempt carries the transaction id in its snapshot summary
+//! and requires `main` to still be at the attempt's parent, so at most one
+//! attempt can ever land.
+//!
+//! An unknown outcome is reconciled, never blindly retried: reload the table;
+//! if a snapshot carries the transaction id it committed; otherwise a new
+//! attempt is safe because it requires the same or a newer `main`, which the
+//! in-flight attempt either already failed or will fail. The transaction is
+//! aborted (and its files removed) only when every attempt is provably dead.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use iceberg::io::FileIO;
+use iceberg::spec::MAIN_BRANCH;
+use iceberg::table::Table;
+use iceberg::{Error, ErrorKind, Result, TableIdent};
+use nova_iceberg::StorageProfiles;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::files::{self, StoredChange, StoredFile, err};
+use crate::intent::{Attempt, Intent, IntentStore, TxnState};
+use crate::producer::{self, CONFLICT, Change, SpecFile, TXN_PROPERTY, find_txn_snapshot};
+use crate::rest::{CommitOutcome, CommitPort};
+
+pub const MAX_ATTEMPTS: u32 = 6;
+/// Directory (under the write prefix) where writer tasks leave commit fragments.
+pub const FRAGMENT_DIR: &str = "_commit";
+
+/// What one writer task attempt wrote. A fragment is written only after every
+/// data file of the attempt is closed, so its presence marks a complete attempt.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Fragment {
+    pub txn_id: String,
+    pub partition: usize,
+    pub partitions: usize,
+    pub attempt: String,
+    pub rows: u64,
+    pub files: Vec<StoredFile>,
+    /// Executor label, for distribution evidence.
+    #[serde(default)]
+    pub executor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CommitReport {
+    pub txn_id: String,
+    pub state: TxnState,
+    pub snapshot_id: Option<i64>,
+    pub attempts: Vec<Attempt>,
+    pub orphans_removed: usize,
+}
+
+pub struct Txn {
+    pub intent: Intent,
+    pub ident: TableIdent,
+    pub base: Table,
+}
+
+pub struct Coordinator {
+    pub port: Arc<dyn CommitPort>,
+    pub store: IntentStore,
+    pub profiles: StorageProfiles,
+    pub profile: String,
+}
+
+pub fn parse_ident(table: &str) -> Result<TableIdent> {
+    TableIdent::from_strs(table.split('.'))
+}
+
+fn is_conflict(e: &Error) -> bool {
+    e.to_string().contains(CONFLICT)
+}
+
+impl Coordinator {
+    pub fn file_io(&self, location: &str) -> Result<FileIO> {
+        self.profiles
+            .file_io_for(&self.profile, location)
+            .map_err(err)
+    }
+
+    pub async fn load(&self, ident: &TableIdent) -> Result<Table> {
+        // The profile root bounds every location this coordinator touches.
+        let io = self.profiles.profile_file_io(&self.profile).map_err(err)?;
+        let table = self.port.load(ident, &io).await?;
+        self.profiles
+            .check_location(&self.profile, table.metadata().location())
+            .map_err(err)?;
+        Ok(table)
+    }
+
+    /// Reloads, retrying transient load failures (reconcile must not give up early).
+    async fn reload(&self, ident: &TableIdent) -> Result<Table> {
+        let mut delay = Duration::from_millis(100);
+        let mut last = None;
+        for _ in 0..8 {
+            match self.load(ident).await {
+                Ok(t) => return Ok(t),
+                Err(e) => last = Some(e),
+            }
+            tokio::time::sleep(delay).await;
+            delay *= 2;
+        }
+        Err(last.unwrap())
+    }
+
+    pub async fn begin(&self, table: &str, operation: &str) -> Result<Txn> {
+        let ident = parse_ident(table)?;
+        let base = self.load(&ident).await?;
+        let txn_id = Uuid::now_v7().to_string();
+        let md = base.metadata();
+        let intent = Intent {
+            txn_id: txn_id.clone(),
+            table: table.to_string(),
+            operation: operation.to_string(),
+            state: TxnState::Open,
+            base_snapshot_id: md.snapshot_for_ref(MAIN_BRANCH).map(|s| s.snapshot_id()),
+            base_schema_id: md.current_schema_id(),
+            write_prefix: format!(
+                "{}/data/nova-txn-{txn_id}",
+                md.location().trim_end_matches('/')
+            ),
+            data_files: vec![],
+            delete_files: vec![],
+            change_json: None,
+            attempts: vec![],
+            committed_snapshot_id: None,
+            history: vec![format!("OPEN on base {:?}", md.current_snapshot_id())],
+        };
+        self.store.put(&intent)?;
+        Ok(Txn {
+            intent,
+            ident,
+            base,
+        })
+    }
+
+    /// Writes batches in this process (no Ballista) under the transaction prefix.
+    pub async fn write_local(
+        &self,
+        txn: &Txn,
+        name: &str,
+        with_lineage: bool,
+        batches: Vec<datafusion::arrow::record_batch::RecordBatch>,
+    ) -> Result<Vec<SpecFile>> {
+        let md = txn.base.metadata();
+        if !md.default_partition_spec().is_unpartitioned() {
+            return Err(Error::new(
+                ErrorKind::FeatureUnsupported,
+                "Nova writer: partitioned tables are not supported yet",
+            ));
+        }
+        let schema = files::write_schema(md.current_schema(), with_lineage)?;
+        let io = self.file_io(&txn.intent.write_prefix)?;
+        let opts = files::WriteOptions::from_table(md)?;
+        let written =
+            files::write_data_files(&io, schema, &txn.intent.write_prefix, name, &opts, batches)
+                .await?;
+        Ok(written
+            .into_iter()
+            .map(|file| SpecFile {
+                file,
+                spec_id: md.default_partition_spec_id(),
+            })
+            .collect())
+    }
+
+    /// Reads the fragments distributed writers left, one complete attempt per
+    /// partition (the lowest attempt id), and checks every partition reported.
+    pub async fn collect_fragments(&self, txn: &Txn) -> Result<(Vec<SpecFile>, u64)> {
+        let dir = format!("{}/{FRAGMENT_DIR}", txn.intent.write_prefix);
+        let io = self.file_io(&dir)?;
+        let mut chosen: BTreeMap<usize, Fragment> = BTreeMap::new();
+        let mut partitions = None;
+        for path in self
+            .profiles
+            .list_prefix(&self.profile, &dir)
+            .await
+            .map_err(err)?
+        {
+            let bytes = io.new_input(&path)?.read().await?;
+            let f: Fragment = serde_json::from_slice(&bytes).map_err(err)?;
+            if f.txn_id != txn.intent.txn_id {
+                return Err(err(format!(
+                    "fragment {path} belongs to another transaction"
+                )));
+            }
+            if *partitions.get_or_insert(f.partitions) != f.partitions {
+                return Err(err("fragments disagree on the partition count"));
+            }
+            match chosen.get(&f.partition) {
+                Some(c) if c.attempt <= f.attempt => {}
+                _ => {
+                    chosen.insert(f.partition, f);
+                }
+            }
+        }
+        let n = partitions.unwrap_or(0);
+        if chosen.len() != n || chosen.keys().copied().ne(0..n) {
+            return Err(err(format!(
+                "only {} of {n} write partitions completed",
+                chosen.len()
+            )));
+        }
+        let md = txn.base.metadata();
+        let mut out = Vec::new();
+        let mut rows = 0;
+        for f in chosen.values() {
+            rows += f.rows;
+            for s in &f.files {
+                out.push(files::load(s, md)?);
+            }
+        }
+        Ok((out, rows))
+    }
+
+    /// Commits `change`. Added files must sit under the transaction prefix.
+    pub async fn commit(&self, txn: &mut Txn, change: Change) -> Result<CommitReport> {
+        let prefix = format!("{}/", txn.intent.write_prefix);
+        for f in change.added_data.iter().chain(&change.added_deletes) {
+            if !f.file.file_path().starts_with(&prefix) {
+                return Err(err(format!(
+                    "{} is outside the transaction prefix",
+                    f.file.file_path()
+                )));
+            }
+        }
+        let intent = &mut txn.intent;
+        intent.data_files = change
+            .added_data
+            .iter()
+            .map(|f| f.file.file_path().to_string())
+            .collect();
+        intent.delete_files = change
+            .added_deletes
+            .iter()
+            .map(|f| producer::delete_key(&f.file))
+            .collect();
+        intent.change_json = Some(
+            serde_json::to_string(&StoredChange::from_change(&change, txn.base.metadata())?)
+                .map_err(err)?,
+        );
+        intent.transition(TxnState::Committing, "file set fixed");
+        self.store.put(intent)?;
+        self.run_attempts(&txn.ident, intent, &change).await
+    }
+
+    /// Resumes a transaction from its intent alone (after a coordinator crash).
+    pub async fn recover(&self, txn_id: &str) -> Result<CommitReport> {
+        let mut intent = self.store.get(txn_id)?;
+        let ident = parse_ident(&intent.table)?;
+        match intent.state {
+            TxnState::Committing | TxnState::Unknown => {
+                let table = self.reload(&ident).await?;
+                let stored: StoredChange =
+                    serde_json::from_str(intent.change_json.as_deref().unwrap_or("null"))
+                        .map_err(err)?;
+                let change = stored.to_change(table.metadata())?;
+                intent.history.push("recovering".into());
+                self.run_attempts(&ident, &mut intent, &change).await
+            }
+            TxnState::Committed => self.finish(&mut intent).await,
+            TxnState::Open => {
+                // Nothing was ever sent to the catalog: abort is always safe.
+                self.abort_intent(&mut intent, "recovered an OPEN transaction")
+                    .await?;
+                Ok(report(&intent, 0))
+            }
+            TxnState::Done | TxnState::Aborted => Ok(report(&intent, 0)),
+        }
+    }
+
+    async fn run_attempts(
+        &self,
+        ident: &TableIdent,
+        intent: &mut Intent,
+        change: &Change,
+    ) -> Result<CommitReport> {
+        let commit_uuid = Uuid::new_v4();
+        let props = BTreeMap::from([(TXN_PROPERTY.to_string(), intent.txn_id.clone())]);
+        loop {
+            let table = self.reload(ident).await?;
+            if let Some(id) = find_txn_snapshot(&table, &intent.txn_id) {
+                return self.mark_committed(intent, id, "found on main").await;
+            }
+            if table.metadata().current_schema_id() != intent.base_schema_id {
+                return self
+                    .abort_if_safe(
+                        intent,
+                        &table,
+                        "table schema changed since the transaction began",
+                    )
+                    .await;
+            }
+            if intent.attempts.len() as u32 >= MAX_ATTEMPTS {
+                intent
+                    .history
+                    .push("attempts exhausted; left for recovery".into());
+                self.store.put(intent)?;
+                return Err(err(format!(
+                    "transaction {} not committed after {MAX_ATTEMPTS} attempts; recover it later",
+                    intent.txn_id
+                )));
+            }
+            let number = intent.attempts.len() as u32 + 1;
+            let produced =
+                match producer::produce(&table, change, &props, commit_uuid, number).await {
+                    Ok(p) => p,
+                    Err(e) if is_conflict(&e) => {
+                        return self.abort_if_safe(intent, &table, &e.to_string()).await;
+                    }
+                    Err(e) => return Err(e),
+                };
+            // Persist the attempt before sending it.
+            intent.attempts.push(Attempt {
+                number,
+                snapshot_id: produced.snapshot_id,
+                parent_snapshot_id: produced.parent_snapshot_id,
+                metadata_files: produced.written.clone(),
+                outcome: "SENT".into(),
+            });
+            self.store.put(intent)?;
+            let outcome = self
+                .port
+                .commit(ident, produced.requirements, produced.updates)
+                .await;
+            let attempt = intent.attempts.last_mut().unwrap();
+            match outcome {
+                Ok(CommitOutcome::Committed) => {
+                    attempt.outcome = "COMMITTED".into();
+                    return self
+                        .mark_committed(intent, produced.snapshot_id, "catalog accepted")
+                        .await;
+                }
+                Ok(CommitOutcome::Conflict(m)) => {
+                    attempt.outcome =
+                        format!("CONFLICT {}", m.chars().take(120).collect::<String>());
+                    self.store.put(intent)?;
+                }
+                Ok(CommitOutcome::Unknown(m)) => {
+                    attempt.outcome = format!("UNKNOWN {m}");
+                    intent.transition(TxnState::Unknown, "commit outcome unknown");
+                    self.store.put(intent)?;
+                    // Reconcile: the next loop iteration reloads and looks for the
+                    // marker before producing anything new.
+                    let t = self.reload(ident).await?;
+                    if let Some(id) = find_txn_snapshot(&t, &intent.txn_id) {
+                        return self.mark_committed(intent, id, "reconciled: landed").await;
+                    }
+                    intent.transition(TxnState::Committing, "reconciled: not on main");
+                    self.store.put(intent)?;
+                }
+                Err(e) => {
+                    attempt.outcome = format!("REJECTED {e}");
+                    // A rejected request was not applied.
+                    let t = self.reload(ident).await?;
+                    return self.abort_if_safe(intent, &t, &e.to_string()).await;
+                }
+            }
+        }
+    }
+
+    async fn mark_committed(
+        &self,
+        intent: &mut Intent,
+        snapshot_id: i64,
+        note: &str,
+    ) -> Result<CommitReport> {
+        intent.committed_snapshot_id = Some(snapshot_id);
+        intent.transition(TxnState::Committed, note);
+        self.store.put(intent)?;
+        self.finish(intent).await
+    }
+
+    /// Removes files no committed snapshot references, then marks DONE.
+    async fn finish(&self, intent: &mut Intent) -> Result<CommitReport> {
+        let keep: BTreeSet<&str> = intent
+            .data_files
+            .iter()
+            .map(String::as_str)
+            .chain(
+                intent
+                    .delete_files
+                    .iter()
+                    .map(|k| k.split('#').next().unwrap_or_default()),
+            )
+            .collect();
+        let io = self.file_io(&intent.write_prefix)?;
+        let mut removed = 0;
+        for path in self
+            .profiles
+            .list_prefix(&self.profile, &intent.write_prefix)
+            .await
+            .map_err(err)?
+        {
+            if !keep.contains(path.as_str()) {
+                io.delete(&path).await?;
+                removed += 1;
+            }
+        }
+        // Other attempts can never land now: main has moved past their parents.
+        let committed = intent.committed_snapshot_id;
+        for a in &intent.attempts {
+            if Some(a.snapshot_id) != committed {
+                for f in &a.metadata_files {
+                    io_for_delete(self, f)?.delete(f).await?;
+                    removed += 1;
+                }
+            }
+        }
+        intent.transition(TxnState::Done, &format!("{removed} orphan files removed"));
+        self.store.put(intent)?;
+        Ok(report(intent, removed))
+    }
+
+    /// Aborts only when no attempt can still land; otherwise leaves the
+    /// transaction for recovery and reports the conflict.
+    async fn abort_if_safe(
+        &self,
+        intent: &mut Intent,
+        table: &Table,
+        reason: &str,
+    ) -> Result<CommitReport> {
+        let main = table
+            .metadata()
+            .snapshot_for_ref(MAIN_BRANCH)
+            .map(|s| s.snapshot_id());
+        let live: Vec<u32> = intent
+            .attempts
+            .iter()
+            .filter(|a| !a.outcome.starts_with("CONFLICT") && !a.outcome.starts_with("REJECTED"))
+            .filter(|a| a.parent_snapshot_id == main)
+            .map(|a| a.number)
+            .collect();
+        if !live.is_empty() {
+            intent.history.push(format!(
+                "conflict ({reason}) but attempts {live:?} may still land; not aborting"
+            ));
+            self.store.put(intent)?;
+            return Err(err(format!(
+                "{CONFLICT}: {reason}; attempts {live:?} unresolved"
+            )));
+        }
+        self.abort_intent(intent, reason).await?;
+        Err(err(format!("{CONFLICT}: transaction aborted: {reason}")))
+    }
+
+    async fn abort_intent(&self, intent: &mut Intent, reason: &str) -> Result<()> {
+        let io = self.file_io(&intent.write_prefix)?;
+        io.delete_prefix(&intent.write_prefix).await?;
+        for a in &intent.attempts {
+            for f in &a.metadata_files {
+                io_for_delete(self, f)?.delete(f).await?;
+            }
+        }
+        intent.transition(TxnState::Aborted, reason);
+        self.store.put(intent)
+    }
+
+    /// Aborts an OPEN transaction (for example after a failed write job).
+    pub async fn abort(&self, txn: &mut Txn, reason: &str) -> Result<()> {
+        if txn.intent.state != TxnState::Open {
+            return Err(err("only OPEN transactions can be aborted directly"));
+        }
+        self.abort_intent(&mut txn.intent, reason).await
+    }
+}
+
+fn io_for_delete(c: &Coordinator, path: &str) -> Result<FileIO> {
+    c.file_io(path)
+}
+
+fn report(intent: &Intent, removed: usize) -> CommitReport {
+    CommitReport {
+        txn_id: intent.txn_id.clone(),
+        state: intent.state,
+        snapshot_id: intent.committed_snapshot_id,
+        attempts: intent.attempts.clone(),
+        orphans_removed: removed,
+    }
+}
