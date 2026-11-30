@@ -705,6 +705,19 @@ hook fails closed. A provider error, a missing active role or a mask for an
 unknown column fails the query. `CURRENT_ROLE()` returns the session's
 active role.
 
+Sampling (`plan/sample.rs`). The validator admits only the dialect's
+form on a named table: `SAMPLE (n ROWS)` or `SAMPLE (p PERCENT)` with
+`0 ≤ p ≤ 100`, an optional `SEED (s)`, and the alias after the clause. A
+sample on a subquery or table function stays held (NSQL-VAL-005).
+`TABLESAMPLE` and `REPEATABLE` are rejected synonyms, and method keywords are
+syntax errors. The lowering pass wraps the table in an internal derived table.
+After planning, the operator goes under it: `n ROWS` sorts on a sample key
+and keeps `n` rows, and `p PERCENT` keeps each row whose key is below
+`p/100`. Without a seed the key is `RANDOM()`. With `SEED (s)` it is a hash
+of `s` and the row's values: Arrow row encoding, FNV-1a and a splitmix64
+finish, all portable. The same seed on the same snapshot therefore gives the
+same sample on any machine.
+
 Session statements (`NovaSession::execute`): `USE DATABASE d` resolves
 unqualified names in `d.public`, and `USE SCHEMA s` or `USE SCHEMA d.s` in
 that schema. Both fail with `NOVA_OBJECT_NOT_FOUND` and leave the session

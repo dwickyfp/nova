@@ -148,6 +148,12 @@ impl Dialect for NovaDialect {
         self.inner.supports_create_view_comment_syntax()
     }
 
+    /// `t SAMPLE (...) AS a`: the sample clause comes before the alias
+    /// (grammar/query.md §2.1).
+    fn supports_table_sample_before_alias(&self) -> bool {
+        true
+    }
+
     fn supports_parens_around_table_factor(&self) -> bool {
         self.inner.supports_parens_around_table_factor()
     }
