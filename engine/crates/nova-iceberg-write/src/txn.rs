@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::files::{self, StoredChange, StoredFile, err};
-use crate::intent::{Attempt, Intent, IntentStore, TxnState};
+use crate::intent::{Attempt, GATE_BUSY, Intent, IntentStore, Lease, TxnState};
 use crate::producer::{self, CONFLICT, Change, SpecFile, TXN_PROPERTY, find_txn_snapshot};
 use crate::rest::{CommitOutcome, CommitPort};
 
@@ -259,7 +259,41 @@ impl Coordinator {
         );
         intent.transition(TxnState::Committing, "file set fixed");
         self.store.put(intent).await?;
-        self.run_attempts(&txn.ident, intent, &change).await
+        self.gated(&txn.ident, intent, &change).await
+    }
+
+    /// Longest wait for another transaction's commit gate on the same table.
+    const GATE_WAIT: Duration = Duration::from_secs(120);
+
+    /// Runs the commit attempts holding the table's commit gate, waiting
+    /// (bounded) while another transaction holds it.
+    async fn gated(
+        &self,
+        ident: &TableIdent,
+        intent: &mut Intent,
+        change: &Change,
+    ) -> Result<CommitReport> {
+        let started = std::time::Instant::now();
+        let mut delay = Duration::from_millis(50);
+        let lease = loop {
+            match self.store.acquire_gate(&intent.table, &intent.txn_id).await {
+                Ok(l) => break l,
+                Err(e)
+                    if e.to_string().contains(GATE_BUSY) && started.elapsed() < Self::GATE_WAIT =>
+                {
+                    tokio::time::sleep(delay).await;
+                    delay = (delay * 2).min(Duration::from_secs(2));
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        let result = self.run_attempts(ident, intent, change, lease).await;
+        // An unresolved dispatch keeps the gate frozen for recovery. A failed
+        // release only lets the lease run out.
+        if let Err(e) = self.store.release(&intent.table, lease).await {
+            log::warn!("commit gate of {} not released: {e}", intent.table);
+        }
+        result
     }
 
     /// Resumes a transaction from its intent alone (after a coordinator crash).
@@ -274,7 +308,7 @@ impl Coordinator {
                         .map_err(err)?;
                 let change = stored.to_change(table.metadata())?;
                 intent.history.push("recovering".into());
-                self.run_attempts(&ident, &mut intent, &change).await
+                self.gated(&ident, &mut intent, &change).await
             }
             TxnState::Committed => self.finish(&mut intent).await,
             TxnState::Open => {
@@ -292,6 +326,7 @@ impl Coordinator {
         ident: &TableIdent,
         intent: &mut Intent,
         change: &Change,
+        lease: Lease,
     ) -> Result<CommitReport> {
         let commit_uuid = Uuid::new_v4();
         let props = BTreeMap::from([(TXN_PROPERTY.to_string(), intent.txn_id.clone())]);
@@ -328,7 +363,11 @@ impl Coordinator {
                     }
                     Err(e) => return Err(e),
                 };
-            // Persist the attempt before sending it.
+            // Fence, then persist the attempt, then send it. A coordinator
+            // that lost the gate stops here; its intent stays recoverable.
+            self.store
+                .dispatch(&intent.table, &intent.txn_id, lease)
+                .await?;
             intent.attempts.push(Attempt {
                 number,
                 snapshot_id: produced.snapshot_id,
@@ -342,6 +381,12 @@ impl Coordinator {
                 .commit(ident, produced.requirements, produced.updates)
                 .await;
             let attempt = intent.attempts.last_mut().unwrap();
+            if !matches!(outcome, Ok(CommitOutcome::Unknown(_))) {
+                // A known outcome: the next dispatch (or another transaction) may go.
+                self.store
+                    .resolve(&intent.table, &intent.txn_id, lease)
+                    .await?;
+            }
             match outcome {
                 Ok(CommitOutcome::Committed) => {
                     attempt.outcome = "COMMITTED".into();
@@ -361,7 +406,11 @@ impl Coordinator {
                     // Reconcile: the next loop iteration reloads and looks for the
                     // marker before producing anything new.
                     let t = self.reload(ident).await?;
-                    if let Some(id) = find_txn_snapshot(&t, &intent.txn_id) {
+                    let landed = find_txn_snapshot(&t, &intent.txn_id);
+                    self.store
+                        .resolve(&intent.table, &intent.txn_id, lease)
+                        .await?;
+                    if let Some(id) = landed {
                         return self.mark_committed(intent, id, "reconciled: landed").await;
                     }
                     intent.transition(TxnState::Committing, "reconciled: not on main");
