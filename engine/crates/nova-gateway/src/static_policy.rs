@@ -29,7 +29,7 @@ use sha2::{Digest, Sha256};
 use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
 use crate::auth::{Authenticator, Principal};
 use crate::config::{GatewayConfig, hex};
-use crate::iceberg_source::{IcebergSource, IcebergTable};
+use crate::iceberg_source::{IcebergHistory, IcebergSource, IcebergTable};
 use crate::sessions::SessionFactory;
 
 /// Role name to full table name to the compiled policy.
@@ -271,6 +271,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                 eprintln!("nova-gateway: storage profiles could not be installed in a session");
             }
         }
+        session.set_time_travel(Arc::new(IcebergHistory));
         session.set_policy_provider(session_policy.clone());
         session
     });

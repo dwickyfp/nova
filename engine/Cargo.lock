@@ -3599,6 +3599,7 @@ version = "0.0.0"
 dependencies = [
  "arrow",
  "arrow-schema",
+ "async-trait",
  "ballista",
  "ballista-core",
  "ballista-executor",

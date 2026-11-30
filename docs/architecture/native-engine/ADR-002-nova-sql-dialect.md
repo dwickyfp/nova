@@ -301,6 +301,17 @@ Rules:
   `ROLLBACK` outside a transaction do nothing. Writes, and what `COMMIT`
   publishes, come with DML and the transaction coordinator (NSQL-TXN-001,
   NSQL-TXN-002).
+- **Time travel** (NSQL-TT-001..005): `t AT | BEFORE (SNAPSHOT => n |
+  TIMESTAMP => tz | OFFSET => -1 HOUR)` is lowered to a per-statement table
+  that the session's `TimeTravel` hook provides for the resolved point.
+  After planning, the scan gets the table's own name back, so policies
+  apply to it unchanged, and the grant is checked before any history is
+  read. A `TIMESTAMP` point must be `TIMESTAMPTZ` (`NOVA_TYPE_MISMATCH`
+  otherwise). `OFFSET` is relative to the statement's start. A point the
+  table no longer holds is `NOVA_SNAPSHOT_EXPIRED`, and no newer snapshot
+  is read instead. On Iceberg tables the gateway resolves points from the
+  table's snapshots and snapshot log (`BEFORE (SNAPSHOT => n)` reads `n`'s
+  parent). `QUERY => id` waits for the query log.
 - **Unsigned integers** are not Nova types. External unsigned columns read as
   the next wider signed type, or `DECIMAL(20,0)` for 64-bit.
 

@@ -72,7 +72,9 @@ in one JSON file, kept outside Git with the deployment's other files:
   `s3.path-style-access`). Each query binds the table's current snapshot.
   Once a snapshot has other columns than at start, queries of the table
   fail until the gateway restarts, so grants and masks always apply to the
-  columns they were checked against.
+  columns they were checked against. `AT` and `BEFORE` read earlier snapshots
+  under the same policy; a point the table no longer holds is
+  `NOVA_SNAPSHOT_EXPIRED`.
 - This static policy and principal list stand in for the Nova policy store
   and user store (W3).
 - The process prints `nova-gateway listening on <address>` once it accepts

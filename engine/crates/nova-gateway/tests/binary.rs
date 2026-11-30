@@ -613,7 +613,7 @@ mod iceberg_stack {
 
     const LAKE_WRITE: &str = "lake_write";
 
-    async fn append(c: &Coordinator, table: &str, ids: std::ops::Range<i64>) {
+    async fn append(c: &Coordinator, table: &str, ids: std::ops::Range<i64>) -> i64 {
         let mut txn = c.begin(table, "append").await.unwrap();
         let files = c
             .write_local(&txn, "a", false, vec![orders(ids)])
@@ -630,6 +630,25 @@ mod iceberg_stack {
             .await
             .unwrap();
         assert_eq!(r.state, TxnState::Done);
+        r.snapshot_id.unwrap()
+    }
+
+    /// The `nova-code` of a failed query.
+    async fn nova_code(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> String {
+        match c.execute(sql.into(), None).await {
+            Err(arrow_flight::error::FlightError::Tonic(s)) => s
+                .metadata()
+                .get("nova-code")
+                .map(|v| v.to_str().unwrap().to_owned())
+                .unwrap_or_default(),
+            other => panic!("{sql}: expected a Nova error, got {other:?}"),
+        }
+    }
+
+    /// A `TIMESTAMPTZ` literal for UTC milliseconds.
+    fn tz(ms: i64) -> String {
+        let t = arrow::temporal_conversions::timestamp_ms_to_datetime(ms).unwrap();
+        format!("timestamptz '{}'", t.format("%Y-%m-%d %H:%M:%S%.3f +00:00"))
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -663,7 +682,7 @@ mod iceberg_stack {
         let name = format!("gateway_{}", uuid::Uuid::now_v7().simple());
         fresh_table(&writer, &name, FormatVersion::V3).await;
         let table = format!("{WRITE_NS}.{name}");
-        append(&c, &table, 0..100).await;
+        let s1 = append(&c, &table, 0..100).await;
 
         // The gateway reads as the executor principal: no storage key in
         // its file, only the catalog credential.
@@ -705,7 +724,8 @@ mod iceberg_stack {
             Ok(vec!["25|0|north|north".into()])
         );
         // The next query binds the latest commit.
-        append(&c, &table, 100..200).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let s2 = append(&c, &table, 100..200).await;
         assert_eq!(
             query(&mut alice, totals).await,
             Ok(vec!["50|0|north|north".into()])
@@ -720,6 +740,78 @@ mod iceberg_stack {
         assert_eq!(
             query(&mut bob, "select count(*) from nova.sales.orders").await,
             Err(Code::PermissionDenied)
+        );
+
+        // Time travel (NSQL-TT-001, -002, -004, -005), under the same policy.
+        let at = |point: String| {
+            format!(
+                "select count(*), count(qty), min(region), max(region) \
+                 from nova.sales.orders at ({point})"
+            )
+        };
+        let first = Ok(vec!["25|0|north|north".to_owned()]);
+        assert_eq!(
+            query(&mut alice, &at(format!("snapshot => {s1}"))).await,
+            first
+        );
+        assert_eq!(
+            query(
+                &mut alice,
+                &at(format!("snapshot => {s2}")).replace(" at (", " before (")
+            )
+            .await,
+            first
+        );
+        let history = writer
+            .load_table(&::iceberg::TableIdent::from_strs(table.split('.')).unwrap())
+            .await
+            .unwrap();
+        let committed = |id: i64| {
+            history
+                .metadata()
+                .history()
+                .iter()
+                .find(|e| e.snapshot_id == id)
+                .unwrap()
+                .timestamp_ms()
+        };
+        let (t1, t2) = (committed(s1), committed(s2));
+        assert!(t2 > t1);
+        assert_eq!(
+            query(&mut alice, &at(format!("timestamp => {}", tz(t2 - 1)))).await,
+            first
+        );
+        assert_eq!(
+            query(&mut alice, &at(format!("timestamp => {}", tz(t2)))).await,
+            Ok(vec!["50|0|north|north".into()])
+        );
+        assert_eq!(
+            query(&mut alice, &at("offset => -0 seconds".into())).await,
+            Ok(vec!["50|0|north|north".into()])
+        );
+        for expired in [
+            "snapshot => 12345".to_owned(),
+            format!("timestamp => {}", tz(t1 - 1)),
+            "offset => -1 day".to_owned(),
+        ] {
+            assert_eq!(
+                nova_code(&mut alice, &at(expired.clone())).await,
+                "NOVA_SNAPSHOT_EXPIRED",
+                "{expired}"
+            );
+        }
+        assert_eq!(
+            nova_code(
+                &mut alice,
+                &at("timestamp => timestamp '2026-01-01 00:00:00'".into())
+            )
+            .await,
+            "NOVA_TYPE_MISMATCH"
+        );
+        // A role without a grant learns nothing of the history.
+        assert_eq!(
+            nova_code(&mut bob, &at("snapshot => 12345".into())).await,
+            "NOVA_PERMISSION_DENIED"
         );
 
         // Renaming the masked column must not unmask it under its new name:
@@ -767,6 +859,17 @@ mod iceberg_stack {
         .await
         .unwrap();
         assert!(query(&mut alice, totals).await.is_err());
+        // Snapshots from before the rename keep the columns the grants know.
+        assert_eq!(
+            query(
+                &mut alice,
+                &format!(
+                    "select count(*), count(qty) from nova.sales.orders at (snapshot => {s2})"
+                )
+            )
+            .await,
+            Ok(vec!["50|0".into()])
+        );
         assert!(
             query(&mut alice, "select quantity from nova.sales.orders")
                 .await

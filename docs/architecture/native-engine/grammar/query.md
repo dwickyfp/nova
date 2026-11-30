@@ -121,9 +121,13 @@ changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
 - `CHANGES` returns the row-level changes between two snapshots, with the
   same metadata columns as a stream ([pipelines.md](pipelines.md)). `END`
   defaults to the current snapshot.
-- These clauses are enforced by the admission validator before planning
-  ([ADR-002 §6](../ADR-002-nova-sql-dialect.md#6-implementation-design)):
-  DataFusion 55.3 plans them as a full scan of the current data.
+- The admission validator admits only these points
+  ([ADR-002 §6](../ADR-002-nova-sql-dialect.md#6-implementation-design)).
+  The planner reads each `AT`/`BEFORE` table from the table format's history
+  and applies the role's policies to it as to the current table. A role
+  that cannot read the table is refused before its history is read. `QUERY =>`
+  and `CHANGES` are `NOVA_FEATURE_UNSUPPORTED` until the query log and
+  change reader exist.
 
 ### 2.2 Sampling `[v1]`
 
