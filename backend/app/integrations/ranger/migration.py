@@ -26,6 +26,12 @@ Ranger semantics this follows:
   keeps every row (``TRUE``) or the value itself;
 * allow items in access policies are additive, so they become separate grants.
 
+Role names are folded to lowercase, the form Nova stores them in (ADR-002
+Q1, decided 2026-12-01): Ranger's ``ANALYST`` becomes ``analyst``, and the
+app asserts the folded name. Two Ranger roles that differ only in case would
+become one Nova role, so ``translate`` refuses them with
+``RoleNameCollision`` before writing anything.
+
 Equivalence with Ranger is proven separately, against the governed test
 corpus (ADR-003 D1.7), not by this module.
 """
@@ -142,6 +148,56 @@ class _Refused(Exception):
         self.item = item
         self.reason = reason
         self.detail = detail
+
+
+def _role(name: str) -> str:
+    """A role name as Nova stores it: folded to lowercase."""
+    return _ident(name.lower())
+
+
+class RoleNameCollision(ValueError):
+    """Ranger roles whose names differ only in case fold to one Nova role."""
+
+    def __init__(self, collisions: Mapping[str, list[str]]) -> None:
+        self.collisions = dict(collisions)
+        listed = "; ".join(
+            f"{folded}: {', '.join(names)}" for folded, names in sorted(self.collisions.items())
+        )
+        super().__init__(
+            "Ranger roles fold to the same Nova role name; rename them in Ranger first: "
+            + listed
+        )
+
+
+def _ranger_role_names(
+    roles: Iterable[Mapping[str, Any]], policies: Iterable[Mapping[str, Any]]
+) -> set[str]:
+    """Every role name Ranger uses: roles, their member roles, policy items."""
+    names: set[str] = set()
+    for role in roles:
+        names.add(str(role.get("name", "")))
+        names.update(str(member.get("name", "")) for member in role.get("roles") or [])
+    for policy in policies:
+        for key in (
+            "policyItems", "denyPolicyItems", "allowExceptions", "denyExceptions",
+            "rowFilterPolicyItems", "dataMaskPolicyItems",
+        ):
+            for item in policy.get(key) or []:
+                names.update(str(role) for role in item.get("roles") or [])
+    names.discard("")
+    return names
+
+
+def check_role_names(
+    roles: Iterable[Mapping[str, Any]], policies: Iterable[Mapping[str, Any]]
+) -> None:
+    """Refuse Ranger role names that fold to one Nova name, listing each set."""
+    folded: dict[str, set[str]] = {}
+    for name in _ranger_role_names(roles, policies):
+        folded.setdefault(name.lower(), set()).add(name)
+    collisions = {key: sorted(names) for key, names in folded.items() if len(names) > 1}
+    if collisions:
+        raise RoleNameCollision(collisions)
 
 
 def _ident(name: str) -> str:
@@ -300,7 +356,7 @@ def _item_principals(item: Mapping[str, Any], label: str) -> list[str]:
         raise _Refused(label, "group_grantee", "Grants to groups; Nova has no groups")
     if item.get("conditions"):
         raise _Refused(label, "item_condition", "The item has conditions")
-    roles = [str(role) for role in item.get("roles") or []]
+    roles = [str(role).lower() for role in item.get("roles") or []]
     if not roles:
         raise _Refused(label, "no_role", "The item names no role")
     return roles
@@ -351,14 +407,14 @@ class Translator:
             self._report("role", role, refusals)
             return
         if name.upper() != "ACCOUNTADMIN":
-            self.plan.roles.append(f"CREATE ROLE IF NOT EXISTS {_ident(name)};")
+            self.plan.roles.append(f"CREATE ROLE IF NOT EXISTS {_role(name)};")
         for member in role.get("users") or []:
             self.plan.role_grants.append(
-                f"GRANT ROLE {_ident(name)} TO USER {_ident(str(member['name']))};"
+                f"GRANT ROLE {_role(name)} TO USER {_ident(str(member['name']))};"
             )
         for member in role.get("roles") or []:
             self.plan.role_grants.append(
-                f"GRANT ROLE {_ident(name)} TO ROLE {_ident(str(member['name']))};"
+                f"GRANT ROLE {_role(name)} TO ROLE {_role(str(member['name']))};"
             )
 
     # Access policies
@@ -395,7 +451,7 @@ class Translator:
                         for target, database in targets:
                             grants.append(
                                 f"GRANT {', '.join(dict.fromkeys(names))} ON {target} "
-                                f"TO ROLE {_ident(role)};"
+                                f"TO ROLE {_role(role)};"
                             )
                             if database is not None:
                                 usage.add((role, database))
@@ -504,14 +560,14 @@ class Translator:
             except _Refused as refusal:
                 refusals.append(refusal)
                 continue
-            reachable = [role for role in roles if role.upper() not in seen]
+            reachable = [role for role in roles if role not in seen]
             for role in roles:
-                if role.upper() in seen:
+                if role in seen:
                     self.plan.notes.append(
                         f"{policy.get('name')}: {label} names {role} again; Ranger applies "
                         "the first item, so the later one is unreachable and dropped"
                     )
-            seen.update(role.upper() for role in roles)
+            seen.update(roles)
             if reachable:
                 branches.append((reachable, expression))
             for column in used:
@@ -546,11 +602,11 @@ class Translator:
             self._masking_policy(key, policies[0])
         for role, database in sorted(self._usage):
             self.plan.usage_grants.append(
-                f"GRANT USAGE ON DATABASE {_ident(database)} TO ROLE {_ident(role)};"
+                f"GRANT USAGE ON DATABASE {_ident(database)} TO ROLE {_role(role)};"
             )
             self.plan.usage_grants.append(
                 f"GRANT USAGE ON SCHEMA {self.namespace.schema_of(database)} "
-                f"TO ROLE {_ident(role)};"
+                f"TO ROLE {_role(role)};"
             )
         if self._usage:
             self.plan.notes.append(
@@ -589,7 +645,7 @@ class Translator:
         target = self.namespace.table(database, table)
         policy_name = f"{self.namespace.schema_of(database)}.{name}"
         cases = "\n".join(
-            f"       WHEN CURRENT_ROLE() IN ({', '.join(_ident(r) for r in roles)}) "
+            f"       WHEN CURRENT_ROLE() IN ({', '.join(_role(r) for r in roles)}) "
             f"THEN {expression}"
             for roles, expression in branches
         )
@@ -642,7 +698,7 @@ class Translator:
             return
         policy_name = f"{self.namespace.schema_of(database)}.{_ident(f'mask_{table}_{column}')}"
         cases = "\n".join(
-            f"       WHEN CURRENT_ROLE() IN ({', '.join(_ident(r) for r in roles)}) "
+            f"       WHEN CURRENT_ROLE() IN ({', '.join(_role(r) for r in roles)}) "
             f"THEN {expression}"
             for roles, expression in branches
         )
@@ -665,7 +721,12 @@ def translate(
     namespace: NamespaceMap | None = None,
     column_types: Mapping[str, str] | None = None,
 ) -> MigrationPlan:
-    """Translate Ranger roles and policies for Nova's service into a plan."""
+    """Translate Ranger roles and policies for Nova's service into a plan.
+
+    Raises ``RoleNameCollision`` when Ranger role names fold to one Nova name.
+    """
+    roles, policies = list(roles), list(policies)
+    check_role_names(roles, policies)
     translator = Translator(namespace=namespace, column_types=column_types)
     for role in sorted(roles, key=lambda item: str(item.get("name", ""))):
         translator.role(role)

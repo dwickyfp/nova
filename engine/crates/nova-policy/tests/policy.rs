@@ -22,31 +22,31 @@ use nova_sql::plan::policy::PolicyProvider;
 /// roles, a table grant, a schema-wide grant, a row filter and a mask.
 const SCRIPT: &str = "
 -- Roles
-CREATE ROLE IF NOT EXISTS ANALYST;
-CREATE ROLE IF NOT EXISTS READER;
+CREATE ROLE IF NOT EXISTS analyst;
+CREATE ROLE IF NOT EXISTS reader;
 
 -- Role membership
-GRANT ROLE ANALYST TO USER alice;
-GRANT ROLE ANALYST TO ROLE READER;
-GRANT ROLE READER TO USER bob;
+GRANT ROLE analyst TO USER alice;
+GRANT ROLE analyst TO ROLE reader;
+GRANT ROLE reader TO USER bob;
 
 -- Database and schema usage
-GRANT USAGE ON DATABASE sales TO ROLE ANALYST;
-GRANT USAGE ON SCHEMA sales.PUBLIC TO ROLE ANALYST;
-GRANT USAGE ON DATABASE sales TO ROLE READER;
-GRANT USAGE ON SCHEMA sales.PUBLIC TO ROLE READER;
+GRANT USAGE ON DATABASE sales TO ROLE analyst;
+GRANT USAGE ON SCHEMA sales.PUBLIC TO ROLE analyst;
+GRANT USAGE ON DATABASE sales TO ROLE reader;
+GRANT USAGE ON SCHEMA sales.PUBLIC TO ROLE reader;
 
 -- Object grants
-GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE ANALYST;
-GRANT SELECT ON TABLE sales.PUBLIC.customers TO ROLE ANALYST;
-GRANT SELECT ON ALL TABLES IN SCHEMA sales.PUBLIC TO ROLE READER;
+GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE analyst;
+GRANT SELECT ON TABLE sales.PUBLIC.customers TO ROLE analyst;
+GRANT SELECT ON ALL TABLES IN SCHEMA sales.PUBLIC TO ROLE reader;
 
 -- Row access and masking policies
 CREATE ROW ACCESS POLICY sales.PUBLIC.rap_orders
   ON (region VARCHAR)
   COMMENT = 'Migrated from Ranger policy 5'
   AS CASE
-       WHEN CURRENT_ROLE() IN (ANALYST) THEN region = 'north'
+       WHEN CURRENT_ROLE() IN (analyst) THEN region = 'north'
        ELSE TRUE
      END;
 ALTER TABLE sales.PUBLIC.orders ADD ROW ACCESS POLICY sales.PUBLIC.rap_orders ON (region);
@@ -54,8 +54,8 @@ CREATE MASKING POLICY sales.PUBLIC.mask_customers_email
   ON (val VARCHAR)
   COMMENT = 'Migrated from Ranger policy 6'
   AS CASE
-       WHEN CURRENT_ROLE() IN (ANALYST) THEN MASK_HASH(val)
-       WHEN CURRENT_ROLE() IN (READER) THEN NULL
+       WHEN CURRENT_ROLE() IN (analyst) THEN MASK_HASH(val)
+       WHEN CURRENT_ROLE() IN (reader) THEN NULL
        ELSE val
      END;
 ALTER TABLE sales.PUBLIC.customers ALTER COLUMN email SET MASKING POLICY sales.PUBLIC.mask_customers_email;
@@ -171,8 +171,8 @@ fn the_row_filter_applies_to_the_role_it_names() {
         run("alice", "analyst", sql).unwrap(),
         ["1|north", "3|north"]
     );
-    // READER inherits ANALYST's grants, but the policy names only ANALYST:
-    // CURRENT_ROLE() is the active role, so READER reads the ELSE branch.
+    // reader inherits analyst's grants, but the policy names only analyst:
+    // CURRENT_ROLE() is the active role, so reader reads the ELSE branch.
     assert_eq!(
         run("bob", "reader", sql).unwrap(),
         ["1|north", "2|south", "3|north"]
@@ -206,7 +206,7 @@ fn the_masked_value_reaches_every_reference_to_the_column() {
 fn a_table_without_a_grant_is_refused() {
     let refused = run("alice", "analyst", "SELECT x FROM sales.public.secrets").unwrap_err();
     assert_eq!(refused.code, ErrorCode::PermissionDenied);
-    // READER's schema-wide grant covers it.
+    // reader's schema-wide grant covers it.
     assert_eq!(
         run("bob", "reader", "SELECT x FROM sales.public.secrets").unwrap(),
         ["1"]
@@ -246,7 +246,7 @@ fn a_user_activates_granted_roles_and_the_roles_they_inherit() {
     assert!(may("alice", "analyst"));
     assert!(!may("alice", "reader"));
     assert!(may("bob", "reader"));
-    assert!(may("bob", "analyst"), "READER inherits ANALYST");
+    assert!(may("bob", "analyst"), "reader inherits analyst");
     assert!(
         !may("alice", "ANALYST"),
         "names are exact; no case substitution"
