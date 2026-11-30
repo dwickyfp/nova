@@ -264,6 +264,13 @@ class Settings(BaseSettings):
     #: ``{"catalog-test-postgres": "nova-catalog-test-postgres.orb.local"}``.
     #: Empty when the backend shares the engine's network.
     CATALOG_DIRECT_HOSTS: dict[str, str] = Field(default_factory=dict)
+    #: The Ed25519 key Nova signs identity assertions to the Nova gateway with
+    #: (docs/architecture/native-engine/IDENTITY_ASSERTION.md): the standard
+    #: base64 of the 32-byte private key, and the ``kid`` the gateway holds its
+    #: public key under. Read only where the Nova engine opens gateway
+    #: sessions; StarRocks is the engine until the W5 cutover.
+    NOVA_ASSERTION_SIGNING_KEY: SecretStr = SecretStr("")
+    NOVA_ASSERTION_KEY_ID: str = ""
 
     # --- Centralized authorization (Apache Ranger) ---
     # Ranger is always on: every session activates exactly one named role and

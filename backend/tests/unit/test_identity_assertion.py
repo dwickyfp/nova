@@ -277,3 +277,54 @@ def test_the_key_never_prints_its_material() -> None:
 if __name__ == "__main__":
     VECTORS.parent.mkdir(parents=True, exist_ok=True)
     VECTORS.write_text(json.dumps(build_vectors(), indent=2) + "\n", encoding="utf-8")
+
+
+# ── the deployment's signing key ──────────────────────────────────────
+
+
+def _encoded(key: Ed25519PrivateKey) -> str:
+    from cryptography.hazmat.primitives.serialization import NoEncryption, PrivateFormat
+
+    raw = key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
+    return base64.b64encode(raw).decode()
+
+
+def test_the_signing_key_loads_from_its_settings(monkeypatch) -> None:
+    from pydantic import SecretStr
+
+    from app.core.config import settings
+    from app.sql_frontend.engine.assertion import configured_assertion_key
+
+    private = Ed25519PrivateKey.generate()
+    monkeypatch.setattr(settings, "NOVA_ASSERTION_SIGNING_KEY", SecretStr(_encoded(private)))
+    monkeypatch.setattr(settings, "NOVA_ASSERTION_KEY_ID", "nova-2026-12")
+    key = configured_assertion_key()
+    assert key.kid == "nova-2026-12"
+    raw = Encoding.Raw, PublicFormat.Raw
+    assert key.private_key.public_key().public_bytes(*raw) == private.public_key().public_bytes(
+        *raw
+    )
+    assert _encoded(private) not in repr(key)
+
+
+@pytest.mark.parametrize(
+    "encoded, kid, setting",
+    [
+        ("", "k1", "NOVA_ASSERTION_SIGNING_KEY"),
+        ("not base64!", "k1", "NOVA_ASSERTION_SIGNING_KEY"),
+        (base64.b64encode(b"x" * 31).decode(), "k1", "NOVA_ASSERTION_SIGNING_KEY"),
+        (base64.b64encode(b"x" * 64).decode(), "k1", "NOVA_ASSERTION_SIGNING_KEY"),
+        (base64.b64encode(b"x" * 32).decode(), "", "NOVA_ASSERTION_KEY_ID"),
+        (base64.b64encode(b"x" * 32).decode(), "k 1", "NOVA_ASSERTION_KEY_ID"),
+        (base64.b64encode(b"x" * 32).decode(), "k" * 65, "NOVA_ASSERTION_KEY_ID"),
+    ],
+)
+def test_a_missing_or_malformed_signing_key_fails_closed(encoded, kid, setting) -> None:
+    from app.common.secret_keys import MissingSecretError
+    from app.sql_frontend.engine.assertion import load_assertion_key
+
+    with pytest.raises(MissingSecretError) as refused:
+        load_assertion_key(encoded, kid)
+    assert setting in str(refused.value)
+    if encoded:
+        assert encoded not in str(refused.value)  # never the key material

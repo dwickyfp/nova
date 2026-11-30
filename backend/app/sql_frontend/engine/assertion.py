@@ -15,7 +15,9 @@ signing key never leaves Nova's app processes.
 from __future__ import annotations
 
 import base64
+import binascii
 import json
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -23,6 +25,7 @@ from typing import Literal
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from app.common.secret_keys import MissingSecretError
 from app.sql_frontend.engine.starrocks import SERVICE_PURPOSES
 
 ISSUER = "nova-app"
@@ -47,6 +50,49 @@ class AssertionKey:
 
     def __repr__(self) -> str:  # never the key material
         return f"AssertionKey(kid={self.kid!r})"
+
+
+#: A ``kid`` is a short label: it travels in every assertion header and in
+#: the gateway's audit records.
+_KID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def load_assertion_key(encoded: str, kid: str) -> AssertionKey:
+    """The deployment's signing key from its settings; fails closed.
+
+    ``encoded`` is the standard base64 of the raw 32-byte Ed25519 private
+    key, the form the gateway's ``assertion_keys`` uses for public keys.
+    Errors name the setting, never its value.
+    """
+    if not kid or not _KID.fullmatch(kid):
+        raise MissingSecretError(
+            "NOVA_ASSERTION_KEY_ID is not set or is not a short label "
+            "(letters, digits, '.', '_' or '-')."
+        )
+    try:
+        raw = base64.b64decode(encoded.strip(), validate=True)
+    except (binascii.Error, ValueError):
+        raw = b""
+    if len(raw) != 32:
+        raise MissingSecretError(
+            "NOVA_ASSERTION_SIGNING_KEY is not set or is not the base64 of a "
+            "32-byte Ed25519 private key."
+        )
+    return AssertionKey(kid, Ed25519PrivateKey.from_private_bytes(raw))
+
+
+def configured_assertion_key() -> AssertionKey:
+    """The signing key in this process's settings (see ``load_assertion_key``).
+
+    Rotation: the gateway adds the new public key first, the app then switches
+    both settings to the new key and ``kid``, and the old public key is removed
+    after the longest assertion lifetime has passed.
+    """
+    from app.core.config import settings
+
+    return load_assertion_key(
+        settings.NOVA_ASSERTION_SIGNING_KEY.get_secret_value(), settings.NOVA_ASSERTION_KEY_ID
+    )
 
 
 def _b64url(data: bytes) -> str:

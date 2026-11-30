@@ -27,7 +27,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import pyarrow as pa
 
@@ -40,6 +40,7 @@ from app.sql_frontend.engine.gateway import (
     GatewayFailure,
     GatewayResult,
     GatewaySession,
+    GatewaySessionExpired,
     GatewaySignInRefused,
     GatewayTable,
 )
@@ -56,6 +57,8 @@ if TYPE_CHECKING:
     from app.sql_frontend.engine.port import Engine, EngineAdmin
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters
+
+_T = TypeVar("_T")
 
 #: Statements that answer with rows; everything else is an update.
 _ROW_STATEMENTS = frozenset(
@@ -77,6 +80,16 @@ def _engine_error(failure: GatewayFailure) -> StarRocksError:
     )
     message = f"SQL error: {failure.message}" + (f" ({reference})" if reference else "")
     return StarRocksError(message, overloaded=failure.retryable == "yes")
+
+
+async def _next_batch(batches: Iterator[pa.RecordBatch]) -> pa.RecordBatch | None:
+    """The next batch of a running statement. A failure here, an expired
+    session included, is reported: the statement already ran, so it is never
+    replayed."""
+    try:
+        return await asyncio.to_thread(next, batches, None)
+    except GatewayFailure as failure:
+        raise _engine_error(failure) from None
 
 
 def _sql_type(kind: pa.DataType) -> str:
@@ -148,7 +161,7 @@ class NovaCursor:
 
     async def _fill(self, wanted: int | None) -> None:
         while wanted is None or len(self._buffer) < wanted:
-            batch = await asyncio.to_thread(next, self._pending, None)
+            batch = await _next_batch(self._pending)
             if batch is None:
                 return
             self._buffer.extend(_rows(batch))
@@ -170,17 +183,34 @@ class NovaCursor:
 
 
 class NovaSession:
-    """One gateway session as one principal with exactly one active role."""
+    """One gateway session as one principal with exactly one active role.
 
-    __slots__ = ("_gateway", "_principal", "_role")
+    Gateway sessions have a fixed lifetime. When the gateway refuses an
+    expired session on a statement's first call, the statement never ran:
+    ``reopen`` signs a fresh assertion for the same identity, the selected
+    database is selected again, and the statement runs once on the new
+    session. A session that expires after the statement started is reported,
+    not replayed, because its outcome is unknown.
+    """
+
+    __slots__ = ("_database", "_gateway", "_principal", "_reopen", "_role")
 
     #: Tells a port session from a raw driver connection (see ``starrocks.py``).
     is_engine_session = True
 
-    def __init__(self, principal: str, role: str, gateway: GatewaySession) -> None:
+    def __init__(
+        self,
+        principal: str,
+        role: str,
+        gateway: GatewaySession,
+        *,
+        reopen: Callable[[], GatewaySession] | None = None,
+    ) -> None:
         self._principal = principal
         self._role = role
         self._gateway = gateway
+        self._reopen = reopen
+        self._database: str | None = None
 
     @property
     def principal(self) -> str:
@@ -190,28 +220,41 @@ class NovaSession:
     def handle(self) -> GatewaySession:
         return self._gateway
 
-    async def _query(self, sql: str) -> GatewayResult:
+    def _renew(self) -> None:
+        """Replace the expired gateway session with one opened by a new assertion."""
+        assert self._reopen is not None
+        self._gateway.close()
+        self._gateway = self._reopen()
+        if self._database:
+            self._gateway.update(f"USE DATABASE {self._database}")
+
+    async def _run(self, call: Callable[[GatewaySession], _T]) -> _T:
         try:
-            return await asyncio.to_thread(self._gateway.query, sql)
+            try:
+                return await asyncio.to_thread(call, self._gateway)
+            except GatewaySessionExpired as expired:
+                if not (expired.before_statement and self._reopen is not None):
+                    raise
+            await asyncio.to_thread(self._renew)
+            return await asyncio.to_thread(call, self._gateway)
+        except GatewaySignInRefused:
+            raise StarRocksError("The engine refused the caller's identity") from None
         except GatewayFailure as failure:
             raise _engine_error(failure) from None
+
+    async def _query(self, sql: str) -> GatewayResult:
+        return await self._run(partial(GatewaySession.query, sql=sql))
 
     async def _tables(
         self, database: str | None, schema: str | None, table: str
     ) -> list[GatewayTable]:
-        try:
-            return await asyncio.to_thread(
-                partial(self._gateway.tables, database=database, schema_pattern=schema,
-                        table_pattern=table)
-            )
-        except GatewayFailure as failure:
-            raise _engine_error(failure) from None
+        return await self._run(
+            partial(GatewaySession.tables, database=database, schema_pattern=schema,
+                    table_pattern=table)
+        )
 
     async def _update(self, sql: str) -> int:
-        try:
-            return await asyncio.to_thread(self._gateway.update, sql)
-        except GatewayFailure as failure:
-            raise _engine_error(failure) from None
+        return await self._run(partial(GatewaySession.update, sql=sql))
 
     def _require_role(self, role: str | None) -> None:
         if not role:
@@ -258,7 +301,7 @@ class NovaSession:
             await row_sink.begin(result.columns, result.column_types)
         rows: list[list] = []
         while True:
-            batch = await asyncio.to_thread(next, answer.batches, None)
+            batch = await _next_batch(answer.batches)
             if batch is None:
                 break
             chunk = _rows(batch)
@@ -287,7 +330,9 @@ class NovaSession:
 
     async def select_database(self, name: str) -> None:
         # Nova names the kind: USE DATABASE, USE SCHEMA or USE ROLE.
-        await self._update(f"USE DATABASE {check_identifier(name, field='database')}")
+        name = check_identifier(name, field="database")
+        await self._update(f"USE DATABASE {name}")
+        self._database = name  # selected again on a renewed session
 
     def discard(self) -> None:
         self._gateway.close()
@@ -329,18 +374,24 @@ def open_nova_session(
 ) -> NovaSession:
     """Sign an assertion for this identity and open its gateway session.
 
+    The session renews itself the same way when the gateway expires it: each
+    renewal signs a new assertion (a new ``jti``) for the same identity.
     Blocking (a Flight handshake); async callers use ``asyncio.to_thread``.
     """
-    assertion = sign_assertion(
-        key,
-        principal=principal,
-        role=role,
-        security_context_version=security_context_version,
-        session=session,
-        kind=kind,
-        purpose=purpose,
-    )
-    return NovaSession(principal, role, client.open_session(assertion))
+
+    def sign_in() -> GatewaySession:
+        assertion = sign_assertion(
+            key,
+            principal=principal,
+            role=role,
+            security_context_version=security_context_version,
+            session=session,
+            kind=kind,
+            purpose=purpose,
+        )
+        return client.open_session(assertion)
+
+    return NovaSession(principal, role, sign_in(), reopen=sign_in)
 
 
 # ── the engine ────────────────────────────────────────────────────────

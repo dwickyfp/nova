@@ -168,8 +168,17 @@ class GatewayFailure(Exception):
         return self.fields.get("hint")
 
 
+@dataclass(frozen=True)
 class GatewaySessionExpired(GatewayFailure):
-    """The gateway session is gone; sign a new assertion and open another."""
+    """The gateway session is gone; sign a new assertion and open another.
+
+    ``before_statement`` is true when the gateway refused the session on the
+    statement's first call: it checks the session before it runs anything, so
+    the statement never ran and may run once on a new session. Otherwise the
+    statement's outcome is unknown and it is never replayed.
+    """
+
+    before_statement: bool = False
 
 
 class GatewaySignInRefused(GatewayFailure):
@@ -230,7 +239,11 @@ def _message(error: Exception, metadata: Mapping[str, list]) -> str:
 
 
 def _failure(
-    error: Exception, metadata: Mapping[str, list], *, signing_in: bool
+    error: Exception,
+    metadata: Mapping[str, list],
+    *,
+    signing_in: bool,
+    before_statement: bool = False,
 ) -> GatewayFailure:
     fields: dict[str, str] = {}
     for name in NOVA_FIELDS:
@@ -246,7 +259,7 @@ def _failure(
     if isinstance(error, flight.FlightUnauthenticatedError):
         if signing_in:
             return GatewaySignInRefused("The gateway refused the identity assertion", fields)
-        return GatewaySessionExpired(message, fields)
+        return GatewaySessionExpired(message, fields, before_statement=before_statement)
     return GatewayFailure(message, fields)
 
 
@@ -315,7 +328,8 @@ class GatewaySession:
         """Run a statement with rows and stream its batches."""
         descriptor = flight.FlightDescriptor.for_command(_statement("CommandStatementQuery", sql))
         info = self._client._call(
-            lambda: self._client._flight.get_flight_info(descriptor, self._options())
+            lambda: self._client._flight.get_flight_info(descriptor, self._options()),
+            first=True,
         )
         query_id = _text(info.app_metadata or b"")
         if not info.endpoints:
@@ -352,7 +366,8 @@ class GatewaySession:
             _get_tables(database, schema_pattern, table_pattern)
         )
         info = self._client._call(
-            lambda: self._client._flight.get_flight_info(descriptor, self._options())
+            lambda: self._client._flight.get_flight_info(descriptor, self._options()),
+            first=True,
         )
         listed: list[GatewayTable] = []
         for endpoint in info.endpoints:
@@ -382,7 +397,8 @@ class GatewaySession:
             writer.close()
             return answer.to_pybytes() if answer is not None else b""
 
-        return _update_count(self._client._call(put))
+        # The gateway checks the session before it reads the statement.
+        return _update_count(self._client._call(put, first=True))
 
     def close(self) -> None:
         """End the session on the gateway; an open transaction rolls back there."""
@@ -429,11 +445,14 @@ class GatewayClient:
     def _options(self, headers: list[tuple[bytes, bytes]]) -> flight.FlightCallOptions:
         return flight.FlightCallOptions(timeout=self._timeout, headers=headers)
 
-    def _call(self, call: Any, *, signing_in: bool = False) -> Any:
+    def _call(self, call: Any, *, signing_in: bool = False, first: bool = False) -> Any:
+        """Run one Flight call; ``first`` marks a statement's first call."""
         try:
             return call()
         except _CALL_ERRORS as error:
-            raise _failure(error, self._recorder.latest, signing_in=signing_in) from None
+            raise _failure(
+                error, self._recorder.latest, signing_in=signing_in, before_statement=first
+            ) from None
 
     def open_session(self, assertion: str) -> GatewaySession:
         """Sign in with an identity assertion and open one session."""

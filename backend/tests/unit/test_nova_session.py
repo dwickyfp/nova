@@ -501,3 +501,111 @@ async def test_a_refused_assertion_reads_as_an_engine_refusal(server, client) ->
     with pytest.raises(StarRocksError, match="refused the caller's identity"):
         async with Refused(server, client).connect_as_caller("alice", "", identity=_actor()):
             pass
+
+
+# ── an expired gateway session ────────────────────────────────────────
+
+
+class Signer:
+    """Signs real assertions; the stand-in accepts the latest one it signed."""
+
+    def __init__(self, server: Gateway, monkeypatch) -> None:
+        self.server = server
+        self.signed: list[str] = []
+        self.refuse = False
+        real = nova.sign_assertion
+
+        def sign(*args, **kwargs) -> str:
+            assertion = real(*args, **kwargs)
+            self.signed.append(assertion)
+            if not self.refuse:
+                server.accepted_assertion = assertion
+            return assertion
+
+        monkeypatch.setattr(nova, "sign_assertion", sign)
+
+    def open(self, client) -> NovaSession:
+        return open_nova_session(
+            client, AssertionKey("k1", Ed25519PrivateKey.generate()),
+            principal="alice", role="ANALYST", security_context_version=7, session="sid-1",
+        )
+
+
+def _ran(server: Gateway, sql: str) -> int:
+    return sum(1 for _, statement in server.statements if statement == sql)
+
+
+async def test_a_statement_refused_by_an_expired_session_runs_once_on_a_new_one(
+    server, client, monkeypatch
+) -> None:
+    signer = Signer(server, monkeypatch)
+    session = signer.open(client)
+    await session.select_database("sales")
+    server.sessions.clear()  # the gateway expired the session
+
+    result = await session.execute("SELECT * FROM orders", role="ANALYST")
+
+    assert result.row_count == 5
+    assert _ran(server, "SELECT * FROM orders") == 1
+    # The new session selects the same database before the statement runs.
+    assert server.statements[-2:] == [
+        ("CommandStatementUpdate", "USE DATABASE sales"),
+        ("CommandStatementQuery", "SELECT * FROM orders"),
+    ]
+    first, second = (_claims(assertion)[1] for assertion in signer.signed)
+    assert first["jti"] != second["jti"]  # a fresh assertion, never a replayed one
+    same = ("sub", "role", "scv", "sid", "kind")
+    assert [first[c] for c in same] == [second[c] for c in same]
+
+
+async def test_an_update_refused_by_an_expired_session_runs_once_on_a_new_one(
+    server, client, monkeypatch
+) -> None:
+    session = Signer(server, monkeypatch).open(client)
+    server.sessions.clear()
+    result = await session.execute("INSERT INTO t VALUES (1)", role="ANALYST")
+    assert result.affected_rows == 5
+    assert _ran(server, "INSERT INTO t VALUES (1)") == 1
+
+
+async def test_the_catalog_listing_renews_an_expired_session(server, client, monkeypatch) -> None:
+    session = Signer(server, monkeypatch).open(client)
+    server.sessions.clear()
+    listed = await session._tables("sales", "public", "orders")
+    assert [table.name for table in listed] == ["orders"]
+
+
+async def test_a_session_that_expires_after_the_statement_started_is_not_replayed(
+    server, client, monkeypatch
+) -> None:
+    signer = Signer(server, monkeypatch)
+    session = signer.open(client)
+    planned = server.get_flight_info
+
+    def plan_then_expire(context, descriptor):
+        info = planned(context, descriptor)
+        server.sessions.clear()  # gone before the rows are read
+        return info
+
+    monkeypatch.setattr(server, "get_flight_info", plan_then_expire)
+    with pytest.raises(StarRocksError, match="sign in first"):
+        await session.execute("SELECT * FROM orders", role="ANALYST")
+    assert _ran(server, "SELECT * FROM orders") == 1
+    assert len(signer.signed) == 1  # no renewal, no second run
+
+
+async def test_a_session_without_a_signer_reports_its_expiry(server, session) -> None:
+    server.sessions.clear()
+    with pytest.raises(StarRocksError, match="sign in first"):
+        await session.execute("SELECT * FROM orders", role="ANALYST")
+    assert _ran(server, "SELECT * FROM orders") == 0
+
+
+async def test_a_refused_renewal_reads_as_an_engine_refusal(server, client, monkeypatch) -> None:
+    signer = Signer(server, monkeypatch)
+    session = signer.open(client)
+    signer.refuse = True  # e.g. the role was revoked meanwhile
+    server.sessions.clear()
+    with pytest.raises(StarRocksError, match="refused the caller's identity"):
+        await session.execute("SELECT * FROM orders", role="ANALYST")
+    assert _ran(server, "SELECT * FROM orders") == 0
