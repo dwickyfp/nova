@@ -34,6 +34,8 @@ MIGRATED = (
     "modules/task_orchestration/access.py",
     "modules/ml_engine/data/mysql_fallback.py",
     "modules/query_autopilot/runtime.py",
+    "modules/task_orchestration/execution.py",
+    "modules/streams/sources.py",
 )
 
 
@@ -170,6 +172,18 @@ def _calls_user_conn(source: str) -> list[int]:
     return lines
 
 
+#: Modules whose caller sessions go through the port but which still open a
+#: driver connection for another purpose: sign-in verifies credentials and reads
+#: grants with its own short timeout, before any Nova session exists.
+CALLER_SESSIONS_ONLY = ("modules/auth/service.py",)
+
+
+@pytest.mark.parametrize("module", CALLER_SESSIONS_ONLY)
+def test_role_activation_sessions_go_through_the_port(module: str) -> None:
+    source = (APP / module).read_text(encoding="utf-8")
+    assert _calls_user_conn(source) == [], f"{module} opens a caller session past the port"
+
+
 @pytest.mark.parametrize("module", MIGRATED)
 def test_migrated_modules_open_caller_sessions_through_the_port(module: str) -> None:
     source = (APP / module).read_text(encoding="utf-8")
@@ -197,3 +211,29 @@ async def test_adopted_session_reuses_the_relayed_socket_as_the_caller() -> None
     assert conn._reader is reader and conn._writer is writer
     assert conn.server_status == SERVER_STATUS_AUTOCOMMIT
     assert conn._password in ("", b"")  # the proxy never holds the caller's password
+
+
+async def test_service_principal_sessions_are_named_and_limited(monkeypatch) -> None:
+    from app.core.database import db
+    from app.sql_frontend.engine.starrocks import SERVICE_PURPOSES
+
+    logins = []
+
+    @asynccontextmanager
+    async def user_conn(user, password):  # positional, like the original call sites
+        logins.append((user, password))
+        yield _Connection()
+
+    monkeypatch.setattr(db, "user_conn", user_conn)
+    engine = current_engine()
+    async with engine.connect_as_service_principal(
+        "nova_task_worker", "secret", purpose="task_worker_impersonation"
+    ) as session:
+        assert session.principal == "nova_task_worker"
+    assert logins == [("nova_task_worker", "secret")]
+    assert {"task_worker_impersonation", "stream_writer"} == SERVICE_PURPOSES
+
+    with pytest.raises(ValueError, match="Unknown service-principal purpose"):
+        async with engine.connect_as_service_principal("root", "pw", purpose="admin"):
+            pass
+    assert len(logins) == 1  # an unknown purpose never logs in

@@ -73,6 +73,10 @@ class Engine(Protocol):
         self, username: str, password: str, *, database: str | None = None
     ) -> AbstractAsyncContextManager[EngineSession]: ...
 
+    def connect_as_service_principal(
+        self, principal: str, password: str, *, purpose: str
+    ) -> AbstractAsyncContextManager[EngineSession]: ...
+
     def adopt_authenticated(
         self, principal: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> EngineSession: ...
