@@ -163,6 +163,42 @@ impl IntentStore {
         }
     }
 
+    /// Unfinished intents (not DONE or ABORTED) last updated at least
+    /// `older_than` ago, oldest first: the recovery sweep's input.
+    pub async fn unfinished(&self, older_than: Duration) -> Result<Vec<Intent>> {
+        match self {
+            Self::File(s) => s.unfinished(older_than),
+            Self::Postgres(s) => s.unfinished(older_than).await,
+        }
+    }
+
+    /// Clears every unresolved dispatch whose transaction is DONE or
+    /// ABORTED, returning `(table, txn_id)` of each. The file store has no
+    /// gates.
+    pub async fn unfreeze_terminal(&self) -> Result<Vec<(String, String)>> {
+        match self {
+            Self::File(_) => Ok(vec![]),
+            Self::Postgres(s) => s.unfreeze_terminal().await,
+        }
+    }
+
+    /// The transaction a request's idempotency key maps to, if any.
+    pub async fn idempotent_txn(&self, key: &str) -> Result<Option<String>> {
+        match self {
+            Self::Postgres(s) => s.idempotent_txn(key).await,
+            Self::File(_) => Err(idempotency_unsupported()),
+        }
+    }
+
+    /// Maps `key` to `txn_id` unless it already maps to another transaction,
+    /// which is returned. The intent must exist.
+    pub async fn claim_idempotency(&self, key: &str, txn_id: &str) -> Result<Option<String>> {
+        match self {
+            Self::Postgres(s) => s.claim_idempotency(key, txn_id).await,
+            Self::File(_) => Err(idempotency_unsupported()),
+        }
+    }
+
     /// Reader snapshot pins in the same database. Only the PostgreSQL store
     /// can protect a snapshot from expiry; the file store refuses.
     pub fn snapshot_pins(&self) -> Result<crate::pins::SnapshotPins> {
@@ -232,6 +268,13 @@ pub struct FileIntentStore {
     dir: PathBuf,
 }
 
+fn idempotency_unsupported() -> Error {
+    Error::new(
+        ErrorKind::FeatureUnsupported,
+        "request idempotency needs the PostgreSQL store",
+    )
+}
+
 fn io(e: std::io::Error) -> Error {
     Error::new(ErrorKind::Unexpected, format!("intent store: {e}"))
 }
@@ -280,6 +323,25 @@ impl FileIntentStore {
         let bytes = fs::read(self.path(txn_id)).map_err(io)?;
         serde_json::from_slice(&bytes)
             .map_err(|e| Error::new(ErrorKind::DataInvalid, e.to_string()))
+    }
+
+    /// Age comes from the file's modification time.
+    fn unfinished(&self, older_than: Duration) -> Result<Vec<Intent>> {
+        let now = std::time::SystemTime::now();
+        let mut out: Vec<(std::time::SystemTime, Intent)> = Vec::new();
+        for (id, intent) in self.all()? {
+            if matches!(intent.state, TxnState::Done | TxnState::Aborted) {
+                continue;
+            }
+            let modified = fs::metadata(self.path(&id))
+                .and_then(|m| m.modified())
+                .map_err(io)?;
+            if now.duration_since(modified).unwrap_or_default() >= older_than {
+                out.push((modified, intent));
+            }
+        }
+        out.sort_by_key(|(m, _)| *m);
+        Ok(out.into_iter().map(|(_, i)| i).collect())
     }
 
     fn all(&self) -> Result<BTreeMap<String, Intent>> {
@@ -429,6 +491,81 @@ impl PgIntentStore {
 }
 
 impl PgIntentStore {
+    async fn unfinished(&self, older_than: Duration) -> Result<Vec<Intent>> {
+        let rows = self
+            .client
+            .query(
+                &format!(
+                    "SELECT body, version FROM {}.write_intents \
+                     WHERE state NOT IN ('DONE', 'ABORTED') \
+                       AND updated_at <= now() - make_interval(secs => $1) \
+                     ORDER BY updated_at",
+                    self.schema
+                ),
+                &[&older_than.as_secs_f64()],
+            )
+            .await
+            .map_err(pg)?;
+        rows.into_iter()
+            .map(|r| parse(r.get(0), r.get(1)))
+            .collect()
+    }
+
+    async fn unfreeze_terminal(&self) -> Result<Vec<(String, String)>> {
+        let rows = self
+            .client
+            .query(
+                &format!(
+                    "UPDATE {s}.mutation_gates g SET dispatching_txn = NULL, updated_at = now() \
+                     FROM {s}.write_intents w \
+                     WHERE w.txn_id = g.dispatching_txn AND w.state IN ('DONE', 'ABORTED') \
+                     RETURNING g.table_name, w.txn_id",
+                    s = self.schema
+                ),
+                &[],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(rows.into_iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    async fn idempotent_txn(&self, key: &str) -> Result<Option<String>> {
+        let row = self
+            .client
+            .query_opt(
+                &format!(
+                    "SELECT txn_id FROM {}.request_idempotency WHERE idempotency_key = $1",
+                    self.schema
+                ),
+                &[&key],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(row.map(|r| r.get(0)))
+    }
+
+    async fn claim_idempotency(&self, key: &str, txn_id: &str) -> Result<Option<String>> {
+        let claimed = self
+            .client
+            .execute(
+                &format!(
+                    "INSERT INTO {}.request_idempotency (idempotency_key, txn_id) VALUES ($1, $2) \
+                     ON CONFLICT (idempotency_key) DO NOTHING",
+                    self.schema
+                ),
+                &[&key, &txn_id],
+            )
+            .await
+            .map_err(pg)?;
+        if claimed == 1 {
+            return Ok(None);
+        }
+        match self.idempotent_txn(key).await? {
+            Some(other) if other != txn_id => Ok(Some(other)),
+            _ => Ok(None),
+        }
+    }
+
     fn ttl(&self) -> f64 {
         self.gate_ttl.as_secs_f64()
     }
