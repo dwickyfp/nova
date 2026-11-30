@@ -17,6 +17,7 @@ parquet-variant-compute = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
+icu_normalizer = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
