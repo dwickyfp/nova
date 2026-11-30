@@ -54,6 +54,14 @@ The first table is `write_intents` (NOVA-TXN-002 §5): one row per write
 transaction, updated by compare-and-swap on its `version`, so a coordinator
 holding a stale copy cannot overwrite a newer state.
 
+`mutation_gates` (NOVA-TXN-002 §3) is the per-table commit gate. A
+coordinator takes the gate with a lease and an epoch, and records a dispatch
+before it sends a commit to the catalog; the dispatch succeeds only while its
+epoch holds a valid lease, so a coordinator that stalled and was taken over is
+fenced before it sends anything (TX2-005). A known outcome resolves the
+dispatch. An unresolved dispatch whose lease ran out freezes the table for
+every other transaction until that transaction is recovered.
+
 ## Credential vending
 
 The catalog is S3 with STS. When an engine process loads a table with the

@@ -15,12 +15,28 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use iceberg::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 
 /// Marker in the error of a lost compare-and-swap.
 pub const STALE_INTENT: &str = "stale intent";
+/// Marker: another transaction holds the table's commit gate.
+pub const GATE_BUSY: &str = "commit gate busy";
+/// Marker: a transaction's commit outcome is unresolved; only its recovery
+/// may take the table's gate.
+pub const GATE_FROZEN: &str = "commit gate frozen";
+/// Marker: this coordinator's lease was lost or superseded; it must not send.
+pub const FENCED: &str = "fenced";
+/// Default lease of a commit gate; each dispatch extends it.
+pub const DEFAULT_GATE_TTL: Duration = Duration::from_secs(60);
+
+/// A held commit gate: the epoch a coordinator must still own to dispatch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lease {
+    pub epoch: i64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -146,6 +162,53 @@ impl IntentStore {
             Self::Postgres(s) => s.all().await,
         }
     }
+
+    /// Sets the commit-gate lease (PostgreSQL store).
+    pub fn with_gate_ttl(self, ttl: Duration) -> Self {
+        match self {
+            Self::Postgres(mut s) => {
+                s.gate_ttl = ttl;
+                Self::Postgres(s)
+            }
+            other => other,
+        }
+    }
+
+    /// Takes `table`'s commit gate for `txn_id` with a new epoch. Fails with
+    /// [`GATE_BUSY`] while another lease is valid and with [`GATE_FROZEN`]
+    /// while another transaction's dispatch is unresolved. The file store
+    /// (one process) has no gate.
+    pub async fn acquire_gate(&self, table: &str, txn_id: &str) -> Result<Lease> {
+        match self {
+            Self::File(_) => Ok(Lease { epoch: 0 }),
+            Self::Postgres(s) => s.acquire_gate(table, txn_id).await,
+        }
+    }
+
+    /// Records that `txn_id` is about to send a catalog commit, if `lease` is
+    /// still current and valid (extending it); fails with [`FENCED`] otherwise.
+    pub async fn dispatch(&self, table: &str, txn_id: &str, lease: Lease) -> Result<()> {
+        match self {
+            Self::File(_) => Ok(()),
+            Self::Postgres(s) => s.dispatch(table, txn_id, lease).await,
+        }
+    }
+
+    /// Clears the dispatch once its outcome is known.
+    pub async fn resolve(&self, table: &str, txn_id: &str, lease: Lease) -> Result<()> {
+        match self {
+            Self::File(_) => Ok(()),
+            Self::Postgres(s) => s.resolve(table, txn_id, lease).await,
+        }
+    }
+
+    /// Ends the lease early. An unresolved dispatch keeps the gate frozen.
+    pub async fn release(&self, table: &str, lease: Lease) -> Result<()> {
+        match self {
+            Self::File(_) => Ok(()),
+            Self::Postgres(s) => s.release(table, lease).await,
+        }
+    }
 }
 
 /// Intents as one JSON file each, replaced atomically.
@@ -228,6 +291,7 @@ fn sync_dir(dir: &Path) -> Result<()> {
 pub struct PgIntentStore {
     client: Arc<tokio_postgres::Client>,
     schema: String,
+    gate_ttl: Duration,
 }
 
 fn pg(e: tokio_postgres::Error) -> Error {
@@ -263,6 +327,7 @@ impl PgIntentStore {
         Ok(Self {
             client: Arc::new(client),
             schema: "nova_engine".into(),
+            gate_ttl: DEFAULT_GATE_TTL,
         })
     }
 
@@ -345,6 +410,124 @@ impl PgIntentStore {
         rows.into_iter()
             .map(|r| Ok((r.get::<_, String>(0), parse(r.get(1), r.get(2))?)))
             .collect()
+    }
+}
+
+impl PgIntentStore {
+    fn ttl(&self) -> f64 {
+        self.gate_ttl.as_secs_f64()
+    }
+
+    async fn acquire_gate(&self, table: &str, txn_id: &str) -> Result<Lease> {
+        let g = format!("{}.mutation_gates", self.schema);
+        let row = self
+            .client
+            .query_opt(
+                &format!(
+                    "INSERT INTO {g} AS g (table_name, holder_txn, epoch, lease_until) \
+                     VALUES ($1, $2, 1, now() + make_interval(secs => $3)) \
+                     ON CONFLICT (table_name) DO UPDATE SET holder_txn = EXCLUDED.holder_txn, \
+                       epoch = g.epoch + 1, lease_until = EXCLUDED.lease_until, updated_at = now() \
+                     WHERE g.lease_until < now() \
+                       AND (g.dispatching_txn IS NULL OR g.dispatching_txn = EXCLUDED.holder_txn) \
+                     RETURNING epoch"
+                ),
+                &[&table, &txn_id, &self.ttl()],
+            )
+            .await
+            .map_err(pg)?;
+        if let Some(r) = row {
+            return Ok(Lease { epoch: r.get(0) });
+        }
+        let held = self
+            .client
+            .query_opt(
+                &format!(
+                    "SELECT holder_txn, dispatching_txn, lease_until > now() FROM {g} WHERE table_name = $1"
+                ),
+                &[&table],
+            )
+            .await
+            .map_err(pg)?;
+        let (holder, dispatching, valid): (String, Option<String>, bool) = held
+            .map(|r| (r.get(0), r.get(1), r.get(2)))
+            .unwrap_or_default();
+        Err(Error::new(
+            ErrorKind::DataInvalid,
+            match dispatching {
+                // The lease ran out with a dispatch unresolved: only recovery may go.
+                Some(d) if d != txn_id && !valid => format!(
+                    "{GATE_FROZEN}: {table} has an unresolved commit of transaction {d}; recover it first"
+                ),
+                _ => format!("{GATE_BUSY}: transaction {holder} is committing to {table}"),
+            },
+        ))
+    }
+
+    async fn dispatch(&self, table: &str, txn_id: &str, lease: Lease) -> Result<()> {
+        let n = self
+            .client
+            .execute(
+                &format!(
+                    "UPDATE {}.mutation_gates SET dispatching_txn = $2, \
+                       lease_until = now() + make_interval(secs => $4), updated_at = now() \
+                     WHERE table_name = $1 AND holder_txn = $2 AND epoch = $3 AND lease_until > now()",
+                    self.schema
+                ),
+                &[&table, &txn_id, &lease.epoch, &self.ttl()],
+            )
+            .await
+            .map_err(pg)?;
+        if n == 1 {
+            Ok(())
+        } else {
+            Err(Error::new(
+                ErrorKind::DataInvalid,
+                format!(
+                    "{FENCED}: transaction {txn_id} lost the commit gate of {table} (epoch {}); not sending",
+                    lease.epoch
+                ),
+            ))
+        }
+    }
+
+    async fn resolve(&self, table: &str, txn_id: &str, lease: Lease) -> Result<()> {
+        let n = self
+            .client
+            .execute(
+                &format!(
+                    "UPDATE {}.mutation_gates SET dispatching_txn = NULL, \
+                       lease_until = now() + make_interval(secs => $4), updated_at = now() \
+                     WHERE table_name = $1 AND dispatching_txn = $2 AND epoch = $3",
+                    self.schema
+                ),
+                &[&table, &txn_id, &lease.epoch, &self.ttl()],
+            )
+            .await
+            .map_err(pg)?;
+        if n == 1 {
+            Ok(())
+        } else {
+            Err(Error::new(
+                ErrorKind::DataInvalid,
+                format!("{FENCED}: transaction {txn_id} no longer owns the dispatch on {table}"),
+            ))
+        }
+    }
+
+    async fn release(&self, table: &str, lease: Lease) -> Result<()> {
+        self.client
+            .execute(
+                &format!(
+                    "UPDATE {}.mutation_gates SET lease_until = now(), updated_at = now() \
+                     WHERE table_name = $1 AND epoch = $2 AND dispatching_txn IS NULL",
+                    self.schema
+                ),
+                &[&table, &lease.epoch],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(())
     }
 }
 
