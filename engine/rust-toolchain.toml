@@ -1,0 +1,6 @@
+# The minimum Rust that DataFusion 56, Ballista 56 and the pinned iceberg-rust
+# revision declare (rust-version = 1.95). Upgrades are deliberate pull requests.
+[toolchain]
+channel = "1.95.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

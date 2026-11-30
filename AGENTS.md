@@ -182,6 +182,7 @@ Read cross-scope guides even when the edited file is outside their directory.
 | User docs and `/docs` | [Authoring](frontend/src/features/docs/content/AUTHORING.md), [Frontend](frontend/AGENTS.md) |
 | Compose, bootstrap, images or container-dependent test fixtures | [Docker](docker/AGENTS.md) |
 | StarRocks patches or FE image | [Patch guide](patches/starrocks/AGENTS.md), [baseline](patches/starrocks/README.md) |
+| Rust engine workspace, Nova SQL dialect frontend | [Engine](engine/AGENTS.md), [ADR-001](docs/architecture/native-engine/ADR-001-engine-strategy.md), [ADR-002](docs/architecture/native-engine/ADR-002-nova-sql-dialect.md) |
 
 ## Validation routing
 
@@ -201,6 +202,7 @@ behavior gates; focused tests do not replace applicable suites.
 | Frontend code | `pnpm lint`, `pnpm build`, `pnpm test:coverage`, `pnpm test:perf`, browser setup and affected layout/state checks |
 | Notebook runtime image | Image build/kernel tests and affected governed notebook flows |
 | Runtime or deployment | Applicable code checks, Compose validation, affected startup/readiness/shutdown and recovery/replica checks |
+| Engine Rust code | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check` in `engine/` |
 
 Full-tree Ruff is report-only; changed-file Ruff and full-application mypy are
 blocking. Never disable checks or weaken assertions to obtain a pass. Keep

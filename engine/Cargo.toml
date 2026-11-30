@@ -1,0 +1,31 @@
+# Nova engine workspace: the Rust engine and SQL layer (ADR-001 Q12, Q13).
+# Nothing in backend/, frontend/ or docker/ uses it yet; StarRocks stays the
+# only product engine until a later ADR approves a cutover.
+[workspace]
+resolver = "3"
+members = ["crates/nova-sql"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+[profile.dev]
+# Keep the debug target small on developer machines and CI caches.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

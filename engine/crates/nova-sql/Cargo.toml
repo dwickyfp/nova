@@ -1,0 +1,13 @@
+[package]
+name = "nova-sql"
+description = "Nova SQL frontend: dialect, parser, admission validator, errors and planner hooks (ADR-002)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
