@@ -90,10 +90,14 @@ fn provision(canonical: &str) -> Provision {
         | "TO_TIMESTAMPTZ"
         | "TRY_TO_DATE"
         | "TRY_TO_TIMESTAMP"
-        | "TRY_TO_TIMESTAMPTZ" => Lowered,
+        | "TRY_TO_TIMESTAMPTZ"
+        | "MASK_SHAPE"
+        | "MASK_HASH"
+        | "MASK_YEAR" => Lowered,
         "PARSE_JSON" | "TRY_PARSE_JSON" | "TO_JSON" | "VARIANT_TYPE" | "IS_ARRAY" | "IS_OBJECT"
         | "IS_VARIANT_NULL" | "CURRENT_ROLE" | "CURRENT_USER" | "CURRENT_DATABASE"
-        | "CURRENT_SCHEMA" | "UUID_RANDOM" => Nova,
+        | "CURRENT_SCHEMA" | "UUID_RANDOM" | "OBJECT_CONSTRUCT" | "OBJECT_KEYS"
+        | "OBJECT_INSERT" | "OBJECT_DELETE" => Nova,
         "CAST" | "TRY_CAST" | "SUBSTRING" | "TRIM" | "POSITION" => Syntax,
         _ => Pending,
     }
@@ -587,6 +591,41 @@ fn lower(f: &mut Function, canonical: &str) -> Result<Expr, NovaError> {
             let a = positional(f, canonical)?;
             arity(&a, canonical, &[1, 2])?;
             call(datetime::parse_function(canonical).unwrap_or_default(), a)
+        }
+        // Ranger mask semantics: upper-case letters to X, lower-case to x,
+        // digits to n; other characters stay.
+        "MASK_SHAPE" => {
+            let a = positional(f, canonical)?;
+            arity(&a, canonical, &[1])?;
+            let mut e = Expr::Cast {
+                kind: sqlparser::ast::CastKind::Cast,
+                expr: Box::new(a.into_iter().next().unwrap_or(Expr::value(Value::Null))),
+                data_type: sqlparser::ast::DataType::Varchar(None),
+                format: None,
+            };
+            for (class, to) in [(r"\p{Lu}", "X"), (r"\p{Ll}", "x"), (r"\p{Nd}", "n")] {
+                e = call(
+                    "regexp_replace",
+                    vec![e, string(class), string(to), string("g")],
+                );
+            }
+            e
+        }
+        "MASK_HASH" => {
+            let a = positional(f, canonical)?;
+            arity(&a, canonical, &[1])?;
+            let text = Expr::Cast {
+                kind: sqlparser::ast::CastKind::Cast,
+                expr: Box::new(a.into_iter().next().unwrap_or(Expr::value(Value::Null))),
+                data_type: sqlparser::ast::DataType::Varchar(None),
+                format: None,
+            };
+            call("encode", vec![call("sha256", vec![text]), string("hex")])
+        }
+        "MASK_YEAR" => {
+            let a = positional(f, canonical)?;
+            arity(&a, canonical, &[1])?;
+            call(datetime::MASK_YEAR, a)
         }
         // DataFusion's signum is a float; SIGN is -1, 0 or 1 as an INT.
         "SIGN" => {

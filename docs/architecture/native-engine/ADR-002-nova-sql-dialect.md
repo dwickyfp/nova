@@ -638,9 +638,22 @@ fraction is a `DOUBLE`. `CURRENT_USER()` fails when the session has no
 signed-in user, as `CURRENT_ROLE()` does without an active role. `AVG` over
 an integer is `DECIMAL(38,4)`. A name outside the list is
 `NOVA_OBJECT_NOT_FOUND` with a `did you mean` hint, a synonym is
-`NOVA_SYNONYM_NOT_ALLOWED`, and a §4 function not yet lowered (the object and
-mask functions, `OBJECT_AGG`, `PERCENTILE_DISC`, `CURRENT_QUERY_ID`) is
-`NOVA_FEATURE_UNSUPPORTED`.
+`NOVA_SYNONYM_NOT_ALLOWED`, and a §4 function not yet lowered (`OBJECT_AGG`,
+`PERCENTILE_DISC`, `CURRENT_QUERY_ID`) is `NOVA_FEATURE_UNSUPPORTED`.
+
+Object functions (`plan/object.rs`) leave out a pair whose key or value is
+SQL `NULL` and keep a JSON `null`. A key given twice, or an `OBJECT_INSERT`
+of an existing key without `TRUE` as the fourth argument, is
+`NOVA_CONSTRAINT_VIOLATION`. `OBJECT_KEYS` returns `ARRAY(VARCHAR)` in the
+variant's key order, and `NULL` for a variant that is not an object.
+`OBJECT_INSERT` and `OBJECT_DELETE` on such a variant are
+`NOVA_TYPE_MISMATCH`. The masks follow Ranger's semantics:
+
+- `MASK_SHAPE` replaces upper-case letters with `X`, lower-case letters with
+  `x` and digits with `n`, for any script.
+- `MASK_HASH` is the hex SHA-256 of the value's text.
+- `MASK_YEAR` keeps only the year: the first instant of that year, in the
+  argument's type.
 
 Date and time functions (`plan/datetime.rs`) follow these rules:
 

@@ -19,6 +19,7 @@ mod context;
 mod datetime;
 mod functions;
 mod lower;
+mod object;
 pub mod policy;
 mod semantics;
 pub mod types;
@@ -91,7 +92,11 @@ impl NovaSession {
             .with_analyzer_rules(analyzer_rules)
             .build();
         let ctx = SessionContext::new_with_state(state);
-        for f in variant::udfs().into_iter().chain(datetime::udfs()) {
+        for f in variant::udfs()
+            .into_iter()
+            .chain(datetime::udfs())
+            .chain(object::udfs())
+        {
             ctx.register_udf(f);
         }
         for name in ["greatest", "least"] {

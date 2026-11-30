@@ -637,7 +637,7 @@ fn unknown_and_unavailable_functions() {
         ErrorCode::ObjectNotFound
     );
     assert_eq!(
-        fails("select object_keys(parse_json('{}'))"),
+        fails("select current_query_id()"),
         ErrorCode::FeatureUnsupported
     );
 }
@@ -823,4 +823,63 @@ fn text_to_dates_and_timestamps() {
     assert_eq!(e.code, ErrorCode::InvalidCast);
     assert!(!e.message.contains("31/02"), "{}", e.message);
     assert_eq!(fails("select to_date('nope')"), ErrorCode::InvalidCast);
+}
+
+/// `OBJECT_CONSTRUCT`, `OBJECT_KEYS`, `OBJECT_INSERT` and `OBJECT_DELETE`.
+#[test]
+fn object_functions() {
+    assert_eq!(
+        rows(
+            "select to_json(object_construct('n', name, 's', salary, 'gone', null, \
+             'j', parse_json('null'))) as o from emp where name = 'ana'"
+        ),
+        ["{\"j\":null,\"n\":\"ana\",\"s\":300}"]
+    );
+    assert_eq!(
+        rows(
+            "select object_keys(parse_json('{\"b\": 1, \"a\": {\"c\": 2}}')) as k, \
+             object_keys(parse_json('[1]')) as n"
+        ),
+        ["[a, b]|NULL"]
+    );
+    assert_eq!(
+        rows(
+            "select to_json(object_insert(parse_json('{\"a\": 1}'), 'b', 2)) as i, \
+             to_json(object_insert(parse_json('{\"a\": 1}'), 'a', 'x', true)) as u, \
+             to_json(object_delete(parse_json('{\"a\": 1, \"b\": {\"c\": 2}, \"d\": 3}'), 'a', 'd')) as d"
+        ),
+        ["{\"a\":1,\"b\":2}|{\"a\":\"x\"}|{\"b\":{\"c\":2}}"]
+    );
+    assert_eq!(
+        fails("select object_construct('a', 1, 'a', 2)"),
+        ErrorCode::ConstraintViolation
+    );
+    let e = error("select object_insert(parse_json('{\"a\": 1}'), 'a', 2)");
+    assert_eq!(e.code, ErrorCode::ConstraintViolation);
+    assert!(e.hint.is_some());
+    assert_eq!(
+        fails("select object_delete(parse_json('[1]'), 'a')"),
+        ErrorCode::TypeMismatch
+    );
+    assert_eq!(
+        fails("select object_construct(1, 2)"),
+        ErrorCode::TypeMismatch
+    );
+}
+
+/// Ranger mask semantics: `MASK_SHAPE`, `MASK_HASH` and `MASK_YEAR`.
+#[test]
+fn mask_functions() {
+    assert_eq!(
+        rows(
+            "select mask_shape('Ab-9 é') as s, mask_shape(null) as n, \
+             mask_hash('abc') as h, mask_year(date '2024-07-19') as y, \
+             mask_year(timestamp '2024-07-19 10:00:00') as t"
+        ),
+        [
+            "Xx-n x|NULL|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\
+             |2024-01-01|2024-01-01T00:00:00"
+        ]
+    );
+    assert_eq!(fails("select mask_year('2024')"), ErrorCode::TypeMismatch);
 }
