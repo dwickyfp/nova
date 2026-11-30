@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.core import database as core_database
 from app.modules.query.dialect.parser import CommandType, parse_sql
 from app.modules.query.dialect.translator import StorageConfig, translate_stage_query
 from app.modules.query.service import QueryService
@@ -250,7 +251,7 @@ async def test_task_stage_body_never_submits_injected_credentials(monkeypatch) -
     executor = DelegateExecutor(credentials=object())
     monkeypatch.setattr(executor, "_activate_task_role", AsyncMock())
     monkeypatch.setattr(executor, "_owner_conn", fake_conn)
-    monkeypatch.setattr(module.db, "system_conn", fake_conn)
+    monkeypatch.setattr(core_database.db, "system_conn", fake_conn)
     monkeypatch.setattr(module, "_dict_cursor", lambda conn: Cursor())
     monkeypatch.setattr(executor, "_latest_create_time", watermark)
     monkeypatch.setattr(executor, "_submit", submit)

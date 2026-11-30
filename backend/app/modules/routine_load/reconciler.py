@@ -50,9 +50,9 @@ STALE_CREATE = timedelta(minutes=2)
 
 
 async def system_run(sql: str) -> EngineReply:
-    from app.core.database import db
+    from app.sql_frontend.engine import current_engine
 
-    result = await db.execute_system(sql)
+    result = await current_engine().admin("engine_monitoring").execute(sql)
     return EngineReply(list(result.get("columns") or []), list(result.get("rows") or []))
 
 

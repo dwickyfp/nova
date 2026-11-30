@@ -24,7 +24,6 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from app.common.durable_jobs import JobRepository
 from app.common.metadata_actors import Connection, metadata_scope, service_actor
-from app.core.database import db
 from app.core.metadata_db import MetadataConflict
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.task_orchestration.graph_jobs import graph_job_definition
@@ -35,7 +34,15 @@ from app.modules.task_orchestration.metadata_scheduler import (
     SchedulerRepository,
 )
 
+
 #: Columns a definition change may name (handler and owner identity are fixed).
+def _admin(purpose: str = "system_metadata"):
+    """Engine administration for this module (default purpose: system_metadata)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin(purpose)
+
+
 _TASK_CHANGES = frozenset(
     {
         "name", "database_name", "schema_name", "definition", "schedule_kind",
@@ -200,7 +207,7 @@ class TaskOrchestrationRepository:
         Native task traces report engine-local naive times; reconciliation
         reads this to compare them with PG's timezone-aware run stamps.
         """
-        result = await db.execute_system("SELECT @@time_zone AS time_zone")
+        result = await _admin().execute("SELECT @@time_zone AS time_zone")
         if not result["rows"]:
             return None
         value = result["rows"][0][0]
