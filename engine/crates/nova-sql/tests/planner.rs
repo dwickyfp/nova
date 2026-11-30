@@ -90,6 +90,17 @@ fn run(sql: &str) -> (Vec<String>, Vec<String>) {
     (names, rows)
 }
 
+/// The result column types.
+fn types(sql: &str) -> Vec<DataType> {
+    let batches = execute(sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+    batches[0]
+        .schema()
+        .fields()
+        .iter()
+        .map(|f| f.data_type().clone())
+        .collect()
+}
+
 fn rows(sql: &str) -> Vec<String> {
     run(sql).1
 }
@@ -555,4 +566,147 @@ fn nsql_err_003_did_you_mean() {
         Some("did you mean name?")
     );
     assert_eq!(error("select zzzz from emp").hint, None);
+}
+
+/// Canonical functions DataFusion implements under another name run under
+/// the Nova name.
+#[test]
+fn renamed_canonical_functions() {
+    assert_eq!(
+        rows(
+            "select sign(-3) as s, array_size(array_construct(1, 2, 3)) as n, \
+             array_contains(array_construct(1, 2), 2) as c, split('a,b', ',') as p, \
+             date_from_parts(2024, 2, 29) as d"
+        ),
+        ["-1|3|true|[a, b]|2024-02-29"]
+    );
+    assert_eq!(
+        types("select sign(-3) as s, sign(2.5) as d"),
+        [DataType::Int32, DataType::Int32]
+    );
+}
+
+/// Canonical functions with another shape are lowered to what they mean.
+#[test]
+fn lowered_canonical_functions() {
+    assert_eq!(
+        rows(
+            "select iff(1 < 2, 'yes', 'no') as i, equal_null(null, null) as e, mod(7, 3) as m, \
+             date_trunc(month, date '2024-03-15') as t, date_part(year, date '2024-03-15') as y"
+        ),
+        ["yes|true|1|2024-03-01T00:00:00|2024"]
+    );
+    assert_eq!(
+        sorted(
+            "select dept, count_if(salary > 150) as c, min_by(name, salary) as lo, \
+             max_by(name, salary) as hi, listagg(name, ',') within group (order by name) as l \
+             from emp group by dept"
+        ),
+        ["eng|2|bo|ana|ana,bo", "ops|1|cy|di|cy,di,ed"]
+    );
+    assert_eq!(
+        rows("select get_path(parse_json('{\"a\": {\"b\": [7, 8]}}'), 'a.b[1]')::int as g"),
+        ["8"]
+    );
+}
+
+/// `AVG` over an integer is an exact `DECIMAL`, and `GROUPING` marks the
+/// rolled-up rows.
+#[test]
+fn integer_average_and_grouping() {
+    assert_eq!(rows("select avg(salary) as a from emp"), ["200.0000"]);
+    assert_eq!(
+        types("select avg(salary) as a from emp"),
+        [DataType::Decimal128(38, 4)]
+    );
+    assert_eq!(
+        sorted("select dept, grouping(dept) as g, count(*) as c from emp group by rollup (dept)"),
+        ["NULL|1|5", "eng|0|2", "ops|0|3"]
+    );
+}
+
+/// A name outside the registry is `NOVA_OBJECT_NOT_FOUND` with a hint; a
+/// canonical function not yet available is `NOVA_FEATURE_UNSUPPORTED`.
+#[test]
+fn unknown_and_unavailable_functions() {
+    let e = error("select uper(name) from emp");
+    assert_eq!(e.code, ErrorCode::ObjectNotFound);
+    assert_eq!(e.hint.as_deref(), Some("did you mean upper?"));
+    assert_eq!(
+        fails("select frobnicate(name) from emp"),
+        ErrorCode::ObjectNotFound
+    );
+    assert_eq!(
+        fails("select date_add(day, 1, date '2024-01-01')"),
+        ErrorCode::FeatureUnsupported
+    );
+}
+
+/// Variant functions: `TRY_PARSE_JSON`, `TO_JSON`, `VARIANT_TYPE`,
+/// `IS_ARRAY` and `IS_OBJECT`.
+#[test]
+fn variant_functions() {
+    assert_eq!(
+        rows(
+            "select to_json(try_parse_json(j)) as v, variant_type(try_parse_json(j)) as t, \
+             is_array(try_parse_json(j)) as a, is_object(try_parse_json(j)) as o \
+             from (values ('{\"k\": [1, 2]}'), ('[1]'), ('null'), ('3.5'), ('{bad')) as s(j)"
+        ),
+        [
+            "{\"k\":[1,2]}|OBJECT|false|true",
+            "[1]|ARRAY|true|false",
+            "null|NULL|false|false",
+            "3.5|DOUBLE|false|false",
+            "NULL|NULL|NULL|NULL",
+        ]
+    );
+    assert_eq!(fails("select parse_json('{bad')"), ErrorCode::InvalidCast);
+    assert_eq!(fails("select to_json('x')"), ErrorCode::TypeMismatch);
+    assert_eq!(fails("select is_array(1)"), ErrorCode::TypeMismatch);
+    assert_eq!(
+        fails("select ucase(name) from emp"),
+        ErrorCode::SynonymNotAllowed
+    );
+}
+
+/// Context functions and `UUID_RANDOM`.
+#[test]
+fn context_and_generation_functions() {
+    assert_eq!(
+        rows("select current_database() as d, current_schema() as s"),
+        ["nova|public"]
+    );
+    assert_eq!(fails("select current_user()"), ErrorCode::PermissionDenied);
+    assert_eq!(
+        rows("select count(distinct uuid_random()) as n from emp"),
+        ["5"]
+    );
+    assert_eq!(
+        types("select uuid_random() as u"),
+        [DataType::FixedSizeBinary(16)]
+    );
+}
+
+/// `CURRENT_USER()` returns the signed-in user.
+#[test]
+fn current_user_is_the_signed_in_user() {
+    let rows = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            let mut s = NovaSession::new();
+            s.set_user("alice");
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            rt.block_on(s.collect("select current_user() as u"))
+                .unwrap()
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    let col = rows[0].column(0);
+    assert_eq!(
+        col.as_any().downcast_ref::<StringArray>().unwrap().value(0),
+        "alice"
+    );
 }

@@ -1,210 +1,210 @@
-id	phase	status	evidence
-NSQL-LEX-001	v1	frontend	tests/frontend.rs
-NSQL-LEX-002	v1	frontend	tests/frontend.rs
-NSQL-LEX-003	v1	pass	tests/frontend.rs
-NSQL-LEX-004	v1	pending	-
-NSQL-LEX-005	v1	pass	tests/frontend.rs
-NSQL-LEX-006	v1	pass	tests/frontend.rs
-NSQL-LEX-007	v1	frontend	tests/frontend.rs
-NSQL-LEX-008	v1	frontend	tests/frontend.rs
-NSQL-LEX-009	v1	pass	tests/corpus.rs
-NSQL-NAME-001	v1	pending	-
-NSQL-NAME-002	v1	pending	-
-NSQL-NAME-003	v1	pending	-
-NSQL-NAME-004	v1	pending	-
-NSQL-NAME-005	v1	frontend	tests/frontend.rs
-NSQL-NAME-006	v1	pass	tests/frontend.rs
-NSQL-DDL-001	v1	pending	-
-NSQL-DDL-002	v1	pending	-
-NSQL-DDL-003	v1	pending	-
-NSQL-DDL-004	v1	pass	tests/frontend.rs
-NSQL-DDL-005	v1	pending	-
-NSQL-DDL-006	v1	pass	tests/frontend.rs
-NSQL-DDL-007	v1	pending	-
-NSQL-DDL-008	v1	pending	-
-NSQL-DDL-009	v1.x	pending	-
-NSQL-DDL-010	v1.x	pending	-
-NSQL-DDL-011	v1	frontend	tests/frontend.rs
-NSQL-DDL-012	v1	pending	-
-NSQL-DDL-013	v1	pending	-
-NSQL-DDL-014	v1	pending	-
-NSQL-DDL-015	v1	pending	-
-NSQL-DDL-016	v1	pass	tests/frontend.rs
-NSQL-DDL-017	v1	pass	tests/frontend.rs
-NSQL-DDL-018	v1	pass	tests/frontend.rs
-NSQL-DDL-019	v1	pending	-
-NSQL-DDL-020	v1.x	pending	-
-NSQL-DDL-021	v1.x	pending	-
-NSQL-SHOW-001	v1	pending	-
-NSQL-SHOW-002	v1	pending	-
-NSQL-SHOW-003	v1	pending	-
-NSQL-SHOW-004	v1	pending	-
-NSQL-SHOW-005	v1	pending	-
-NSQL-SHOW-006	v1	pass	tests/frontend.rs
-NSQL-SHOW-007	v1	pending	-
-NSQL-SESS-001	v1	pending	-
-NSQL-SESS-002	v1	pass	tests/frontend.rs
-NSQL-SESS-003	v1	pending	-
-NSQL-SESS-004	v1	pass	tests/frontend.rs
-NSQL-SESS-005	v1	pending	-
-NSQL-SESS-006	v1	frontend	tests/frontend.rs
-NSQL-QRY-001	v1	pass	tests/planner.rs
-NSQL-QRY-002	v1	pass	tests/planner.rs
-NSQL-QRY-003	v1	pass	tests/planner.rs
-NSQL-QRY-004	v1	pass	tests/frontend.rs
-NSQL-QRY-005	v1	pass	tests/planner.rs
-NSQL-QRY-006	v1	pass	tests/planner.rs
-NSQL-QRY-007	v1	pass	tests/frontend.rs
-NSQL-QRY-008	v1	pass	tests/planner.rs
-NSQL-QRY-009	v1	pass	tests/frontend.rs
-NSQL-QRY-010	v1	pending	-
-NSQL-QRY-011	v1	pending	-
-NSQL-QRY-012	v1	pending	-
-NSQL-QRY-013	v1	pass	tests/frontend.rs
-NSQL-QRY-014	v1	pass	tests/planner.rs
-NSQL-QRY-015	v1	pass	tests/frontend.rs
-NSQL-QRY-016	P2	pending	-
-NSQL-QRY-017	P2	pending	-
-NSQL-QRY-018	v1	pass	tests/frontend.rs
-NSQL-QRY-019	P2	pending	-
-NSQL-TT-001	v1	pending	-
-NSQL-TT-002	v1	pending	-
-NSQL-TT-003	v1	pending	-
-NSQL-TT-004	v1	pending	-
-NSQL-TT-005	v1	pending	-
-NSQL-TT-006	v1.x	pending	-
-NSQL-TT-007	v1.x	pending	-
-NSQL-TT-008	v1	pending	-
-NSQL-EXPR-001	v1	pass	tests/planner.rs
-NSQL-EXPR-002	v1	pending	-
-NSQL-EXPR-003	v1	pending	-
-NSQL-EXPR-004	v1	pass	tests/planner.rs
-NSQL-EXPR-005	v1	pass	tests/planner.rs
-NSQL-EXPR-006	v1	pass	tests/planner.rs
-NSQL-EXPR-007	v1	pass	tests/planner.rs
-NSQL-EXPR-008	v1	pass	tests/frontend.rs
-NSQL-EXPR-009	v1	pass	tests/planner.rs
-NSQL-EXPR-010	v1	pass	tests/planner.rs
-NSQL-TYPE-001	v1	pending	-
-NSQL-TYPE-002	v1	pass	tests/planner.rs
-NSQL-TYPE-003	v1	pending	-
-NSQL-TYPE-004	v1	pass	tests/frontend.rs
-NSQL-TYPE-005	v1	pass	tests/planner.rs
-NSQL-TYPE-006	v1	pending	-
-NSQL-TYPE-007	v1	pending	-
-NSQL-TYPE-008	v1	pending	-
-NSQL-TYPE-009	v1	pending	-
-NSQL-TYPE-010	v1	pending	-
-NSQL-TYPE-011	v1	pending	-
-NSQL-TYPE-012	v1	pass	tests/frontend.rs
-NSQL-TYPE-013	v1	pending	-
-NSQL-TYPE-014	v1	pending	-
-NSQL-FN-001	v1	pending	-
-NSQL-FN-002	v1	pass	tests/frontend.rs
-NSQL-FN-003	v1	pass	tests/frontend.rs
-NSQL-FN-004	v1	pass	tests/planner.rs
-NSQL-FN-005	v1	pending	-
-NSQL-FN-006	v1	pending	-
-NSQL-FN-007	v1	pending	-
-NSQL-DML-001	v1	pending	-
-NSQL-DML-002	v1	frontend	tests/frontend.rs
-NSQL-DML-003	v1	pending	-
-NSQL-DML-004	v1	pending	-
-NSQL-DML-005	v1	pending	-
-NSQL-DML-006	v1	pending	-
-NSQL-DML-007	v1	pending	-
-NSQL-DML-008	v1	pending	-
-NSQL-DML-009	v1	pending	-
-NSQL-DML-010	v1	pending	-
-NSQL-DML-011	v1	pass	tests/frontend.rs
-NSQL-DML-012	v1	pass	tests/frontend.rs
-NSQL-DML-013	v1	pending	-
-NSQL-DML-014	v1	pending	-
-NSQL-TXN-001	v1	pending	-
-NSQL-TXN-002	v1	pending	-
-NSQL-TXN-003	v1	frontend	tests/frontend.rs
-NSQL-TXN-004	v1	pending	-
-NSQL-TXN-005	v1	pending	-
-NSQL-TXN-006	v1	pending	-
-NSQL-TXN-007	v1	pending	-
-NSQL-TXN-008	v1	pending	-
-NSQL-TXN-009	v1	pass	tests/frontend.rs
-NSQL-TXN-010	v1	pending	-
-NSQL-TXN-011	v1.x	pending	-
-NSQL-STG-001	v1	pending	-
-NSQL-STG-002	v1	pending	-
-NSQL-STG-003	v1	pending	-
-NSQL-STG-004	v1.x	pending	-
-NSQL-STG-005	v1.x	pending	-
-NSQL-STG-006	v1.x	pending	-
-NSQL-STG-007	v1.x	pending	-
-NSQL-STG-008	v1	pass	tests/frontend.rs
-NSQL-STRM-001	v1.x	pending	-
-NSQL-STRM-002	v1.x	pending	-
-NSQL-STRM-003	v1.x	pending	-
-NSQL-STRM-004	v1.x	pending	-
-NSQL-STRM-005	v1.x	pending	-
-NSQL-STRM-006	v1.x	pending	-
-NSQL-STRM-007	v1.x	pass	tests/frontend.rs
-NSQL-TASK-001	v1.x	pending	-
-NSQL-TASK-002	v1.x	pending	-
-NSQL-TASK-003	v1.x	pending	-
-NSQL-TASK-004	v1.x	pending	-
-NSQL-TASK-005	v1.x	pending	-
-NSQL-TASK-006	v1.x	frontend	tests/frontend.rs
-NSQL-TASK-007	v1.x	pending	-
-NSQL-TASK-008	v1.x	frontend	tests/frontend.rs
-NSQL-TASK-009	v1.x	pass	tests/frontend.rs
-NSQL-DT-001	v1.x	pending	-
-NSQL-DT-002	v1.x	pending	-
-NSQL-DT-003	v1.x	pending	-
-NSQL-DT-004	v1.x	pending	-
-NSQL-DT-005	v1.x	pending	-
-NSQL-DT-006	v1.x	pending	-
-NSQL-GOV-001	v1	pending	-
-NSQL-GOV-002	v1	pending	-
-NSQL-GOV-003	v1	pending	-
-NSQL-GOV-004	v1	pending	-
-NSQL-GOV-005	v1	pending	-
-NSQL-GOV-006	v1	frontend	tests/frontend.rs
-NSQL-GOV-007	v1	pass	tests/frontend.rs
-NSQL-GOV-008	v1	frontend	tests/frontend.rs
-NSQL-GOV-009	v1	pending	-
-NSQL-POL-001	v1.x	pending	-
-NSQL-POL-002	v1.x	pending	-
-NSQL-POL-003	v1.x	pending	-
-NSQL-POL-004	v1.x	pass	tests/frontend.rs
-NSQL-POL-005	v1.x	pass	tests/frontend.rs
-NSQL-POL-006	v1.x	pass	tests/frontend.rs
-NSQL-POL-007	v1.x	pending	-
-NSQL-POL-008	v1.x	pending	-
-NSQL-POL-009	v1.x	pending	-
-NSQL-POL-010	v1.x	pending	-
-NSQL-POL-011	v1	pass	tests/frontend.rs
-NSQL-MNT-001	v1.x	pending	-
-NSQL-MNT-002	v1.x	pending	-
-NSQL-MNT-003	v1.x	pending	-
-NSQL-MNT-004	v1.x	pending	-
-NSQL-MNT-005	v1.x	pending	-
-NSQL-MNT-006	v1.x	pending	-
-NSQL-MNT-007	v1	pass	tests/frontend.rs
-NSQL-MNT-008	v1.x	pass	tests/frontend.rs
-NSQL-MNT-009	v1.x	pending	-
-NSQL-VAL-001	v1	pass	tests/frontend.rs
-NSQL-VAL-002	v1	pass	tests/frontend.rs
-NSQL-VAL-003	v1	pass	tests/frontend.rs
-NSQL-VAL-004	v1	pass	tests/frontend.rs
-NSQL-VAL-005	v1	pass	tests/frontend.rs
-NSQL-VAL-006	v1	pass	tests/frontend.rs
-NSQL-VAL-007	v1	pending	-
-NSQL-VAL-008	v1	pass	tests/frontend.rs
-NSQL-VAL-009	v1	pending	-
-NSQL-PARSE-001	v1	pass	tests/corpus.rs
-NSQL-PARSE-002	v1	pass	tests/frontend.rs
-NSQL-PARSE-003	v1	pass	tests/frontend.rs
-NSQL-PARSE-004	v1	pass	tests/corpus.rs
-NSQL-ERR-001	v1	frontend	tests/errors.rs
-NSQL-ERR-002	v1	frontend	tests/frontend.rs
-NSQL-ERR-003	v1	pass	tests/planner.rs
-NSQL-ERR-004	v1	frontend	tests/errors.rs
-NSQL-ERR-005	v1	pass	tests/frontend.rs
+id	phase	status	evidence	closes
+NSQL-LEX-001	v1	frontend	tests/frontend.rs	A-W3
+NSQL-LEX-002	v1	frontend	tests/frontend.rs	A-W3
+NSQL-LEX-003	v1	pass	tests/frontend.rs	-
+NSQL-LEX-004	v1	pending	-	A-W1
+NSQL-LEX-005	v1	pass	tests/frontend.rs	-
+NSQL-LEX-006	v1	pass	tests/frontend.rs	-
+NSQL-LEX-007	v1	frontend	tests/frontend.rs	A-W1
+NSQL-LEX-008	v1	frontend	tests/frontend.rs	A-W2
+NSQL-LEX-009	v1	pass	tests/corpus.rs	-
+NSQL-NAME-001	v1	pending	-	A-W1
+NSQL-NAME-002	v1	pending	-	A-W1
+NSQL-NAME-003	v1	pending	-	A-W3
+NSQL-NAME-004	v1	pending	-	A-W3
+NSQL-NAME-005	v1	frontend	tests/frontend.rs	A-W2
+NSQL-NAME-006	v1	pass	tests/frontend.rs	-
+NSQL-DDL-001	v1	pending	-	A-W3
+NSQL-DDL-002	v1	pending	-	A-W3
+NSQL-DDL-003	v1	pending	-	A-W3
+NSQL-DDL-004	v1	pass	tests/frontend.rs	-
+NSQL-DDL-005	v1	pending	-	A-W3
+NSQL-DDL-006	v1	pass	tests/frontend.rs	-
+NSQL-DDL-007	v1	pending	-	A-W3
+NSQL-DDL-008	v1	pending	-	A-W3
+NSQL-DDL-009	v1.x	pending	-	A-W3
+NSQL-DDL-010	v1.x	pending	-	A-W3
+NSQL-DDL-011	v1	frontend	tests/frontend.rs	A-W3
+NSQL-DDL-012	v1	pending	-	A-W3
+NSQL-DDL-013	v1	pending	-	A-W3
+NSQL-DDL-014	v1	pending	-	A-W3
+NSQL-DDL-015	v1	pending	-	B-W2
+NSQL-DDL-016	v1	pass	tests/frontend.rs	-
+NSQL-DDL-017	v1	pass	tests/frontend.rs	-
+NSQL-DDL-018	v1	pass	tests/frontend.rs	-
+NSQL-DDL-019	v1	pending	-	A-W3
+NSQL-DDL-020	v1.x	pending	-	A-W3
+NSQL-DDL-021	v1.x	pending	-	A-W3
+NSQL-SHOW-001	v1	pending	-	A-W3
+NSQL-SHOW-002	v1	pending	-	A-W3
+NSQL-SHOW-003	v1	pending	-	A-W3
+NSQL-SHOW-004	v1	pending	-	C-W2
+NSQL-SHOW-005	v1	pending	-	A-W3
+NSQL-SHOW-006	v1	pass	tests/frontend.rs	-
+NSQL-SHOW-007	v1	pending	-	A-W2
+NSQL-SESS-001	v1	pending	-	A-W2
+NSQL-SESS-002	v1	pass	tests/frontend.rs	-
+NSQL-SESS-003	v1	pending	-	A-W1
+NSQL-SESS-004	v1	pass	tests/frontend.rs	-
+NSQL-SESS-005	v1	pending	-	A-W2
+NSQL-SESS-006	v1	frontend	tests/frontend.rs	A-W2
+NSQL-QRY-001	v1	pass	tests/planner.rs	-
+NSQL-QRY-002	v1	pass	tests/planner.rs	-
+NSQL-QRY-003	v1	pass	tests/planner.rs	-
+NSQL-QRY-004	v1	pass	tests/frontend.rs	-
+NSQL-QRY-005	v1	pass	tests/planner.rs	-
+NSQL-QRY-006	v1	pass	tests/planner.rs	-
+NSQL-QRY-007	v1	pass	tests/frontend.rs	-
+NSQL-QRY-008	v1	pass	tests/planner.rs	-
+NSQL-QRY-009	v1	pass	tests/frontend.rs	-
+NSQL-QRY-010	v1	pending	-	A-W1
+NSQL-QRY-011	v1	pending	-	A-W1
+NSQL-QRY-012	v1	pending	-	A-W1
+NSQL-QRY-013	v1	pass	tests/frontend.rs	-
+NSQL-QRY-014	v1	pass	tests/planner.rs	-
+NSQL-QRY-015	v1	pass	tests/frontend.rs	-
+NSQL-QRY-016	P2	pending	-	A-P2
+NSQL-QRY-017	P2	pending	-	A-P2
+NSQL-QRY-018	v1	pass	tests/frontend.rs	-
+NSQL-QRY-019	P2	pending	-	A-P2
+NSQL-TT-001	v1	pending	-	A-W3
+NSQL-TT-002	v1	pending	-	A-W3
+NSQL-TT-003	v1	pending	-	A-W3
+NSQL-TT-004	v1	pending	-	A-W3
+NSQL-TT-005	v1	pending	-	A-W3
+NSQL-TT-006	v1.x	pending	-	A-W4
+NSQL-TT-007	v1.x	pending	-	A-W4
+NSQL-TT-008	v1	pending	-	A-W3
+NSQL-EXPR-001	v1	pass	tests/planner.rs	-
+NSQL-EXPR-002	v1	pending	-	A-W1
+NSQL-EXPR-003	v1	pending	-	A-W2
+NSQL-EXPR-004	v1	pass	tests/planner.rs	-
+NSQL-EXPR-005	v1	pass	tests/planner.rs	-
+NSQL-EXPR-006	v1	pass	tests/planner.rs	-
+NSQL-EXPR-007	v1	pass	tests/planner.rs	-
+NSQL-EXPR-008	v1	pass	tests/frontend.rs	-
+NSQL-EXPR-009	v1	pass	tests/planner.rs	-
+NSQL-EXPR-010	v1	pass	tests/planner.rs	-
+NSQL-TYPE-001	v1	pending	-	B-W2
+NSQL-TYPE-002	v1	pass	tests/planner.rs	-
+NSQL-TYPE-003	v1	pending	-	B-W2
+NSQL-TYPE-004	v1	pass	tests/frontend.rs	-
+NSQL-TYPE-005	v1	pass	tests/planner.rs	-
+NSQL-TYPE-006	v1	pending	-	B-W2
+NSQL-TYPE-007	v1	pending	-	A-W2
+NSQL-TYPE-008	v1	pending	-	A-W1
+NSQL-TYPE-009	v1	pending	-	B-W2
+NSQL-TYPE-010	v1	pending	-	B-W2
+NSQL-TYPE-011	v1	pending	-	B-W2
+NSQL-TYPE-012	v1	pass	tests/frontend.rs	-
+NSQL-TYPE-013	v1	pending	-	B-W2
+NSQL-TYPE-014	v1	pending	-	B-W2
+NSQL-FN-001	v1	pending	-	A-W1
+NSQL-FN-002	v1	pass	tests/frontend.rs	-
+NSQL-FN-003	v1	pass	tests/frontend.rs	-
+NSQL-FN-004	v1	pass	tests/planner.rs	-
+NSQL-FN-005	v1	pending	-	A-W2
+NSQL-FN-006	v1	pending	-	A-W2
+NSQL-FN-007	v1	pending	-	A-W1
+NSQL-DML-001	v1	pending	-	B-W2
+NSQL-DML-002	v1	frontend	tests/frontend.rs	B-W2
+NSQL-DML-003	v1	pending	-	B-W2
+NSQL-DML-004	v1	pending	-	B-W2
+NSQL-DML-005	v1	pending	-	B-W2
+NSQL-DML-006	v1	pending	-	B-W2
+NSQL-DML-007	v1	pending	-	B-W2
+NSQL-DML-008	v1	pending	-	B-W2
+NSQL-DML-009	v1	pending	-	B-W2
+NSQL-DML-010	v1	pending	-	B-W2
+NSQL-DML-011	v1	pass	tests/frontend.rs	-
+NSQL-DML-012	v1	pass	tests/frontend.rs	-
+NSQL-DML-013	v1	pending	-	A-W4
+NSQL-DML-014	v1	pending	-	B-W2
+NSQL-TXN-001	v1	pending	-	B-W2
+NSQL-TXN-002	v1	pending	-	B-W2
+NSQL-TXN-003	v1	frontend	tests/frontend.rs	A-W2
+NSQL-TXN-004	v1	pending	-	A-W2
+NSQL-TXN-005	v1	pending	-	B-W2
+NSQL-TXN-006	v1	pending	-	B-W2
+NSQL-TXN-007	v1	pending	-	B-W2
+NSQL-TXN-008	v1	pending	-	B-W2
+NSQL-TXN-009	v1	pass	tests/frontend.rs	-
+NSQL-TXN-010	v1	pending	-	A-W2
+NSQL-TXN-011	v1.x	pending	-	A-W4
+NSQL-STG-001	v1	pending	-	B-W3
+NSQL-STG-002	v1	pending	-	B-W3
+NSQL-STG-003	v1	pending	-	B-W3
+NSQL-STG-004	v1.x	pending	-	B-W3
+NSQL-STG-005	v1.x	pending	-	B-W3
+NSQL-STG-006	v1.x	pending	-	B-W3
+NSQL-STG-007	v1.x	pending	-	B-W3
+NSQL-STG-008	v1	pass	tests/frontend.rs	-
+NSQL-STRM-001	v1.x	pending	-	A-W4
+NSQL-STRM-002	v1.x	pending	-	A-W4
+NSQL-STRM-003	v1.x	pending	-	A-W4
+NSQL-STRM-004	v1.x	pending	-	A-W4
+NSQL-STRM-005	v1.x	pending	-	A-W4
+NSQL-STRM-006	v1.x	pending	-	A-W4
+NSQL-STRM-007	v1.x	pass	tests/frontend.rs	-
+NSQL-TASK-001	v1.x	pending	-	A-W4
+NSQL-TASK-002	v1.x	pending	-	A-W4
+NSQL-TASK-003	v1.x	pending	-	A-W4
+NSQL-TASK-004	v1.x	pending	-	A-W4
+NSQL-TASK-005	v1.x	pending	-	A-W4
+NSQL-TASK-006	v1.x	frontend	tests/frontend.rs	A-W4
+NSQL-TASK-007	v1.x	pending	-	A-W4
+NSQL-TASK-008	v1.x	frontend	tests/frontend.rs	A-W4
+NSQL-TASK-009	v1.x	pass	tests/frontend.rs	-
+NSQL-DT-001	v1.x	pending	-	A-W4
+NSQL-DT-002	v1.x	pending	-	A-W4
+NSQL-DT-003	v1.x	pending	-	A-W4
+NSQL-DT-004	v1.x	pending	-	A-W4
+NSQL-DT-005	v1.x	pending	-	A-W4
+NSQL-DT-006	v1.x	pending	-	A-W4
+NSQL-GOV-001	v1	pending	-	C-W2
+NSQL-GOV-002	v1	pending	-	C-W2
+NSQL-GOV-003	v1	pending	-	C-W2
+NSQL-GOV-004	v1	pending	-	C-W2
+NSQL-GOV-005	v1	pending	-	C-W2
+NSQL-GOV-006	v1	frontend	tests/frontend.rs	C-W2
+NSQL-GOV-007	v1	pass	tests/frontend.rs	-
+NSQL-GOV-008	v1	frontend	tests/frontend.rs	C-W2
+NSQL-GOV-009	v1	pending	-	C-W2
+NSQL-POL-001	v1.x	pending	-	C-W2
+NSQL-POL-002	v1.x	pending	-	C-W2
+NSQL-POL-003	v1.x	pending	-	C-W2
+NSQL-POL-004	v1.x	pass	tests/frontend.rs	-
+NSQL-POL-005	v1.x	pass	tests/frontend.rs	-
+NSQL-POL-006	v1.x	pass	tests/frontend.rs	-
+NSQL-POL-007	v1.x	pending	-	C-W2
+NSQL-POL-008	v1.x	pending	-	C-W2
+NSQL-POL-009	v1.x	pending	-	C-W2
+NSQL-POL-010	v1.x	pending	-	C-W2
+NSQL-POL-011	v1	pass	tests/frontend.rs	-
+NSQL-MNT-001	v1.x	pending	-	B-W3
+NSQL-MNT-002	v1.x	pending	-	B-W3
+NSQL-MNT-003	v1.x	pending	-	B-W3
+NSQL-MNT-004	v1.x	pending	-	B-W3
+NSQL-MNT-005	v1.x	pending	-	B-W3
+NSQL-MNT-006	v1.x	pending	-	B-W3
+NSQL-MNT-007	v1	pass	tests/frontend.rs	-
+NSQL-MNT-008	v1.x	pass	tests/frontend.rs	-
+NSQL-MNT-009	v1.x	pending	-	B-W3
+NSQL-VAL-001	v1	pass	tests/frontend.rs	-
+NSQL-VAL-002	v1	pass	tests/frontend.rs	-
+NSQL-VAL-003	v1	pass	tests/frontend.rs	-
+NSQL-VAL-004	v1	pass	tests/frontend.rs	-
+NSQL-VAL-005	v1	pass	tests/frontend.rs	-
+NSQL-VAL-006	v1	pass	tests/frontend.rs	-
+NSQL-VAL-007	v1	pending	-	A-W1
+NSQL-VAL-008	v1	pass	tests/frontend.rs	-
+NSQL-VAL-009	v1	pending	-	A-W2
+NSQL-PARSE-001	v1	pass	tests/corpus.rs	-
+NSQL-PARSE-002	v1	pass	tests/frontend.rs	-
+NSQL-PARSE-003	v1	pass	tests/frontend.rs	-
+NSQL-PARSE-004	v1	pass	tests/corpus.rs	-
+NSQL-ERR-001	v1	frontend	tests/errors.rs	A-W2
+NSQL-ERR-002	v1	frontend	tests/frontend.rs	A-W2
+NSQL-ERR-003	v1	pass	tests/planner.rs	-
+NSQL-ERR-004	v1	frontend	tests/errors.rs	A-W2
+NSQL-ERR-005	v1	pass	tests/frontend.rs	-

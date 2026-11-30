@@ -6,6 +6,11 @@
 //!   needs the engine and is not claimed;
 //! - `pending`: not implemented.
 //!
+//! `closes` names the lane and wave that finishes an ID that is not `pass`
+//! (`A-W1` is Lane A, wave 1; `A-P2` is a phase-2 item of Lane A); a `pass`
+//! row has `-`. Lane A is SQL and compute, Lane B storage and the Iceberg
+//! write path, Lane C policy and governance.
+//!
 //! This test keeps the registry identical to `grammar/conformance.md`, checks
 //! that every claimed ID is named in its evidence file, that no test names a
 //! pending ID, and prints coverage per family (`--nocapture`).
@@ -20,6 +25,7 @@ struct Entry {
     phase: String,
     status: String,
     evidence: String,
+    closes: String,
 }
 
 fn crate_dir() -> PathBuf {
@@ -29,16 +35,17 @@ fn crate_dir() -> PathBuf {
 fn registry() -> Vec<Entry> {
     let text = std::fs::read_to_string(crate_dir().join("conformance/registry.tsv")).unwrap();
     let mut lines = text.lines();
-    assert_eq!(lines.next(), Some("id\tphase\tstatus\tevidence"));
+    assert_eq!(lines.next(), Some("id\tphase\tstatus\tevidence\tcloses"));
     lines
         .map(|l| {
             let c: Vec<_> = l.split('\t').collect();
-            assert_eq!(c.len(), 4, "bad registry line {l:?}");
+            assert_eq!(c.len(), 5, "bad registry line {l:?}");
             Entry {
                 id: c[0].into(),
                 phase: c[1].into(),
                 status: c[2].into(),
                 evidence: c[3].into(),
+                closes: c[4].into(),
             }
         })
         .collect()
@@ -135,6 +142,32 @@ fn claims_are_backed_and_tests_name_only_claimed_ids() {
     }
 }
 
+/// `A-W1`..`C-W5` or `A-P2`.
+fn is_closer(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 4
+        && matches!(b[0], b'A' | b'B' | b'C')
+        && b[1] == b'-'
+        && matches!((b[2], b[3]), (b'W', b'1'..=b'5') | (b'P', b'2'))
+}
+
+#[test]
+fn every_unfinished_id_names_its_closing_wave() {
+    for e in registry() {
+        if e.status == "pass" {
+            assert_eq!(e.closes, "-", "{} passes but names a closing wave", e.id);
+        } else {
+            assert!(
+                is_closer(&e.closes),
+                "{} is {} and needs a closing lane and wave, not {:?}",
+                e.id,
+                e.status,
+                e.closes
+            );
+        }
+    }
+}
+
 #[test]
 fn coverage_report() {
     let mut by_family: BTreeMap<String, [usize; 3]> = BTreeMap::new();
@@ -172,4 +205,11 @@ fn coverage_report() {
         total[2],
         total.iter().sum::<usize>()
     );
+    let mut by_closer: BTreeMap<String, usize> = BTreeMap::new();
+    for e in registry().into_iter().filter(|e| e.status != "pass") {
+        *by_closer.entry(e.closes).or_default() += 1;
+    }
+    for (closer, n) in &by_closer {
+        println!("closes {closer}: {n}");
+    }
 }

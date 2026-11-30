@@ -9,8 +9,9 @@
 
 use std::sync::{Arc, LazyLock};
 
-use arrow::array::{Array, ArrayRef, BooleanArray};
+use arrow::array::{Array, ArrayRef, BooleanArray, StringArray};
 use arrow::compute::CastOptions;
+use arrow::compute::kernels::nullif::nullif;
 use arrow::datatypes::{DataType, Field, FieldRef};
 use arrow::util::display::FormatOptions;
 use datafusion::common::config::ConfigOptions;
@@ -26,10 +27,12 @@ use datafusion::logical_expr::{
 use datafusion::optimizer::AnalyzerRule;
 use parquet_variant::{Variant, VariantPath, VariantPathElement};
 use parquet_variant_compute::{
-    GetOptions, VariantArray, cast_to_variant, json_to_variant, variant_get,
+    GetOptions, VariantArray, cast_to_variant, json_to_variant, variant_get, variant_to_json,
 };
 
-use super::semantics::rewrite_plan;
+use crate::error::{ErrorCode, NovaError};
+
+use super::semantics::{nova, rewrite_plan};
 use super::types::{is_variant, variant_field};
 
 /// `nova$variant_get(v, key, ...)`: the variant at a path of literal keys
@@ -43,9 +46,25 @@ pub(crate) static VARIANT_GET_UDF: LazyLock<Arc<ScalarUDF>> =
 pub(crate) fn udfs() -> Vec<ScalarUDF> {
     vec![
         VARIANT_GET_UDF.as_ref().clone(),
-        ScalarUDF::new_from_impl(ParseJson::default()),
+        ScalarUDF::new_from_impl(ParseJson::new("parse_json", false)),
+        ScalarUDF::new_from_impl(ParseJson::new("try_parse_json", true)),
+        ScalarUDF::new_from_impl(ToJson::default()),
         ScalarUDF::new_from_impl(IsVariantNull::default()),
+        ScalarUDF::new_from_impl(Inspect::new(Inspection::Type)),
+        ScalarUDF::new_from_impl(Inspect::new(Inspection::IsArray)),
+        ScalarUDF::new_from_impl(Inspect::new(Inspection::IsObject)),
     ]
+}
+
+/// A variant function called on another type.
+fn takes_variant<T>(name: &str) -> DfResult<T> {
+    Err(nova(
+        NovaError::new(
+            ErrorCode::TypeMismatch,
+            format!("{name} takes a VARIANT argument"),
+        )
+        .with_hint(format!("use {name}(PARSE_JSON(text)) for JSON text")),
+    ))
 }
 
 fn one_array(args: &ScalarFunctionArgs) -> DfResult<ArrayRef> {
@@ -211,15 +230,20 @@ impl ScalarUDFImpl for ToVariant {
     }
 }
 
-/// `PARSE_JSON(VARCHAR) -> VARIANT`.
+/// `PARSE_JSON(VARCHAR) -> VARIANT`, and `TRY_PARSE_JSON`, which returns
+/// `NULL` for text that is not JSON instead of failing.
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct ParseJson {
+    name: &'static str,
+    safe: bool,
     signature: Signature,
 }
 
-impl Default for ParseJson {
-    fn default() -> Self {
+impl ParseJson {
+    fn new(name: &'static str, safe: bool) -> Self {
         ParseJson {
+            name,
+            safe,
             signature: Signature::string(1, Volatility::Immutable),
         }
     }
@@ -227,7 +251,7 @@ impl Default for ParseJson {
 
 impl ScalarUDFImpl for ParseJson {
     fn name(&self) -> &str {
-        "parse_json"
+        self.name
     }
 
     fn signature(&self) -> &Signature {
@@ -239,14 +263,167 @@ impl ScalarUDFImpl for ParseJson {
     }
 
     fn return_field_from_args(&self, _args: ReturnFieldArgs) -> DfResult<FieldRef> {
-        Ok(Arc::new(variant_field("parse_json")))
+        Ok(Arc::new(variant_field(self.name)))
     }
 
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> DfResult<ColumnarValue> {
         let input = one_array(&args)?;
-        Ok(ColumnarValue::Array(Arc::new(
-            json_to_variant(&input)?.into_inner(),
-        )))
+        let parsed = match json_to_variant(&input) {
+            Ok(v) => v,
+            Err(e) if !self.safe => return Err(e.into()),
+            Err(_) => {
+                // Null the rows that are not JSON, then parse the rest.
+                let invalid: BooleanArray = (0..input.len())
+                    .map(|i| {
+                        Some(!input.is_null(i) && json_to_variant(&input.slice(i, 1)).is_err())
+                    })
+                    .collect();
+                json_to_variant(&nullif(&input, &invalid)?)?
+            }
+        };
+        Ok(ColumnarValue::Array(Arc::new(parsed.into_inner())))
+    }
+}
+
+/// `TO_JSON(VARIANT) -> VARCHAR`: the value as JSON text.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct ToJson {
+    signature: Signature,
+}
+
+impl Default for ToJson {
+    fn default() -> Self {
+        ToJson {
+            signature: Signature::any(1, Volatility::Immutable),
+        }
+    }
+}
+
+impl ScalarUDFImpl for ToJson {
+    fn name(&self) -> &str {
+        "to_json"
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, _arg_types: &[DataType]) -> DfResult<DataType> {
+        Ok(DataType::Utf8)
+    }
+
+    fn return_field_from_args(&self, args: ReturnFieldArgs) -> DfResult<FieldRef> {
+        match args.arg_fields.first() {
+            Some(f) if is_variant(f) => Ok(Arc::new(Field::new(self.name(), DataType::Utf8, true))),
+            _ => takes_variant(self.name()),
+        }
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> DfResult<ColumnarValue> {
+        let input = one_array(&args)?;
+        Ok(ColumnarValue::Array(Arc::new(variant_to_json(&input)?)))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
+enum Inspection {
+    Type,
+    IsArray,
+    IsObject,
+}
+
+/// `VARIANT_TYPE(VARIANT) -> VARCHAR`, `IS_ARRAY` and `IS_OBJECT`
+/// `(VARIANT) -> BOOLEAN`. SQL `NULL` gives `NULL`; a JSON `null` is the type
+/// `NULL`.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct Inspect {
+    what: Inspection,
+    signature: Signature,
+}
+
+impl Inspect {
+    fn new(what: Inspection) -> Self {
+        Inspect {
+            what,
+            signature: Signature::any(1, Volatility::Immutable),
+        }
+    }
+}
+
+/// The Nova type name of a variant value.
+fn variant_type_name(v: &Variant) -> &'static str {
+    match v {
+        Variant::Null => "NULL",
+        Variant::BooleanTrue | Variant::BooleanFalse => "BOOLEAN",
+        Variant::Int8(_) | Variant::Int16(_) | Variant::Int32(_) | Variant::Int64(_) => "BIGINT",
+        Variant::Decimal4(_) | Variant::Decimal8(_) | Variant::Decimal16(_) => "DECIMAL",
+        Variant::Float(_) => "REAL",
+        Variant::Double(_) => "DOUBLE",
+        Variant::String(_) | Variant::ShortString(_) => "VARCHAR",
+        Variant::Binary(_) => "BINARY",
+        Variant::Date(_) => "DATE",
+        Variant::Time(_) => "TIME",
+        Variant::TimestampNtzMicros(_) | Variant::TimestampNtzNanos(_) => "TIMESTAMP",
+        Variant::TimestampMicros(_) | Variant::TimestampNanos(_) => "TIMESTAMPTZ",
+        Variant::Uuid(_) => "UUID",
+        Variant::List(_) => "ARRAY",
+        Variant::Object(_) => "OBJECT",
+    }
+}
+
+impl ScalarUDFImpl for Inspect {
+    fn name(&self) -> &str {
+        match self.what {
+            Inspection::Type => "variant_type",
+            Inspection::IsArray => "is_array",
+            Inspection::IsObject => "is_object",
+        }
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, _arg_types: &[DataType]) -> DfResult<DataType> {
+        Ok(match self.what {
+            Inspection::Type => DataType::Utf8,
+            _ => DataType::Boolean,
+        })
+    }
+
+    fn return_field_from_args(&self, args: ReturnFieldArgs) -> DfResult<FieldRef> {
+        match args.arg_fields.first() {
+            Some(f) if is_variant(f) => Ok(Arc::new(Field::new(
+                self.name(),
+                self.return_type(&[])?,
+                true,
+            ))),
+            _ => takes_variant(self.name()),
+        }
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> DfResult<ColumnarValue> {
+        let input = one_array(&args)?;
+        let variants = VariantArray::try_new(input.as_ref())?;
+        let value = |i: usize| (!variants.is_null(i)).then(|| variants.value(i));
+        let out: ArrayRef = match self.what {
+            Inspection::Type => Arc::new(
+                (0..variants.len())
+                    .map(|i| value(i).map(|v| variant_type_name(&v)))
+                    .collect::<StringArray>(),
+            ),
+            Inspection::IsArray => Arc::new(
+                (0..variants.len())
+                    .map(|i| value(i).map(|v| matches!(v, Variant::List(_))))
+                    .collect::<BooleanArray>(),
+            ),
+            Inspection::IsObject => Arc::new(
+                (0..variants.len())
+                    .map(|i| value(i).map(|v| matches!(v, Variant::Object(_))))
+                    .collect::<BooleanArray>(),
+            ),
+        };
+        Ok(ColumnarValue::Array(out))
     }
 }
 
@@ -283,7 +460,7 @@ impl ScalarUDFImpl for IsVariantNull {
             Some(f) if is_variant(f) => {
                 Ok(Arc::new(Field::new(self.name(), DataType::Boolean, true)))
             }
-            _ => plan_err!("is_variant_null takes a VARIANT"),
+            _ => takes_variant(self.name()),
         }
     }
 

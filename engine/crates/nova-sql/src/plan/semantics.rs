@@ -175,19 +175,23 @@ impl NovaStrictTypes {
                 Ok(Transformed::no(expr))
             }
             // SUM over an integer widens to DECIMAL(38,0), the end of the
-            // widening chain, so it cannot wrap.
+            // widening chain, so it cannot wrap; AVG over an integer is an
+            // exact DECIMAL rather than a DOUBLE.
             Expr::AggregateFunction(AggregateFunction { func, params })
-                if func.name() == "sum"
+                if matches!(func.name(), "sum" | "avg")
                     && params.args.len() == 1
                     && params.args[0]
                         .get_type(schema)
                         .is_ok_and(|t| is_integer(&t)) =>
             {
+                // AVG adds four digits of scale, so its input is
+                // DECIMAL(34,0) to keep the result DECIMAL(38,4).
+                let precision = if func.name() == "avg" { 34 } else { 38 };
                 let mut params = params.clone();
                 let arg = params.args.remove(0);
                 params.args.push(Expr::Cast(Cast::new(
                     Box::new(arg),
-                    DataType::Decimal128(38, 0),
+                    DataType::Decimal128(precision, 0),
                 )));
                 Ok(Transformed::yes(Expr::AggregateFunction(
                     AggregateFunction {

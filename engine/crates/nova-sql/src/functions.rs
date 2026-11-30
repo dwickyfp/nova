@@ -200,6 +200,7 @@ pub const FUNCTIONS: &[Function] = &[
     agg("BOOL_OR"),
     agg("MIN_BY"),
     agg("MAX_BY"),
+    agg("GROUPING"),
     // Window
     window("ROW_NUMBER"),
     window("RANK"),

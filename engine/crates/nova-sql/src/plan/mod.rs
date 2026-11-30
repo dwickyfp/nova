@@ -15,6 +15,8 @@
 //! natively; its default null order (`ASC NULLS LAST`, `DESC NULLS FIRST`) is
 //! Nova's. The conformance tests in `tests/planner.rs` check the results.
 
+mod context;
+mod functions;
 mod lower;
 pub mod policy;
 mod semantics;
@@ -96,7 +98,15 @@ impl NovaSession {
                 ctx.register_udf(semantics::null_strict(f));
             }
         }
-        ctx.register_udf(policy::current_role(None));
+        for f in [
+            context::current_role(None),
+            context::current_user(None),
+            context::current_database("nova"),
+            context::current_schema("public"),
+            context::uuid_random(),
+        ] {
+            ctx.register_udf(f);
+        }
         NovaSession {
             ctx,
             role: None,
@@ -108,8 +118,14 @@ impl NovaSession {
     pub fn set_role(&mut self, role: impl Into<String>) {
         let role = role.into();
         self.ctx
-            .register_udf(policy::current_role(Some(role.clone())));
+            .register_udf(context::current_role(Some(role.clone())));
         self.role = Some(role);
+    }
+
+    /// Sets the signed-in user that `CURRENT_USER()` returns.
+    pub fn set_user(&mut self, user: impl Into<String>) {
+        self.ctx
+            .register_udf(context::current_user(Some(user.into())));
     }
 
     /// The active role, if one is set.
@@ -307,7 +323,10 @@ fn arrow_error(a: &ArrowError) -> NovaError {
 
 /// The candidate closest to a misspelled name, if any is close enough to be
 /// the likely intent: at most one edit per three characters, at least one.
-fn closest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+pub(crate) fn closest<'a>(
+    name: &str,
+    candidates: impl Iterator<Item = &'a str>,
+) -> Option<&'a str> {
     let limit = (name.chars().count() / 3).max(1);
     let mut best: Option<(usize, &str)> = None;
     for c in candidates {

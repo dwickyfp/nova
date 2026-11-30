@@ -3561,6 +3561,7 @@ dependencies = [
  "parquet-variant-compute",
  "sqlparser",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

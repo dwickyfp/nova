@@ -358,7 +358,7 @@ same rules and are listed in their own ADR.
 | | `STDDEV_SAMP`, `STDDEV_POP`, `VAR_SAMP`, `VAR_POP` | — | `STDDEV`, `VARIANCE` |
 | | `MEDIAN`, `PERCENTILE_CONT`, `PERCENTILE_DISC` | — | `PERCENTILE`, `QUANTILE` |
 | | `APPROX_COUNT_DISTINCT`, `APPROX_PERCENTILE` | — | `APPROX_DISTINCT`, `NDV`, `HLL` |
-| | `ANY_VALUE`, `BOOL_AND`, `BOOL_OR`, `MIN_BY`, `MAX_BY` | — | `ARBITRARY`, `BOOLAND_AGG`, `BOOLOR_AGG`, `EVERY`, `ARG_MIN`, `ARG_MAX` |
+| | `ANY_VALUE`, `BOOL_AND`, `BOOL_OR`, `MIN_BY`, `MAX_BY`, `GROUPING` | — | `ARBITRARY`, `BOOLAND_AGG`, `BOOLOR_AGG`, `EVERY`, `ARG_MIN`, `ARG_MAX` |
 | Window | `ROW_NUMBER`, `RANK`, `DENSE_RANK`, `PERCENT_RANK`, `CUME_DIST`, `NTILE`, `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE` | — | — |
 | Hash and mask | `MD5`, `SHA2(x, bits)` | ✓ | `SHA256`, `SHA1` |
 | | `MASK_SHAPE`, `MASK_HASH`, `MASK_YEAR` (Ranger mask semantics) | ✓ | — |
@@ -621,9 +621,26 @@ DataFusion 56 plans `QUALIFY`, `GROUP BY ALL`, `* EXCLUDE`, `* REPLACE`,
 natively, and its default null order matches Nova's. Engine errors map to the
 §5 catalog without engine text; a fault no code covers is
 `NOVA_INTERNAL_ERROR`. Not yet lowered: the `RelationPlanner` forms
-(`AT/BEFORE`, `CHANGES`, `SAMPLE`, `FLATTEN`), the §4 function signatures and
-the `ExprPlanner` rows other than variant paths. The registry lists them as
-pending.
+(`AT/BEFORE`, `CHANGES`, `SAMPLE`, `FLATTEN`) and the `ExprPlanner` rows other
+than variant paths. The registry lists them as pending.
+
+Canonical functions (`plan/functions.rs`). The lowering pass checks every
+call against the §4 list, so only Nova names reach DataFusion. A function
+DataFusion implements under the same name is left as written; one it
+implements under another name is renamed (`ARRAY_SIZE` to `cardinality`,
+`APPROX_COUNT_DISTINCT` to `approx_distinct`); one with another shape is
+lowered to the expression it means (`IFF` to `CASE`, `COUNT_IF` to a filtered
+`COUNT`, `LISTAGG` to `string_agg`, `GET_PATH` to a variant path, `SIGN` to an
+`INT`). Nova registers `TRY_PARSE_JSON`, `TO_JSON`, `VARIANT_TYPE`,
+`IS_ARRAY`, `IS_OBJECT`, the context functions and `UUID_RANDOM` itself.
+`VARIANT_TYPE` returns the Nova type name of the value; a JSON number with a
+fraction is a `DOUBLE`. `CURRENT_USER()` fails when the session has no
+signed-in user, as `CURRENT_ROLE()` does without an active role. `AVG` over
+an integer is `DECIMAL(38,4)`. A name outside the list is
+`NOVA_OBJECT_NOT_FOUND` with a `did you mean` hint, a synonym is
+`NOVA_SYNONYM_NOT_ALLOWED`, and a §4 function not yet lowered (the remaining
+date, object and mask functions, `PERCENTILE_DISC`, `CURRENT_QUERY_ID`) is
+`NOVA_FEATURE_UNSUPPORTED`.
 
 Expression semantics (`plan/semantics.rs`) are analyzer rules around
 DataFusion's type coercion. Before coercion, a comparison or arithmetic

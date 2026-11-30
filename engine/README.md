@@ -118,8 +118,9 @@ Good to know:
 ## Conformance
 
 `crates/nova-sql/conformance/registry.tsv` lists every ADR-002 conformance ID
-with its status (`pass`, `frontend` or `pending`) and the test file that
-proves it. A test keeps the list identical to
+with its status (`pass`, `frontend` or `pending`), the test file that
+proves it and, for an ID that is not `pass`, the lane and wave that closes it
+(`A-W1` is Lane A, wave 1; `A-P2` is a phase-2 item). A test keeps the list identical to
 [grammar/conformance.md](../docs/architecture/native-engine/grammar/conformance.md).
 Print coverage per family with:
 
