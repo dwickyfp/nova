@@ -12,6 +12,7 @@ use arrow::array::{Int32Array, RecordBatch, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::util::display::{ArrayFormatter, FormatOptions};
 use arrow_flight::sql::client::FlightSqlServiceClient;
+use arrow_flight::sql::{CommandGetDbSchemas, CommandGetTables};
 use datafusion::parquet::arrow::ArrowWriter;
 use futures::TryStreamExt;
 use sha2::{Digest, Sha256};
@@ -60,13 +61,14 @@ fn password_hash(salt: &str, password: &str) -> String {
 }
 
 /// alice may use analyst (eng rows, salary hidden) and auditor (names
-/// masked); bob's role reader has no grant on emp.
+/// masked, and `nova.hr.pay`); bob's role reader has no grant at all.
 fn config(dir: &Path, listen: &str, row_filter: &str) -> PathBuf {
     let emp = dir.join("emp.parquet");
     write_emp(&emp);
     let text = serde_json::json!({
         "listen": listen,
-        "tables": [{"name": "nova.public.emp", "parquet": emp}],
+        "tables": [{"name": "nova.public.emp", "parquet": emp},
+                   {"name": "nova.hr.pay", "parquet": emp}],
         "users": [
             {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
              "default_role": "analyst", "roles": ["analyst", "auditor"]},
@@ -77,7 +79,7 @@ fn config(dir: &Path, listen: &str, row_filter: &str) -> PathBuf {
             {"name": "analyst", "grants": [{"table": "nova.public.emp",
               "row_filter": row_filter, "masks": {"salary": "NULL"}}]},
             {"name": "auditor", "grants": [{"table": "nova.public.emp",
-              "masks": {"name": "'***'"}}]},
+              "masks": {"name": "'***'"}}, {"table": "nova.hr.pay"}]},
             {"name": "reader", "grants": []}
         ]
     });
@@ -243,6 +245,160 @@ fn serves_the_configured_tables_under_the_static_policy() {
             .success()
     );
     assert!(exited(&mut child).success());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Every row of a listing's result, read through its ticket.
+async fn listing(
+    c: &mut FlightSqlServiceClient<Channel>,
+    info: Result<arrow_flight::FlightInfo, arrow_flight::error::FlightError>,
+) -> Result<Vec<RecordBatch>, Code> {
+    let info = info.map_err(code)?;
+    let ticket = info.endpoint[0].ticket.clone().unwrap();
+    c.do_get(ticket)
+        .await
+        .map_err(code)?
+        .try_collect()
+        .await
+        .map_err(code)
+}
+
+async fn catalogs(c: &mut FlightSqlServiceClient<Channel>) -> Result<Vec<String>, Code> {
+    let info = c.get_catalogs().await;
+    Ok(rows(&listing(c, info).await?))
+}
+
+async fn schemas(c: &mut FlightSqlServiceClient<Channel>) -> Result<Vec<String>, Code> {
+    let info = c.get_db_schemas(CommandGetDbSchemas::default()).await;
+    Ok(rows(&listing(c, info).await?))
+}
+
+/// `catalog.schema.table type` and, with `include_schema`, the columns as
+/// `name:type:nullable`.
+async fn tables(
+    c: &mut FlightSqlServiceClient<Channel>,
+    include_schema: bool,
+) -> Result<Vec<String>, Code> {
+    let info = c
+        .get_tables(CommandGetTables {
+            include_schema,
+            ..Default::default()
+        })
+        .await;
+    let batches = listing(c, info).await?;
+    let mut out = vec![];
+    for b in &batches {
+        let text = |i: usize, r: usize| {
+            b.column(i)
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .unwrap()
+                .value(r)
+                .to_owned()
+        };
+        for r in 0..b.num_rows() {
+            let mut line = format!(
+                "{}.{}.{} {}",
+                text(0, r),
+                text(1, r),
+                text(2, r),
+                text(3, r)
+            );
+            if include_schema {
+                let bytes = b
+                    .column(4)
+                    .as_any()
+                    .downcast_ref::<arrow::array::BinaryArray>()
+                    .unwrap()
+                    .value(r);
+                let schema = arrow::ipc::convert::try_schema_from_ipc_buffer(bytes).unwrap();
+                for f in schema.fields() {
+                    line += &format!(" {}:{}:{}", f.name(), f.data_type(), f.is_nullable());
+                }
+            }
+            out.push(line);
+        }
+    }
+    Ok(out)
+}
+
+#[test]
+fn catalog_listings_show_what_the_active_role_may_read() {
+    let dir = dir();
+    let (mut child, address) = start(&config(&dir, "127.0.0.1:0", "dept = 'eng'"));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+
+        // Signed out, nothing is listed.
+        let mut anonymous = FlightSqlServiceClient::new(channel.clone());
+        assert_eq!(catalogs(&mut anonymous).await, Err(Code::Unauthenticated));
+
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        assert_eq!(catalogs(&mut alice).await, Ok(vec!["nova".into()]));
+        assert_eq!(schemas(&mut alice).await, Ok(vec!["nova|public".into()]));
+        assert_eq!(
+            tables(&mut alice, false).await,
+            Ok(vec!["nova.public.emp TABLE".into()])
+        );
+        // The schema is the one a read returns: salary is masked to NULL.
+        let read = alice
+            .execute("select * from nova.public.emp".into(), None)
+            .await
+            .unwrap()
+            .try_decode_schema()
+            .unwrap();
+        let mut expected = "nova.public.emp TABLE".to_owned();
+        for f in read.fields() {
+            expected += &format!(" {}:{}:{}", f.name(), f.data_type(), f.is_nullable());
+        }
+        assert!(expected.ends_with(" salary:Int32:true"), "{expected}");
+        assert_eq!(tables(&mut alice, true).await, Ok(vec![expected]));
+
+        // Another role, another listing.
+        alice
+            .execute_update("use role auditor".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            schemas(&mut alice).await,
+            Ok(vec!["nova|hr".into(), "nova|public".into()])
+        );
+        assert_eq!(
+            tables(&mut alice, false).await,
+            Ok(vec![
+                "nova.hr.pay TABLE".into(),
+                "nova.public.emp TABLE".into()
+            ])
+        );
+        // Filters narrow what the role may see, never widen it.
+        let info = alice
+            .get_tables(CommandGetTables {
+                db_schema_filter_pattern: Some("h%".into()),
+                ..Default::default()
+            })
+            .await;
+        let filtered = listing(&mut alice, info).await.unwrap();
+        assert_eq!(filtered.iter().map(|b| b.num_rows()).sum::<usize>(), 1);
+
+        // bob's role has no grant: no catalog, schema or table is listed.
+        let mut bob = FlightSqlServiceClient::new(channel.clone());
+        bob.handshake("bob", "bob-pw").await.unwrap();
+        assert_eq!(catalogs(&mut bob).await, Ok(vec![]));
+        assert_eq!(schemas(&mut bob).await, Ok(vec![]));
+        assert_eq!(tables(&mut bob, true).await, Ok(vec![]));
+    });
+    drop(rt);
+    child.kill().ok();
+    child.wait().ok();
     std::fs::remove_dir_all(&dir).ok();
 }
 
