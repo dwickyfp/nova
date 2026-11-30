@@ -21,6 +21,7 @@
 //! change whose result equals an earlier schema or spec (dropping a column
 //! that was just added) selects that one, as the catalog would.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use iceberg::spec::{
@@ -470,4 +471,31 @@ async fn gated(
         log::warn!("commit gate of {table} not released after ALTER: {e}");
     }
     r
+}
+
+/// Sets `properties` on `table` (other properties are kept).
+pub async fn set_properties(
+    c: &Coordinator,
+    table: &str,
+    properties: &BTreeMap<String, String>,
+) -> Result<AlterReport> {
+    let ident = parse_ident(table)?;
+    gated(c, table, async |c: &Coordinator| {
+        let base = c.load(&ident).await?;
+        let requirements = vec![TableRequirement::UuidMatch {
+            uuid: base.metadata().uuid(),
+        }];
+        let updates = vec![TableUpdate::SetProperties {
+            updates: properties.clone().into_iter().collect(),
+        }];
+        let landed = |t: &Table| {
+            let p = t.metadata().properties();
+            properties
+                .iter()
+                .all(|(k, v)| p.get(k) == Some(v))
+                .then_some(0)
+        };
+        send(c, &ident, table, requirements, updates, landed).await
+    })
+    .await
 }

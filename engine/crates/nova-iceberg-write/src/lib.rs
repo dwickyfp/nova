@@ -27,6 +27,7 @@ pub mod exec;
 pub mod expire;
 pub mod files;
 pub mod intent;
+pub mod manifests;
 pub mod merge;
 pub mod orphan;
 pub mod pins;
