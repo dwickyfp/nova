@@ -50,7 +50,13 @@ fn call(name: &str, args: Vec<Expr>) -> Expr {
     })
 }
 
-/// Rewrites type references and variant paths in place.
+/// Whether a call names a function (unquoted, one part).
+fn is_call(f: &Function, name: &str) -> bool {
+    matches!(f.name.0.as_slice(), [ObjectNamePart::Identifier(id)]
+        if id.quote_style.is_none() && id.value.eq_ignore_ascii_case(name))
+}
+
+/// Rewrites type references, variant paths and `EQUAL_NULL` in place.
 pub(crate) fn lower_expressions(query: &mut Query, refs: &[NovaType]) -> Result<(), NovaError> {
     let flow = visit_expressions_mut(query, |e| {
         match e {
@@ -67,6 +73,26 @@ pub(crate) fn lower_expressions(query: &mut Query, refs: &[NovaType]) -> Result<
                     };
                     *name = internal_name(RESOLVED_TYPE);
                     *modifiers = vec![t.to_string()];
+                }
+            }
+            // EQUAL_NULL(a, b) is a IS NOT DISTINCT FROM b.
+            Expr::Function(f) if is_call(f, "equal_null") => {
+                if let FunctionArguments::List(list) = &mut f.args
+                    && let [
+                        FunctionArg::Unnamed(FunctionArgExpr::Expr(a)),
+                        FunctionArg::Unnamed(FunctionArgExpr::Expr(b)),
+                    ] = list.args.as_mut_slice()
+                {
+                    let (a, b) = (
+                        std::mem::replace(a, Expr::value(Value::Null)),
+                        std::mem::replace(b, Expr::value(Value::Null)),
+                    );
+                    *e = Expr::IsNotDistinctFrom(Box::new(a), Box::new(b));
+                } else {
+                    return ControlFlow::Break(NovaError::new(
+                        ErrorCode::SyntaxError,
+                        "equal_null takes two arguments",
+                    ));
                 }
             }
             Expr::JsonAccess { value, path } => {

@@ -625,6 +625,19 @@ natively, and its default null order matches Nova's. Engine errors map to the
 the `ExprPlanner` rows other than variant paths. The registry lists them as
 pending.
 
+Expression semantics (`plan/semantics.rs`) are analyzer rules around
+DataFusion's type coercion. Before coercion, a comparison or arithmetic
+operator with a string on one side and a number, date, time or boolean on the
+other is `NOVA_TYPE_MISMATCH`; integer `/` integer divides as `DECIMAL`; and
+`SUM` over an integer widens to `DECIMAL(38,0)`. After coercion, integer `+`,
+`-`, `*` and negation use checked kernels, so overflow is
+`NOVA_NUMERIC_OUT_OF_RANGE` instead of wrapping. A numeric literal with a
+decimal point is an exact `DECIMAL`. `GREATEST` and `LEAST` return `NULL` when
+any argument is `NULL`, and `EQUAL_NULL(a, b)` lowers to
+`a IS NOT DISTINCT FROM b`. A missing column gets a `did you mean` hint from
+the columns in scope. Until LANG-002 freezes the decimal rule table, decimal
+result scales are DataFusion 56's.
+
 DataFusion's `enable_ident_normalization` stays on, which gives the lowercase
 folding of Q1 without Nova code. Platform statements (DDL, stream, task,
 dynamic table, policy, grant, maintenance) never reach `SqlToRel`; they go to

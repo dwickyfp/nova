@@ -369,3 +369,190 @@ fn nova_types_plan_to_their_arrow_types() {
     assert_eq!(types[4], "Utf8View");
     assert!(types[5].starts_with("List(Int64"), "{}", types[5]);
 }
+
+/// The full error for a failing query.
+fn error(sql: &str) -> nova_sql::NovaError {
+    match execute(sql) {
+        Ok(_) => panic!("{sql} succeeded"),
+        Err(e) => e,
+    }
+}
+
+/// NSQL-EXPR-004: `'1' + 1` is `NOVA_TYPE_MISMATCH`; strings never convert
+/// implicitly to numbers, dates or timestamps.
+#[test]
+fn nsql_expr_004_no_implicit_string_conversion() {
+    for sql in [
+        "select '1' + 1",
+        "select 1 = '1'",
+        "select salary from emp where salary > '100'",
+        "select date '2026-11-30' = '2026-11-30'",
+        "select 2 between '1' and 3",
+    ] {
+        let e = error(sql);
+        assert_eq!(e.code, ErrorCode::TypeMismatch, "{sql}");
+        assert!(e.hint.is_some(), "{sql}");
+    }
+    // Explicit casts and typed literals are the fix.
+    assert_eq!(
+        rows("select '1'::int + 1 as a, date '2026-11-30' = '2026-11-30'::date as b"),
+        ["2|true"]
+    );
+}
+
+/// NSQL-EXPR-009: integer division returns DECIMAL; division by zero is
+/// `NOVA_DIVISION_BY_ZERO`.
+#[test]
+fn nsql_expr_009_integer_division_is_decimal() {
+    let batches = execute("select 7 / 2 as q, 1::smallint / 3::int as r").unwrap();
+    let schema = batches[0].schema();
+    for f in schema.fields() {
+        assert!(
+            matches!(f.data_type(), DataType::Decimal128(..)),
+            "{}: {}",
+            f.name(),
+            f.data_type()
+        );
+    }
+    let r = rows("select 7 / 2, -7 / 2, salary / 1000 from emp where name = 'ana'");
+    assert_eq!(r.len(), 1);
+    let parts: Vec<f64> = r[0].split('|').map(|v| v.parse().unwrap()).collect();
+    assert_eq!(parts[..2], [3.5, -3.5]);
+    assert!((parts[2] - 0.3).abs() < 1e-9);
+    for sql in [
+        "select 1 / 0",
+        "select salary / (salary - salary) from emp",
+        "select 1.5 / 0",
+    ] {
+        assert_eq!(fails(sql), ErrorCode::DivisionByZero, "{sql}");
+    }
+}
+
+/// NSQL-EXPR-010: `IS [NOT] DISTINCT FROM` and `EQUAL_NULL` agree on NULL
+/// inputs.
+#[test]
+fn nsql_expr_010_distinct_from_and_equal_null_agree() {
+    let pairs = [
+        ("1", "1"),
+        ("1", "2"),
+        ("1", "null"),
+        ("null", "1"),
+        ("null", "null"),
+    ];
+    for (a, b) in pairs {
+        let sql = format!(
+            "select {a}::int is not distinct from {b}::int as x, \
+             equal_null({a}::int, {b}::int) as y, {a}::int is distinct from {b}::int as z"
+        );
+        let r = rows(&sql);
+        let v: Vec<&str> = r[0].split('|').collect();
+        assert_eq!(v[0], v[1], "{sql}");
+        assert_ne!(v[0], v[2], "{sql}");
+        assert_ne!(v[0], "NULL", "{sql}");
+    }
+    assert_eq!(rows("select equal_null(null::int, null::int)"), ["true"]);
+}
+
+/// NSQL-TYPE-002: `INT`, `BIGINT` and `SMALLINT` overflow is
+/// `NOVA_NUMERIC_OUT_OF_RANGE` and never wraps.
+#[test]
+fn nsql_type_002_integer_overflow_fails() {
+    for sql in [
+        "select 2147483647::int + 1::int",
+        "select 9223372036854775807::bigint + 1::bigint",
+        "select (-9223372036854775807)::bigint - 2::bigint",
+        "select 32767::smallint + 1::smallint",
+        "select 200::smallint * 200::smallint",
+        "select salary * 10000000 * 10000000 * 1000 from emp",
+        "select 3000000000::bigint::int",
+        "select -x from (values ((-9223372036854775807)::bigint - 1::bigint)) as v(x)",
+        "select abs(x) from (values ((-2147483647)::int - 1::int)) as v(x)",
+    ] {
+        assert_eq!(fails(sql), ErrorCode::NumericOutOfRange, "{sql}");
+    }
+    assert_eq!(
+        rows("select 2147483646::int + 1::int as a, 32766::smallint + 1::smallint as b"),
+        ["2147483647|32767"]
+    );
+    // SUM over an integer widens to DECIMAL(38,0) instead of wrapping.
+    let sum = "select sum(x) as s from (values (9223372036854775807::bigint), (1::bigint)) as v(x)";
+    assert_eq!(rows(sum), ["9223372036854775808"]);
+    assert_eq!(
+        execute(sum).unwrap()[0].schema().field(0).data_type(),
+        &DataType::Decimal128(38, 0)
+    );
+}
+
+/// NSQL-TYPE-005: decimal rounding is half away from zero at the target
+/// scale.
+#[test]
+fn nsql_type_005_decimal_rounds_half_away_from_zero() {
+    assert_eq!(
+        rows(
+            "select 1.005::decimal(10,2), -1.005::decimal(10,2), 1.004::decimal(10,2), \
+             2.5::decimal(10,0), -2.5::decimal(10,0), 0.125::decimal(10,2)"
+        ),
+        ["1.01|-1.01|1.00|3|-3|0.13"]
+    );
+    // A numeric literal with a decimal point is exact.
+    assert_eq!(rows("select 0.1 + 0.2 = 0.3"), ["true"]);
+}
+
+/// NSQL-FN-004: `GREATEST` and `LEAST` return NULL when any argument is NULL.
+#[test]
+fn nsql_fn_004_greatest_least_null() {
+    assert_eq!(
+        rows(
+            "select greatest(1, 3, 2), least(1, 3, 2), greatest(1, null, 2), \
+             least(null::int, 1)"
+        ),
+        ["3|1|NULL|NULL"]
+    );
+    assert_eq!(
+        rows("select greatest(x, 1) from n order by x"),
+        ["1", "2", "NULL"]
+    );
+}
+
+/// NSQL-QRY-014: `IGNORE NULLS` on `LAG`, `LEAD`, `FIRST_VALUE` and
+/// `LAST_VALUE`.
+#[test]
+fn nsql_qry_014_ignore_nulls() {
+    let sql = "with t as (select * from (values (1, 10), (2, null), (3, 30), (4, null)) as v(k, x)) \
+               select k, \
+               lag(x) ignore nulls over (order by k), \
+               lead(x) ignore nulls over (order by k), \
+               first_value(x) ignore nulls over (order by k desc rows between unbounded preceding and unbounded following), \
+               last_value(x) ignore nulls over (order by k rows between unbounded preceding and unbounded following) \
+               from t order by k";
+    assert_eq!(
+        rows(sql),
+        [
+            "1|NULL|30|30|30",
+            "2|10|30|30|30",
+            "3|10|NULL|30|30",
+            "4|30|NULL|30|30"
+        ]
+    );
+    // Without IGNORE NULLS the nulls are returned.
+    assert_eq!(
+        rows(
+            "with t as (select * from (values (1, 10), (2, null), (3, 30)) as v(k, x)) \
+             select lag(x) over (order by k) from t order by k"
+        ),
+        ["NULL", "10", "NULL"]
+    );
+}
+
+/// NSQL-ERR-003: a misspelled column gets a `did you mean` hint.
+#[test]
+fn nsql_err_003_did_you_mean() {
+    let e = error("select salry from emp");
+    assert_eq!(e.code, ErrorCode::ColumnNotFound);
+    assert_eq!(e.hint.as_deref(), Some("did you mean salary?"));
+    assert_eq!(
+        error("select naem from emp").hint.as_deref(),
+        Some("did you mean name?")
+    );
+    assert_eq!(error("select zzzz from emp").hint, None);
+}

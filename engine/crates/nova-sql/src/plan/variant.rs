@@ -14,13 +14,11 @@ use arrow::compute::CastOptions;
 use arrow::datatypes::{DataType, Field, FieldRef};
 use arrow::util::display::FormatOptions;
 use datafusion::common::config::ConfigOptions;
-use datafusion::common::tree_node::{Transformed, TreeNode};
+use datafusion::common::tree_node::Transformed;
 use datafusion::common::{DFSchema, Result as DfResult, ScalarValue, plan_err};
 use datafusion::logical_expr::ExprSchemable;
 use datafusion::logical_expr::expr::ScalarFunction;
-use datafusion::logical_expr::expr_rewriter::NamePreserver;
 use datafusion::logical_expr::planner::{ExprPlanner, PlannerResult, RawFieldAccessExpr};
-use datafusion::logical_expr::utils::merge_schema;
 use datafusion::logical_expr::{
     Cast, ColumnarValue, Expr, GetFieldAccess, LogicalPlan, ReturnFieldArgs, ScalarFunctionArgs,
     ScalarUDF, ScalarUDFImpl, Signature, TryCast, Volatility,
@@ -31,6 +29,7 @@ use parquet_variant_compute::{
     GetOptions, VariantArray, cast_to_variant, json_to_variant, variant_get,
 };
 
+use super::semantics::rewrite_plan;
 use super::types::{is_variant, variant_field};
 
 /// `nova$variant_get(v, key, ...)`: the variant at a path of literal keys
@@ -370,24 +369,7 @@ impl NovaVariantCasts {
 
 impl AnalyzerRule for NovaVariantCasts {
     fn analyze(&self, plan: LogicalPlan, _config: &ConfigOptions) -> DfResult<LogicalPlan> {
-        plan.transform_up_with_subqueries(|node| {
-            if matches!(node, LogicalPlan::TableScan(_)) {
-                return Ok(Transformed::no(node));
-            }
-            let schema = merge_schema(&node.inputs());
-            let names = NamePreserver::new(&node);
-            let out = node.map_expressions(|e| {
-                let name = names.save(&e);
-                let t = e.transform_up(|e| Self::rewrite(e, &schema))?;
-                Ok(t.update_data(|e| name.restore(e)))
-            })?;
-            if out.transformed {
-                out.map_data(|p| p.recompute_schema())
-            } else {
-                Ok(out)
-            }
-        })
-        .map(|t| t.data)
+        rewrite_plan(plan, &Self::rewrite)
     }
 
     fn name(&self) -> &str {
