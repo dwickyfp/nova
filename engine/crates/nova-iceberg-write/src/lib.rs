@@ -22,6 +22,7 @@
 pub mod actions;
 pub mod alter;
 pub mod compaction;
+pub mod deletes;
 pub mod dv;
 pub mod exec;
 pub mod expire;
