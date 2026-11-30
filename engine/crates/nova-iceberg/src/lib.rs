@@ -15,6 +15,7 @@ pub mod exec;
 pub mod filters;
 pub mod planner;
 pub mod provider;
+pub mod stats;
 pub mod storage;
 pub mod task;
 
