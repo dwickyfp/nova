@@ -16,12 +16,17 @@ use nova_iceberg::{StorageProfile, StorageProfiles};
 
 /// Storage profile name for the test bucket.
 pub const LAKE_PROFILE: &str = "lake";
-/// Root of every table the test catalog manages.
-pub const LAKE_ROOT: &str = "s3://nova-research/warehouse";
-/// The test bucket.
-pub const LAKE_BUCKET: &str = "nova-research";
-const S3_ENDPOINT: &str = "http://127.0.0.1:29100";
-const POLARIS_URI: &str = "http://127.0.0.1:28181/api/catalog";
+/// Connection settings the env file may override; the defaults are the
+/// official stack's (`engine/test-stack/`).
+const DEFAULTS: [(&str, &str); 4] = [
+    ("NOVA_TEST_S3_ENDPOINT", "http://127.0.0.1:29110"),
+    (
+        "NOVA_TEST_POLARIS_URI",
+        "http://127.0.0.1:28191/api/catalog",
+    ),
+    ("NOVA_TEST_CATALOG", "nova_test"),
+    ("NOVA_TEST_BUCKET", "nova-test"),
+];
 
 pub struct TestStack {
     env: HashMap<String, String>,
@@ -52,14 +57,30 @@ impl TestStack {
         self.env
             .get(key)
             .cloned()
+            .or_else(|| {
+                DEFAULTS
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| v.to_string())
+            })
             .unwrap_or_else(|| panic!("{key} missing from the test stack env file"))
+    }
+
+    /// The bucket every test table lives in.
+    pub fn bucket(&self) -> String {
+        self.get("NOVA_TEST_BUCKET")
+    }
+
+    /// Root of every table the test catalog manages.
+    pub fn lake_root(&self) -> String {
+        format!("s3://{}/warehouse", self.bucket())
     }
 
     /// The Polaris catalog, as the bootstrap principal.
     pub fn catalog_config(&self) -> RestCatalogConfig {
         RestCatalogConfig {
-            uri: POLARIS_URI.into(),
-            warehouse: "nova_research".into(),
+            uri: self.get("NOVA_TEST_POLARIS_URI"),
+            warehouse: self.get("NOVA_TEST_CATALOG"),
             credential: format!("root:{}", self.get("POLARIS_ROOT_SECRET")),
             scope: "PRINCIPAL_ROLE:ALL".into(),
         }
@@ -68,8 +89,8 @@ impl TestStack {
     fn profile(&self, access: &str, secret: &str) -> StorageProfiles {
         StorageProfiles::new().with_profile(
             LAKE_PROFILE,
-            StorageProfile::s3(LAKE_ROOT)
-                .with_private_prop("s3.endpoint", S3_ENDPOINT)
+            StorageProfile::s3(self.lake_root())
+                .with_private_prop("s3.endpoint", self.get("NOVA_TEST_S3_ENDPOINT"))
                 .with_private_prop("s3.region", "us-east-1")
                 .with_private_prop("s3.path-style-access", "true")
                 .with_private_prop("s3.access-key-id", self.get(access))

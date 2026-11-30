@@ -1,0 +1,712 @@
+//! Planner conformance: Nova queries run through DataFusion with the Nova
+//! planner hooks and return the expected rows (ADR-002 §6.3).
+
+use std::sync::Arc;
+
+use arrow::array::{ArrayRef, Int32Array, RecordBatch, StringArray};
+use arrow::datatypes::{DataType, Field, Schema};
+use arrow::util::display::{ArrayFormatter, FormatOptions};
+use datafusion::datasource::MemTable;
+use nova_sql::ErrorCode;
+use nova_sql::plan::NovaSession;
+
+/// A session with `emp(dept, name, salary)` and `n(x)` in `nova.public`.
+fn session() -> NovaSession {
+    let s = NovaSession::new();
+    let emp = Arc::new(Schema::new(vec![
+        Field::new("dept", DataType::Utf8, true),
+        Field::new("name", DataType::Utf8, true),
+        Field::new("salary", DataType::Int32, true),
+    ]));
+    let cols: Vec<ArrayRef> = vec![
+        Arc::new(StringArray::from(vec!["eng", "eng", "ops", "ops", "ops"])),
+        Arc::new(StringArray::from(vec!["ana", "bo", "cy", "di", "ed"])),
+        Arc::new(Int32Array::from(vec![300, 200, 100, 250, 150])),
+    ];
+    register(&s, "emp", emp, cols);
+    let n = Arc::new(Schema::new(vec![Field::new("x", DataType::Int32, true)]));
+    register(
+        &s,
+        "n",
+        n,
+        vec![Arc::new(Int32Array::from(vec![Some(2), None, Some(1)]))],
+    );
+    s
+}
+
+fn register(s: &NovaSession, name: &str, schema: Arc<Schema>, cols: Vec<ArrayRef>) {
+    let batch = RecordBatch::try_new(schema.clone(), cols).unwrap();
+    let table = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
+    s.context().register_table(name, Arc::new(table)).unwrap();
+}
+
+/// Runs a query to completion. Unoptimized DataFusion builds need more stack
+/// than a test thread has, so the query runs on its own thread.
+fn execute(sql: &str) -> nova_sql::error::Result<Vec<RecordBatch>> {
+    let sql = sql.to_owned();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            rt.block_on(session().collect(&sql))
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// Column names and rows, each row as `a|b|c` with `NULL` for SQL NULL.
+fn run(sql: &str) -> (Vec<String>, Vec<String>) {
+    let batches = execute(sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+    let names = batches
+        .first()
+        .map(|b| {
+            b.schema()
+                .fields()
+                .iter()
+                .map(|f| f.name().clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    let options = FormatOptions::default().with_null("NULL");
+    let mut rows = Vec::new();
+    for b in &batches {
+        let fmts: Vec<_> = b
+            .columns()
+            .iter()
+            .map(|c| ArrayFormatter::try_new(c.as_ref(), &options).unwrap())
+            .collect();
+        for r in 0..b.num_rows() {
+            rows.push(
+                fmts.iter()
+                    .map(|f| f.value(r).to_string())
+                    .collect::<Vec<_>>()
+                    .join("|"),
+            );
+        }
+    }
+    (names, rows)
+}
+
+/// The result column types.
+fn types(sql: &str) -> Vec<DataType> {
+    let batches = execute(sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+    batches[0]
+        .schema()
+        .fields()
+        .iter()
+        .map(|f| f.data_type().clone())
+        .collect()
+}
+
+fn rows(sql: &str) -> Vec<String> {
+    run(sql).1
+}
+
+fn sorted(sql: &str) -> Vec<String> {
+    let mut r = rows(sql);
+    r.sort();
+    r
+}
+
+fn fails(sql: &str) -> ErrorCode {
+    match execute(sql) {
+        Ok(_) => panic!("{sql} succeeded"),
+        Err(e) => e.code,
+    }
+}
+
+/// NSQL-QRY-001: `QUALIFY` on `ROW_NUMBER()` keeps one row per partition.
+#[test]
+fn nsql_qry_001_qualify_keeps_one_row_per_partition() {
+    assert_eq!(
+        rows(
+            "select dept, name from emp \
+             qualify row_number() over (partition by dept order by salary desc) = 1 \
+             order by dept"
+        ),
+        ["eng|ana", "ops|di"]
+    );
+    // QUALIFY may reference a select alias.
+    assert_eq!(
+        rows(
+            "select name, rank() over (order by salary) as r from emp \
+             qualify r <= 2 order by r"
+        ),
+        ["cy|1", "ed|2"]
+    );
+}
+
+/// NSQL-QRY-002: `GROUP BY ALL` groups by every non-aggregate select item.
+#[test]
+fn nsql_qry_002_group_by_all() {
+    assert_eq!(
+        sorted("select dept, count(*) as n, sum(salary) as total from emp group by all"),
+        ["eng|2|500", "ops|3|500"]
+    );
+    assert_eq!(
+        sorted(
+            "select upper(dept) as d, salary > 150 as high, count(*) as n \
+             from emp group by all"
+        ),
+        ["ENG|true|2", "OPS|false|2", "OPS|true|1"]
+    );
+}
+
+/// NSQL-QRY-003: `* EXCLUDE`, `* REPLACE`, `* RENAME` and `* ILIKE` produce
+/// the expected columns in order.
+#[test]
+fn nsql_qry_003_star_modifiers() {
+    let q = |sql: &str| run(&format!("{sql} from emp e where name = 'ana'"));
+    assert_eq!(
+        q("select * exclude (salary)"),
+        (vec!["dept".into(), "name".into()], vec!["eng|ana".into()])
+    );
+    assert_eq!(
+        q("select * replace (salary * 2 as salary)"),
+        (
+            vec!["dept".into(), "name".into(), "salary".into()],
+            vec!["eng|ana|600".into()]
+        )
+    );
+    assert_eq!(
+        q("select * rename (salary as pay, dept as team)"),
+        (
+            vec!["team".into(), "name".into(), "pay".into()],
+            vec!["eng|ana|300".into()]
+        )
+    );
+    assert_eq!(
+        q("select * ilike '%A%'"),
+        (vec!["name".into(), "salary".into()], vec!["ana|300".into()])
+    );
+    assert_eq!(
+        q("select * ilike 's%' replace (salary + 1 as salary) rename (salary as pay)"),
+        (vec!["pay".into()], vec!["301".into()])
+    );
+    assert_eq!(
+        q("select e.* exclude (dept) rename (name as who), 1 as one"),
+        (
+            vec!["who".into(), "salary".into(), "one".into()],
+            vec!["ana|300|1".into()]
+        )
+    );
+    // Nested: the expansion sees the columns the inner query produces.
+    assert_eq!(
+        run("with w as (select * rename (name as who) from emp) \
+             select * ilike 'w%' from w where who = 'bo'"),
+        (vec!["who".into()], vec!["bo".into()])
+    );
+    assert_eq!(
+        fails("select * rename (nope as x) from emp"),
+        ErrorCode::ColumnNotFound
+    );
+}
+
+/// NSQL-QRY-005: `UNION BY NAME` aligns by name and fills missing columns with
+/// NULL.
+#[test]
+fn nsql_qry_005_union_by_name() {
+    let (names, mut r) = run("select 1 as a, 2 as b union all by name select 3 as b, 4 as c");
+    r.sort();
+    assert_eq!(names, ["a", "b", "c"]);
+    assert_eq!(r, ["1|2|NULL", "NULL|3|4"]);
+    assert_eq!(
+        sorted("select 1 as a, 2 as b union by name select 2 as b, 1 as a"),
+        ["1|2"]
+    );
+}
+
+/// NSQL-QRY-006: `ROLLUP`, `CUBE` and `GROUPING SETS` match the expanded
+/// `UNION ALL` result.
+#[test]
+fn nsql_qry_006_grouping_sets_match_union_all() {
+    let by = |keys: &str| {
+        format!("select dept, salary > 150 as high, count(*) as n from emp group by {keys}")
+    };
+    let union = |parts: &[&str]| {
+        parts
+            .iter()
+            .map(|p| format!("select {p}, count(*) as n from emp group by all"))
+            .collect::<Vec<_>>()
+            .join(" union all ")
+    };
+    let all = "dept, salary > 150 as high";
+    let dept = "dept, cast(null as boolean) as high";
+    let high = "cast(null as varchar) as dept, salary > 150 as high";
+    let none = "cast(null as varchar) as dept, cast(null as boolean) as high";
+    assert_eq!(
+        sorted(&by("rollup (dept, salary > 150)")),
+        sorted(&union(&[all, dept, none]))
+    );
+    assert_eq!(
+        sorted(&by("cube (dept, salary > 150)")),
+        sorted(&union(&[all, dept, high, none]))
+    );
+    assert_eq!(
+        sorted(&by("grouping sets ((dept), (salary > 150))")),
+        sorted(&union(&[dept, high]))
+    );
+}
+
+/// NSQL-QRY-008: the default null order is `ASC NULLS LAST` and
+/// `DESC NULLS FIRST`.
+#[test]
+fn nsql_qry_008_default_null_order() {
+    assert_eq!(rows("select x from n order by x"), ["1", "2", "NULL"]);
+    assert_eq!(rows("select x from n order by x desc"), ["NULL", "2", "1"]);
+    assert_eq!(
+        rows("select x from n order by x asc nulls first"),
+        ["NULL", "1", "2"]
+    );
+}
+
+/// NSQL-EXPR-001: `::` binds tighter than unary minus and binary operators.
+#[test]
+fn nsql_expr_001_cast_binds_tightest() {
+    // Negating or multiplying the string first would fail.
+    assert_eq!(
+        rows("select -'5'::int as a, 2 * '3'::int as b, '1'::int + '2'::int * 2 as c"),
+        ["-5|6|5"]
+    );
+    assert_eq!(rows("select 7 - 2::bigint * 3"), ["1"]);
+}
+
+const DOC: &str = r#"{"customer": {"address": [{"city": "Oslo"}, {"city": "Bergen"}], "first name": "Ada", "amount": 12.5, "none": null}, "Customer": "upper"}"#;
+
+fn variant(select: &str) -> Vec<String> {
+    rows(&format!(
+        "with t as (select parse_json('{}') as v) select {select} from t",
+        DOC.replace('\'', "''")
+    ))
+}
+
+/// NSQL-EXPR-005: variant colon, dot, bracket and quoted-key paths return the
+/// same values.
+#[test]
+fn nsql_expr_005_variant_path_forms_agree() {
+    let forms = [
+        "v:customer.address[1].city",
+        "v['customer']['address'][1]['city']",
+        "v:\"customer\".\"address\"[1].\"city\"",
+        "v:customer['address'][1].city",
+    ];
+    for f in forms {
+        assert_eq!(variant(&format!("({f})::varchar")), ["Bergen"], "{f}");
+    }
+    assert_eq!(variant("(v:customer.\"first name\")::varchar"), ["Ada"]);
+    assert_eq!(variant("(v:customer.amount)::decimal(18,2)"), ["12.50"]);
+    // A path result is a VARIANT until cast.
+    assert_eq!(
+        variant("(v:customer.address[0])['city']::varchar"),
+        ["Oslo"]
+    );
+}
+
+/// NSQL-EXPR-006: a missing path is SQL NULL; JSON null is a variant null;
+/// `IS_VARIANT_NULL` separates them.
+#[test]
+fn nsql_expr_006_missing_path_and_variant_null() {
+    assert_eq!(
+        variant(
+            "v:customer.missing is null, v:customer.none is null, \
+             is_variant_null(v:customer.none), is_variant_null(v:customer.missing), \
+             v:customer.address[9] is null"
+        ),
+        ["true|false|true|NULL|true"]
+    );
+}
+
+/// NSQL-EXPR-007: path keys are case-sensitive.
+#[test]
+fn nsql_expr_007_path_keys_are_case_sensitive() {
+    assert_eq!(
+        variant("(v:Customer)::varchar, v:CUSTOMER is null, v:customer:City is null"),
+        ["upper|true|true"]
+    );
+}
+
+#[test]
+fn casts_from_variant_fail_or_return_null() {
+    assert_eq!(
+        variant("try_cast(v:customer.\"first name\" as int)"),
+        ["NULL"]
+    );
+    assert_eq!(
+        fails(&format!(
+            "with t as (select parse_json('{}') as v) select (v:customer.\"first name\")::int from t",
+            DOC.replace('\'', "''")
+        )),
+        ErrorCode::InvalidCast
+    );
+}
+
+#[test]
+fn engine_errors_map_to_the_catalog() {
+    assert_eq!(fails("select nope from emp"), ErrorCode::ColumnNotFound);
+    assert_eq!(fails("select 1 from nope"), ErrorCode::ObjectNotFound);
+    assert_eq!(fails("select cast('x' as int)"), ErrorCode::InvalidCast);
+    assert_eq!(
+        fails("create table t (a int)"),
+        ErrorCode::FeatureUnsupported
+    );
+    // Internal functions are not callable from SQL.
+    assert_eq!(
+        fails("select nova$variant_get(parse_json('{}'), 'a')"),
+        ErrorCode::SyntaxError
+    );
+}
+
+#[test]
+fn nova_types_plan_to_their_arrow_types() {
+    let batches = execute(
+        "select 1::smallint as a, '2026-11-30 10:00:00'::timestamp as b, \
+         '2026-11-30 10:00:00'::timestamptz(9) as c, 1.5::decimal(10,2) as d, \
+         'x'::varchar as e, cast(null as array(bigint)) as f",
+    )
+    .unwrap();
+    let schema = batches[0].schema();
+    let types: Vec<String> = schema
+        .fields()
+        .iter()
+        .map(|f| f.data_type().to_string())
+        .collect();
+    assert_eq!(types[0], "Int16");
+    assert_eq!(types[1], "Timestamp(µs)");
+    assert_eq!(types[2], "Timestamp(ns, \"UTC\")");
+    assert_eq!(types[3], "Decimal128(10, 2)");
+    assert_eq!(types[4], "Utf8View");
+    assert!(types[5].starts_with("List(Int64"), "{}", types[5]);
+}
+
+/// The full error for a failing query.
+fn error(sql: &str) -> nova_sql::NovaError {
+    match execute(sql) {
+        Ok(_) => panic!("{sql} succeeded"),
+        Err(e) => e,
+    }
+}
+
+/// NSQL-EXPR-004: `'1' + 1` is `NOVA_TYPE_MISMATCH`; strings never convert
+/// implicitly to numbers, dates or timestamps.
+#[test]
+fn nsql_expr_004_no_implicit_string_conversion() {
+    for sql in [
+        "select '1' + 1",
+        "select 1 = '1'",
+        "select salary from emp where salary > '100'",
+        "select date '2026-11-30' = '2026-11-30'",
+        "select 2 between '1' and 3",
+    ] {
+        let e = error(sql);
+        assert_eq!(e.code, ErrorCode::TypeMismatch, "{sql}");
+        assert!(e.hint.is_some(), "{sql}");
+    }
+    // Explicit casts and typed literals are the fix.
+    assert_eq!(
+        rows("select '1'::int + 1 as a, date '2026-11-30' = '2026-11-30'::date as b"),
+        ["2|true"]
+    );
+}
+
+/// NSQL-EXPR-009: integer division returns DECIMAL; division by zero is
+/// `NOVA_DIVISION_BY_ZERO`.
+#[test]
+fn nsql_expr_009_integer_division_is_decimal() {
+    let batches = execute("select 7 / 2 as q, 1::smallint / 3::int as r").unwrap();
+    let schema = batches[0].schema();
+    for f in schema.fields() {
+        assert!(
+            matches!(f.data_type(), DataType::Decimal128(..)),
+            "{}: {}",
+            f.name(),
+            f.data_type()
+        );
+    }
+    let r = rows("select 7 / 2, -7 / 2, salary / 1000 from emp where name = 'ana'");
+    assert_eq!(r.len(), 1);
+    let parts: Vec<f64> = r[0].split('|').map(|v| v.parse().unwrap()).collect();
+    assert_eq!(parts[..2], [3.5, -3.5]);
+    assert!((parts[2] - 0.3).abs() < 1e-9);
+    for sql in [
+        "select 1 / 0",
+        "select salary / (salary - salary) from emp",
+        "select 1.5 / 0",
+    ] {
+        assert_eq!(fails(sql), ErrorCode::DivisionByZero, "{sql}");
+    }
+}
+
+/// NSQL-EXPR-010: `IS [NOT] DISTINCT FROM` and `EQUAL_NULL` agree on NULL
+/// inputs.
+#[test]
+fn nsql_expr_010_distinct_from_and_equal_null_agree() {
+    let pairs = [
+        ("1", "1"),
+        ("1", "2"),
+        ("1", "null"),
+        ("null", "1"),
+        ("null", "null"),
+    ];
+    for (a, b) in pairs {
+        let sql = format!(
+            "select {a}::int is not distinct from {b}::int as x, \
+             equal_null({a}::int, {b}::int) as y, {a}::int is distinct from {b}::int as z"
+        );
+        let r = rows(&sql);
+        let v: Vec<&str> = r[0].split('|').collect();
+        assert_eq!(v[0], v[1], "{sql}");
+        assert_ne!(v[0], v[2], "{sql}");
+        assert_ne!(v[0], "NULL", "{sql}");
+    }
+    assert_eq!(rows("select equal_null(null::int, null::int)"), ["true"]);
+}
+
+/// NSQL-TYPE-002: `INT`, `BIGINT` and `SMALLINT` overflow is
+/// `NOVA_NUMERIC_OUT_OF_RANGE` and never wraps.
+#[test]
+fn nsql_type_002_integer_overflow_fails() {
+    for sql in [
+        "select 2147483647::int + 1::int",
+        "select 9223372036854775807::bigint + 1::bigint",
+        "select (-9223372036854775807)::bigint - 2::bigint",
+        "select 32767::smallint + 1::smallint",
+        "select 200::smallint * 200::smallint",
+        "select salary * 10000000 * 10000000 * 1000 from emp",
+        "select 3000000000::bigint::int",
+        "select -x from (values ((-9223372036854775807)::bigint - 1::bigint)) as v(x)",
+        "select abs(x) from (values ((-2147483647)::int - 1::int)) as v(x)",
+    ] {
+        assert_eq!(fails(sql), ErrorCode::NumericOutOfRange, "{sql}");
+    }
+    assert_eq!(
+        rows("select 2147483646::int + 1::int as a, 32766::smallint + 1::smallint as b"),
+        ["2147483647|32767"]
+    );
+    // SUM over an integer widens to DECIMAL(38,0) instead of wrapping.
+    let sum = "select sum(x) as s from (values (9223372036854775807::bigint), (1::bigint)) as v(x)";
+    assert_eq!(rows(sum), ["9223372036854775808"]);
+    assert_eq!(
+        execute(sum).unwrap()[0].schema().field(0).data_type(),
+        &DataType::Decimal128(38, 0)
+    );
+}
+
+/// NSQL-TYPE-005: decimal rounding is half away from zero at the target
+/// scale.
+#[test]
+fn nsql_type_005_decimal_rounds_half_away_from_zero() {
+    assert_eq!(
+        rows(
+            "select 1.005::decimal(10,2), -1.005::decimal(10,2), 1.004::decimal(10,2), \
+             2.5::decimal(10,0), -2.5::decimal(10,0), 0.125::decimal(10,2)"
+        ),
+        ["1.01|-1.01|1.00|3|-3|0.13"]
+    );
+    // A numeric literal with a decimal point is exact.
+    assert_eq!(rows("select 0.1 + 0.2 = 0.3"), ["true"]);
+}
+
+/// NSQL-FN-004: `GREATEST` and `LEAST` return NULL when any argument is NULL.
+#[test]
+fn nsql_fn_004_greatest_least_null() {
+    assert_eq!(
+        rows(
+            "select greatest(1, 3, 2), least(1, 3, 2), greatest(1, null, 2), \
+             least(null::int, 1)"
+        ),
+        ["3|1|NULL|NULL"]
+    );
+    assert_eq!(
+        rows("select greatest(x, 1) from n order by x"),
+        ["1", "2", "NULL"]
+    );
+}
+
+/// NSQL-QRY-014: `IGNORE NULLS` on `LAG`, `LEAD`, `FIRST_VALUE` and
+/// `LAST_VALUE`.
+#[test]
+fn nsql_qry_014_ignore_nulls() {
+    let sql = "with t as (select * from (values (1, 10), (2, null), (3, 30), (4, null)) as v(k, x)) \
+               select k, \
+               lag(x) ignore nulls over (order by k), \
+               lead(x) ignore nulls over (order by k), \
+               first_value(x) ignore nulls over (order by k desc rows between unbounded preceding and unbounded following), \
+               last_value(x) ignore nulls over (order by k rows between unbounded preceding and unbounded following) \
+               from t order by k";
+    assert_eq!(
+        rows(sql),
+        [
+            "1|NULL|30|30|30",
+            "2|10|30|30|30",
+            "3|10|NULL|30|30",
+            "4|30|NULL|30|30"
+        ]
+    );
+    // Without IGNORE NULLS the nulls are returned.
+    assert_eq!(
+        rows(
+            "with t as (select * from (values (1, 10), (2, null), (3, 30)) as v(k, x)) \
+             select lag(x) over (order by k) from t order by k"
+        ),
+        ["NULL", "10", "NULL"]
+    );
+}
+
+/// NSQL-ERR-003: a misspelled column gets a `did you mean` hint.
+#[test]
+fn nsql_err_003_did_you_mean() {
+    let e = error("select salry from emp");
+    assert_eq!(e.code, ErrorCode::ColumnNotFound);
+    assert_eq!(e.hint.as_deref(), Some("did you mean salary?"));
+    assert_eq!(
+        error("select naem from emp").hint.as_deref(),
+        Some("did you mean name?")
+    );
+    assert_eq!(error("select zzzz from emp").hint, None);
+}
+
+/// Canonical functions DataFusion implements under another name run under
+/// the Nova name.
+#[test]
+fn renamed_canonical_functions() {
+    assert_eq!(
+        rows(
+            "select sign(-3) as s, array_size(array_construct(1, 2, 3)) as n, \
+             array_contains(array_construct(1, 2), 2) as c, split('a,b', ',') as p, \
+             date_from_parts(2024, 2, 29) as d"
+        ),
+        ["-1|3|true|[a, b]|2024-02-29"]
+    );
+    assert_eq!(
+        types("select sign(-3) as s, sign(2.5) as d"),
+        [DataType::Int32, DataType::Int32]
+    );
+}
+
+/// Canonical functions with another shape are lowered to what they mean.
+#[test]
+fn lowered_canonical_functions() {
+    assert_eq!(
+        rows(
+            "select iff(1 < 2, 'yes', 'no') as i, equal_null(null, null) as e, mod(7, 3) as m, \
+             date_trunc(month, date '2024-03-15') as t, date_part(year, date '2024-03-15') as y"
+        ),
+        ["yes|true|1|2024-03-01T00:00:00|2024"]
+    );
+    assert_eq!(
+        sorted(
+            "select dept, count_if(salary > 150) as c, min_by(name, salary) as lo, \
+             max_by(name, salary) as hi, listagg(name, ',') within group (order by name) as l \
+             from emp group by dept"
+        ),
+        ["eng|2|bo|ana|ana,bo", "ops|1|cy|di|cy,di,ed"]
+    );
+    assert_eq!(
+        rows("select get_path(parse_json('{\"a\": {\"b\": [7, 8]}}'), 'a.b[1]')::int as g"),
+        ["8"]
+    );
+}
+
+/// `AVG` over an integer is an exact `DECIMAL`, and `GROUPING` marks the
+/// rolled-up rows.
+#[test]
+fn integer_average_and_grouping() {
+    assert_eq!(rows("select avg(salary) as a from emp"), ["200.0000"]);
+    assert_eq!(
+        types("select avg(salary) as a from emp"),
+        [DataType::Decimal128(38, 4)]
+    );
+    assert_eq!(
+        sorted("select dept, grouping(dept) as g, count(*) as c from emp group by rollup (dept)"),
+        ["NULL|1|5", "eng|0|2", "ops|0|3"]
+    );
+}
+
+/// A name outside the registry is `NOVA_OBJECT_NOT_FOUND` with a hint; a
+/// canonical function not yet available is `NOVA_FEATURE_UNSUPPORTED`.
+#[test]
+fn unknown_and_unavailable_functions() {
+    let e = error("select uper(name) from emp");
+    assert_eq!(e.code, ErrorCode::ObjectNotFound);
+    assert_eq!(e.hint.as_deref(), Some("did you mean upper?"));
+    assert_eq!(
+        fails("select frobnicate(name) from emp"),
+        ErrorCode::ObjectNotFound
+    );
+    assert_eq!(
+        fails("select date_add(day, 1, date '2024-01-01')"),
+        ErrorCode::FeatureUnsupported
+    );
+}
+
+/// Variant functions: `TRY_PARSE_JSON`, `TO_JSON`, `VARIANT_TYPE`,
+/// `IS_ARRAY` and `IS_OBJECT`.
+#[test]
+fn variant_functions() {
+    assert_eq!(
+        rows(
+            "select to_json(try_parse_json(j)) as v, variant_type(try_parse_json(j)) as t, \
+             is_array(try_parse_json(j)) as a, is_object(try_parse_json(j)) as o \
+             from (values ('{\"k\": [1, 2]}'), ('[1]'), ('null'), ('3.5'), ('{bad')) as s(j)"
+        ),
+        [
+            "{\"k\":[1,2]}|OBJECT|false|true",
+            "[1]|ARRAY|true|false",
+            "null|NULL|false|false",
+            "3.5|DOUBLE|false|false",
+            "NULL|NULL|NULL|NULL",
+        ]
+    );
+    assert_eq!(fails("select parse_json('{bad')"), ErrorCode::InvalidCast);
+    assert_eq!(fails("select to_json('x')"), ErrorCode::TypeMismatch);
+    assert_eq!(fails("select is_array(1)"), ErrorCode::TypeMismatch);
+    assert_eq!(
+        fails("select ucase(name) from emp"),
+        ErrorCode::SynonymNotAllowed
+    );
+}
+
+/// Context functions and `UUID_RANDOM`.
+#[test]
+fn context_and_generation_functions() {
+    assert_eq!(
+        rows("select current_database() as d, current_schema() as s"),
+        ["nova|public"]
+    );
+    assert_eq!(fails("select current_user()"), ErrorCode::PermissionDenied);
+    assert_eq!(
+        rows("select count(distinct uuid_random()) as n from emp"),
+        ["5"]
+    );
+    assert_eq!(
+        types("select uuid_random() as u"),
+        [DataType::FixedSizeBinary(16)]
+    );
+}
+
+/// `CURRENT_USER()` returns the signed-in user.
+#[test]
+fn current_user_is_the_signed_in_user() {
+    let rows = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            let mut s = NovaSession::new();
+            s.set_user("alice");
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            rt.block_on(s.collect("select current_user() as u"))
+                .unwrap()
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    let col = rows[0].column(0);
+    assert_eq!(
+        col.as_any().downcast_ref::<StringArray>().unwrap().value(0),
+        "alice"
+    );
+}

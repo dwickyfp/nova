@@ -1,0 +1,380 @@
+//! Plans validated Nova queries with DataFusion (ADR-002 §6.3).
+//!
+//! The frontend extends DataFusion through its hooks instead of a fork:
+//!
+//! - an AST lowering pass ([`lower`]) for forms DataFusion does not plan the
+//!   Nova way: complex types, variant colon paths, `* ILIKE` and `* RENAME`;
+//! - a `TypePlanner` that maps every SQL type to its Nova Arrow field
+//!   ([`types`]);
+//! - an `ExprPlanner` for dot and bracket paths on `VARIANT` values, an
+//!   analyzer rule for casts from and to `VARIANT`, and the variant functions
+//!   ([`variant`]).
+//!
+//! DataFusion plans `QUALIFY`, `GROUP BY ALL`, `* EXCLUDE`, `* REPLACE`,
+//! `UNION [ALL] BY NAME`, `ROLLUP`, `CUBE`, `GROUPING SETS` and `TRY_CAST`
+//! natively; its default null order (`ASC NULLS LAST`, `DESC NULLS FIRST`) is
+//! Nova's. The conformance tests in `tests/planner.rs` check the results.
+
+mod context;
+mod functions;
+mod lower;
+pub mod policy;
+mod semantics;
+pub mod types;
+mod variant;
+
+use std::sync::Arc;
+
+use arrow::error::ArrowError;
+use arrow::record_batch::RecordBatch;
+use datafusion::common::{DataFusionError, SchemaError};
+use datafusion::execution::{SessionStateBuilder, SessionStateDefaults};
+use datafusion::logical_expr::LogicalPlan;
+use datafusion::logical_expr::planner::ExprPlanner;
+use datafusion::optimizer::{Analyzer, AnalyzerRule};
+use datafusion::prelude::{DataFrame, SessionConfig, SessionContext};
+use datafusion::sql::parser::Statement as DfStatement;
+use sqlparser::ast::Query;
+
+use crate::ast::{ParsedStatement, Statement};
+use crate::error::{ErrorCode, NovaError, Result};
+use crate::features::Phase;
+use crate::parser::NovaParser;
+use crate::validate::{ValidationContext, validate};
+
+/// The type name the lowering pass writes for a resolved complex type; its
+/// one modifier is the canonical Nova type text.
+pub(crate) const RESOLVED_TYPE: &str = "nova$resolved_type";
+
+/// An engine fault with no catalog code. The engine's text goes to the
+/// trace, not to the message (ADR-002 §5).
+pub(crate) fn internal(trace: impl Into<String>) -> DataFusionError {
+    DataFusionError::Internal(trace.into())
+}
+
+/// A DataFusion session with the Nova planner hooks.
+pub struct NovaSession {
+    ctx: SessionContext,
+    role: Option<String>,
+    policy: Option<Arc<dyn policy::PolicyProvider>>,
+}
+
+impl Default for NovaSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl NovaSession {
+    /// A session whose unqualified names resolve in `nova.public`.
+    pub fn new() -> Self {
+        // A numeric literal with a decimal point is an exact DECIMAL.
+        let config = SessionConfig::new()
+            .with_default_catalog_and_schema("nova", "public")
+            .set_bool("datafusion.sql_parser.parse_float_as_decimal", true);
+        let mut expr_planners: Vec<Arc<dyn ExprPlanner>> = vec![Arc::new(variant::NovaExprPlanner)];
+        expr_planners.extend(SessionStateDefaults::default_expr_planners());
+        // Nova rules that see the written types run before type coercion;
+        // checked arithmetic runs after it, on the coerced operands.
+        let mut analyzer_rules: Vec<Arc<dyn AnalyzerRule + Send + Sync>> = vec![
+            Arc::new(variant::NovaVariantCasts),
+            Arc::new(semantics::NovaStrictTypes),
+        ];
+        analyzer_rules.extend(Analyzer::new().rules);
+        analyzer_rules.push(Arc::new(semantics::NovaCheckedArithmetic));
+        let state = SessionStateBuilder::new()
+            .with_config(config)
+            .with_default_features()
+            .with_expr_planners(expr_planners)
+            .with_type_planner(Arc::new(types::NovaTypePlanner))
+            .with_analyzer_rules(analyzer_rules)
+            .build();
+        let ctx = SessionContext::new_with_state(state);
+        for f in variant::udfs() {
+            ctx.register_udf(f);
+        }
+        for name in ["greatest", "least"] {
+            if let Some(f) = ctx.state().scalar_functions().get(name).cloned() {
+                ctx.register_udf(semantics::null_strict(f));
+            }
+        }
+        for f in [
+            context::current_role(None),
+            context::current_user(None),
+            context::current_database("nova"),
+            context::current_schema("public"),
+            context::uuid_random(),
+        ] {
+            ctx.register_udf(f);
+        }
+        NovaSession {
+            ctx,
+            role: None,
+            policy: None,
+        }
+    }
+
+    /// Sets the active role: `CURRENT_ROLE()` and the policies follow it.
+    pub fn set_role(&mut self, role: impl Into<String>) {
+        let role = role.into();
+        self.ctx
+            .register_udf(context::current_role(Some(role.clone())));
+        self.role = Some(role);
+    }
+
+    /// Sets the signed-in user that `CURRENT_USER()` returns.
+    pub fn set_user(&mut self, user: impl Into<String>) {
+        self.ctx
+            .register_udf(context::current_user(Some(user.into())));
+    }
+
+    /// The active role, if one is set.
+    pub fn role(&self) -> Option<&str> {
+        self.role.as_deref()
+    }
+
+    /// Applies row filters and column masks from `provider` to every query.
+    /// With a provider set, a query without an active role fails closed.
+    pub fn set_policy_provider(&mut self, provider: Arc<dyn policy::PolicyProvider>) {
+        self.policy = Some(provider);
+    }
+
+    /// The underlying context, to register tables and catalogs.
+    pub fn context(&self) -> &SessionContext {
+        &self.ctx
+    }
+
+    /// Plans a validated query.
+    pub async fn plan(&self, stmt: &ParsedStatement) -> Result<LogicalPlan> {
+        let Statement::Query(query) = &stmt.statement else {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!(
+                    "the planner does not run {} statements yet",
+                    stmt.statement.kind_name()
+                ),
+            )
+            .at(stmt.position));
+        };
+        let mut query = query.as_ref().clone();
+        lower::lower_expressions(&mut query, &stmt.type_refs)
+            .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        while let Some(probe) = lower::find_expansion(&query) {
+            let columns = self.plan_query(probe).await?;
+            lower::apply_expansion(&mut query, columns.schema())
+                .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        }
+        let plan = self.plan_query(query).await?;
+        match &self.policy {
+            None => Ok(plan),
+            Some(provider) => {
+                let Some(role) = &self.role else {
+                    return Err(NovaError::new(
+                        ErrorCode::PermissionDenied,
+                        "the session has no active role",
+                    )
+                    .with_hint("USE ROLE <role> first"));
+                };
+                policy::apply(plan, provider.as_ref(), role)
+            }
+        }
+    }
+
+    async fn plan_query(&self, query: Query) -> Result<LogicalPlan> {
+        let statement =
+            DfStatement::Statement(Box::new(sqlparser::ast::Statement::Query(Box::new(query))));
+        self.ctx
+            .state()
+            .statement_to_plan(statement)
+            .await
+            .map_err(engine_error)
+    }
+
+    /// Parses, validates for the v1 release outside a transaction, and plans
+    /// one query.
+    pub async fn sql(&self, sql: &str) -> Result<DataFrame> {
+        let stmt = NovaParser::new().parse_one(sql)?;
+        validate(
+            &stmt,
+            &ValidationContext {
+                release: Phase::V1,
+                in_transaction: false,
+            },
+        )?;
+        let plan = self.plan(&stmt).await?;
+        self.ctx
+            .execute_logical_plan(plan)
+            .await
+            .map_err(engine_error)
+    }
+
+    /// Runs one query and collects its batches.
+    pub async fn collect(&self, sql: &str) -> Result<Vec<RecordBatch>> {
+        self.sql(sql).await?.collect().await.map_err(engine_error)
+    }
+}
+
+/// Maps an engine error to the Nova catalog. Messages name the failing
+/// operation, never data values or engine components.
+pub fn engine_error(e: DataFusionError) -> NovaError {
+    let root = e.find_root();
+    match root {
+        DataFusionError::SchemaError(s, _) => match s.as_ref() {
+            SchemaError::FieldNotFound {
+                field,
+                valid_fields,
+            } => {
+                let e = NovaError::new(
+                    ErrorCode::ColumnNotFound,
+                    format!("column {} does not exist", field.name),
+                );
+                match closest(&field.name, valid_fields.iter().map(|c| c.name.as_str())) {
+                    Some(name) => e.with_hint(format!("did you mean {name}?")),
+                    None => e,
+                }
+            }
+            SchemaError::AmbiguousReference { field } => NovaError::new(
+                ErrorCode::AmbiguousName,
+                format!("column {} is ambiguous", field.name),
+            )
+            .with_hint("qualify it with a table name or alias"),
+            SchemaError::DuplicateQualifiedField { name, .. }
+            | SchemaError::DuplicateUnqualifiedField { name } => NovaError::new(
+                ErrorCode::AmbiguousName,
+                format!("column {name} appears more than once"),
+            )
+            .with_hint("give each column a distinct alias"),
+        },
+        DataFusionError::ArrowError(a, _) => arrow_error(a),
+        DataFusionError::External(x) => {
+            if let Some(n) = x.downcast_ref::<NovaError>() {
+                n.clone()
+            } else if let Some(a) = x.downcast_ref::<ArrowError>() {
+                arrow_error(a)
+            } else {
+                NovaError::new(ErrorCode::Internal, "internal error")
+            }
+        }
+        DataFusionError::NotImplemented(_) => NovaError::new(
+            ErrorCode::FeatureUnsupported,
+            "this form is not supported yet",
+        ),
+        DataFusionError::Plan(m) if m.starts_with("table '") && m.ends_with("' not found") => {
+            NovaError::new(
+                ErrorCode::ObjectNotFound,
+                format!("table {} does not exist", &m[7..m.len() - 11]),
+            )
+        }
+        DataFusionError::Plan(m)
+            if m.contains("Cannot infer common argument type")
+                || m.contains("No function matches")
+                || m.contains("cannot be cast")
+                || m.contains("Cannot coerce") =>
+        {
+            NovaError::new(ErrorCode::TypeMismatch, "operand types do not fit")
+                .with_hint("cast an operand explicitly, for example CAST(x AS INT)")
+        }
+        DataFusionError::Plan(m)
+            if m.starts_with("Projections require unique expression names") =>
+        {
+            NovaError::new(
+                ErrorCode::AmbiguousName,
+                "two select items have the same name",
+            )
+            .with_hint("give each select item a distinct alias")
+        }
+        DataFusionError::ResourcesExhausted(_) => {
+            NovaError::new(ErrorCode::ResourceExhausted, "the query ran out of memory")
+        }
+        _ => NovaError::new(ErrorCode::Internal, "internal error"),
+    }
+}
+
+fn arrow_error(a: &ArrowError) -> NovaError {
+    match a {
+        // A numeric value that does not fit its target type: Arrow reports
+        // it as a cast error with this wording.
+        ArrowError::CastError(m) if m.starts_with("Can't cast value") || m.contains("verflow") => {
+            NovaError::new(
+                ErrorCode::NumericOutOfRange,
+                "a value is out of range for its type",
+            )
+        }
+        ArrowError::CastError(_) | ArrowError::ParseError(_) => NovaError::new(
+            ErrorCode::InvalidCast,
+            "a value cannot be converted to the target type",
+        )
+        .with_hint("use TRY_CAST to return NULL instead"),
+        ArrowError::DivideByZero => NovaError::new(ErrorCode::DivisionByZero, "division by zero"),
+        ArrowError::ComputeError(m) if m.contains("overflow") => NovaError::new(
+            ErrorCode::NumericOutOfRange,
+            "a value is out of range for its type",
+        ),
+        ArrowError::ArithmeticOverflow(_) => NovaError::new(
+            ErrorCode::NumericOutOfRange,
+            "a value is out of range for its type",
+        ),
+        ArrowError::InvalidArgumentError(m) if m.contains("JSON") || m.contains("json") => {
+            NovaError::new(ErrorCode::InvalidCast, "a value is not valid JSON")
+        }
+        _ => NovaError::new(ErrorCode::Internal, "internal error"),
+    }
+}
+
+/// The candidate closest to a misspelled name, if any is close enough to be
+/// the likely intent: at most one edit per three characters, at least one.
+pub(crate) fn closest<'a>(
+    name: &str,
+    candidates: impl Iterator<Item = &'a str>,
+) -> Option<&'a str> {
+    let limit = (name.chars().count() / 3).max(1);
+    let mut best: Option<(usize, &str)> = None;
+    for c in candidates {
+        let d = edit_distance(&name.to_lowercase(), &c.to_lowercase());
+        if d <= limit && best.is_none_or(|(bd, bc)| d < bd || (d == bd && c < bc)) {
+            best = Some((d, c));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
+/// Edit distance over characters where a swap of two adjacent characters
+/// counts as one edit (optimal string alignment).
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut v = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                v = v.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = v;
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{closest, edit_distance};
+
+    #[test]
+    fn suggestions_pick_the_nearest_name() {
+        assert_eq!(edit_distance("salry", "salary"), 1);
+        let cols = ["dept", "name", "salary"];
+        assert_eq!(closest("salry", cols.into_iter()), Some("salary"));
+        assert_eq!(closest("NAEM", cols.into_iter()), Some("name"));
+        assert_eq!(closest("zzz", cols.into_iter()), None);
+    }
+}

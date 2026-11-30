@@ -26,11 +26,11 @@ product behavior unless it says so.
 | S1 ADR and analysis | Merged (#272) | [ADR-001](ADR-001-engine-strategy.md) |
 | S2 Workload inventory | Complete, code-based (#273); query-history corpus dropped, extractor kept as optional tooling | [WORKLOAD_INVENTORY](WORKLOAD_INVENTORY.md) |
 | S3 Benchmark harness | Merged as tooling (#274) (product HTTP path or Engine Port); no StarRocks baseline is run (owner, 2026-11-30) | [BASELINE](BASELINE.md) |
-| S4 Engine Port | QueryService (#276), MySQL proxy (#278), Dataviz dataset service (#279) and catalog browsing (#281) merged; workloads (#282) and auth plus service principals (#286) in review | `backend/app/sql_frontend/engine/` |
+| S4 Engine Port | Sessions merged: QueryService (#276), MySQL proxy (#278), Dataviz dataset service (#279), catalog browsing (#281), workloads (#282), auth and service principals (#286). Administration: group 1 merged (#291); groups 2 to 4 in review (#296, #302, #306) | `backend/app/sql_frontend/engine/` |
 | S5 Type and error contract tests | Merged (#275); documents today's behavior only | `backend/tests/integration/sql_contract/` |
 
-The C1 exit gate is not met yet: the remaining Engine Port PRs, including the
-administration interface, are in progress (see the
+The C1 exit gate is met once administration groups 2 to 4 (#296, #302, #306)
+merge. Every other gate item is merged (see the
 [exit report](C1_EXIT_REPORT.md)). It no longer includes a StarRocks baseline
 (owner, 2026-11-30: no StarRocks testing, focus on Nova).
 
@@ -49,7 +49,10 @@ the proven research crates (Iceberg v3 scan, codecs and writes) and the
 | Port of `nova-iceberg`, `nova-iceberg-write` and their tests | Not started |
 | `nova-sql` parser and admission validator | In review |
 | `nova-sql` canonical type and function names | In review |
-| `nova-sql` DataFusion planner hooks | Not started |
+| `nova-sql` DataFusion planner hooks (queries, types, variant paths) | In review |
+| `nova-sql` expression semantics (strict typing, checked overflow, exact decimals) | In review |
+| `nova-sql` policy-injection hook for the Nova policy engine | In review |
+| `nova-sql` canonical functions on DataFusion (part of NSQL-FN-001) | In review |
 
-Conformance status per ID is machine-readable in
-`engine/crates/nova-sql/conformance/registry.tsv`.
+Conformance status per ID, and the lane and wave that closes each unfinished
+ID, is machine-readable in `engine/crates/nova-sql/conformance/registry.tsv`.

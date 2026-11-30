@@ -338,6 +338,7 @@ fn nsql_qry_query_forms_are_admitted() {
     ok("select * replace (a + 1 as a) from t");
     ok("select * rename (a as x) from t");
     ok("select * ilike 'a%' from t");
+    ok("select * ilike 'a%' replace (a + 1 as a) rename (a as x) from t");
     ok("select a from t union all by name select a from s");
     ok("select a, b, sum(c) from t group by rollup (a, b)");
     ok("select a, b, sum(c) from t group by cube (a, b)");
