@@ -239,7 +239,8 @@ class NovaSession:
         return NovaCursor(self, dicts=dicts)
 
     async def select_database(self, name: str) -> None:
-        await self._update(f"USE {check_identifier(name, field='database')}")
+        # Nova names the kind: USE DATABASE, USE SCHEMA or USE ROLE.
+        await self._update(f"USE DATABASE {check_identifier(name, field='database')}")
 
     def discard(self) -> None:
         self._gateway.close()

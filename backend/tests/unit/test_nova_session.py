@@ -111,7 +111,7 @@ async def test_a_select_returns_rows_types_and_the_engine_query_id(server, sessi
     assert not result.truncated and not result.streamed
     assert result.engine_query_ids == ["q-2"] and result.correlation_status == "available"
     assert server.statements == [
-        ("CommandStatementUpdate", "USE sales"),
+        ("CommandStatementUpdate", "USE DATABASE sales"),
         ("CommandStatementQuery", "SELECT region, amount FROM orders"),
     ]
 
@@ -190,7 +190,7 @@ async def test_select_database_validates_the_name(server, session) -> None:
     await session.select_database("sales")
     with pytest.raises(InvalidIdentifierError):
         await session.select_database("sales; DROP TABLE t")
-    assert server.statements == [("CommandStatementUpdate", "USE sales")]
+    assert server.statements == [("CommandStatementUpdate", "USE DATABASE sales")]
 
 
 def test_discard_closes_the_gateway_session_and_repr_hides_it(server, session) -> None:
