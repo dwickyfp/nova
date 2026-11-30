@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use arrow::datatypes::SchemaRef;
 use nova_sql::plan::{NovaSession, Parameters, RowStream};
 
+use crate::assertion::AssertedIdentity;
 use crate::auth::Principal;
 
 /// Builds the Nova session a principal signs in to: its catalogs and policy
@@ -22,6 +23,9 @@ pub type SessionFactory = dyn Fn(&Principal) -> NovaSession + Send + Sync;
 /// One signed-in session.
 pub struct GatewaySession {
     pub principal: Principal,
+    /// The verified assertion the session was opened with, for audit:
+    /// kind, security context version, Nova session and purpose.
+    pub asserted: Option<AssertedIdentity>,
     /// The Nova session; one statement at a time.
     pub nova: tokio::sync::Mutex<NovaSession>,
     results: Mutex<HashMap<String, (SchemaRef, RowStream)>>,
@@ -109,17 +113,30 @@ impl Sessions {
     /// Opens a session for `principal`; returns its bearer token. The
     /// session may switch roles with `USE ROLE`.
     pub fn open(&self, principal: Principal, nova: NovaSession) -> String {
-        self.open_with(principal, nova, false)
+        self.open_with(principal, nova, false, None)
     }
 
     /// Opens a session whose role is fixed: `USE ROLE` is refused. For
     /// sessions opened by an identity assertion, which binds the role to the
     /// caller's security context version (IDENTITY_ASSERTION.md).
     pub fn open_fixed_role(&self, principal: Principal, nova: NovaSession) -> String {
-        self.open_with(principal, nova, true)
+        self.open_with(principal, nova, true, None)
     }
 
-    fn open_with(&self, principal: Principal, mut nova: NovaSession, fixed: bool) -> String {
+    /// Opens the session of a verified identity assertion: its role is
+    /// fixed, and the assertion's context is kept for audit.
+    pub fn open_asserted(&self, identity: AssertedIdentity, nova: NovaSession) -> String {
+        let principal = identity.principal.clone();
+        self.open_with(principal, nova, true, Some(identity))
+    }
+
+    fn open_with(
+        &self,
+        principal: Principal,
+        mut nova: NovaSession,
+        fixed: bool,
+        asserted: Option<AssertedIdentity>,
+    ) -> String {
         nova.set_user(principal.user.clone());
         nova.set_role(principal.role.clone());
         if fixed {
@@ -128,6 +145,7 @@ impl Sessions {
         let token = uuid::Uuid::new_v4().simple().to_string();
         let session = Arc::new(GatewaySession {
             principal,
+            asserted,
             nova: tokio::sync::Mutex::new(nova),
             results: Mutex::new(HashMap::new()),
             prepared: Mutex::new(HashMap::new()),

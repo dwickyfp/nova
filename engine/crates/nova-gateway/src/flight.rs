@@ -20,8 +20,14 @@
 //!   a prepared update runs it. Values are bound into the plan, never into
 //!   SQL text. `IDENTIFIER(:name)` is not bindable over Flight SQL yet.
 //!
-//! Catalog listings and transactions are not served yet and fail as
-//! unimplemented.
+//! - Catalog listings (`GetCatalogs`, `GetDbSchemas`, `GetTables`, with
+//!   `include_schema`) show what the session's active role may read: a
+//!   table the policy refuses is not listed, and a database or schema only
+//!   when it holds a listed table. A table's schema is the one a read
+//!   returns under the role's policy. The listing is computed when its
+//!   ticket is read, in the caller's session; a provider failure fails it.
+//!
+//! Transactions are not served yet and fail as unimplemented.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -37,9 +43,10 @@ use arrow_flight::sql::server::FlightSqlService;
 use arrow_flight::sql::server::PeekableFlightDataStream;
 use arrow_flight::sql::{
     ActionClosePreparedStatementRequest, ActionCreatePreparedStatementRequest,
-    ActionCreatePreparedStatementResult, CommandPreparedStatementQuery,
-    CommandPreparedStatementUpdate, CommandStatementQuery, CommandStatementUpdate,
-    DoPutPreparedStatementResult, ProstMessageExt, SqlInfo, TicketStatementQuery,
+    ActionCreatePreparedStatementResult, CommandGetCatalogs, CommandGetDbSchemas, CommandGetTables,
+    CommandPreparedStatementQuery, CommandPreparedStatementUpdate, CommandStatementQuery,
+    CommandStatementUpdate, DoPutPreparedStatementResult, ProstMessageExt, SqlInfo,
+    TicketStatementQuery,
 };
 use arrow_flight::{
     Action, ActionType, FlightDescriptor, FlightEndpoint, FlightInfo, HandshakeRequest,
@@ -53,12 +60,13 @@ use futures::{Stream, TryStreamExt, stream};
 use nova_sql::ast::Statement;
 use nova_sql::features::Phase;
 use nova_sql::parser::NovaParser;
-use nova_sql::plan::{Output, Parameters, RowStream};
+use nova_sql::plan::{ListedTable, Output, Parameters, RowStream};
 use nova_sql::validate::{ValidationContext, validate};
 use prost::Message;
 use tonic::metadata::MetadataMap;
 use tonic::{Request, Response, Status, Streaming};
 
+use crate::assertion::AssertionVerifier;
 use crate::auth::Authenticator;
 use crate::sessions::{GatewaySession, Prepared, SessionFactory, Sessions};
 use crate::status::{no_session, status, unauthenticated};
@@ -67,6 +75,7 @@ use crate::status::{no_session, status, unauthenticated};
 #[derive(Clone)]
 pub struct FlightSqlGateway {
     auth: Arc<dyn Authenticator>,
+    assertions: Option<Arc<AssertionVerifier>>,
     factory: Arc<SessionFactory>,
     sessions: Arc<Sessions>,
 }
@@ -79,8 +88,45 @@ impl FlightSqlGateway {
     ) -> Self {
         FlightSqlGateway {
             auth,
+            assertions: None,
             factory,
             sessions,
+        }
+    }
+
+    /// Also accepts identity assertions (`authorization: Nova-Assertion
+    /// <jws>`) checked by `verifier`; their sessions have a fixed role.
+    pub fn with_assertions(mut self, verifier: Arc<AssertionVerifier>) -> Self {
+        self.assertions = Some(verifier);
+        self
+    }
+
+    /// Opens the session of an identity assertion. Every refusal is the
+    /// same `Unauthenticated`; the reason goes to the audit record with the
+    /// key, principal, assertion and Nova session IDs, never the token.
+    fn sign_in_asserted(&self, token: &str) -> Result<String, Status> {
+        let refused = || Status::unauthenticated("invalid identity assertion");
+        let verifier = self.assertions.as_ref().ok_or_else(refused)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        match verifier.verify(token, now) {
+            Ok(identity) => {
+                let session = (self.factory)(&identity.principal);
+                Ok(self.sessions.open_asserted(identity, session))
+            }
+            Err((reason, c)) => {
+                eprintln!(
+                    "nova-gateway audit: identity assertion refused reason={} kid={} sub={} jti={} sid={}",
+                    reason.as_str(),
+                    c.kid.as_deref().unwrap_or("-"),
+                    c.sub.as_deref().unwrap_or("-"),
+                    c.jti.as_deref().unwrap_or("-"),
+                    c.sid.as_deref().unwrap_or("-"),
+                );
+                Err(refused())
+            }
         }
     }
 
@@ -226,16 +272,29 @@ impl FlightSqlService for FlightSqlGateway {
         &self,
         request: Request<Streaming<HandshakeRequest>>,
     ) -> Result<Response<BoxStream<HandshakeResponse>>, Status> {
-        let (user, password) = basic_credentials(request.metadata()).ok_or_else(|| {
-            Status::invalid_argument("sign in with authorization: Basic <user:password>")
-        })?;
-        let principal = self
-            .auth
-            .authenticate(&user, &password)
-            .await
-            .ok_or_else(unauthenticated)?;
-        let session = (self.factory)(&principal);
-        let token = self.sessions.open(principal, session);
+        let assertion = request
+            .metadata()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Nova-Assertion "))
+            .map(str::to_owned);
+        let token = match assertion {
+            Some(jws) => self.sign_in_asserted(&jws)?,
+            None => {
+                let (user, password) = basic_credentials(request.metadata()).ok_or_else(|| {
+                    Status::invalid_argument(
+                        "sign in with authorization: Basic <user:password> or Nova-Assertion <jws>",
+                    )
+                })?;
+                let principal = self
+                    .auth
+                    .authenticate(&user, &password)
+                    .await
+                    .ok_or_else(unauthenticated)?;
+                let session = (self.factory)(&principal);
+                self.sessions.open(principal, session)
+            }
+        };
         let output: BoxStream<HandshakeResponse> =
             Box::pin(stream::iter([Ok(HandshakeResponse {
                 protocol_version: 0,
@@ -406,6 +465,86 @@ impl FlightSqlService for FlightSqlGateway {
         Ok(batches.iter().map(|b| b.num_rows() as i64).sum())
     }
 
+    async fn get_flight_info_catalogs(
+        &self,
+        query: CommandGetCatalogs,
+        request: Request<FlightDescriptor>,
+    ) -> Result<Response<FlightInfo>, Status> {
+        self.session(request.metadata())?;
+        let schema = query.into_builder().schema();
+        listing_info(&schema, query.as_any(), request.into_inner())
+    }
+
+    async fn do_get_catalogs(
+        &self,
+        query: CommandGetCatalogs,
+        request: Request<Ticket>,
+    ) -> Result<Response<<Self as FlightService>::DoGetStream>, Status> {
+        let session = self.session(request.metadata())?;
+        let mut builder = query.into_builder();
+        let mut last = None;
+        for t in readable(&session).await? {
+            if last.as_ref() != Some(&t.database) {
+                builder.append(&t.database);
+                last = Some(t.database);
+            }
+        }
+        listing_stream(builder.schema(), builder.build())
+    }
+
+    async fn get_flight_info_schemas(
+        &self,
+        query: CommandGetDbSchemas,
+        request: Request<FlightDescriptor>,
+    ) -> Result<Response<FlightInfo>, Status> {
+        self.session(request.metadata())?;
+        let schema = query.clone().into_builder().schema();
+        listing_info(&schema, query.as_any(), request.into_inner())
+    }
+
+    async fn do_get_schemas(
+        &self,
+        query: CommandGetDbSchemas,
+        request: Request<Ticket>,
+    ) -> Result<Response<<Self as FlightService>::DoGetStream>, Status> {
+        let session = self.session(request.metadata())?;
+        let mut builder = query.into_builder();
+        let mut last = None;
+        for t in readable(&session).await? {
+            let key = (t.database, t.schema);
+            if last.as_ref() != Some(&key) {
+                builder.append(&key.0, &key.1);
+                last = Some(key);
+            }
+        }
+        listing_stream(builder.schema(), builder.build())
+    }
+
+    async fn get_flight_info_tables(
+        &self,
+        query: CommandGetTables,
+        request: Request<FlightDescriptor>,
+    ) -> Result<Response<FlightInfo>, Status> {
+        self.session(request.metadata())?;
+        let schema = query.clone().into_builder().schema();
+        listing_info(&schema, query.as_any(), request.into_inner())
+    }
+
+    async fn do_get_tables(
+        &self,
+        query: CommandGetTables,
+        request: Request<Ticket>,
+    ) -> Result<Response<<Self as FlightService>::DoGetStream>, Status> {
+        let session = self.session(request.metadata())?;
+        let mut builder = query.into_builder();
+        for t in readable(&session).await? {
+            builder
+                .append(&t.database, &t.schema, &t.name, t.table_type, &t.columns)
+                .map_err(|_| Status::internal("a table schema could not be encoded"))?;
+        }
+        listing_stream(builder.schema(), builder.build())
+    }
+
     async fn do_get_fallback(
         &self,
         _request: Request<Ticket>,
@@ -444,4 +583,38 @@ impl FlightSqlService for FlightSqlGateway {
     }
 
     async fn register_sql_info(&self, _id: i32, _result: &SqlInfo) {}
+}
+
+/// The tables the session's active role may read, sorted by name.
+async fn readable(session: &GatewaySession) -> Result<Vec<ListedTable>, Status> {
+    let nova = session.nova.lock().await;
+    nova.readable_tables().await.map_err(|e| status(&e))
+}
+
+/// A listing's flight info: its schema and one ticket that carries the
+/// command, so the listing is computed when the ticket is read.
+fn listing_info(
+    schema: &Schema,
+    command: arrow_flight::sql::Any,
+    descriptor: FlightDescriptor,
+) -> Result<Response<FlightInfo>, Status> {
+    let ticket = Ticket::new(command.encode_to_vec());
+    let info = FlightInfo::new()
+        .try_with_schema(schema)
+        .map_err(|_| Status::internal("the listing schema could not be encoded"))?
+        .with_endpoint(FlightEndpoint::new().with_ticket(ticket))
+        .with_descriptor(descriptor);
+    Ok(Response::new(info))
+}
+
+fn listing_stream(
+    schema: SchemaRef,
+    batch: Result<RecordBatch, FlightError>,
+) -> Result<Response<<FlightSqlGateway as FlightService>::DoGetStream>, Status> {
+    let batch = batch.map_err(|_| Status::internal("the listing could not be built"))?;
+    let stream = FlightDataEncoderBuilder::new()
+        .with_schema(schema)
+        .build(stream::iter([Ok(batch)]))
+        .map_err(Status::from);
+    Ok(Response::new(Box::pin(stream)))
 }

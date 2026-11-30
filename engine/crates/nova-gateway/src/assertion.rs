@@ -1,0 +1,353 @@
+//! Identity assertions (IDENTITY_ASSERTION.md, ADR-003 D3.4).
+//!
+//! The Nova app signs a short-lived statement of who the caller is (an
+//! Ed25519 compact JWS) and sends it in the Flight SQL handshake as
+//! `authorization: Nova-Assertion <jws>`. [`AssertionVerifier::verify`] checks
+//! it in the contract's order and stops at the first failure:
+//!
+//! 1. the header is exactly `alg: EdDSA`, `typ: nova-assertion+jwt` and a
+//!    `kid` [`Refusal::BadHeader`], naming a configured key
+//!    [`Refusal::UnknownKid`];
+//! 2. the signature verifies [`Refusal::BadSignature`];
+//! 3. the claims are exactly the contract's set with `iss`, `aud`, a
+//!    non-empty `role`, and `purpose` only on a service assertion
+//!    [`Refusal::BadClaims`];
+//! 4. the lifetime is at most 60 seconds [`Refusal::BadLifetime`], `iat` is
+//!    at most 5 seconds ahead [`Refusal::NotYetValid`], `exp` has not passed
+//!    [`Refusal::Expired`], and `iat` is not before the gateway started
+//!    [`Refusal::BeforeStart`];
+//! 5. `jti` has not been used [`Refusal::Replayed`]; it is spent here;
+//! 6. `sub` exists, is enabled and of the asserted kind
+//!    [`Refusal::UnknownPrincipal`], and a service names one of its purposes
+//!    [`Refusal::BadPurpose`];
+//! 7. `PolicyProvider::may_activate(sub, role)` allows exactly that role
+//!    [`Refusal::RoleNotGranted`].
+//!
+//! Every refusal reaches the client as the same `Unauthenticated` "invalid
+//! identity assertion"; the reason goes only to the audit record. Used IDs
+//! live in memory until their `exp`; the start-time rule keeps a restart
+//! from reopening them. A verified assertion opens a session whose role is
+//! fixed (`Sessions::open_asserted`).
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+
+use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use nova_sql::plan::policy::PolicyProvider;
+use serde_json::Value;
+
+use crate::auth::Principal;
+
+/// The longest lifetime an assertion may have, in seconds.
+pub const MAX_LIFETIME: u64 = 60;
+/// How far `iat` may be ahead of the gateway's clock, in seconds.
+pub const CLOCK_SKEW: u64 = 5;
+
+/// Why an assertion was refused; for the audit record only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    BadHeader,
+    UnknownKid,
+    BadSignature,
+    BadClaims,
+    BadLifetime,
+    NotYetValid,
+    Expired,
+    BeforeStart,
+    Replayed,
+    UnknownPrincipal,
+    BadPurpose,
+    RoleNotGranted,
+}
+
+impl Refusal {
+    /// The audit reason, as the contract names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Refusal::BadHeader => "bad_header",
+            Refusal::UnknownKid => "unknown_kid",
+            Refusal::BadSignature => "bad_signature",
+            Refusal::BadClaims => "bad_claims",
+            Refusal::BadLifetime => "bad_lifetime",
+            Refusal::NotYetValid => "not_yet_valid",
+            Refusal::Expired => "expired",
+            Refusal::BeforeStart => "before_start",
+            Refusal::Replayed => "replayed",
+            Refusal::UnknownPrincipal => "unknown_principal",
+            Refusal::BadPurpose => "bad_purpose",
+            Refusal::RoleNotGranted => "role_not_granted",
+        }
+    }
+}
+
+/// Whether a principal is a person or a service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    User,
+    Service,
+}
+
+impl Kind {
+    fn parse(s: &str) -> Option<Kind> {
+        match s {
+            "user" => Some(Kind::User),
+            "service" => Some(Kind::Service),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::User => "user",
+            Kind::Service => "service",
+        }
+    }
+}
+
+/// A principal an assertion may name.
+#[derive(Debug, Clone)]
+pub struct PrincipalRecord {
+    pub enabled: bool,
+    pub kind: Kind,
+    /// The purposes a service principal may act for.
+    pub purposes: Vec<String>,
+}
+
+/// The principals assertions may name: the Nova user store from W3; until
+/// then, the gateway configuration.
+pub trait PrincipalStore: Send + Sync {
+    fn principal(&self, name: &str) -> Option<PrincipalRecord>;
+}
+
+/// A verified assertion: the identity a session opens with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssertedIdentity {
+    pub principal: Principal,
+    pub kind: Kind,
+    pub scv: u64,
+    pub sid: String,
+    pub purpose: Option<String>,
+}
+
+/// What an audit record of a refusal names; never the token.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RefusalContext {
+    pub kid: Option<String>,
+    pub sub: Option<String>,
+    pub jti: Option<String>,
+    pub sid: Option<String>,
+}
+
+/// Checks identity assertions against the configured public keys.
+pub struct AssertionVerifier {
+    keys: BTreeMap<String, Vec<u8>>,
+    started_at: u64,
+    principals: Arc<dyn PrincipalStore>,
+    policy: Arc<dyn PolicyProvider>,
+    /// Spent `jti`s and their `exp`.
+    used: Mutex<HashMap<String, u64>>,
+}
+
+impl AssertionVerifier {
+    /// `keys` maps each `kid` to its standard-base64 Ed25519 public key;
+    /// `started_at` is the gateway's start, in Unix seconds.
+    pub fn new(
+        keys: &BTreeMap<String, String>,
+        started_at: u64,
+        principals: Arc<dyn PrincipalStore>,
+        policy: Arc<dyn PolicyProvider>,
+    ) -> Result<Self, String> {
+        let keys = keys
+            .iter()
+            .map(|(kid, key)| match STANDARD.decode(key) {
+                Ok(bytes) if bytes.len() == 32 => Ok((kid.clone(), bytes)),
+                _ => Err(format!("assertion key {kid} is not an Ed25519 public key")),
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(AssertionVerifier {
+            keys,
+            started_at,
+            principals,
+            policy,
+            used: Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// Verifies `token` at `now` (Unix seconds).
+    pub fn verify(
+        &self,
+        token: &str,
+        now: u64,
+    ) -> Result<AssertedIdentity, (Refusal, RefusalContext)> {
+        let mut context = RefusalContext::default();
+        let refuse = |r: Refusal, c: &RefusalContext| Err((r, c.clone()));
+
+        // 1. Header.
+        let mut parts = token.split('.');
+        let (Some(h), Some(p), Some(s), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return refuse(Refusal::BadHeader, &context);
+        };
+        let Some(header) = json_object(h) else {
+            return refuse(Refusal::BadHeader, &context);
+        };
+        let kid = match (
+            header.len(),
+            header.get("alg").and_then(Value::as_str),
+            header.get("typ").and_then(Value::as_str),
+            header.get("kid").and_then(Value::as_str),
+        ) {
+            (3, Some("EdDSA"), Some("nova-assertion+jwt"), Some(kid)) => kid.to_owned(),
+            _ => return refuse(Refusal::BadHeader, &context),
+        };
+        context.kid = Some(kid.clone());
+        let Some(key) = self.keys.get(&kid) else {
+            return refuse(Refusal::UnknownKid, &context);
+        };
+
+        // 2. Signature over `header.payload`.
+        let Ok(signature) = URL_SAFE_NO_PAD.decode(s) else {
+            return refuse(Refusal::BadSignature, &context);
+        };
+        let signed = &token[..h.len() + 1 + p.len()];
+        if UnparsedPublicKey::new(&ED25519, key)
+            .verify(signed.as_bytes(), &signature)
+            .is_err()
+        {
+            return refuse(Refusal::BadSignature, &context);
+        }
+
+        // 3. Claims.
+        let Some(claims) = json_object(p) else {
+            return refuse(Refusal::BadClaims, &context);
+        };
+        let text = |k: &str| claims.get(k).and_then(Value::as_str);
+        context.sub = text("sub").map(str::to_owned);
+        context.jti = text("jti").map(str::to_owned);
+        context.sid = text("sid").map(str::to_owned);
+        let Some(c) = Claims::read(&claims) else {
+            return refuse(Refusal::BadClaims, &context);
+        };
+
+        // 4. Time.
+        if c.exp <= c.iat || c.exp - c.iat > MAX_LIFETIME {
+            return refuse(Refusal::BadLifetime, &context);
+        }
+        if c.iat > now + CLOCK_SKEW {
+            return refuse(Refusal::NotYetValid, &context);
+        }
+        if c.exp <= now {
+            return refuse(Refusal::Expired, &context);
+        }
+        if c.iat < self.started_at {
+            return refuse(Refusal::BeforeStart, &context);
+        }
+
+        // 5. Replay: the ID is spent whatever happens next.
+        {
+            let Ok(mut used) = self.used.lock() else {
+                return refuse(Refusal::Replayed, &context);
+            };
+            used.retain(|_, exp| *exp > now);
+            if used.insert(c.jti.clone(), c.exp).is_some() {
+                return refuse(Refusal::Replayed, &context);
+            }
+        }
+
+        // 6. Principal and purpose.
+        match self.principals.principal(&c.sub) {
+            Some(p) if p.enabled && p.kind == c.kind => {
+                if c.kind == Kind::Service
+                    && !c.purpose.as_ref().is_some_and(|u| p.purposes.contains(u))
+                {
+                    return refuse(Refusal::BadPurpose, &context);
+                }
+            }
+            _ => return refuse(Refusal::UnknownPrincipal, &context),
+        }
+
+        // 7. The role, exactly as signed.
+        if !self.policy.may_activate(&c.sub, &c.role).unwrap_or(false) {
+            return refuse(Refusal::RoleNotGranted, &context);
+        }
+
+        Ok(AssertedIdentity {
+            principal: Principal {
+                user: c.sub,
+                role: c.role,
+            },
+            kind: c.kind,
+            scv: c.scv,
+            sid: c.sid,
+            purpose: c.purpose,
+        })
+    }
+}
+
+/// A base64url JSON object.
+fn json_object(part: &str) -> Option<serde_json::Map<String, Value>> {
+    let bytes = URL_SAFE_NO_PAD.decode(part).ok()?;
+    match serde_json::from_slice(&bytes).ok()? {
+        Value::Object(m) => Some(m),
+        _ => None,
+    }
+}
+
+struct Claims {
+    sub: String,
+    kind: Kind,
+    role: String,
+    scv: u64,
+    sid: String,
+    purpose: Option<String>,
+    iat: u64,
+    exp: u64,
+    jti: String,
+}
+
+impl Claims {
+    /// The contract's claims, exactly: no unknown claim, every value of its
+    /// type, `purpose` on service assertions only.
+    fn read(m: &serde_json::Map<String, Value>) -> Option<Claims> {
+        const REQUIRED: [&str; 10] = [
+            "iss", "aud", "sub", "kind", "role", "scv", "sid", "iat", "exp", "jti",
+        ];
+        if m.keys()
+            .any(|k| !REQUIRED.contains(&k.as_str()) && k != "purpose")
+        {
+            return None;
+        }
+        let text = |k: &str| m.get(k)?.as_str().map(str::to_owned);
+        if text("iss")? != "nova-app" || text("aud")? != "nova-gateway" {
+            return None;
+        }
+        let kind = Kind::parse(&text("kind")?)?;
+        let purpose = match (kind, m.get("purpose")) {
+            (Kind::User, Some(_)) => return None,
+            (Kind::User, None) => None,
+            (Kind::Service, Some(v)) => Some(v.as_str()?.to_owned()),
+            (Kind::Service, None) => None,
+        };
+        let role = text("role")?;
+        let sub = text("sub")?;
+        let jti = text("jti")?;
+        let scv = m.get("scv")?.as_u64()?;
+        if role.is_empty() || sub.is_empty() || jti.is_empty() || scv == 0 {
+            return None;
+        }
+        Some(Claims {
+            sub,
+            kind,
+            role,
+            scv,
+            sid: text("sid")?,
+            purpose,
+            iat: m.get("iat")?.as_u64()?,
+            exp: m.get("exp")?.as_u64()?,
+            jti,
+        })
+    }
+}

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arrow_flight::flight_service_server::FlightServiceServer;
+use nova_gateway::assertion::AssertionVerifier;
 use nova_gateway::config::GatewayConfig;
 use nova_gateway::static_policy::build;
 use nova_gateway::{FlightSqlGateway, Sessions};
@@ -38,7 +39,22 @@ async fn run() -> Result<(), String> {
     let config = GatewayConfig::parse(&text)?;
     let built = build(&config, &text).await?;
     let sessions = Arc::new(Sessions::new(Duration::from_secs(config.session_ttl_secs)));
-    let service = FlightSqlGateway::new(built.auth, built.factory, sessions);
+    let mut service = FlightSqlGateway::new(built.auth, built.factory, sessions);
+    if !config.assertion_keys.is_empty() {
+        // Assertions issued before this start are refused, so the replay
+        // cache need not survive a restart.
+        let started_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| "the system clock is before 1970".to_owned())?
+            .as_secs();
+        let verifier = AssertionVerifier::new(
+            &config.assertion_keys,
+            started_at,
+            built.policy.clone(),
+            built.policy.clone(),
+        )?;
+        service = service.with_assertions(Arc::new(verifier));
+    }
 
     let mut server = Server::builder();
     if let Some(tls) = &config.tls {

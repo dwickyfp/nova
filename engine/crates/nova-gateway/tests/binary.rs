@@ -12,6 +12,7 @@ use arrow::array::{Int32Array, RecordBatch, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::util::display::{ArrayFormatter, FormatOptions};
 use arrow_flight::sql::client::FlightSqlServiceClient;
+use arrow_flight::sql::{CommandGetDbSchemas, CommandGetTables};
 use datafusion::parquet::arrow::ArrowWriter;
 use futures::TryStreamExt;
 use sha2::{Digest, Sha256};
@@ -60,13 +61,14 @@ fn password_hash(salt: &str, password: &str) -> String {
 }
 
 /// alice may use analyst (eng rows, salary hidden) and auditor (names
-/// masked); bob's role reader has no grant on emp.
+/// masked, and `nova.hr.pay`); bob's role reader has no grant at all.
 fn config(dir: &Path, listen: &str, row_filter: &str) -> PathBuf {
     let emp = dir.join("emp.parquet");
     write_emp(&emp);
     let text = serde_json::json!({
         "listen": listen,
-        "tables": [{"name": "nova.public.emp", "parquet": emp}],
+        "tables": [{"name": "nova.public.emp", "parquet": emp},
+                   {"name": "nova.hr.pay", "parquet": emp}],
         "users": [
             {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
              "default_role": "analyst", "roles": ["analyst", "auditor"]},
@@ -77,7 +79,7 @@ fn config(dir: &Path, listen: &str, row_filter: &str) -> PathBuf {
             {"name": "analyst", "grants": [{"table": "nova.public.emp",
               "row_filter": row_filter, "masks": {"salary": "NULL"}}]},
             {"name": "auditor", "grants": [{"table": "nova.public.emp",
-              "masks": {"name": "'***'"}}]},
+              "masks": {"name": "'***'"}}, {"table": "nova.hr.pay"}]},
             {"name": "reader", "grants": []}
         ]
     });
@@ -246,6 +248,160 @@ fn serves_the_configured_tables_under_the_static_policy() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Every row of a listing's result, read through its ticket.
+async fn listing(
+    c: &mut FlightSqlServiceClient<Channel>,
+    info: Result<arrow_flight::FlightInfo, arrow_flight::error::FlightError>,
+) -> Result<Vec<RecordBatch>, Code> {
+    let info = info.map_err(code)?;
+    let ticket = info.endpoint[0].ticket.clone().unwrap();
+    c.do_get(ticket)
+        .await
+        .map_err(code)?
+        .try_collect()
+        .await
+        .map_err(code)
+}
+
+async fn catalogs(c: &mut FlightSqlServiceClient<Channel>) -> Result<Vec<String>, Code> {
+    let info = c.get_catalogs().await;
+    Ok(rows(&listing(c, info).await?))
+}
+
+async fn schemas(c: &mut FlightSqlServiceClient<Channel>) -> Result<Vec<String>, Code> {
+    let info = c.get_db_schemas(CommandGetDbSchemas::default()).await;
+    Ok(rows(&listing(c, info).await?))
+}
+
+/// `catalog.schema.table type` and, with `include_schema`, the columns as
+/// `name:type:nullable`.
+async fn tables(
+    c: &mut FlightSqlServiceClient<Channel>,
+    include_schema: bool,
+) -> Result<Vec<String>, Code> {
+    let info = c
+        .get_tables(CommandGetTables {
+            include_schema,
+            ..Default::default()
+        })
+        .await;
+    let batches = listing(c, info).await?;
+    let mut out = vec![];
+    for b in &batches {
+        let text = |i: usize, r: usize| {
+            b.column(i)
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .unwrap()
+                .value(r)
+                .to_owned()
+        };
+        for r in 0..b.num_rows() {
+            let mut line = format!(
+                "{}.{}.{} {}",
+                text(0, r),
+                text(1, r),
+                text(2, r),
+                text(3, r)
+            );
+            if include_schema {
+                let bytes = b
+                    .column(4)
+                    .as_any()
+                    .downcast_ref::<arrow::array::BinaryArray>()
+                    .unwrap()
+                    .value(r);
+                let schema = arrow::ipc::convert::try_schema_from_ipc_buffer(bytes).unwrap();
+                for f in schema.fields() {
+                    line += &format!(" {}:{}:{}", f.name(), f.data_type(), f.is_nullable());
+                }
+            }
+            out.push(line);
+        }
+    }
+    Ok(out)
+}
+
+#[test]
+fn catalog_listings_show_what_the_active_role_may_read() {
+    let dir = dir();
+    let (mut child, address) = start(&config(&dir, "127.0.0.1:0", "dept = 'eng'"));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+
+        // Signed out, nothing is listed.
+        let mut anonymous = FlightSqlServiceClient::new(channel.clone());
+        assert_eq!(catalogs(&mut anonymous).await, Err(Code::Unauthenticated));
+
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        assert_eq!(catalogs(&mut alice).await, Ok(vec!["nova".into()]));
+        assert_eq!(schemas(&mut alice).await, Ok(vec!["nova|public".into()]));
+        assert_eq!(
+            tables(&mut alice, false).await,
+            Ok(vec!["nova.public.emp TABLE".into()])
+        );
+        // The schema is the one a read returns: salary is masked to NULL.
+        let read = alice
+            .execute("select * from nova.public.emp".into(), None)
+            .await
+            .unwrap()
+            .try_decode_schema()
+            .unwrap();
+        let mut expected = "nova.public.emp TABLE".to_owned();
+        for f in read.fields() {
+            expected += &format!(" {}:{}:{}", f.name(), f.data_type(), f.is_nullable());
+        }
+        assert!(expected.ends_with(" salary:Int32:true"), "{expected}");
+        assert_eq!(tables(&mut alice, true).await, Ok(vec![expected]));
+
+        // Another role, another listing.
+        alice
+            .execute_update("use role auditor".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            schemas(&mut alice).await,
+            Ok(vec!["nova|hr".into(), "nova|public".into()])
+        );
+        assert_eq!(
+            tables(&mut alice, false).await,
+            Ok(vec![
+                "nova.hr.pay TABLE".into(),
+                "nova.public.emp TABLE".into()
+            ])
+        );
+        // Filters narrow what the role may see, never widen it.
+        let info = alice
+            .get_tables(CommandGetTables {
+                db_schema_filter_pattern: Some("h%".into()),
+                ..Default::default()
+            })
+            .await;
+        let filtered = listing(&mut alice, info).await.unwrap();
+        assert_eq!(filtered.iter().map(|b| b.num_rows()).sum::<usize>(), 1);
+
+        // bob's role has no grant: no catalog, schema or table is listed.
+        let mut bob = FlightSqlServiceClient::new(channel.clone());
+        bob.handshake("bob", "bob-pw").await.unwrap();
+        assert_eq!(catalogs(&mut bob).await, Ok(vec![]));
+        assert_eq!(schemas(&mut bob).await, Ok(vec![]));
+        assert_eq!(tables(&mut bob, true).await, Ok(vec![]));
+    });
+    drop(rt);
+    child.kill().ok();
+    child.wait().ok();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn a_configuration_it_cannot_apply_stops_it_before_it_listens() {
     let dir = dir();
@@ -262,4 +418,179 @@ fn a_configuration_it_cannot_apply_stops_it_before_it_listens() {
     assert_eq!(code, Some(2));
     assert!(err.contains("cannot be read"), "{err}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+mod asserted {
+    use super::*;
+    use arrow_flight::HandshakeRequest;
+    use arrow_flight::flight_service_client::FlightServiceClient;
+    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+    use base64::Engine;
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+
+    fn now() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    /// A compact EdDSA JWS over `claims` with the contract's header.
+    fn sign(key: &Ed25519KeyPair, kid: &str, claims: &serde_json::Value) -> String {
+        let header = serde_json::json!({"alg": "EdDSA", "typ": "nova-assertion+jwt", "kid": kid});
+        let input = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header.to_string()),
+            URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        let signature = URL_SAFE_NO_PAD.encode(key.sign(input.as_bytes()).as_ref());
+        format!("{input}.{signature}")
+    }
+
+    fn claims(sub: &str, kind: &str, role: &str, jti: &str) -> serde_json::Value {
+        let iat = now();
+        let mut c = serde_json::json!({
+            "iss": "nova-app", "aud": "nova-gateway", "sub": sub, "kind": kind,
+            "role": role, "scv": 7, "sid": "s-1", "iat": iat, "exp": iat + 30, "jti": jti,
+        });
+        if kind == "service" {
+            c["purpose"] = "refresh".into();
+        }
+        c
+    }
+
+    /// Signs in with `authorization: Nova-Assertion <token>`; returns a
+    /// client on the session, or the refusal's code.
+    async fn sign_in(
+        channel: &Channel,
+        token: &str,
+    ) -> Result<FlightSqlServiceClient<Channel>, Code> {
+        let mut request = tonic::Request::new(futures::stream::iter([HandshakeRequest::default()]));
+        request.metadata_mut().insert(
+            "authorization",
+            format!("Nova-Assertion {token}").parse().unwrap(),
+        );
+        let mut response = FlightServiceClient::new(channel.clone())
+            .handshake(request)
+            .await
+            .map_err(|s| s.code())?
+            .into_inner();
+        let reply = response.message().await.map_err(|s| s.code())?.unwrap();
+        let mut client = FlightSqlServiceClient::new(channel.clone());
+        client.set_token(String::from_utf8(reply.payload.to_vec()).unwrap());
+        Ok(client)
+    }
+
+    #[test]
+    fn an_identity_assertion_opens_a_session_with_its_role_fixed() {
+        let dir = dir();
+        let key = Ed25519KeyPair::generate().unwrap();
+        let path = config(&dir, "127.0.0.1:0", "dept = 'eng'");
+        let mut text: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        text["assertion_keys"] =
+            serde_json::json!({"k1": STANDARD.encode(key.public_key().as_ref())});
+        let users = text["users"].as_array_mut().unwrap();
+        users.push(serde_json::json!({"name": "refresher", "kind": "service",
+            "purposes": ["refresh"], "roles": ["auditor"]}));
+        users.push(serde_json::json!({"name": "carol", "enabled": false,
+            "salt": "0e0f", "password_sha256": password_hash("0e0f", "carol-pw"),
+            "default_role": "analyst", "roles": ["analyst"]}));
+        std::fs::write(&path, text.to_string()).unwrap();
+
+        let (mut child, address) = start(&path);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let channel = Channel::from_shared(format!("http://{address}"))
+                .unwrap()
+                .connect()
+                .await
+                .unwrap();
+
+            // alice asserted as auditor reads as auditor, and stays auditor.
+            let token = sign(&key, "k1", &claims("alice", "user", "auditor", "j-1"));
+            let mut alice = sign_in(&channel, &token).await.unwrap();
+            assert_eq!(
+                query(&mut alice, "select name, salary from emp order by salary").await,
+                Ok(vec!["***|100".into(), "***|200".into(), "***|300".into()])
+            );
+            let use_role = alice
+                .execute_update("use role analyst".into(), None)
+                .await
+                .map_err(code);
+            assert_eq!(use_role, Err(Code::PermissionDenied));
+
+            // The same assertion again is a replay.
+            assert_eq!(
+                sign_in(&channel, &token).await.err(),
+                Some(Code::Unauthenticated)
+            );
+
+            // A service principal with its purpose.
+            let mut svc = sign_in(
+                &channel,
+                &sign(
+                    &key,
+                    "k1",
+                    &claims("refresher", "service", "auditor", "j-2"),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                query(&mut svc, "select count(*) from emp").await,
+                Ok(vec!["3".into()])
+            );
+
+            // Refused alike: a role the principal does not hold, an unknown
+            // key, a key that did not sign it, a disabled principal.
+            let other = Ed25519KeyPair::generate().unwrap();
+            for token in [
+                sign(&key, "k1", &claims("bob", "user", "analyst", "j-3")),
+                sign(&key, "k2", &claims("alice", "user", "auditor", "j-4")),
+                sign(&other, "k1", &claims("alice", "user", "auditor", "j-5")),
+                sign(&key, "k1", &claims("carol", "user", "analyst", "j-6")),
+            ] {
+                assert_eq!(
+                    sign_in(&channel, &token).await.err(),
+                    Some(Code::Unauthenticated)
+                );
+            }
+            // A disabled user cannot sign in with a password either, and a
+            // service has none.
+            let mut c = FlightSqlServiceClient::new(channel.clone());
+            assert!(c.handshake("carol", "carol-pw").await.is_err());
+        });
+
+        drop(rt);
+        let pid = child.id().to_string();
+        assert!(
+            Command::new("kill")
+                .args(["-TERM", &pid])
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(exited(&mut child).success());
+        let mut audit = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut audit).unwrap();
+        for (reason, rest) in [
+            ("replayed", "kid=k1 sub=alice jti=j-1 sid=s-1"),
+            ("role_not_granted", "kid=k1 sub=bob jti=j-3 sid=s-1"),
+            // Claims are not read from an assertion whose signature failed.
+            ("unknown_kid", "kid=k2 sub=- jti=- sid=-"),
+            ("bad_signature", "kid=k1 sub=- jti=- sid=-"),
+            ("unknown_principal", "kid=k1 sub=carol jti=j-6 sid=s-1"),
+        ] {
+            let line =
+                format!("nova-gateway audit: identity assertion refused reason={reason} {rest}");
+            assert!(audit.lines().any(|l| l == line), "{reason}: {audit}");
+        }
+        // The audit never carries a JWS (base64url JSON starts `eyJ`).
+        assert!(!audit.contains("eyJ"), "{audit}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

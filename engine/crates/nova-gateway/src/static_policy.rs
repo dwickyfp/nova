@@ -25,6 +25,7 @@ use nova_sql::plan::NovaSession;
 use nova_sql::plan::policy::{PolicyProvider, TablePolicy};
 use sha2::{Digest, Sha256};
 
+use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
 use crate::auth::{Authenticator, Principal};
 use crate::config::{GatewayConfig, hex};
 use crate::sessions::SessionFactory;
@@ -35,6 +36,7 @@ type Grants = BTreeMap<String, BTreeMap<String, TablePolicy>>;
 /// The configured grants. A table a role has no grant on is refused.
 pub struct StaticPolicy {
     grants: Grants,
+    principals: BTreeMap<String, PrincipalRecord>,
     activations: BTreeMap<String, BTreeSet<String>>,
     revision: String,
 }
@@ -71,6 +73,12 @@ impl PolicyProvider for StaticPolicy {
 
     fn revision(&self) -> NovaResult<String> {
         Ok(self.revision.clone())
+    }
+}
+
+impl PrincipalStore for StaticPolicy {
+    fn principal(&self, name: &str) -> Option<PrincipalRecord> {
+        self.principals.get(name).cloned()
     }
 }
 
@@ -165,31 +173,54 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         grants.insert(r.name.clone(), by_table);
     }
 
+    // A disabled principal activates nothing.
     let activations = config
         .users
         .iter()
+        .filter(|u| u.enabled)
         .map(|u| (u.name.clone(), u.roles.iter().cloned().collect()))
         .collect();
-    // The revision changes with any change to the file.
-    let revision = format!("{:x}", Sha256::digest(text.as_bytes()))[..16].to_owned();
-    let policy = Arc::new(StaticPolicy {
-        grants,
-        activations,
-        revision,
-    });
-
-    let users = config
+    let principals = config
         .users
         .iter()
         .map(|u| {
             (
                 u.name.clone(),
-                Credential {
-                    salt: hex(&u.salt).unwrap_or_default(),
-                    hash: hex(&u.password_sha256).unwrap_or_default(),
-                    default_role: u.default_role.clone(),
+                PrincipalRecord {
+                    enabled: u.enabled,
+                    kind: if u.kind == "service" {
+                        Kind::Service
+                    } else {
+                        Kind::User
+                    },
+                    purposes: u.purposes.clone(),
                 },
             )
+        })
+        .collect();
+    // The revision changes with any change to the file.
+    let revision = format!("{:x}", Sha256::digest(text.as_bytes()))[..16].to_owned();
+    let policy = Arc::new(StaticPolicy {
+        grants,
+        principals,
+        activations,
+        revision,
+    });
+
+    // Password sign-in only for enabled users that have a password.
+    let users = config
+        .users
+        .iter()
+        .filter(|u| u.enabled)
+        .filter_map(|u| {
+            Some((
+                u.name.clone(),
+                Credential {
+                    salt: hex(u.salt.as_deref()?)?,
+                    hash: hex(u.password_sha256.as_deref()?)?,
+                    default_role: u.default_role.clone()?,
+                },
+            ))
         })
         .collect();
 

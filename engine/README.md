@@ -16,7 +16,7 @@ ADR approves a cutover.
 | `nova-sql` | The Nova SQL frontend: error catalog, `NovaDialect`, `NovaParser` and the Nova AST, the admission validator, the feature registry, the canonical function registry and `NovaSession`, which plans validated queries with DataFusion through the Nova planner hooks |
 | `nova-iceberg` | Iceberg scan: pins a snapshot, plans row-group-aligned ranges with filter pruning, the distributed scan exec (deletion vectors, position/equality deletes, row lineage), Ballista codecs, per-process storage profiles (plans carry profile names, never credentials) and REST catalog resolution |
 | `nova-iceberg-write` | Nova-internal Iceberg writes on iceberg-rust core types: snapshot producer, REST commit with outcome classification, durable intents, transaction coordinator (UNKNOWN_COMMIT reconciliation, recovery, orphan cleanup), distributed INSERT through Ballista, INSERT OVERWRITE, copy-on-write and merge-on-read DELETE/UPDATE (v3 deletion vectors, v2 position deletes), row lineage, compaction. Partitioned tables with any single-column transform (identity, bucket, truncate, year, month, day, hour), written into the default spec |
-| `nova-gateway` | Client protocols over `NovaSession` (ADR-003 D2): the Flight SQL endpoint and the `nova-gateway` process. Sign-in through an `Authenticator`, opaque expiring bearer tokens, one session per sign-in with one active role, prepared statements, streamed results read once by their own session, and Nova errors as gRPC statuses with `nova-*` metadata. MySQL wire stays in the 4406 proxy, which reaches the gateway over Flight SQL (ADR-003 addendum). See "Run the gateway" below. Not yet: identity assertions, Iceberg tables, catalog listings, transactions |
+| `nova-gateway` | Client protocols over `NovaSession` (ADR-003 D2): the Flight SQL endpoint and the `nova-gateway` process. Sign-in through an `Authenticator`, opaque expiring bearer tokens, one session per sign-in with one active role, prepared statements, streamed results read once by their own session, catalog listings scoped to the active role, and Nova errors as gRPC statuses with `nova-*` metadata. MySQL wire stays in the 4406 proxy, which reaches the gateway over Flight SQL (ADR-003 addendum). See "Run the gateway" below. Not yet: Iceberg tables, transactions |
 | `nova-testkit` | Dev-only test support: Iceberg Java fixture manifests, the canonical row form shared with the Java reference reader, in-process Ballista clusters, distribution and secret-leak checks, Polaris + MinIO test stack access |
 
 The workspace keeps a few modular crates and adds one only when it owns a
@@ -33,8 +33,9 @@ in one JSON file, kept outside Git with the deployment's other files:
   "tls": {"cert": "/run/nova/gateway.crt", "key": "/run/nova/gateway.key"},
   "session_ttl_secs": 3600,
   "tables": [{"name": "nova.public.emp", "parquet": "/data/emp"}],
-  "users": [{"name": "alice", "salt": "<hex>", "password_sha256": "<hex SHA-256(salt || password)>",
-             "default_role": "analyst", "roles": ["analyst"]}],
+  "assertion_keys": {"app-2026-12": "<standard base64 Ed25519 public key>"},
+  "users": [{"name": "alice", "roles": ["analyst"]},
+            {"name": "refresher", "kind": "service", "purposes": ["refresh"], "roles": ["analyst"]}],
   "roles": [{"name": "analyst", "grants": [{"table": "nova.public.emp",
              "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}]}]
 }
@@ -47,10 +48,21 @@ in one JSON file, kept outside Git with the deployment's other files:
   masks are SQL over the table's columns. One that does not compile stops
   the process before it listens, as does any unknown setting: there is no
   setting that turns policy off.
-- This static policy and password sign-in stand in for the Nova policy store
-  and user store (W3). Identity assertions (IDENTITY_ASSERTION.md) are the
-  product sign-in and follow in the next change; Parquet is the only table
-  source until the Iceberg/Polaris source lands.
+- Clients sign in with an identity assertion
+  (`docs/architecture/native-engine/IDENTITY_ASSERTION.md`) in the
+  handshake's `authorization: Nova-Assertion <jws>` header, verified with
+  the key its `kid` names in `assertion_keys`. The session's role is the
+  asserted one and `USE ROLE` is refused. A refusal is always
+  `Unauthenticated` "invalid identity assertion"; the reason goes to a
+  `nova-gateway audit:` line on stderr without the token.
+- `users` are the principals: `kind` is `user` (default) or `service`,
+  `enabled` defaults to true, and a service names the `purposes` its
+  assertions may carry. For tests a user may also have `salt`,
+  `password_sha256` (hex `SHA-256(salt || password)`) and `default_role`
+  for Basic sign-in. A disabled principal signs in neither way.
+- This static policy and principal list stand in for the Nova policy store
+  and user store (W3). Parquet is the only table source until the
+  Iceberg/Polaris source lands.
 - The process prints `nova-gateway listening on <address>` once it accepts
   connections and stops on SIGINT or SIGTERM. A configuration it cannot
   apply exits with status 2, and the message never echoes values from the

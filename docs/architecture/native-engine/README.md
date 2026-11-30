@@ -23,6 +23,10 @@ product behavior unless it says so.
 - [C1 exit report](C1_EXIT_REPORT.md): exit gate state and Engine Port coverage.
 - [M1 exit record](M1_EXIT.md): distributed Iceberg reads, handoff items and
   ICE acceptance cases mapped to their tests.
+- [M3 exit record](M3_EXIT.md): row-level DML and DDL, handoff items mapped
+  to their tests, deferrals.
+- [M3 update write amplification](M3_WRITE_AMPLIFICATION.md): what one
+  UPDATE writes per format and mode (engine side; no StarRocks baseline).
 - [Ranger → Nova policy migration](RANGER_POLICY_MIGRATION.md): cutover tooling
   that translates Ranger roles and policies exactly or reports them (ADR-003 D1.6).
 
