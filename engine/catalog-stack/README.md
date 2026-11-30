@@ -40,6 +40,17 @@ Polaris bounds what each engine process can touch. Who may read or change
 which object stays in the Nova policy engine (ADR-003 D1); Nova roles are not
 copied into Polaris.
 
+`nova_policy_admin` (catalog role `policy_admin`) is not an engine
+principal: it stands for the catalog content administrator who writes and
+attaches Polaris maintenance policies (`system.data-compaction`,
+`system.metadata-compaction`, `system.snapshot-expiry`,
+`system.orphan-file-removal`). Polaris 1.9 grants attaching a policy to a
+namespace or table only per object (`NAMESPACE_ATTACH_POLICY`,
+`TABLE_ATTACH_POLICY`, `POLICY_ATTACH`) or through `CATALOG_MANAGE_CONTENT`,
+which this role holds. No engine principal can create or attach a policy;
+`nova_maintenance` reads the policies that apply to a table, and Nova resolves
+them within its own safety floors (`nova-iceberg-write` `policy`, M4-002).
+
 ## Engine database
 
 `bootstrap.sh` creates the `nova_engine` database and schema with two
@@ -119,7 +130,9 @@ codes: the catalog survives a Polaris restart; each principal can do only its
 function's operations; vended credentials are STS session keys distinct from
 Polaris's key and expire within an hour; a writer's key writes only its
 table's location; an executor's key reads its table, cannot write and cannot
-read another table's files. It prints results only and writes
+read another table's files; engine principals cannot create or attach
+maintenance policies, the policy administrator can, and the maintenance
+principal reads the policies that apply to a table. It prints results only and writes
 `acceptance.json` (gitignored, no secrets).
 
 ## Run

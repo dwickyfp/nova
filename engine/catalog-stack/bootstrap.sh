@@ -125,6 +125,11 @@ ROLES = {
     "nova_maintenance": ("engine_maintain", ["TABLE_WRITE_DATA", "TABLE_REMOVE_SNAPSHOTS",
         "TABLE_SET_SNAPSHOT_REF", "TABLE_REMOVE_SNAPSHOT_REF", "TABLE_SET_STATISTICS",
         "TABLE_REMOVE_STATISTICS"] + LIST),
+    # Not an engine function: the catalog content administrator who writes
+    # and attaches maintenance policies (M4-002); no engine principal can.
+    # Polaris 1.9 grants attaching to a table or namespace only per object
+    # (TABLE_ATTACH_POLICY, POLICY_ATTACH), or with CATALOG_MANAGE_CONTENT.
+    "nova_policy_admin": ("policy_admin", ["CATALOG_MANAGE_CONTENT"]),
 }
 
 saved = {}
@@ -161,5 +166,5 @@ with open("principals.env.tmp", "w") as f:
     for k in sorted(saved):
         f.write(f"{k}={saved[k]}\n")
 os.replace("principals.env.tmp", "principals.env")
-print(f"polaris: catalog {cat} ready; {len(ROLES)} engine principals in principals.env")
+print(f"polaris: catalog {cat} ready; {len(ROLES)} principals in principals.env")
 PY
