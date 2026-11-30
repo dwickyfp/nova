@@ -678,3 +678,74 @@ fn nsql_txn_004_only_rollback_after_a_failure() {
         [Ok(()), Ok(()), Ok(()), Ok(()), Ok(()), Ok(())]
     );
 }
+
+/// NSQL-ERR-002 (session half): errors raised while statements plan and
+/// run over table data never carry the data: no value, in the message or
+/// the hint. Names are quoted as written.
+#[test]
+fn nsql_err_002_run_time_errors_carry_no_values() {
+    let failing = [
+        "select cast(v as int) from secrets",
+        "select v::int from secrets",
+        "select v::boolean from secrets",
+        "select v::date from secrets",
+        "select cast(v as decimal(3,0)) from secrets",
+        "select to_date(v) from secrets",
+        "select to_timestamp(v) from secrets",
+        "select parse_json(v) from secrets",
+        "select n / 0 from secrets",
+        "select n * 2147483647 * 2147483647 from secrets",
+        "select cast(n as decimal(3,0)) from secrets",
+        "select 'secret-literal'::int",
+        "select * from secrets where v = 'secret-9137' and n = 9137 and no_such_column = 1",
+    ];
+    let statements: Vec<String> = failing
+        .iter()
+        .chain(&["select * from \"MyTable\""])
+        .map(|s| s.to_string())
+        .collect();
+    let errors = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let mut s = session();
+            let schema = Arc::new(Schema::new(vec![
+                Field::new("v", DataType::Utf8, false),
+                Field::new("n", DataType::Int32, false),
+            ]));
+            let batch = RecordBatch::try_new(
+                schema.clone(),
+                vec![
+                    Arc::new(arrow::array::StringArray::from(vec!["secret-9137"])),
+                    Arc::new(Int32Array::from(vec![9137])),
+                ],
+            )
+            .unwrap();
+            s.context()
+                .register_table(
+                    "secrets",
+                    Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap()),
+                )
+                .unwrap();
+            statements
+                .iter()
+                .map(|sql| rt.block_on(s.execute(sql)).expect_err(sql))
+                .collect::<Vec<_>>()
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    for (sql, e) in failing.iter().zip(&errors) {
+        let text = format!("{e} {}", e.hint.as_deref().unwrap_or(""));
+        assert!(
+            !text.contains("secret") && !text.contains("9137"),
+            "{sql}\n  {text}"
+        );
+    }
+    // A name keeps the case it was written in.
+    let missing = errors.last().unwrap();
+    assert_eq!(missing.code, ErrorCode::ObjectNotFound);
+    assert!(missing.message.contains("MyTable"), "{missing}");
+}
