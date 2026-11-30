@@ -95,6 +95,14 @@ class EngineSession(Protocol):
         """
         ...
 
+    async def select_database(self, name: str) -> None:
+        """Make ``name`` the session's current database."""
+        ...
+
+    def discard(self) -> None:
+        """Close the session so it is never reused, for example after an unknown commit."""
+        ...
+
     async def activate_role(
         self, requested_role: str | None, *, known_default_role: str | None = None
     ) -> tuple[str, RoleAssignments]:
@@ -104,6 +112,21 @@ class EngineSession(Protocol):
         (``RoleActivationError``) on an ambiguous, missing or unconfirmed role.
         """
         ...
+
+
+def driver_handle(connection: Any) -> Any:
+    """The implementation's live connection behind ``connection``.
+
+    Transitional: the query pipeline's held connections (``ExecutionContext.
+    connection``) move to ``EngineSession`` one producer at a time. Until every
+    producer yields a session, the StarRocks executor accepts either and
+    unwraps here. Composite transactions already pass sessions.
+    """
+    # A class marker, not ``isinstance`` on the protocol: test doubles such as
+    # ``MagicMock`` answer every attribute and would be unwrapped by mistake.
+    if getattr(type(connection), "is_engine_session", False) is True:
+        return connection.handle
+    return connection
 
 
 class EngineAdmin(Protocol):

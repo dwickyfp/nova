@@ -314,6 +314,10 @@ class QueryRepository:
         """
         if not role:
             raise StarRocksError("User-data execution requires exactly one explicit active role")
+        if connected is not None:
+            from app.sql_frontend.engine.port import driver_handle
+
+            connected = driver_handle(connected)
         # A client's connection carries its own session state, so private dataset
         # SQL and bound values never run on it. The one exception is the task
         # worker's delegated session: opened for a single scheduled run, as
