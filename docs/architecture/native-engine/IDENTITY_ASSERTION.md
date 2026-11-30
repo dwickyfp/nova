@@ -47,7 +47,7 @@ Claims:
 | `aud` | `nova-gateway` | Exact match |
 | `sub` | Principal: the Nova user name, or the service principal's name | Must exist and be enabled in the user store |
 | `kind` | `user` or `service` | A `service` assertion names its `purpose` |
-| `role` | The one active role | Must be granted to `sub` now; never empty |
+| `role` | The one active role, folded to lowercase as Nova stores role names (ADR-002 Q1) | Must be granted to `sub` now; never empty |
 | `scv` | Security context version, an integer ≥ 1 | Bound to the gateway session (see below) |
 | `sid` | The Nova session the identity comes from; for service work, the purpose and run | Opaque to the gateway; recorded in its audit |
 | `purpose` | Service principals only: `task_worker_impersonation`, `stream_writer`, … | One of the gateway's configured purposes |
@@ -76,6 +76,16 @@ Gateway sessions have a fixed lifetime (#316). When a statement returns
 `Unauthenticated` because the session expired, the caller signs a fresh
 assertion and opens a new session. A statement whose outcome is unknown is
 never replayed on the new session (root AGENTS.md, state and effects).
+
+`NovaSession` applies this rule as follows. The gateway looks up the session
+before it reads a statement, so an expired session refused on a statement's
+first call (`GetFlightInfo` for rows, `DoPut` for an update, `GetTables`)
+means the statement never ran. The session then signs a new assertion for the
+same identity (same `sub`, `role`, `scv` and `sid`, new `jti`), opens a new
+gateway session, selects the same database again and runs the statement once
+more. An expiry on any later call, such as `DoGet` while rows stream, is
+reported as an error and never retried. A refused renewal reads as the
+engine refusing the caller's identity.
 
 ## Verification order
 
@@ -138,6 +148,23 @@ gateway session is bound to the `scv` it was opened with:
   has passed.
 - The key pair is per deployment and lives in the deployment file outside Git
   (root AGENTS.md, runtime and deployment).
+- The app reads the key from two settings: `NOVA_ASSERTION_SIGNING_KEY`, the
+  standard base64 of the raw 32-byte Ed25519 private key, and
+  `NOVA_ASSERTION_KEY_ID`, its `kid` (letters, digits, `.`, `_` or `-`, at
+  most 64 characters). The gateway's `assertion_keys` holds the public key in
+  the same encoding. `configured_assertion_key()` in `assertion.py` loads them
+  and fails closed, naming the setting but never its value, when either is
+  missing or malformed. Only the Nova engine reads them, so they are not
+  required while StarRocks is the engine; the deployment template gains them
+  with the gateway service at the W5 cutover.
+- One way to make a pair, on the operator's machine, with OpenSSL 1.1.1 or
+  later (the LibreSSL that ships with macOS has no Ed25519):
+
+  ```sh
+  openssl genpkey -algorithm ed25519 -out assertion.pem
+  openssl pkey -in assertion.pem -outform DER | tail -c 32 | base64           # app
+  openssl pkey -in assertion.pem -pubout -outform DER | tail -c 32 | base64   # gateway
+  ```
 
 ## Callers
 
@@ -162,6 +189,9 @@ sign a new assertion. The Engine Port session on top of it is
 assertion and opens the gateway session, and `NovaSession` runs statements
 only as the asserted role and refuses any other role, since a role switch
 needs a new assertion. `NovaEngine` in the same module implements the port.
+`open_nova_session` folds the role name to lowercase before it signs, so
+the Ranger role `ANALYST` is asserted as `analyst`, the name the migration
+gives it (decided 2026-12-01; no quoting, no case-preserving names).
 Its `connect_as_caller` signs for the caller's security context, passed as
 `identity` or taken from the actor bound to the request, and fails closed
 when there is none or it names another principal; Nova never receives the

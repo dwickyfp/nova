@@ -20,6 +20,7 @@ key generated for this test and verified by the gateway with its public key.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
@@ -71,7 +72,13 @@ def gateway_audit(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def gateway(tmp_path: Path, gateway_audit: Path) -> Iterator[str]:
+def gateway_ttl() -> int:
+    """Gateway session lifetime in seconds; a test parametrizes it to expire sessions."""
+    return 3600
+
+
+@pytest.fixture
+def gateway(tmp_path: Path, gateway_audit: Path, gateway_ttl: int) -> Iterator[str]:
     """The gateway on loopback: alice's analyst role reads eng rows, salary masked."""
     binary = _binary()
     emp = tmp_path / "emp.parquet"
@@ -86,6 +93,7 @@ def gateway(tmp_path: Path, gateway_audit: Path) -> Iterator[str]:
     config = tmp_path / "gateway.json"
     config.write_text(json.dumps({
         "listen": "127.0.0.1:0",
+        "session_ttl_secs": gateway_ttl,
         "tables": [{"name": "nova.public.emp", "parquet": str(emp)}],
         "assertion_keys": {KEY.kid: base64.b64encode(
             KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
@@ -269,3 +277,28 @@ async def test_the_binder_sees_only_what_the_role_may_read(nova) -> None:
     async with acting_as(SecurityContext.from_session(bob)):
         hidden = await nova.catalog(ExecutionContext(username="bob"), lambda: "").resolve_table(emp)
     assert hidden is None  # no grant: not listed, so not found
+
+
+@pytest.mark.parametrize("gateway_ttl", [1])
+async def test_an_expired_gateway_session_is_renewed_by_a_new_assertion(
+    nova, audited, gateway_audit, monkeypatch
+) -> None:
+    from app.modules.viz.dataset_service import held_engine_session
+
+    renewed: list[str] = []
+    renew = NovaSession._renew
+
+    def recording(self: NovaSession) -> None:
+        renewed.append(self.principal)
+        renew(self)
+
+    monkeypatch.setattr(NovaSession, "_renew", recording)
+    user = _studio_user()
+    async with acting_as(SecurityContext.from_session(user)), held_engine_session(user):
+        first = await _run(user, "SELECT name FROM nova.public.emp ORDER BY name")
+        await asyncio.sleep(1.5)  # the gateway expires the held session
+        second = await _run(user, "SELECT name FROM nova.public.emp ORDER BY name")
+    assert first.rows == second.rows == [["ana"], ["bo"]]
+    assert second.error is None
+    assert renewed == ["alice"]  # the held session, once
+    assert "eyJ" not in gateway_audit.read_text()  # no assertion in its audit

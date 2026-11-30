@@ -12,7 +12,6 @@ import base64
 import json
 import re
 import shutil
-import threading
 
 import pyarrow as pa
 import pyarrow.flight as flight
@@ -113,9 +112,7 @@ class Gateway(FakeGateway):
 
 @pytest.fixture
 def server():
-    fake = Gateway()
-    thread = threading.Thread(target=fake.serve, daemon=True)
-    thread.start()
+    fake = Gateway()  # runs from construction; see test_gateway_client.server
     try:
         yield fake
     finally:
@@ -225,11 +222,13 @@ async def test_cursors_fetch_tuples_or_dicts_batch_by_batch(session) -> None:
 
 
 async def test_the_active_role_is_fixed_for_the_session(session) -> None:
+    # Role names are folded to lowercase, as Nova stores them (ADR-002 Q1).
     assert await session.activate_role(None) == (
-        "ANALYST",
-        RoleAssignments(("ANALYST",), "ANALYST"),
+        "analyst",
+        RoleAssignments(("analyst",), "analyst"),
     )
-    assert (await session.activate_role("ANALYST"))[0] == "ANALYST"
+    assert (await session.activate_role("ANALYST"))[0] == "analyst"
+    assert (await session.activate_role("analyst"))[0] == "analyst"
     with pytest.raises(RoleActivationError):
         await session.activate_role("ADMIN")
 
@@ -243,7 +242,7 @@ async def test_select_database_validates_the_name(server, session) -> None:
 
 def test_discard_closes_the_gateway_session_and_repr_hides_it(server, session) -> None:
     assert session.principal == "alice" and session.is_engine_session
-    assert repr(session) == "NovaSession(principal='alice', role='ANALYST')"
+    assert repr(session) == "NovaSession(principal='alice', role='analyst')"
     with session.wire_values(True) as applied:
         assert applied is False
     session.discard()
@@ -283,9 +282,10 @@ async def test_open_nova_session_signs_one_identity_and_opens_its_session(
     )
     header, claims = _claims(signed[0])
     assert header["kid"] == "k1" and header["typ"] == "nova-assertion+jwt"
+    # The asserted role is folded to lowercase, as Nova stores role names.
     assert (claims["sub"], claims["role"], claims["scv"], claims["sid"], claims["kind"]) == (
         "alice",
-        "ANALYST",
+        "analyst",
         7,
         "sid-1",
         "user",
@@ -501,3 +501,130 @@ async def test_a_refused_assertion_reads_as_an_engine_refusal(server, client) ->
     with pytest.raises(StarRocksError, match="refused the caller's identity"):
         async with Refused(server, client).connect_as_caller("alice", "", identity=_actor()):
             pass
+
+
+# ── an expired gateway session ────────────────────────────────────────
+
+
+class Signer:
+    """Signs real assertions; the stand-in accepts the latest one it signed."""
+
+    def __init__(self, server: Gateway, monkeypatch) -> None:
+        self.server = server
+        self.signed: list[str] = []
+        self.refuse = False
+        real = nova.sign_assertion
+
+        def sign(*args, **kwargs) -> str:
+            assertion = real(*args, **kwargs)
+            self.signed.append(assertion)
+            if not self.refuse:
+                server.accepted_assertion = assertion
+            return assertion
+
+        monkeypatch.setattr(nova, "sign_assertion", sign)
+
+    def open(self, client) -> NovaSession:
+        return open_nova_session(
+            client, AssertionKey("k1", Ed25519PrivateKey.generate()),
+            principal="alice", role="ANALYST", security_context_version=7, session="sid-1",
+        )
+
+
+def _ran(server: Gateway, sql: str) -> int:
+    return sum(1 for _, statement in server.statements if statement == sql)
+
+
+async def test_a_statement_refused_by_an_expired_session_runs_once_on_a_new_one(
+    server, client, monkeypatch
+) -> None:
+    signer = Signer(server, monkeypatch)
+    session = signer.open(client)
+    await session.select_database("sales")
+    server.sessions.clear()  # the gateway expired the session
+
+    result = await session.execute("SELECT * FROM orders", role="ANALYST")
+
+    assert result.row_count == 5
+    assert _ran(server, "SELECT * FROM orders") == 1
+    # The new session selects the same database before the statement runs.
+    assert server.statements[-2:] == [
+        ("CommandStatementUpdate", "USE DATABASE sales"),
+        ("CommandStatementQuery", "SELECT * FROM orders"),
+    ]
+    first, second = (_claims(assertion)[1] for assertion in signer.signed)
+    assert first["jti"] != second["jti"]  # a fresh assertion, never a replayed one
+    same = ("sub", "role", "scv", "sid", "kind")
+    assert [first[c] for c in same] == [second[c] for c in same]
+
+
+async def test_an_update_refused_by_an_expired_session_runs_once_on_a_new_one(
+    server, client, monkeypatch
+) -> None:
+    session = Signer(server, monkeypatch).open(client)
+    server.sessions.clear()
+    result = await session.execute("INSERT INTO t VALUES (1)", role="ANALYST")
+    assert result.affected_rows == 5
+    assert _ran(server, "INSERT INTO t VALUES (1)") == 1
+
+
+async def test_the_catalog_listing_renews_an_expired_session(server, client, monkeypatch) -> None:
+    session = Signer(server, monkeypatch).open(client)
+    server.sessions.clear()
+    listed = await session._tables("sales", "public", "orders")
+    assert [table.name for table in listed] == ["orders"]
+
+
+async def test_a_session_that_expires_after_the_statement_started_is_not_replayed(
+    server, client, monkeypatch
+) -> None:
+    signer = Signer(server, monkeypatch)
+    session = signer.open(client)
+    planned = server.get_flight_info
+
+    def plan_then_expire(context, descriptor):
+        info = planned(context, descriptor)
+        server.sessions.clear()  # gone before the rows are read
+        return info
+
+    monkeypatch.setattr(server, "get_flight_info", plan_then_expire)
+    with pytest.raises(StarRocksError, match="sign in first"):
+        await session.execute("SELECT * FROM orders", role="ANALYST")
+    assert _ran(server, "SELECT * FROM orders") == 1
+    assert len(signer.signed) == 1  # no renewal, no second run
+
+
+async def test_a_session_without_a_signer_reports_its_expiry(server, session) -> None:
+    server.sessions.clear()
+    with pytest.raises(StarRocksError, match="sign in first"):
+        await session.execute("SELECT * FROM orders", role="ANALYST")
+    assert _ran(server, "SELECT * FROM orders") == 0
+
+
+async def test_a_refused_renewal_reads_as_an_engine_refusal(server, client, monkeypatch) -> None:
+    signer = Signer(server, monkeypatch)
+    session = signer.open(client)
+    signer.refuse = True  # e.g. the role was revoked meanwhile
+    server.sessions.clear()
+    with pytest.raises(StarRocksError, match="refused the caller's identity"):
+        await session.execute("SELECT * FROM orders", role="ANALYST")
+    assert _ran(server, "SELECT * FROM orders") == 0
+
+
+def test_a_gateway_failure_leaves_a_with_block_intact() -> None:
+    """Python sets ``__traceback__`` on an exception leaving a ``with`` block
+    of a ``contextmanager``; a frozen failure used to refuse it and turn the
+    error into ``FrozenInstanceError``."""
+    from contextlib import contextmanager
+
+    from app.sql_frontend.engine.gateway import GatewayFailure, GatewaySessionExpired
+
+    @contextmanager
+    def block():
+        yield
+
+    for failure in (GatewayFailure("engine unavailable"), GatewaySessionExpired("gone")):
+        with pytest.raises(type(failure)) as raised, block():
+            raise failure
+        assert raised.value is failure and raised.value.__traceback__ is not None
+        assert failure in {failure}  # hashable by identity
