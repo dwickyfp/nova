@@ -120,6 +120,7 @@ pub(crate) struct NovaStrictTypes;
 
 impl NovaStrictTypes {
     fn rewrite(expr: Expr, schema: &DFSchema) -> DfResult<Transformed<Expr>> {
+        hidden_cast(&expr, schema)?;
         match &expr {
             Expr::BinaryExpr(BinaryExpr { left, op, right }) => {
                 let (Ok(lt), Ok(rt)) = (left.get_type(schema), right.get_type(schema)) else {
@@ -203,6 +204,84 @@ impl NovaStrictTypes {
             _ => Ok(Transformed::no(expr)),
         }
     }
+}
+
+/// The type family of an argument, for the overload rule: a call never
+/// converts an argument from one family to another. `None` for types the
+/// rule does not judge (`NULL`, nested types, variants).
+fn family(t: &DataType) -> Option<&'static str> {
+    if is_string(t) {
+        Some("VARCHAR")
+    } else if t.is_numeric() {
+        Some("a number")
+    } else if t.is_temporal() {
+        Some("a date or time")
+    } else if matches!(t, DataType::Boolean) {
+        Some("BOOLEAN")
+    } else if matches!(
+        t,
+        DataType::Binary | DataType::LargeBinary | DataType::BinaryView
+    ) {
+        Some("BINARY")
+    } else {
+        None
+    }
+}
+
+/// Rejects a function call that matches its signature only through a cast
+/// from one type family to another: such a call has no overload of its own,
+/// and the overload a hidden cast would pick is ambiguous (ADR-002 §4 rule
+/// 4). Widening within a family stays implicit.
+fn hidden_cast(expr: &Expr, schema: &DFSchema) -> DfResult<()> {
+    use datafusion::logical_expr::type_coercion::functions::fields_with_udf;
+    let (name, args, coerced) = match expr {
+        Expr::ScalarFunction(ScalarFunction { func, args }) => {
+            if func.name().starts_with("nova$") {
+                return Ok(());
+            }
+            let Ok(fields) = arg_fields(args, schema) else {
+                return Ok(());
+            };
+            (func.name(), args, fields_with_udf(&fields, func.as_ref()))
+        }
+        Expr::AggregateFunction(AggregateFunction { func, params }) => {
+            let Ok(fields) = arg_fields(&params.args, schema) else {
+                return Ok(());
+            };
+            (
+                func.name(),
+                &params.args,
+                fields_with_udf(&fields, func.as_ref()),
+            )
+        }
+        _ => return Ok(()),
+    };
+    let Ok(coerced) = coerced else {
+        return Ok(());
+    };
+    for (arg, to) in args.iter().zip(&coerced) {
+        let Ok(from) = arg.get_type(schema) else {
+            continue;
+        };
+        if let (Some(f), Some(t)) = (family(&from), family(to.data_type()))
+            && f != t
+        {
+            return Err(nova(
+                NovaError::new(
+                    ErrorCode::TypeMismatch,
+                    format!("{name} has no overload that takes {f} there; it would need {t}"),
+                )
+                .with_hint("cast the argument to the type you mean"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn arg_fields(args: &[Expr], schema: &DFSchema) -> DfResult<Vec<FieldRef>> {
+    args.iter()
+        .map(|a| a.to_field(schema).map(|(_, f)| f))
+        .collect()
 }
 
 impl AnalyzerRule for NovaStrictTypes {

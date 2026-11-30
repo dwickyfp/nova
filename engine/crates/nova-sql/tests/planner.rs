@@ -1133,6 +1133,33 @@ fn nsql_qry_011_table_flatten() {
     );
 }
 
+/// NSQL-FN-007: a call that matches a signature only through a cast from one
+/// type family to another is rejected, not resolved by a hidden cast.
+#[test]
+fn nsql_fn_007_no_overload_by_hidden_cast() {
+    for sql in [
+        "select round('1.5')",
+        "select abs('3')",
+        "select upper(salary) from emp",
+        "select lpad(salary, 5, '0') from emp",
+        "select sum(name) from emp",
+        "select ln('2')",
+    ] {
+        assert_eq!(fails(sql), ErrorCode::TypeMismatch, "{sql}");
+    }
+    // Widening inside a family stays implicit, and an explicit cast picks
+    // the overload.
+    assert_eq!(
+        rows(
+            "select round(salary)::int, round(1.25::double, 1)::varchar, upper(name) \
+              from emp where name = 'ana'"
+        ),
+        ["300|1.3|ANA"]
+    );
+    assert_eq!(rows("select round('1.5'::decimal(2,1))::varchar"), ["2"]);
+    assert_eq!(rows("select greatest(1, 2.5)::varchar"), ["2.5"]);
+}
+
 /// NSQL-EXPR-002: for every castable pair, a value that does not convert is
 /// `NULL` under `TRY_CAST` and fails under `CAST`; a value that converts is
 /// the same under both.

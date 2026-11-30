@@ -641,7 +641,11 @@ an integer is `DECIMAL(38,4)`. A name outside the list is
 `NOVA_SYNONYM_NOT_ALLOWED`, and a §4 function not yet planned
 (`CURRENT_QUERY_ID`, which needs the gateway's query ID) is
 `NOVA_FEATURE_UNSUPPORTED`. `FLATTEN` called in an expression is
-`NOVA_SYNTAX_ERROR`, since it is a table function. `PERCENTILE_DISC(p)` returns the
+`NOVA_SYNTAX_ERROR`, since it is a table function. A call that would match
+its signature only by casting an argument from one type family to another
+(string, number, date and time, boolean, binary) is `NOVA_TYPE_MISMATCH`, so
+`ROUND('1.5')` and `LPAD(n, 5, '0')` need an explicit cast. Widening inside a
+family stays implicit (`NovaStrictTypes`, NSQL-FN-007). `PERCENTILE_DISC(p)` returns the
 `ceil(p × n)`-th non-`NULL` value in the `WITHIN GROUP` order (at least the
 first). `p` must be a literal from 0 to 1, and the function is not yet
 available with `OVER`. `OBJECT_AGG(k, v)` builds one object per group from
