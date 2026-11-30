@@ -638,8 +638,14 @@ fraction is a `DOUBLE`. `CURRENT_USER()` fails when the session has no
 signed-in user, as `CURRENT_ROLE()` does without an active role. `AVG` over
 an integer is `DECIMAL(38,4)`. A name outside the list is
 `NOVA_OBJECT_NOT_FOUND` with a `did you mean` hint, a synonym is
-`NOVA_SYNONYM_NOT_ALLOWED`, and a §4 function not yet lowered (`OBJECT_AGG`,
-`PERCENTILE_DISC`, `CURRENT_QUERY_ID`) is `NOVA_FEATURE_UNSUPPORTED`.
+`NOVA_SYNONYM_NOT_ALLOWED`, and a §4 function not yet planned (`FLATTEN`, a
+table function, and `CURRENT_QUERY_ID`, which needs the gateway's query ID)
+is `NOVA_FEATURE_UNSUPPORTED`. `PERCENTILE_DISC(p)` returns the
+`ceil(p × n)`-th non-`NULL` value in the `WITHIN GROUP` order (at least the
+first). `p` must be a literal from 0 to 1, and the function is not yet
+available with `OVER`. `OBJECT_AGG(k, v)` builds one object per group from
+its non-`NULL` pairs; a key repeated in a group is
+`NOVA_CONSTRAINT_VIOLATION`.
 
 Object functions (`plan/object.rs`) leave out a pair whose key or value is
 SQL `NULL` and keep a JSON `null`. A key given twice, or an `OBJECT_INSERT`

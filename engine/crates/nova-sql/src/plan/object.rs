@@ -30,11 +30,21 @@ use crate::error::{ErrorCode, NovaError};
 use super::semantics::nova;
 use super::types::{is_variant, variant_field};
 
+/// `nova$object_from_pairs(ARRAY(STRUCT(k, v)))`: the object `OBJECT_AGG`
+/// lowers to, from the group's non-NULL pairs.
+pub(crate) const OBJECT_FROM_PAIRS: &str = "nova$object_from_pairs";
+
 pub(crate) fn udfs() -> Vec<ScalarUDF> {
-    [Op::Construct, Op::Keys, Op::Insert, Op::Delete]
-        .into_iter()
-        .map(|op| ScalarUDF::new_from_impl(ObjectFn::new(op)))
-        .collect()
+    [
+        Op::Construct,
+        Op::Keys,
+        Op::Insert,
+        Op::Delete,
+        Op::FromPairs,
+    ]
+    .into_iter()
+    .map(|op| ScalarUDF::new_from_impl(ObjectFn::new(op)))
+    .collect()
 }
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
@@ -43,6 +53,7 @@ enum Op {
     Keys,
     Insert,
     Delete,
+    FromPairs,
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -95,6 +106,7 @@ impl ScalarUDFImpl for ObjectFn {
             Op::Keys => "object_keys",
             Op::Insert => "object_insert",
             Op::Delete => "object_delete",
+            Op::FromPairs => OBJECT_FROM_PAIRS,
         }
     }
 
@@ -142,6 +154,17 @@ impl ScalarUDFImpl for ObjectFn {
                 f.len() >= 2 && variant_first && f[1..].iter().all(|k| is_string(k.data_type())),
                 "a VARIANT object and VARCHAR keys",
             )?,
+            Op::FromPairs => shape(
+                f.len() == 1
+                    && pair_fields(f[0].data_type()).is_some_and(|(k, _)| is_string(k.data_type())),
+                "a VARCHAR key and a value",
+            )
+            .map_err(|_| {
+                error(
+                    ErrorCode::TypeMismatch,
+                    "object_agg takes a VARCHAR key and a value",
+                )
+            })?,
         }
         Ok(Arc::new(match self.op {
             Op::Keys => Field::new(name, keys_type(), true),
@@ -162,6 +185,7 @@ impl ScalarUDFImpl for ObjectFn {
             Op::Keys => keys(&arrays[0])?,
             Op::Insert => insert(fields, &arrays, rows)?,
             Op::Delete => delete(&arrays, rows)?,
+            Op::FromPairs => from_pairs(&arrays[0])?,
         };
         Ok(ColumnarValue::Array(out))
     }
@@ -308,6 +332,47 @@ fn delete(arrays: &[ArrayRef], rows: usize) -> DfResult<ArrayRef> {
             None,
             "object_delete",
         )?;
+    }
+    Ok(Arc::new(out.build().into_inner()))
+}
+
+/// The key and value fields of `ARRAY(STRUCT(k, v))`.
+fn pair_fields(t: &DataType) -> Option<(FieldRef, FieldRef)> {
+    let DataType::List(item) = t else {
+        return None;
+    };
+    match item.data_type() {
+        DataType::Struct(fs) if fs.len() == 2 => Some((fs[0].clone(), fs[1].clone())),
+        _ => None,
+    }
+}
+
+fn from_pairs(array: &ArrayRef) -> DfResult<ArrayRef> {
+    pair_fields(array.data_type()).ok_or_else(|| error(ErrorCode::Internal, "object_agg pairs"))?;
+    let lists = array.as_list::<i32>();
+    let pairs = lists.values().as_struct();
+    let keys = strings(pairs.column(0))?;
+    // The lowering casts every value to VARIANT; only the extension
+    // metadata is lost on the way through the list.
+    let values = VariantArray::try_new(pairs.column(1).as_ref())?;
+    let mut out = VariantArrayBuilder::new(lists.len());
+    for r in 0..lists.len() {
+        let mut seen = HashSet::new();
+        let mut obj = out.try_new_object()?;
+        if !lists.is_null(r) {
+            let (start, end) = (lists.value_offsets()[r], lists.value_offsets()[r + 1]);
+            for i in start as usize..end as usize {
+                let key = keys.value(i);
+                if !seen.insert(key) {
+                    return Err(error(
+                        ErrorCode::ConstraintViolation,
+                        "object_agg has the same key twice in a group",
+                    ));
+                }
+                obj.insert(key, values.value(i));
+            }
+        }
+        obj.finish();
     }
     Ok(Arc::new(out.build().into_inner()))
 }

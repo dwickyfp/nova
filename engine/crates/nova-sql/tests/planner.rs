@@ -883,3 +883,57 @@ fn mask_functions() {
     );
     assert_eq!(fails("select mask_year('2024')"), ErrorCode::TypeMismatch);
 }
+
+/// `PERCENTILE_DISC` returns an actual value of the group: the first whose
+/// cumulative share reaches the fraction. NULLs are ignored.
+#[test]
+fn percentile_disc() {
+    assert_eq!(
+        sorted(
+            "select dept, percentile_disc(0.5) within group (order by salary) as m, \
+             percentile_disc(0) within group (order by salary) as lo, \
+             percentile_disc(1) within group (order by salary desc) as d \
+             from emp group by dept"
+        ),
+        ["eng|200|200|200", "ops|150|100|100"]
+    );
+    assert_eq!(
+        rows("select percentile_disc(0.5) within group (order by x) as m from n"),
+        ["1"]
+    );
+    assert_eq!(
+        rows("select percentile_disc(0.5) within group (order by x) as m from n where x > 10"),
+        ["NULL"]
+    );
+    assert_eq!(
+        fails("select percentile_disc(1.5) within group (order by salary) from emp"),
+        ErrorCode::InvalidProperty
+    );
+    assert_eq!(
+        fails("select percentile_disc(0.5) from emp"),
+        ErrorCode::SyntaxError
+    );
+}
+
+/// `OBJECT_AGG` builds one object per group from its non-NULL pairs.
+#[test]
+fn object_agg() {
+    assert_eq!(
+        sorted("select dept, to_json(object_agg(name, salary)) as o from emp group by dept"),
+        [
+            "eng|{\"ana\":300,\"bo\":200}",
+            "ops|{\"cy\":100,\"di\":250,\"ed\":150}"
+        ]
+    );
+    assert_eq!(
+        rows(
+            "select to_json(object_agg(k, parse_json(v))) as o \
+             from (values ('a', '[1]'), ('b', null), (null, '2')) as t(k, v)"
+        ),
+        ["{\"a\":[1]}"]
+    );
+    assert_eq!(
+        fails("select object_agg(dept, salary) from emp"),
+        ErrorCode::ConstraintViolation
+    );
+}
