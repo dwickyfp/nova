@@ -127,9 +127,10 @@ fn nsql_name_002_no_search_path() {
         run(&["use database sales", "use schema nope", "select v from t"]),
         Err(ErrorCode::ObjectNotFound)
     );
+    // A session without a policy store cannot check grants: refused.
     assert_eq!(
         run(&["use role analyst"]),
-        Err(ErrorCode::FeatureUnsupported)
+        Err(ErrorCode::PermissionDenied)
     );
 }
 

@@ -48,7 +48,7 @@ use sqlparser::ast::{Ident, ObjectName, ObjectNamePart, Query};
 
 pub use params::Parameters;
 
-use crate::ast::{ParsedStatement, PropertyChange, PropertyValue, Statement, Use};
+use crate::ast::{Describe, ParsedStatement, PropertyChange, PropertyValue, Statement, Use};
 use crate::error::{ErrorCode, NovaError, Position, Result};
 use crate::features::Phase;
 use crate::parser::NovaParser;
@@ -81,7 +81,10 @@ pub enum Output {
 /// A DataFusion session with the Nova planner hooks.
 pub struct NovaSession {
     ctx: SessionContext,
+    user: Option<String>,
     role: Option<String>,
+    /// The store revision `USE ROLE` checked the active role against.
+    role_revision: Option<String>,
     policy: Option<Arc<dyn policy::PolicyProvider>>,
     /// Session parameters set by `ALTER SESSION SET`, by upper-case key.
     parameters: BTreeMap<String, PropertyValue>,
@@ -145,7 +148,9 @@ impl NovaSession {
         }
         NovaSession {
             ctx,
+            user: None,
             role: None,
+            role_revision: None,
             policy: None,
             parameters: BTreeMap::new(),
             query_id: std::sync::Mutex::new(None),
@@ -158,12 +163,15 @@ impl NovaSession {
         self.ctx
             .register_udf(context::current_role(Some(role.clone())));
         self.role = Some(role);
+        self.role_revision = None;
     }
 
     /// Sets the signed-in user that `CURRENT_USER()` returns.
     pub fn set_user(&mut self, user: impl Into<String>) {
+        let user = user.into();
         self.ctx
-            .register_udf(context::current_user(Some(user.into())));
+            .register_udf(context::current_user(Some(user.clone())));
+        self.user = Some(user);
     }
 
     /// The active role, if one is set.
@@ -457,6 +465,17 @@ impl NovaSession {
                     .map_err(|e| e.at(stmt.position))?;
                 Ok(Output::Done)
             }
+            Statement::Use(Use::Role(role)) => {
+                self.use_role(role).map_err(|e| e.at(stmt.position))?;
+                Ok(Output::Done)
+            }
+            Statement::Describe(Describe::Session) => {
+                let batch = self.describe_session().map_err(|e| e.at(stmt.position))?;
+                Ok(Output::Rows {
+                    schema: batch.schema(),
+                    stream: Box::pin(futures::stream::iter([Ok(batch)])),
+                })
+            }
             Statement::AlterSession(change) => {
                 self.alter_session(change)
                     .map_err(|e| e.at(stmt.position))?;
@@ -550,6 +569,77 @@ impl NovaSession {
             .time_zone
             .as_ref()
             .map(|z| z.as_str().to_owned())
+    }
+
+    /// `USE ROLE`: activates `role` when the policy store grants it to the
+    /// signed-in user. Fails closed, leaving the session unchanged, without a
+    /// store, without a user, or when the role is not granted; the refusal
+    /// does not say whether the role exists.
+    fn use_role(&mut self, role: &Ident) -> Result<()> {
+        let name = match role.quote_style {
+            None => role.value.to_lowercase(),
+            Some(_) => role.value.clone(),
+        };
+        let refused = || {
+            NovaError::new(
+                ErrorCode::PermissionDenied,
+                format!("the user cannot use role {name}"),
+            )
+            .with_hint("use a role granted to you")
+        };
+        let (Some(provider), Some(user)) = (&self.policy, &self.user) else {
+            return Err(refused());
+        };
+        let revision = provider.revision()?;
+        if !provider.may_activate(user, &name)? {
+            return Err(refused());
+        }
+        self.set_role(name);
+        self.role_revision = Some(revision);
+        Ok(())
+    }
+
+    /// `DESCRIBE SESSION`: one row per property, with exactly one active
+    /// role (`NULL` when none is set) and the policy store revision.
+    fn describe_session(&self) -> Result<RecordBatch> {
+        let (database, schema) = self.current();
+        let revision = match (&self.role_revision, &self.policy) {
+            (Some(r), _) => Some(r.clone()),
+            (None, Some(provider)) => Some(provider.revision()?),
+            (None, None) => None,
+        };
+        let mut rows: Vec<(String, Option<String>)> = vec![
+            ("USER".into(), self.user.clone()),
+            ("ROLE".into(), self.role.clone()),
+            ("DATABASE".into(), Some(database)),
+            ("SCHEMA".into(), Some(schema)),
+            (
+                "TIMEZONE".into(),
+                Some(self.time_zone().unwrap_or_else(|| "UTC".into())),
+            ),
+            ("POLICY_REVISION".into(), revision),
+        ];
+        for (key, value) in &self.parameters {
+            if key != "TIMEZONE" {
+                rows.push((key.clone(), Some(value.to_string())));
+            }
+        }
+        let schema = Arc::new(arrow::datatypes::Schema::new(vec![
+            arrow::datatypes::Field::new("property", arrow::datatypes::DataType::Utf8, false),
+            arrow::datatypes::Field::new("value", arrow::datatypes::DataType::Utf8, true),
+        ]));
+        RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(arrow::array::StringArray::from(
+                    rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+                )),
+                Arc::new(arrow::array::StringArray::from(
+                    rows.iter().map(|r| r.1.as_deref()).collect::<Vec<_>>(),
+                )),
+            ],
+        )
+        .map_err(|e| engine_error(e.into()))
     }
 
     /// The database and schema unqualified names resolve in.
