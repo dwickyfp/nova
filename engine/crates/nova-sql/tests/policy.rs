@@ -147,7 +147,10 @@ fn policies_apply_wherever_the_table_is_read() {
     // A partial or full name is the same table under the same policy.
     for name in ["public.emp", "nova.public.emp"] {
         assert_eq!(
-            rows("analyst", &format!("select count(*), sum(salary) from {name}")),
+            rows(
+                "analyst",
+                &format!("select count(*), sum(salary) from {name}")
+            ),
             ["2|NULL"],
             "{name}"
         );
