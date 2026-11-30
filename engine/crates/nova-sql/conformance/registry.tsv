@@ -57,8 +57,8 @@ NSQL-QRY-006	v1	pass	tests/planner.rs	-
 NSQL-QRY-007	v1	pass	tests/frontend.rs	-
 NSQL-QRY-008	v1	pass	tests/planner.rs	-
 NSQL-QRY-009	v1	pass	tests/frontend.rs	-
-NSQL-QRY-010	v1	pending	-	A-W1
-NSQL-QRY-011	v1	pending	-	A-W1
+NSQL-QRY-010	v1	pass	tests/planner.rs	-
+NSQL-QRY-011	v1	pass	tests/planner.rs	-
 NSQL-QRY-012	v1	pass	tests/planner.rs	-
 NSQL-QRY-013	v1	pass	tests/frontend.rs	-
 NSQL-QRY-014	v1	pass	tests/planner.rs	-

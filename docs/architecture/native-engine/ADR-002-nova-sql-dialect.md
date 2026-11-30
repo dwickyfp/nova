@@ -638,9 +638,10 @@ fraction is a `DOUBLE`. `CURRENT_USER()` fails when the session has no
 signed-in user, as `CURRENT_ROLE()` does without an active role. `AVG` over
 an integer is `DECIMAL(38,4)`. A name outside the list is
 `NOVA_OBJECT_NOT_FOUND` with a `did you mean` hint, a synonym is
-`NOVA_SYNONYM_NOT_ALLOWED`, and a §4 function not yet planned (`FLATTEN`, a
-table function, and `CURRENT_QUERY_ID`, which needs the gateway's query ID)
-is `NOVA_FEATURE_UNSUPPORTED`. `PERCENTILE_DISC(p)` returns the
+`NOVA_SYNONYM_NOT_ALLOWED`, and a §4 function not yet planned
+(`CURRENT_QUERY_ID`, which needs the gateway's query ID) is
+`NOVA_FEATURE_UNSUPPORTED`. `FLATTEN` called in an expression is
+`NOVA_SYNTAX_ERROR`, since it is a table function. `PERCENTILE_DISC(p)` returns the
 `ceil(p × n)`-th non-`NULL` value in the `WITHIN GROUP` order (at least the
 first). `p` must be a literal from 0 to 1, and the function is not yet
 available with `OVER`. `OBJECT_AGG(k, v)` builds one object per group from
@@ -706,6 +707,20 @@ replaces each masked column with its mask, cast to the column's type. The
 hook fails closed. A provider error, a missing active role or a mask for an
 unknown column fails the query. `CURRENT_ROLE()` returns the session's
 active role.
+
+Flatten (`plan/flatten.rs`). DataFusion 56 plans a lateral subquery but
+cannot execute one, so `, LATERAL FLATTEN(...)` and `TABLE(FLATTEN(...))` are
+lowered to a lateral marker subquery. In it, `nova$flatten_row(input, ...)`
+binds the input against the relations to its left and gives the alias the
+six output columns. After planning, the join with the marker becomes a
+projection of the left columns and `nova$flatten(input, ...)`, an unnest of
+that list, and the six fields under the alias. A marker with a constant
+input becomes the same pipeline over one row. The input is a `VARIANT`,
+`ARRAY` or `MAP`; a scalar has no elements. `PATH` takes keys and `[n]`
+indexes, output paths are written in that form from the input, and object
+keys come in key order. `seq` numbers the input rows of one call: it is
+unique in the statement but not ordered. `FLATTEN` without `LATERAL` or
+`TABLE()` is `NOVA_SYNTAX_ERROR` (NSQL-QRY-010, NSQL-QRY-011).
 
 Sampling (`plan/sample.rs`). The validator admits only the dialect's
 form on a named table: `SAMPLE (n ROWS)` or `SAMPLE (p PERCENT)` with

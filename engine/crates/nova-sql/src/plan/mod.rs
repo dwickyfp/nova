@@ -17,6 +17,7 @@
 
 mod context;
 mod datetime;
+mod flatten;
 mod functions;
 mod lower;
 mod object;
@@ -100,6 +101,7 @@ impl NovaSession {
             .into_iter()
             .chain(datetime::udfs())
             .chain(object::udfs())
+            .chain(flatten::udfs())
         {
             ctx.register_udf(f);
         }
@@ -169,6 +171,8 @@ impl NovaSession {
         };
         let mut query = query.as_ref().clone();
         let samples = sample::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        let flattens =
+            flatten::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         lower::lower_expressions(&mut query, &stmt.type_refs)
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         while let Some(probe) = lower::find_expansion(&query) {
@@ -178,6 +182,7 @@ impl NovaSession {
         }
         let plan = self.plan_query(query).await?;
         let plan = sample::apply(plan, &samples).map_err(engine_error)?;
+        let plan = flatten::apply(plan, flattens).map_err(engine_error)?;
         let plan = match &self.policy {
             None => plan,
             Some(provider) => {
