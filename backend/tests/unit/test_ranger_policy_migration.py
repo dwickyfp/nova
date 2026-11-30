@@ -64,11 +64,11 @@ def test_roles_become_nova_roles_and_memberships():
         ],
         [],
     )
-    assert plan.roles == ["CREATE ROLE IF NOT EXISTS ANALYST;"]  # ACCOUNTADMIN is built in
+    assert plan.roles == ["CREATE ROLE IF NOT EXISTS analyst;"]  # ACCOUNTADMIN is built in
     assert plan.role_grants == [
-        "GRANT ROLE ACCOUNTADMIN TO USER nova_admin;",
-        "GRANT ROLE ANALYST TO USER alice;",
-        "GRANT ROLE ANALYST TO ROLE SENIOR;",
+        "GRANT ROLE accountadmin TO USER nova_admin;",
+        "GRANT ROLE analyst TO USER alice;",
+        "GRANT ROLE analyst TO ROLE senior;",
     ]
     assert reasons(plan, "OPS") == {"group_member"}
     assert reasons(plan, "LEADS") == {"role_admin"}
@@ -84,10 +84,10 @@ def test_nova_managed_access_policy_round_trips_to_a_grant():
     ).to_api()
     plan = translate([], [{**policy, "id": 7}])
     assert plan.report == []
-    assert plan.object_grants == ["GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE ANALYST;"]
+    assert plan.object_grants == ["GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE analyst;"]
     assert plan.usage_grants == [
-        "GRANT USAGE ON DATABASE sales TO ROLE ANALYST;",
-        "GRANT USAGE ON SCHEMA sales.PUBLIC TO ROLE ANALYST;",
+        "GRANT USAGE ON DATABASE sales TO ROLE analyst;",
+        "GRANT USAGE ON SCHEMA sales.PUBLIC TO ROLE analyst;",
     ]
 
 
@@ -101,10 +101,10 @@ def test_wildcards_lists_views_and_schema_privileges():
     ], namespace=NamespaceMap(schema="MAIN"))
     assert plan.report == []
     assert plan.object_grants == [
-        "GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA sales.MAIN TO ROLE ANALYST;",
-        "GRANT SELECT ON VIEW sales.MAIN.v_orders TO ROLE ANALYST;",
-        "GRANT SELECT ON VIEW hr.MAIN.v_orders TO ROLE ANALYST;",
-        "GRANT CREATE TABLE, CREATE VIEW ON SCHEMA sales.MAIN TO ROLE ENGINEER;",
+        "GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA sales.MAIN TO ROLE analyst;",
+        "GRANT SELECT ON VIEW sales.MAIN.v_orders TO ROLE analyst;",
+        "GRANT SELECT ON VIEW hr.MAIN.v_orders TO ROLE analyst;",
+        "GRANT CREATE TABLE, CREATE VIEW ON SCHEMA sales.MAIN TO ROLE engineer;",
     ]
 
 
@@ -172,14 +172,14 @@ def test_row_filter_becomes_a_role_case_with_first_match_and_else_true():
         "  ON (region VARCHAR, amount DECIMAL(12,2))\n"
         "  COMMENT = 'Migrated from Ranger policy 5'\n"
         "  AS CASE\n"
-        "       WHEN CURRENT_ROLE() IN (WEST) THEN region = 'west'\n"
-        "       WHEN CURRENT_ROLE() IN (SALES) THEN region IN ('west', 'east') AND amount >= 10\n"
+        "       WHEN CURRENT_ROLE() IN (west) THEN region = 'west'\n"
+        "       WHEN CURRENT_ROLE() IN (sales) THEN region IN ('west', 'east') AND amount >= 10\n"
         "       ELSE TRUE\n"
         "     END;",
         "ALTER TABLE sales.PUBLIC.orders ADD ROW ACCESS POLICY sales.PUBLIC.rap_orders "
         "ON (region, amount);",
     ]
-    assert any("WEST again" in note for note in plan.notes)
+    assert any("west again" in note for note in plan.notes)  # folded
 
 
 def test_nova_scope_filters_read_user_attributes_and_are_reported():
@@ -252,7 +252,7 @@ def test_nova_managed_mask_round_trips():
         "  ON (val VARCHAR)\n"
         "  COMMENT = 'Migrated from Ranger policy 4'\n"
         "  AS CASE\n"
-        "       WHEN CURRENT_ROLE() IN (SUPPORT) THEN MASK_SHAPE(val)\n"
+        "       WHEN CURRENT_ROLE() IN (support) THEN MASK_SHAPE(val)\n"
         "       ELSE val\n"
         "     END;"
     )
@@ -320,7 +320,7 @@ def test_command_writes_plan_and_report_and_fails_on_a_non_empty_report(tmp_path
     assert report["summary"]["reasons"] == {"deny_item": 1}
     assert report["reported"][0]["id"] == 2
     sql = (tmp_path / "out" / "nova_grants.sql").read_text(encoding="utf-8")
-    assert "GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE ANALYST;" in sql
+    assert "GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE analyst;" in sql
 
 
 def test_command_succeeds_when_everything_translates(tmp_path, monkeypatch):
@@ -416,3 +416,51 @@ def test_a_file_that_is_not_a_snapshot_is_refused(tmp_path, monkeypatch, content
 def test_snapshot_and_from_snapshot_are_exclusive(tmp_path):
     with pytest.raises(SystemExit):
         migrate.main(["--out", str(tmp_path), "--snapshot", "a", "--from-snapshot", "b"])
+
+
+# ── Role name case ───────────────────────────────────────────────────────────
+
+
+def test_role_names_are_folded_to_lowercase_everywhere():
+    plan = translate(
+        [{"name": "Analyst", "users": [{"name": "alice"}], "roles": [{"name": "Senior"}]}],
+        [access(1, table(), [item(["Analyst"])])],
+    )
+    script = render_sql(plan)
+    assert "CREATE ROLE IF NOT EXISTS analyst;" in script
+    assert "GRANT ROLE analyst TO ROLE senior;" in script
+    assert "GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE analyst;" in script
+    assert "Analyst" not in script and "Senior" not in script
+    assert "GRANT ROLE analyst TO USER alice;" in script  # user names are kept
+
+
+@pytest.mark.parametrize(
+    ("roles", "policies", "collisions"),
+    [
+        ([{"name": "Analyst"}, {"name": "ANALYST"}], [], {"analyst": ["ANALYST", "Analyst"]}),
+        # A policy item and a role, or a member role, are checked together.
+        ([{"name": "ops"}], [access(1, table(), [item(["OPS"])])], {"ops": ["OPS", "ops"]}),
+        ([{"name": "a", "roles": [{"name": "B"}]}, {"name": "b"}], [], {"b": ["B", "b"]}),
+    ],
+)
+def test_roles_that_fold_to_one_name_are_refused(roles, policies, collisions):
+    from app.integrations.ranger.migration import RoleNameCollision
+
+    with pytest.raises(RoleNameCollision) as refused:
+        translate(roles, policies)
+    assert refused.value.collisions == collisions
+    for names in collisions.values():
+        assert all(name in str(refused.value) for name in names)
+
+
+def test_the_command_fails_loudly_on_folding_roles_and_writes_no_plan(
+    tmp_path, monkeypatch, capsys
+):
+    async def read():
+        return [{"name": "Analyst"}, {"name": "ANALYST"}], []
+
+    monkeypatch.setattr(migrate, "_read_ranger", read)
+    assert migrate.main(["--out", str(tmp_path / "out")]) == 4
+    assert not (tmp_path / "out").exists()
+    error = capsys.readouterr().err
+    assert "analyst: ANALYST, Analyst" in error and "rename them in Ranger" in error

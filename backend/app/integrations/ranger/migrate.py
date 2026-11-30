@@ -22,7 +22,9 @@ masking policies need it for their argument types; without it they are
 reported with ``column_type_unknown``.
 
 The exit status is 0 when the report is empty and 3 when it is not: a
-non-empty report needs an owner decision before cutover.
+non-empty report needs an owner decision before cutover. It is 4, with no
+plan written, when Ranger role names differ only in case: Nova folds role
+names to lowercase, so they would become one role.
 """
 
 from __future__ import annotations
@@ -37,7 +39,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.integrations.ranger.migration import NamespaceMap, render_sql, translate
+from app.integrations.ranger.migration import (
+    NamespaceMap,
+    RoleNameCollision,
+    render_sql,
+    translate,
+)
 
 #: What a snapshot file says it is; a different format or version is refused.
 SNAPSHOT_FORMAT = "nova-ranger-snapshot"
@@ -142,9 +149,16 @@ def main(argv: list[str] | None = None) -> int:
             origin["snapshot_sha256"] = write_snapshot(
                 args.snapshot, origin["service"], roles, policies
             )
-    plan = translate(
-        roles, policies, namespace=NamespaceMap(schema=args.schema), column_types=column_types
-    )
+    try:
+        plan = translate(
+            roles, policies, namespace=NamespaceMap(schema=args.schema),
+            column_types=column_types,
+        )
+    except RoleNameCollision as collision:
+        # Nova folds role names to lowercase; no plan is written for roles
+        # that would merge. A snapshot, if asked for, is already written.
+        print(f"error: {collision}", file=sys.stderr)
+        return 4
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "nova_grants.sql").write_text(render_sql(plan), encoding="utf-8")
     report = {
