@@ -6,13 +6,13 @@ NSQL-LEX-004	v1	pass	tests/planner.rs	-
 NSQL-LEX-005	v1	pass	tests/frontend.rs	-
 NSQL-LEX-006	v1	pass	tests/frontend.rs	-
 NSQL-LEX-007	v1	pass	tests/planner.rs	-
-NSQL-LEX-008	v1	frontend	tests/frontend.rs	A-W2
+NSQL-LEX-008	v1	pass	tests/parameters.rs	-
 NSQL-LEX-009	v1	pass	tests/corpus.rs	-
 NSQL-NAME-001	v1	pass	tests/session.rs	-
 NSQL-NAME-002	v1	pass	tests/session.rs	-
 NSQL-NAME-003	v1	pending	-	A-W3
 NSQL-NAME-004	v1	pending	-	A-W3
-NSQL-NAME-005	v1	frontend	tests/frontend.rs	A-W2
+NSQL-NAME-005	v1	pass	tests/parameters.rs	-
 NSQL-NAME-006	v1	pass	tests/frontend.rs	-
 NSQL-DDL-001	v1	pending	-	A-W3
 NSQL-DDL-002	v1	pending	-	A-W3

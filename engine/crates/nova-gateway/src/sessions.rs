@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use arrow::datatypes::SchemaRef;
-use nova_sql::plan::{NovaSession, RowStream};
+use nova_sql::plan::{NovaSession, Parameters, RowStream};
 
 use crate::auth::Principal;
 
@@ -25,7 +25,15 @@ pub struct GatewaySession {
     /// The Nova session; one statement at a time.
     pub nova: tokio::sync::Mutex<NovaSession>,
     results: Mutex<HashMap<String, (SchemaRef, RowStream)>>,
+    prepared: Mutex<HashMap<String, Prepared>>,
     expires: Instant,
+}
+
+/// A prepared statement: its text and the values bound to it last.
+#[derive(Debug, Clone)]
+pub struct Prepared {
+    pub sql: String,
+    pub parameters: Parameters,
 }
 
 impl GatewaySession {
@@ -33,6 +41,47 @@ impl GatewaySession {
     pub fn keep(&self, handle: String, schema: SchemaRef, rows: RowStream) {
         if let Ok(mut r) = self.results.lock() {
             r.insert(handle, (schema, rows));
+        }
+    }
+
+    /// Keeps a prepared statement; returns its handle.
+    pub fn prepare(&self, sql: String) -> String {
+        let handle = uuid::Uuid::new_v4().simple().to_string();
+        if let Ok(mut p) = self.prepared.lock() {
+            p.insert(
+                handle.clone(),
+                Prepared {
+                    sql,
+                    parameters: Parameters::default(),
+                },
+            );
+        }
+        handle
+    }
+
+    /// A prepared statement of this session.
+    pub fn prepared(&self, handle: &str) -> Option<Prepared> {
+        self.prepared.lock().ok()?.get(handle).cloned()
+    }
+
+    /// Binds values to a prepared statement; false if there is none.
+    pub fn bind(&self, handle: &str, parameters: Parameters) -> bool {
+        match self.prepared.lock() {
+            Ok(mut p) => match p.get_mut(handle) {
+                Some(s) => {
+                    s.parameters = parameters;
+                    true
+                }
+                None => false,
+            },
+            Err(_) => false,
+        }
+    }
+
+    /// Closes a prepared statement.
+    pub fn unprepare(&self, handle: &str) {
+        if let Ok(mut p) = self.prepared.lock() {
+            p.remove(handle);
         }
     }
 
@@ -66,6 +115,7 @@ impl Sessions {
             principal,
             nova: tokio::sync::Mutex::new(nova),
             results: Mutex::new(HashMap::new()),
+            prepared: Mutex::new(HashMap::new()),
             expires: Instant::now() + self.ttl,
         });
         if let Ok(mut open) = self.open.lock() {

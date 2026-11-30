@@ -764,6 +764,22 @@ spellings of one name compare equal everywhere and collide where a name must
 be unique (NSQL-LEX-004). Unquoted identifiers are ASCII, and string literals
 keep their code points.
 
+**Parameters (W2, 2026-11-30).** `plan/params.rs` numbers `?` placeholders
+`$1`, `$2`, ... in order. A statement uses `?` or `$n`, not both. Values bind
+into the planned query as typed literals (`NovaSession::execute_with`), so
+they are never parsed as SQL, and an error names the parameter, never its
+value. A value of another type that converts to the parameter's type is
+converted (bound text for a number). A value that does not convert is
+`NOVA_TYPE_MISMATCH`. A wrong number of values, or a gap in `$n`, is
+`NOVA_SYNTAX_ERROR` (NSQL-LEX-008). A parameter used where two types are
+expected is `NOVA_TYPE_MISMATCH` with a hint to cast it. `IDENTIFIER(:name)`
+takes a bound name before planning: `t`, `s.t` or `db.s.t`, with
+double-quoted parts kept as written. It resolves like a name written in the
+text, and a bound string that is not a name is `NOVA_SYNTAX_ERROR` that does
+not echo it (NSQL-NAME-005). `NovaSession::describe` returns a query's
+result schema and parameter types without running it, for prepared
+statements.
+
 **Distributed path (W2, 2026-11-30).** A session runs on Ballista through
 `NovaSession::with_state`, which keeps the session's catalogs and functions
 when the state is rebuilt for the cluster. The client plans and optimizes
