@@ -1,0 +1,24 @@
+q.sample_rows	PLAN_OK
+Projection: t.id, t.a, t.b, t.c, t.d, t.ts, t.sym, t.price, t.region, t.amount, t.quarter, t.jan, t.feb, t.src, t.v, t.arr
+  TableScan: t
+q.sample_block_seed	PLAN_OK
+Projection: t.id, t.a, t.b, t.c, t.d, t.ts, t.sym, t.price, t.region, t.amount, t.quarter, t.jan, t.feb, t.src, t.v, t.arr
+  TableScan: t
+q.at_offset	PLAN_OK
+Projection: t.id, t.a, t.b, t.c, t.d, t.ts, t.sym, t.price, t.region, t.amount, t.quarter, t.jan, t.feb, t.src, t.v, t.arr
+  TableScan: t
+q.before_statement	PLAN_OK
+Projection: t.id, t.a, t.b, t.c, t.d, t.ts, t.sym, t.price, t.region, t.amount, t.quarter, t.jan, t.feb, t.src, t.v, t.arr
+  TableScan: t
+q.changes	PLAN_OK
+Projection: t.id, t.a, t.b, t.c, t.d, t.ts, t.sym, t.price, t.region, t.amount, t.quarter, t.jan, t.feb, t.src, t.v, t.arr
+  TableScan: t
+q.semi_path_bracket	PLAN_OK
+Projection: t.src : Utf8("['vehicle'][0]['price']")
+  TableScan: t
+q.semi_path_quoted	PLAN_OK
+Projection: t.src : Utf8(""my key".x")
+  TableScan: t
+q.connect_by	PLAN_OK
+Projection: emp.id
+  TableScan: emp

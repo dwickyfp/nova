@@ -1,0 +1,126 @@
+ddl.create_or_replace_table	OK:CreateTable	CREATE OR REPLACE TABLE db.s.t (id NUMBER(38, 0) NOT NULL, v VARCHAR, ts TIMESTAMP_NTZ(9)) COMMENT = 'x' CLUSTER BY (id) DATA_RETENTION_TIME_IN_DAYS=7	ERR:sql parser error: Expected: end of statement, found: DATA_RETENTION_TIME_IN_DAYS at Line: 1, Column: 107
+ddl.create_table_if_not_exists	OK:CreateTable	CREATE TABLE IF NOT EXISTS t (a INT)	OK:CreateTable	CREATE TABLE IF NOT EXISTS t (a INT)
+ddl.create_table_with_tag	OK:CreateTable	CREATE TABLE t (a INT) WITH TAG (cost_center='sales')	ERR:sql parser error: Expected: (, found: TAG at Line: 1, Column: 29
+ddl.create_table_copy_grants	OK:CreateTable	CREATE OR REPLACE TABLE t COPY GRANTS AS SELECT 1 AS a	ERR:sql parser error: Expected: end of statement, found: COPY at Line: 1, Column: 27
+ddl.create_transient_table	OK:CreateTable	CREATE TRANSIENT TABLE t (a INT)	OK:CreateTable	CREATE TRANSIENT TABLE t (a INT)
+ddl.create_table_clone	OK:CreateTable	CREATE TABLE t2 CLONE t	OK:CreateTable	CREATE TABLE t2 CLONE t
+ddl.create_table_clone_at	OK:CreateTable	CREATE TABLE t2 CLONE t AT(OFFSET => -3600)	ERR:sql parser error: Expected: end of statement, found: AT at Line: 1, Column: 25
+ddl.create_schema_clone	OK:CreateSchema	CREATE SCHEMA s2 CLONE s	OK:CreateSchema	CREATE SCHEMA s2 CLONE s
+ddl.create_database	OK:CreateDatabase	CREATE OR REPLACE DATABASE d DATA_RETENTION_TIME_IN_DAYS = 1	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or AGGREGATE or SCHEMA or WARE
+ddl.create_or_alter_table	OK:CreateTable	CREATE TABLE t (a INT, b VARCHAR)	OK:CreateTable	CREATE TABLE t (a INT, b VARCHAR)
+ddl.alter_table_set	ERR:sql parser error: Expected: (, found: DATA_RETENTION_TIME_IN_DAYS at Line: 1, Column: 19	ERR:sql parser error: Expected: (, found: DATA_RETENTION_TIME_IN_DAYS at Line: 1, Column: 19
+ddl.alter_table_unset	ERR:sql parser error: Expected: ADD, RENAME, PARTITION, SWAP, DROP, REPLICA IDENTITY, SET, or SET TBLPROPERTIES af	ERR:sql parser error: Expected: ADD, RENAME, PARTITION, SWAP, DROP, REPLICA IDENTITY, SET, or SET TBLPROPERTIES af
+ddl.alter_table_swap	OK:AlterTable	ALTER TABLE t SWAP WITH t2	OK:AlterTable	ALTER TABLE t SWAP WITH t2
+ddl.alter_table_rename	OK:AlterTable	ALTER TABLE IF EXISTS t RENAME TO t3	OK:AlterTable	ALTER TABLE IF EXISTS t RENAME TO t3
+ddl.alter_table_cluster_by	OK:AlterTable	ALTER TABLE t CLUSTER BY (a)	OK:AlterTable	ALTER TABLE t CLUSTER BY (a)
+ddl.alter_table_set_tag	ERR:sql parser error: Expected: (, found: TAG at Line: 1, Column: 19	ERR:sql parser error: Expected: (, found: TAG at Line: 1, Column: 19
+ddl.alter_column_set_masking	ERR:sql parser error: Expected: (, found: MASKING at Line: 1, Column: 39	ERR:sql parser error: Expected: (, found: MASKING at Line: 1, Column: 39
+ddl.alter_table_add_rap	ERR:sql parser error: Expected: end of statement, found: POLICY at Line: 1, Column: 30	ERR:sql parser error: Expected: end of statement, found: POLICY at Line: 1, Column: 30
+ddl.drop_table	OK:Drop	DROP TABLE IF EXISTS t CASCADE	OK:Drop	DROP TABLE IF EXISTS t CASCADE
+ddl.undrop_table	ERR:sql parser error: Expected: an SQL statement, found: UNDROP at Line: 1, Column: 1	ERR:sql parser error: Expected: an SQL statement, found: UNDROP at Line: 1, Column: 1
+ddl.show_tables	OK:ShowTables	SHOW TERSE TABLES LIKE '%ord%' IN SCHEMA db.s STARTS WITH 'O' LIMIT 10 FROM 'A'	ERR:sql parser error: Expected: end of statement, found: IN at Line: 1, Column: 32
+ddl.show_schemas	OK:ShowSchemas	SHOW SCHEMAS IN DATABASE db	OK:ShowSchemas	SHOW SCHEMAS IN DATABASE db
+ddl.show_objects	OK:ShowObjects	SHOW OBJECTS IN ACCOUNT	OK:ShowVariable	SHOW OBJECTS IN ACCOUNT
+ddl.show_grants	OK:ShowVariable	SHOW GRANTS TO ROLE analyst	OK:ShowVariable	SHOW GRANTS TO ROLE analyst
+ddl.show_streams	OK:ShowVariable	SHOW STREAMS IN SCHEMA s	OK:ShowVariable	SHOW STREAMS IN SCHEMA s
+ddl.describe_table	OK:ExplainTable	DESCRIBE TABLE t	ERR:sql parser error: Expected: end of statement, found: t at Line: 1, Column: 16
+ddl.desc_stream	ERR:sql parser error: Expected: end of statement, found: s1 at Line: 1, Column: 13	ERR:sql parser error: Expected: end of statement, found: s1 at Line: 1, Column: 13
+ddl.use_database	OK:Use	USE DATABASE db	ERR:sql parser error: Expected: end of statement, found: db at Line: 1, Column: 14
+ddl.use_schema	OK:Use	USE SCHEMA db.s	ERR:sql parser error: Expected: end of statement, found: db at Line: 1, Column: 12
+ddl.use_role	OK:Use	USE ROLE analyst	ERR:sql parser error: Expected: end of statement, found: analyst at Line: 1, Column: 10
+ddl.use_secondary_roles	OK:Use	USE SECONDARY ROLES NONE	ERR:sql parser error: Expected: end of statement, found: ROLES at Line: 1, Column: 15
+ddl.comment_on	OK:Comment	COMMENT ON TABLE t IS 'orders'	OK:Comment	COMMENT ON TABLE t IS 'orders'
+ddl.alter_session_set	OK:AlterSession	ALTER SESSION SET TIMEZONE='Asia/Jakarta' QUERY_TAG='x'	ERR:sql parser error: Expected: one of VIEW or MATERIALIZED VIEW or TYPE or COLLATION or TABLE or INDEX or FUNCTIO
+ddl.alter_session_unset	OK:AlterSession	ALTER SESSION UNSET TIMEZONE	ERR:sql parser error: Expected: one of VIEW or MATERIALIZED VIEW or TYPE or COLLATION or TABLE or INDEX or FUNCTIO
+ddl.identifier_fn	OK:Query	SELECT * FROM IDENTIFIER('db.s.t')	OK:Query	SELECT * FROM IDENTIFIER('db.s.t')
+q.qualify	OK:Query	SELECT a, ROW_NUMBER() OVER (PARTITION BY a ORDER BY b) AS rn FROM t QUALIFY rn = 1	OK:Query	SELECT a, ROW_NUMBER() OVER (PARTITION BY a ORDER BY b) AS rn FROM t QUALIFY rn = 1
+q.pivot	OK:Query	SELECT * FROM sales PIVOT(SUM(amount) FOR quarter IN ('Q1', 'Q2')) AS p	OK:Query	SELECT * FROM sales PIVOT(SUM(amount) FOR quarter IN ('Q1', 'Q2')) AS p
+q.pivot_any	OK:Query	SELECT * FROM sales PIVOT(SUM(amount) FOR quarter IN (ANY ORDER BY quarter))	OK:Query	SELECT * FROM sales PIVOT(SUM(amount) FOR quarter IN (ANY ORDER BY quarter))
+q.unpivot	OK:Query	SELECT * FROM m UNPIVOT INCLUDE NULLS (sales FOR month IN (jan, feb))	OK:Query	SELECT * FROM m UNPIVOT INCLUDE NULLS (sales FOR month IN (jan, feb))
+q.match_recognize	OK:Query	SELECT * FROM stock MATCH_RECOGNIZE(PARTITION BY sym ORDER BY ts MEASURES MATCH_NUMBER() AS m ONE ROW PER MATCH AFTER MATCH SKIP PAST LAST ROW PATTERN (a b+) DEFINE b AS price > LAG(price))	OK:Query	SELECT * FROM stock MATCH_RECOGNIZE(PARTITION BY sym ORDER BY ts MEASURES MATCH_NUMBER() AS m ONE ROW PER MATCH AFTER MATCH SKIP PAST LAST ROW PATTERN (a b+) DEFINE b AS price > LAG(price))
+q.lateral_flatten	OK:Query	SELECT f.value:name::STRING AS n FROM t, LATERAL FLATTEN(INPUT => t.src:items, OUTER => true) f	OK:Query	SELECT f.value:name::STRING AS n FROM t, LATERAL FLATTEN(INPUT => t.src:items, OUTER => true) f
+q.table_flatten	OK:Query	SELECT * FROM TABLE(FLATTEN(INPUT => PARSE_JSON('[1,2]')))	OK:Query	SELECT * FROM TABLE(FLATTEN(INPUT => PARSE_JSON('[1,2]')))
+q.cte_recursive	OK:Query	WITH RECURSIVE r (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 5) SELECT * FROM r	OK:Query	WITH RECURSIVE r (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 5) SELECT * FROM r
+q.minus	OK:Query	SELECT a FROM t MINUS SELECT a FROM u	OK:Query	SELECT a FROM t MINUS SELECT a FROM u
+q.union_by_name	OK:Query	SELECT a, b FROM t UNION ALL BY NAME SELECT b, a FROM u	OK:Query	SELECT a, b FROM t UNION ALL BY NAME SELECT b, a FROM u
+q.sample_rows	OK:Query	SELECT * FROM t SAMPLE (10 ROWS)	OK:Query	SELECT * FROM t SAMPLE (10 ROWS)
+q.sample_block_seed	OK:Query	SELECT * FROM t TABLESAMPLE SYSTEM (5) SEED (42)	OK:Query	SELECT * FROM t TABLESAMPLE SYSTEM (5) SEED (42)
+q.select_exclude	OK:Query	SELECT * EXCLUDE (a, b) FROM t	OK:Query	SELECT * EXCLUDE (a, b) FROM t
+q.select_rename	OK:Query	SELECT * RENAME (a AS x) FROM t	OK:Query	SELECT * RENAME (a AS x) FROM t
+q.select_replace	OK:Query	SELECT * REPLACE (UPPER(b) AS b) FROM t	OK:Query	SELECT * REPLACE (UPPER(b) AS b) FROM t
+q.select_ilike	OK:Query	SELECT * ILIKE '%id%' FROM t	OK:Query	SELECT * ILIKE '%id%' FROM t
+q.select_exclude_rename	OK:Query	SELECT * EXCLUDE a RENAME b AS c FROM t	OK:Query	SELECT * EXCLUDE a RENAME b AS c FROM t
+q.group_by_all	OK:Query	SELECT a, SUM(b) FROM t GROUP BY ALL	OK:Query	SELECT a, SUM(b) FROM t GROUP BY ALL
+q.rollup	OK:Query	SELECT a, b, SUM(c) FROM t GROUP BY ROLLUP (a, b)	OK:Query	SELECT a, b, SUM(c) FROM t GROUP BY ROLLUP (a, b)
+q.cube	OK:Query	SELECT a, b, SUM(c) FROM t GROUP BY CUBE (a, b)	OK:Query	SELECT a, b, SUM(c) FROM t GROUP BY CUBE (a, b)
+q.grouping_sets	OK:Query	SELECT a, b, SUM(c) FROM t GROUP BY GROUPING SETS ((a), (b), ())	OK:Query	SELECT a, b, SUM(c) FROM t GROUP BY GROUPING SETS ((a), (b), ())
+q.asof_join	OK:Query	SELECT * FROM trades t ASOF JOIN quotes q MATCH_CONDITION (t.ts >= q.ts) ON t.sym = q.sym	OK:Query	SELECT * FROM trades t ASOF JOIN quotes q MATCH_CONDITION (t.ts >= q.ts) ON t.sym = q.sym
+q.cast_colon	OK:Query	SELECT '1'::NUMBER(10, 2), v:a.b[0]::VARCHAR FROM t	OK:Query	SELECT '1'::NUMBER(10, 2), v:a.b[0]::VARCHAR FROM t
+q.try_cast	OK:Query	SELECT TRY_CAST('x' AS INT)	OK:Query	SELECT TRY_CAST('x' AS INT)
+q.at_offset	OK:Query	SELECT * FROM t AT(OFFSET => -60 * 5)	ERR:sql parser error: Expected: ), found: => at Line: 1, Column: 28
+q.at_timestamp	OK:Query	SELECT * FROM t AT(TIMESTAMP => '2026-11-01 00:00:00'::TIMESTAMP_LTZ)	ERR:sql parser error: Expected: ), found: => at Line: 1, Column: 31
+q.before_statement	OK:Query	SELECT * FROM t BEFORE(STATEMENT => '8e5d0ca9-005e-44e6-b858-a8f5b37c5726')	ERR:sql parser error: Expected: ), found: => at Line: 1, Column: 35
+q.changes	OK:Query	SELECT * FROM t CHANGES(INFORMATION => DEFAULT) AT(OFFSET => -3600)	ERR:sql parser error: Expected: ), found: => at Line: 1, Column: 38
+q.semi_path_bracket	OK:Query	SELECT src['vehicle'][0]['price'] FROM t	OK:Query	SELECT src['vehicle'][0]['price'] FROM t
+q.semi_path_quoted	OK:Query	SELECT src:"my key".x FROM t	OK:Query	SELECT src:"my key".x FROM t
+q.iff_nvl	OK:Query	SELECT IFF(a > 0, 'p', 'n'), NVL(b, 0), ZEROIFNULL(c), DATEADD(day, 1, d), DATE_TRUNC('month', d) FROM t	OK:Query	SELECT IFF(a > 0, 'p', 'n'), NVL(b, 0), ZEROIFNULL(c), DATEADD(day, 1, d), DATE_TRUNC('month', d) FROM t
+q.named_args	OK:Query	SELECT * FROM TABLE(my_udtf(a => 1, b => 'x'))	OK:Query	SELECT * FROM TABLE(my_udtf(a => 1, b => 'x'))
+q.top	OK:Query	SELECT TOP 5 * FROM t	OK:Query	SELECT TOP 5 * FROM t
+q.window_ignore_nulls	OK:Query	SELECT LAG(a) IGNORE NULLS OVER (ORDER BY b) FROM t	OK:Query	SELECT LAG(a) IGNORE NULLS OVER (ORDER BY b) FROM t
+q.stage_select	OK:Query	SELECT $1, $2 FROM @my_stage/path/(FILE_FORMAT => 'csv_fmt', PATTERN => '.*[.]csv')	ERR:sql parser error: Expected: end of statement, found: / at Line: 1, Column: 29
+q.semantic_view_query	OK:Query	SELECT * FROM SEMANTIC_VIEW(sv DIMENSIONS customer.segment METRICS orders.total)	ERR:sql parser error: Expected: ), found: DIMENSIONS at Line: 1, Column: 32
+q.pipe_flow	ERR:sql parser error: Expected: end of statement, found: ->> at Line: 1, Column: 13	ERR:sql parser error: Expected: end of statement, found: ->> at Line: 1, Column: 13
+q.connect_by	OK:Query	SELECT id FROM emp START WITH mgr IS NULL CONNECT BY PRIOR id = mgr	OK:Query	SELECT id FROM emp START WITH mgr IS NULL CONNECT BY PRIOR id = mgr
+q.like_any	OK:Query	SELECT * FROM t WHERE a LIKE ANY ('a%', 'b%')	OK:Query	SELECT * FROM t WHERE a LIKE ANY ('a%', 'b%')
+q.array_literal_object_literal	OK:Query	SELECT [1, 2, 3], {'a': 1, 'b': [2]}	OK:Query	SELECT [1, 2, 3], {'a': 1, 'b': [2]}
+q.lambda	OK:Query	SELECT FILTER(arr, x -> x > 1) FROM t	OK:Query	SELECT FILTER(arr, x -> x > 1) FROM t
+dml.insert_overwrite	OK:Insert	INSERT OVERWRITE INTO t SELECT * FROM s	OK:Insert	INSERT OVERWRITE INTO t SELECT * FROM s
+dml.insert_multi_all	OK:Insert	INSERT ALL INTO t1 VALUES (a) INTO t2 VALUES (b) SELECT a, b FROM s	ERR:sql parser error: Expected: SELECT, VALUES, or a subquery in the query body, found: INTO at Line: 1, Column: 1
+dml.insert_multi_first	OK:Insert	INSERT FIRST WHEN a > 10 THEN INTO t1 WHEN a > 5 THEN INTO t2 ELSE INTO t3 SELECT a FROM s	ERR:sql parser error: Expected: SELECT, VALUES, or a subquery in the query body, found: WHEN at Line: 1, Column: 1
+dml.update_from	OK:Update	UPDATE t SET a = s.a FROM s WHERE t.id = s.id	OK:Update	UPDATE t SET a = s.a FROM s WHERE t.id = s.id
+dml.delete_using	OK:Delete	DELETE FROM t USING s WHERE t.id = s.id	OK:Delete	DELETE FROM t USING s WHERE t.id = s.id
+dml.merge	OK:Merge	MERGE INTO t USING s ON t.id = s.id WHEN MATCHED AND s.del THEN DELETE WHEN MATCHED THEN UPDATE SET a = s.a WHEN NOT MATCHED THEN INSERT (id, a) VALUES (s.id, s.a)	OK:Merge	MERGE INTO t USING s ON t.id = s.id WHEN MATCHED AND s.del THEN DELETE WHEN MATCHED THEN UPDATE SET a = s.a WHEN NOT MATCHED THEN INSERT (id, a) VALUES (s.id, s.a)
+dml.merge_all_by_name	ERR:sql parser error: Expected: SET, found: ALL at Line: 1, Column: 62	ERR:sql parser error: Expected: SET, found: ALL at Line: 1, Column: 62
+tx.begin_name	ERR:sql parser error: Expected: end of statement, found: NAME at Line: 1, Column: 19	ERR:sql parser error: Expected: end of statement, found: NAME at Line: 1, Column: 19
+tx.start	OK:StartTransaction	START TRANSACTION	OK:StartTransaction	START TRANSACTION
+tx.commit	OK:Commit	COMMIT	OK:Commit	COMMIT
+tx.rollback	OK:Rollback	ROLLBACK	OK:Rollback	ROLLBACK
+de.create_stream	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or AGGREGATE or SCHEMA or WARE	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or AGGREGATE or SCHEMA or WARE
+de.create_stream_at	ERR:sql parser error: Expected: an object type after CREATE, found: STREAM at Line: 1, Column: 8	ERR:sql parser error: Expected: an object type after CREATE, found: STREAM at Line: 1, Column: 8
+de.create_task	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or AGGREGATE or SCHEMA or WARE	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or AGGREGATE or SCHEMA or WARE
+de.create_task_after	ERR:sql parser error: Expected: an object type after CREATE, found: TASK at Line: 1, Column: 8	ERR:sql parser error: Expected: an object type after CREATE, found: TASK at Line: 1, Column: 8
+de.create_task_cron	ERR:sql parser error: Expected: an object type after CREATE, found: TASK at Line: 1, Column: 8	ERR:sql parser error: Expected: an object type after CREATE, found: TASK at Line: 1, Column: 8
+de.alter_task_resume	ERR:sql parser error: Expected: one of VIEW or MATERIALIZED VIEW or TYPE or COLLATION or TABLE or INDEX or FUNCTIO	ERR:sql parser error: Expected: one of VIEW or MATERIALIZED VIEW or TYPE or COLLATION or TABLE or INDEX or FUNCTIO
+de.execute_task	OK:Execute	EXECUTE TASK tk	OK:Execute	EXECUTE TASK tk
+de.create_dynamic_table	OK:CreateTable	CREATE OR REPLACE DYNAMIC TABLE dt TARGET_LAG='5 minutes' WAREHOUSE=wh REFRESH_MODE=INCREMENTAL AS SELECT a, SUM(b) AS s FROM t GROUP BY a	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or AGGREGATE or SCHEMA or WARE
+de.alter_dynamic_table_refresh	OK:AlterTable	ALTER DYNAMIC TABLE dt REFRESH	ERR:sql parser error: Expected: one of VIEW or MATERIALIZED VIEW or TYPE or COLLATION or TABLE or INDEX or FUNCTIO
+de.create_stage	OK:CreateStage	CREATE STAGE st URL='s3://bucket/path/' STORAGE_INTEGRATION=si FILE_FORMAT=(TYPE=PARQUET)	ERR:sql parser error: Expected: an object type after CREATE, found: STAGE at Line: 1, Column: 8
+de.create_file_format	OK:CreateFileFormat	CREATE FILE FORMAT ff TYPE=CSV FIELD_DELIMITER=',' SKIP_HEADER=1	ERR:sql parser error: Expected: an object type after CREATE, found: FILE at Line: 1, Column: 8
+de.copy_into_table	OK:CopyIntoSnowflake	COPY INTO t FROM @st/path/ PATTERN = '.*[.]csv' FILE_FORMAT=(TYPE=CSV SKIP_HEADER=1) COPY_OPTIONS=(ON_ERROR=CONTINUE)	ERR:sql parser error: Expected: FROM or TO, found: t at Line: 1, Column: 11
+de.copy_into_table_transform	OK:CopyIntoSnowflake	COPY INTO t (a, b) FROM (SELECT $1, $2 FROM @st) FILE_FORMAT=(FORMAT_NAME='ff')	ERR:sql parser error: Expected: FROM or TO, found: t at Line: 1, Column: 11
+de.copy_into_location	OK:CopyIntoSnowflake	COPY INTO @st/out/ FROM (SELECT * FROM t) FILE_FORMAT=(TYPE=PARQUET) HEADER=true	ERR:sql parser error: Expected: FROM or TO, found: @st at Line: 1, Column: 11
+de.list_stage	OK:List	LIST @st/path/	ERR:sql parser error: Expected: an SQL statement, found: LIST at Line: 1, Column: 1
+de.remove_stage	OK:Remove	REMOVE @st/path/old.csv	ERR:sql parser error: Expected: an SQL statement, found: REMOVE at Line: 1, Column: 1
+de.put	ERR:sql parser error: Expected: literal string, found: file at Line: 1, Column: 5	ERR:sql parser error: Expected: an SQL statement, found: PUT at Line: 1, Column: 1
+de.create_external_table	ERR:sql parser error: Expected: ',' or ')' after column definition, found: ( at Line: 1, Column: 40	ERR:sql parser error: Expected: literal string, found: = at Line: 1, Column: 70
+de.create_iceberg_table	OK:CreateTable	CREATE ICEBERG TABLE it (a INT, b STRING) EXTERNAL_VOLUME='vol' CATALOG='SNOWFLAKE' BASE_LOCATION='it/'	ERR:sql parser error: Expected: an object type after CREATE, found: ICEBERG at Line: 1, Column: 8
+de.create_pipe	ERR:sql parser error: Expected: an object type after CREATE, found: PIPE at Line: 1, Column: 8	ERR:sql parser error: Expected: an object type after CREATE, found: PIPE at Line: 1, Column: 8
+gov.create_role	ERR:sql parser error: Expected: end of statement, found: COMMENT at Line: 1, Column: 35	ERR:sql parser error: Expected: end of statement, found: COMMENT at Line: 1, Column: 35
+gov.grant_select	OK:Grant	GRANT SELECT ON db.s.t TO ROLE analyst	OK:Grant	GRANT SELECT ON db.s.t TO ROLE analyst
+gov.grant_future	OK:Grant	GRANT SELECT ON FUTURE TABLES IN SCHEMA db.s TO ROLE analyst	OK:Grant	GRANT SELECT ON FUTURE TABLES IN SCHEMA db.s TO ROLE analyst
+gov.grant_all_in_schema	OK:Grant	GRANT SELECT ON ALL TABLES IN SCHEMA db.s TO ROLE analyst	OK:Grant	GRANT SELECT ON ALL TABLES IN SCHEMA db.s TO ROLE analyst
+gov.grant_role_to_role	OK:Grant	GRANT ROLE analyst TO ROLE sysadmin	OK:Grant	GRANT ROLE analyst TO ROLE sysadmin
+gov.grant_role_to_user	OK:Grant	GRANT ROLE analyst TO USER alice	OK:Grant	GRANT ROLE analyst TO USER alice
+gov.grant_ownership	OK:Grant	GRANT OWNERSHIP ON t TO ROLE r COPY CURRENT GRANTS	OK:Grant	GRANT OWNERSHIP ON t TO ROLE r COPY CURRENT GRANTS
+gov.revoke	OK:Revoke	REVOKE SELECT ON t FROM ROLE analyst	OK:Revoke	REVOKE SELECT ON t FROM ROLE analyst
+gov.create_rap	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or AGGREGATE or SCHEMA or WARE	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or AGGREGATE or SCHEMA or WARE
+gov.create_masking	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or AGGREGATE or SCHEMA or WARE	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or AGGREGATE or SCHEMA or WARE
+gov.create_tag	ERR:sql parser error: Expected: an object type after CREATE, found: TAG at Line: 1, Column: 8	ERR:sql parser error: Expected: an object type after CREATE, found: TAG at Line: 1, Column: 8
+gov.alter_tag_set_masking	ERR:sql parser error: Expected: one of VIEW or MATERIALIZED VIEW or TYPE or COLLATION or TABLE or INDEX or FUNCTIO	ERR:sql parser error: Expected: one of VIEW or MATERIALIZED VIEW or TYPE or COLLATION or TABLE or INDEX or FUNCTIO
+gov.create_secure_view	OK:CreateView	CREATE OR REPLACE SECURE VIEW v COMMENT = 'x' AS SELECT * FROM t	OK:CreateView	CREATE OR REPLACE SECURE VIEW v COMMENT = 'x' AS SELECT * FROM t
+gov.create_semantic_view	ERR:sql parser error: Expected: an object type after CREATE, found: SEMANTIC at Line: 1, Column: 8	ERR:sql parser error: Expected: an object type after CREATE, found: SEMANTIC at Line: 1, Column: 8
+misc.explain	ERR:sql parser error: Expected: end of statement, found: TEXT at Line: 1, Column: 15	ERR:sql parser error: Expected: end of statement, found: TEXT at Line: 1, Column: 15
+misc.set_var	OK:Set	SET x = 10	OK:Set	SET x = 10
+misc.dollar_quoted	ERR:sql parser error: Expected: an object type after CREATE, found: FUNCTION at Line: 1, Column: 19	OK:CreateFunction	CREATE OR REPLACE FUNCTION f(a INT) RETURNS INT LANGUAGE SQL AS $$ a + 1 $$
+misc.call	OK:Call	CALL p(1, 'a')	OK:Call	CALL p(1, 'a')
+misc.show_parameters	OK:ShowVariable	SHOW PARAMETERS IN SESSION	OK:ShowVariable	SHOW PARAMETERS IN SESSION

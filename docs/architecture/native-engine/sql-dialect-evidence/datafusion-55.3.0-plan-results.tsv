@@ -1,0 +1,50 @@
+ddl.identifier_fn	ERR:Error during planning: Expected identifier, but found: Function(ObjectNamePartFunction { name: Ident { value: "IDENTIFIE
+q.qualify	PLAN_OK
+q.pivot	ERR:This feature is not implemented: Unsupported ast node Pivot { table: Table { name: ObjectName([Identifier(Ident { value:
+q.pivot_any	ERR:This feature is not implemented: Unsupported ast node Pivot { table: Table { name: ObjectName([Identifier(Ident { value:
+q.unpivot	ERR:This feature is not implemented: Unsupported ast node Unpivot { table: Table { name: ObjectName([Identifier(Ident { valu
+q.match_recognize	ERR:This feature is not implemented: Unsupported ast node MatchRecognize { table: Table { name: ObjectName([Identifier(Ident
+q.lateral_flatten	ERR:Error during planning: table function 'flatten' not found
+q.table_flatten	ERR:This feature is not implemented: Unsupported ast node TableFunction { expr: Function(Function { name: ObjectName([Identi
+q.cte_recursive	PLAN_OK
+q.minus	ERR:This feature is not implemented: MINUS  not implemented
+q.union_by_name	PLAN_OK
+q.sample_rows	PLAN_OK
+q.sample_block_seed	PLAN_OK
+q.select_exclude	PLAN_OK
+q.select_rename	ERR:This feature is not implemented: wildcard * with RENAME not supported 
+q.select_replace	PLAN_OK
+q.select_ilike	PLAN_OK
+q.select_exclude_rename	ERR:This feature is not implemented: wildcard * with RENAME not supported 
+q.group_by_all	ERR:Error during planning: Internal error: Function 'sum' failed to match any signature, errors: Error during planning: Func
+q.rollup	PLAN_OK
+q.cube	PLAN_OK
+q.grouping_sets	PLAN_OK
+q.asof_join	ERR:This feature is not implemented: Unsupported JOIN operator AsOf { match_condition: BinaryOp { left: CompoundIdentifier([
+q.cast_colon	ERR:This feature is not implemented: Unsupported SQL type NUMBER(10, 2)
+q.try_cast	PLAN_OK
+q.at_offset	PLAN_OK
+q.at_timestamp	PLAN_OK
+q.before_statement	PLAN_OK
+q.changes	PLAN_OK
+q.semi_path_bracket	PLAN_OK
+q.semi_path_quoted	PLAN_OK
+q.iff_nvl	ERR:Error during planning: Invalid function 'iff'. Did you mean 'lcm'?
+q.named_args	ERR:This feature is not implemented: Unsupported ast node TableFunction { expr: Function(Function { name: ObjectName([Identi
+q.top	ERR:This feature is not implemented: TOP
+q.window_ignore_nulls	PLAN_OK
+q.stage_select	ERR:Error during planning: Unsupported function argument type: FILE_FORMAT => 'csv_fmt'
+q.semantic_view_query	ERR:This feature is not implemented: Unsupported ast node SemanticView { name: ObjectName([Identifier(Ident { value: "sv", q
+q.pipe_flow	ERR:SQL error: ParserError("Expected: end of statement, found: ->> at Line: 1, Column: 13")
+q.connect_by	PLAN_OK
+q.like_any	ERR:This feature is not implemented: ANY in LIKE expression
+q.array_literal_object_literal	ERR:This feature is not implemented: Could not plan array literal. Hint: Please try with `nested_expressions` DataFusion fea
+q.lambda	ERR:Error during planning: Invalid function 'filter'. Did you mean 'floor'?
+dml.insert_overwrite	PLAN_OK
+dml.update_from	ERR:This feature is not implemented: UPDATE ... FROM is not supported
+dml.delete_using	ERR:Error during planning: Using clause not supported
+dml.merge	PLAN_OK
+dml.insert_multi_all	ERR:Error during planning: Unsupported compound identifier ''. Expected 1, 2 or 3 parts, got 0
+dml.update_simple	PLAN_OK
+dml.delete_simple	PLAN_OK
+q.ident_case	ERR:Error during planning: Projections require unique expression names but the expression "t.id" at position 0 and "t.id" at
