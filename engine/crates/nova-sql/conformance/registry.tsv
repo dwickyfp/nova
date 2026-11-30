@@ -204,7 +204,7 @@ NSQL-PARSE-002	v1	pass	tests/frontend.rs	-
 NSQL-PARSE-003	v1	pass	tests/frontend.rs	-
 NSQL-PARSE-004	v1	pass	tests/corpus.rs	-
 NSQL-ERR-001	v1	pass	tests/session.rs	-
-NSQL-ERR-002	v1	frontend	tests/frontend.rs	A-W2
+NSQL-ERR-002	v1	pass	tests/session.rs	-
 NSQL-ERR-003	v1	pass	tests/planner.rs	-
 NSQL-ERR-004	v1	frontend	tests/errors.rs	C-W2
 NSQL-ERR-005	v1	pass	tests/frontend.rs	-
