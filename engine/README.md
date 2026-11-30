@@ -70,10 +70,11 @@ in one JSON file, kept outside Git with the deployment's other files:
   Iceberg tables as one read-only catalog principal with vended,
   table-scoped storage credentials: the file holds the catalog credential
   and no storage key (`storage` takes only `s3.region`, `s3.endpoint` and
-  `s3.path-style-access`). Each query binds the table's current snapshot.
-  Once a snapshot has other columns than at start, queries of the table
-  fail until the gateway restarts, so grants and masks always apply to the
-  columns they were checked against. `AT` and `BEFORE` read earlier snapshots
+  `s3.path-style-access`). Each query binds the table's current snapshot
+  and current columns. Once the table's columns differ from those at start
+  (an `ALTER`, even before any new commit), queries of the table are
+  refused (`NOVA_PERMISSION_DENIED`) until the gateway restarts, so grants
+  and masks always apply to the columns they were checked against. `AT` and `BEFORE` read earlier snapshots
   under the same policy; a point the table no longer holds is
   `NOVA_SNAPSHOT_EXPIRED`.
 - This static policy and principal list stand in for the Nova policy store
