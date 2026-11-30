@@ -15,6 +15,8 @@
 //! - [`expire`] expires snapshots on the reader pin protocol and
 //!   [`orphan`] removes unreferenced files; [`compaction`] rewrites small
 //!   files and files with many deletes (M4). All three are audited.
+//!   [`health`] measures a table and recommends the maintenance that would
+//!   do work.
 //!
 //! Not wired into the Nova product path yet (see `engine/AGENTS.md`). Writes
 //! use the default spec only (rewrites move rows into it).
@@ -27,6 +29,7 @@ pub mod dv;
 pub mod exec;
 pub mod expire;
 pub mod files;
+pub mod health;
 pub mod intent;
 pub mod manifests;
 pub mod merge;

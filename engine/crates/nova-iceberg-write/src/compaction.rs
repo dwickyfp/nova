@@ -59,7 +59,7 @@ use serde_json::json;
 use crate::exec::{NovaIcebergWriteTarget, WriteBinding};
 use crate::files;
 use crate::intent::MaintenanceRun;
-use crate::producer::{Change, LiveEntry, SpecFile, delete_key, live_files};
+use crate::producer::{Change, LiveEntry, LiveFiles, SpecFile, delete_key, live_files};
 use crate::txn::{CommitReport, Coordinator, Txn};
 
 #[derive(Debug, Clone)]
@@ -279,9 +279,18 @@ pub async fn plan(c: &Coordinator, table: &str, o: &CompactionOptions) -> Result
 }
 
 async fn plan_for(t: &iceberg::table::Table, o: &CompactionOptions) -> Result<Vec<Group>> {
+    let live = live_files(t).await?;
+    plan_live(t, &live, o)
+}
+
+/// The groups `live` (the live files of `t`'s current snapshot) forms.
+pub(crate) fn plan_live(
+    t: &iceberg::table::Table,
+    live: &LiveFiles,
+    o: &CompactionOptions,
+) -> Result<Vec<Group>> {
     let th = thresholds(t, o)?;
     sort_keys(t, &o.sort)?;
-    let live = live_files(t).await?;
     let scoped = scoped_deletes(&live.deletes);
     let mut by_partition: BTreeMap<(i32, String), Vec<(&LiveEntry, bool)>> = BTreeMap::new();
     for e in &live.data {
