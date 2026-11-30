@@ -451,7 +451,7 @@ jobs:
       - name: Tear down the catalog stack
         if: always()
         working-directory: engine/catalog-stack
-        run: docker compose down -v
+        run: if [ -f .env ]; then docker compose down -v; fi
 
   engine-catalog:
     # The production-shaped catalog (engine/catalog-stack): Polaris on
