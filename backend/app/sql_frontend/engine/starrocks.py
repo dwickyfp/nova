@@ -93,7 +93,8 @@ class StarRocksEngine:
         # it) stays the one owner of connection setup.
         from app.core.database import db
 
-        async with db.user_conn(username=username, password=password, database=database) as conn:
+        selected = {} if database is None else {"database": database}
+        async with db.user_conn(username=username, password=password, **selected) as conn:
             yield StarRocksSession(username, conn)
 
     def connect_as_caller(
