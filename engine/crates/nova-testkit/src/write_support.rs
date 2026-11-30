@@ -155,6 +155,7 @@ pub async fn nova_rows(
             target_partitions: 4,
             target_split_bytes: 1 << 20,
             row_lineage,
+            data_files: vec![],
         },
     )
     .await

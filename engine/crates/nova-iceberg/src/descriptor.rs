@@ -73,6 +73,10 @@ pub struct TableBinding {
     /// Expose the v3 row lineage columns `_row_id` and `_last_updated_sequence_number`.
     #[prost(bool, tag = "9")]
     pub row_lineage: bool,
+    /// Read only these data files of the snapshot (each must be live in it);
+    /// empty reads every file. Compaction reads one group this way.
+    #[prost(string, repeated, tag = "10")]
+    pub data_files: Vec<String>,
 }
 
 /// The distributed scan: one entry per output partition. Carried scheduler -> executors.

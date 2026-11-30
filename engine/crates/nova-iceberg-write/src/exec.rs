@@ -50,7 +50,7 @@ use uuid::Uuid;
 
 use crate::files::{self, TableWriter};
 use crate::producer::SpecFile;
-use crate::txn::{FRAGMENT_DIR, Fragment, Txn};
+use crate::txn::{Fragment, Txn};
 
 /// What every write task needs. Carried client -> scheduler -> executors.
 #[derive(Clone, PartialEq, Message)]
@@ -89,6 +89,11 @@ pub struct WriteBinding {
     /// table's credentials in the write task; the binding never carries them.
     #[prost(string, tag = "12")]
     pub table_ident: String,
+    /// The job within the transaction when it runs several (a compaction
+    /// rewrites each group as its own job). Fragments sit in a directory per
+    /// job, so each job's partitions are collected on their own. Empty: one job.
+    #[prost(string, tag = "13")]
+    pub job: String,
 }
 
 /// Table properties a write task reads (see [`files::WriteOptions`]).
@@ -103,6 +108,24 @@ fn dfe(e: impl fmt::Display) -> DataFusionError {
 
 impl WriteBinding {
     pub fn for_txn(txn: &Txn, storage_profile: &str) -> Result<Self> {
+        Self::build(txn, storage_profile, false)
+    }
+
+    /// The target of a rewrite (compaction): on v3 the input also carries
+    /// `_row_id` and `_last_updated_sequence_number`, which the written files
+    /// keep, so moved rows keep their lineage.
+    pub fn for_rewrite(txn: &Txn, storage_profile: &str) -> Result<Self> {
+        let lineage = txn.base.metadata().format_version() >= FormatVersion::V3;
+        Self::build(txn, storage_profile, lineage)
+    }
+
+    /// This binding for job `job` of its transaction (see [`Self::job`]).
+    pub fn with_job(mut self, job: &str) -> Self {
+        self.job = job.to_string();
+        self
+    }
+
+    fn build(txn: &Txn, storage_profile: &str, lineage: bool) -> Result<Self> {
         let md = txn.base.metadata();
         let spec = md.default_partition_spec();
         // Fail at planning, not in a task, on properties the writer rejects.
@@ -111,7 +134,8 @@ impl WriteBinding {
             .iter()
             .filter_map(|k| md.properties().get(*k).map(|v| (k.to_string(), v.clone())))
             .collect();
-        let arrow = files::arrow_schema(md.current_schema()).map_err(dfe)?;
+        let schema = files::write_schema(md.current_schema(), lineage).map_err(dfe)?;
+        let arrow = files::arrow_schema(&schema).map_err(dfe)?;
         // The target schema without Iceberg field-id metadata, as SQL sees it.
         let plain = ArrowSchema::new(
             arrow
@@ -128,8 +152,7 @@ impl WriteBinding {
             txn_id: txn.intent.txn_id.clone(),
             storage_profile: storage_profile.to_string(),
             write_prefix: txn.intent.write_prefix.clone(),
-            iceberg_schema_json: serde_json::to_string(md.current_schema().as_ref())
-                .map_err(dfe)?,
+            iceberg_schema_json: serde_json::to_string(schema.as_ref()).map_err(dfe)?,
             partition_spec_json: serde_json::to_string(spec.as_ref()).map_err(dfe)?,
             format_version: md.format_version() as u32,
             arrow_schema: encode_schema(&plain)?,
@@ -138,6 +161,7 @@ impl WriteBinding {
             total_partitions: 0,
             write_properties,
             table_ident: txn.ident.to_string(),
+            job: String::new(),
         })
     }
 }
@@ -367,7 +391,11 @@ impl ExecutionPlan for NovaIcebergWriteExec {
                 files: stored,
                 executor,
             };
-            let path = format!("{}/{FRAGMENT_DIR}/{name}.json", b.write_prefix);
+            let path = format!(
+                "{}/{}/{name}.json",
+                b.write_prefix,
+                crate::txn::fragment_dir(&b.job)
+            );
             io.new_output(&path)
                 .map_err(dfe)?
                 .write(serde_json::to_vec(&fragment).map_err(dfe)?.into())

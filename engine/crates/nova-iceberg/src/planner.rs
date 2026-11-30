@@ -92,6 +92,9 @@ pub struct BindOptions {
     pub target_split_bytes: u64,
     /// Expose `_row_id` and `_last_updated_sequence_number` (v3 tables only).
     pub row_lineage: bool,
+    /// Read only these data files (each must be live in the snapshot);
+    /// empty reads every file.
+    pub data_files: Vec<String>,
 }
 
 impl Default for BindOptions {
@@ -101,6 +104,7 @@ impl Default for BindOptions {
             target_partitions: DEFAULT_TARGET_PARTITIONS,
             target_split_bytes: DEFAULT_TARGET_SPLIT_BYTES,
             row_lineage: false,
+            data_files: vec![],
         }
     }
 }
@@ -136,6 +140,7 @@ pub fn bind(
         target_split_bytes: options.target_split_bytes.max(1),
         table_uuid: metadata.uuid().to_string(),
         row_lineage: options.row_lineage,
+        data_files: options.data_files.clone(),
     })
 }
 
@@ -256,6 +261,7 @@ pub async fn plan_scan_filtered(
         .await
         .map_err(ice)?;
 
+    let tasks = restrict_to_files(tasks, &binding.data_files)?;
     let mut metrics = PlanMetrics::default();
     for task in &tasks {
         check_task(task)?;
@@ -441,6 +447,26 @@ fn check_format(table: &Table) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Keeps the tasks of `files` (all when empty); every listed file must be
+/// live in the snapshot, so a caller never silently reads less than asked.
+fn restrict_to_files(tasks: Vec<FileScanTask>, files: &[String]) -> Result<Vec<FileScanTask>> {
+    if files.is_empty() {
+        return Ok(tasks);
+    }
+    let wanted: std::collections::BTreeSet<&str> = files.iter().map(String::as_str).collect();
+    let kept: Vec<FileScanTask> = tasks
+        .into_iter()
+        .filter(|t| wanted.contains(t.data_file_path()))
+        .collect();
+    let found: std::collections::BTreeSet<&str> = kept.iter().map(|t| t.data_file_path()).collect();
+    if let Some(missing) = wanted.iter().find(|f| !found.contains(*f)) {
+        return Err(DataFusionError::Plan(format!(
+            "data file {missing} is not live in the bound snapshot"
+        )));
+    }
+    Ok(kept)
 }
 
 fn check_task(task: &FileScanTask) -> Result<()> {
