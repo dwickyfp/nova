@@ -254,11 +254,23 @@ ADMIN_MIGRATED = (
     "modules/catalog/service.py",
     "modules/catalog/sync.py",
     "modules/functions/service.py",
+    "common/nova_system.py",
+    "common/history_sort_keys.py",
+    "modules/ontology/repository.py",
+    "modules/intelligence/feature_store.py",
+    "modules/intelligence/search.py",
+    "modules/intelligence/vector_backend.py",
+    "modules/intelligence/examples/seed_intelligence.py",
 )
 
 #: Documented exceptions (C1 exit report): the monitoring security probe opens
 #: its own root login with an empty password to check that it is rejected.
-ADMIN_ALLOWED_BYPASS = {"modules/monitoring/repository.py": {"asyncmy.connect("}}
+#: The intelligence example seed is a development CLI that calls the services
+#: with the root account as its user; that is not engine administration.
+ADMIN_ALLOWED_BYPASS = {
+    "modules/monitoring/repository.py": {"asyncmy.connect("},
+    "modules/intelligence/examples/seed_intelligence.py": {"STARROCKS_ROOT_PASSWORD"},
+}
 
 
 @pytest.mark.parametrize("module", ADMIN_MIGRATED)

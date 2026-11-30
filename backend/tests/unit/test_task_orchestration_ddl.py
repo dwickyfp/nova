@@ -20,6 +20,7 @@ from app.common.nova_system import (
     TASK_ORCHESTRATION_COLUMN_MIGRATIONS,
     TASK_ORCHESTRATION_DDL,
 )
+from app.core import database as core_database
 from app.modules.task_orchestration import repository as repo
 
 CREDENTIAL_SUBSTRINGS = ("password", "secret", "token", "credential")
@@ -80,7 +81,7 @@ class TestConcurrentColumnMigration:
                 )
 
         racing_db = RacingDatabase()
-        monkeypatch.setattr(nova_system, "db", racing_db)
+        monkeypatch.setattr(core_database, "db", racing_db)
         monkeypatch.setattr(
             nova_system,
             "TASK_ORCHESTRATION_COLUMN_MIGRATIONS",
@@ -98,7 +99,7 @@ class TestConcurrentColumnMigration:
                     return {"columns": ["COLUMN_NAME"], "rows": [], "row_count": 0}
                 raise ProgrammingError(1064, "syntax error")
 
-        monkeypatch.setattr(nova_system, "db", BrokenDatabase())
+        monkeypatch.setattr(core_database, "db", BrokenDatabase())
         monkeypatch.setattr(
             nova_system,
             "TASK_ORCHESTRATION_COLUMN_MIGRATIONS",
