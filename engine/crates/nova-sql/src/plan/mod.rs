@@ -822,6 +822,10 @@ pub fn engine_error(e: DataFusionError) -> NovaError {
             .with_hint("give each column a distinct alias"),
         },
         DataFusionError::ArrowError(a, _) => arrow_error(a),
+        // A table's files cannot be read: missing, unreachable or refused by
+        // the store. Never quotes paths or store details.
+        DataFusionError::ObjectStore(_) | DataFusionError::IoError(_) => storage_unavailable(),
+        DataFusionError::ParquetError(p) if parquet_storage_error(p) => storage_unavailable(),
         DataFusionError::External(x) => {
             if let Some(n) = x.downcast_ref::<NovaError>() {
                 n.clone()
@@ -866,6 +870,21 @@ pub fn engine_error(e: DataFusionError) -> NovaError {
     }
 }
 
+/// How the Parquet reader words a store failure it reports as text, such as
+/// a footer it could not fetch.
+const OBJECT_STORE_TEXT: &str = "Object Store error";
+
+/// Whether a Parquet error is the store failing rather than the file's
+/// contents: an external store error, or a fetch the reader reports as text.
+fn parquet_storage_error(p: &datafusion::parquet::errors::ParquetError) -> bool {
+    use datafusion::parquet::errors::ParquetError;
+    match p {
+        ParquetError::External(_) => true,
+        ParquetError::General(m) => m.contains(OBJECT_STORE_TEXT),
+        _ => false,
+    }
+}
+
 /// A failure a distributed runtime reports as text: Ballista sends a failed
 /// task's error in its debug form. Recovers the Nova error, or the class of
 /// the Arrow error; the data values the text may hold are dropped.
@@ -896,6 +915,13 @@ fn remote_error(m: &str) -> Option<NovaError> {
         let message = quoted("message: \"").unwrap_or_else(|| "the statement failed".into());
         return Some(NovaError::new(code, message));
     }
+    if m.contains("ObjectStore(")
+        || m.contains("IoError(")
+        || m.contains("ParquetError(External(")
+        || m.contains(OBJECT_STORE_TEXT)
+    {
+        return Some(storage_unavailable());
+    }
     let arrow = if m.contains("ArithmeticOverflow(") {
         ArrowError::ArithmeticOverflow(String::new())
     } else if m.contains("DivideByZero") {
@@ -914,8 +940,17 @@ fn remote_error(m: &str) -> Option<NovaError> {
     Some(arrow_error(&arrow))
 }
 
+fn storage_unavailable() -> NovaError {
+    NovaError::new(
+        ErrorCode::StorageUnavailable,
+        "the table's storage cannot be read",
+    )
+    .with_hint("try again; if it keeps failing, the table's files are missing or unreachable")
+}
+
 fn arrow_error(a: &ArrowError) -> NovaError {
     match a {
+        ArrowError::IoError(..) => storage_unavailable(),
         // A numeric value that does not fit its target type: Arrow reports
         // it as a cast error with this wording.
         ArrowError::CastError(m) if m.starts_with("Can't cast value") || m.contains("verflow") => {

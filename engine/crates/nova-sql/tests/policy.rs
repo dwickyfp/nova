@@ -325,3 +325,23 @@ fn show(batches: &[RecordBatch]) -> Vec<String> {
     }
     rows
 }
+
+/// NSQL-EXPR-003 (permission half): `TRY_CAST` turns only conversion
+/// failures into `NULL`; a refused policy, a missing role or an unreachable
+/// policy store still fails the query.
+#[test]
+fn nsql_expr_003_try_cast_still_fails_on_permission_errors() {
+    let sql = "select try_cast(name as int) from emp";
+    // A conversion failure is NULL under a role that may read the table.
+    assert_eq!(
+        execute(Some("admin"), sql).unwrap(),
+        ["NULL", "NULL", "NULL"]
+    );
+    for (role, code) in [
+        (Some("misconfigured"), ErrorCode::PermissionDenied),
+        (None, ErrorCode::PermissionDenied),
+        (Some("unreachable"), ErrorCode::StorageUnavailable),
+    ] {
+        assert_eq!(execute(role, sql).unwrap_err().code, code, "{role:?}");
+    }
+}

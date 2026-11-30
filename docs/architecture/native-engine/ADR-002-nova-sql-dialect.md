@@ -269,7 +269,11 @@ Rules:
   resolves it explicitly. `CURRENT_TIMESTAMP` is fixed once per statement and
   shared by every worker.
 - **`TRY_CAST`** accepts every pair `CAST` accepts and returns NULL only when
-  the value cannot be converted.
+  the value cannot be converted. A refused privilege, a missing object or a
+  table file the store cannot read still fails the statement with its own
+  code (`NOVA_PERMISSION_DENIED`, `NOVA_STORAGE_UNAVAILABLE`), locally and on
+  executors (NSQL-EXPR-003). A storage error never quotes a path or store
+  detail.
 - **Unsigned integers** are not Nova types. External unsigned columns read as
   the next wider signed type, or `DECIMAL(20,0)` for 64-bit.
 
