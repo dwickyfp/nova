@@ -27,12 +27,35 @@ from contextlib import AbstractAsyncContextManager
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
+    from app.modules.access_control.role_activation import RoleAssignments
     from app.modules.query.repository import QueryResult, RowSink
     from app.sql_frontend.binding.models import BoundColumn
     from app.sql_frontend.capabilities.starrocks import EngineCapabilities
     from app.sql_frontend.context import ExecutionContext
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters
+
+
+class EngineCursor(Protocol):
+    """The narrow cursor surface owners use on a caller's session.
+
+    DB-API shaped so existing owners keep their statement flow. A Nova engine
+    implementation provides the same surface over its own protocol.
+    """
+
+    @property
+    def description(self) -> Any: ...
+
+    @property
+    def rowcount(self) -> int: ...
+
+    async def execute(self, sql: str, args: Any = None) -> Any: ...
+
+    async def fetchone(self) -> Any: ...
+
+    async def fetchmany(self, size: int | None = None) -> Any: ...
+
+    async def fetchall(self) -> Any: ...
 
 
 @runtime_checkable
@@ -42,7 +65,7 @@ class EngineSession(Protocol):
     ``handle`` is the implementation's live session. Only that implementation
     and the existing owners that still drive the session themselves (the
     worksheet state, the MySQL proxy and composite transactions) may use it;
-    new code calls ``execute``.
+    new code calls ``execute``, ``cursor`` or ``activate_role``.
     """
 
     @property
@@ -61,6 +84,20 @@ class EngineSession(Protocol):
         row_sink: RowSink | None = None,
         parameters: BoundParameters | None = None,
     ) -> QueryResult: ...
+
+    def cursor(self, *, streaming: bool = False) -> AbstractAsyncContextManager[EngineCursor]:
+        """A cursor on this session; ``streaming`` reads rows without buffering them."""
+        ...
+
+    async def activate_role(
+        self, requested_role: str | None, *, known_default_role: str | None = None
+    ) -> tuple[str, RoleAssignments]:
+        """Activate exactly one role for this session's principal and verify it.
+
+        ``None`` activates the principal's explicit default role. Fails closed
+        (``RoleActivationError``) on an ambiguous, missing or unconfirmed role.
+        """
+        ...
 
 
 class EngineAdmin(Protocol):

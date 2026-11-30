@@ -397,3 +397,52 @@ async def test_a_failed_audit_write_does_not_fail_a_completed_change(monkeypatch
         "CREATE DATABASE d", action="create_database", object_type="database", object_name="d"
     )
     assert result["affected"] == 1
+
+
+#: Owners that no longer drive the engine driver through ``EngineSession.handle``.
+HANDLE_FREE = (
+    "modules/objects/repository.py",
+    "modules/explorer/repository.py",
+    "modules/ml_engine/data/mysql_fallback.py",
+    "modules/auth/service.py",
+    "modules/task_orchestration/access.py",
+)
+
+
+@pytest.mark.parametrize("module", HANDLE_FREE)
+def test_migrated_owners_use_port_methods_instead_of_the_handle(module: str) -> None:
+    source = (APP / module).read_text(encoding="utf-8")
+    assert ".handle" not in source, f"{module} drives the engine driver past the port"
+
+
+async def test_session_cursor_and_role_activation_stay_on_the_session(monkeypatch) -> None:
+    import asyncmy.cursors
+
+    from app.modules.access_control import role_activation
+    from app.sql_frontend.engine.starrocks import StarRocksSession
+
+    calls: list[tuple] = []
+
+    class Handle:
+        def cursor(self, *args):
+            calls.append(("cursor", args))
+            return "cursor"
+
+    async def activate(connection, *, principal, requested_role, known_default_role=None):
+        calls.append(("activate", connection is handle, principal, requested_role))
+        return requested_role or "DEFAULT", "assignments"
+
+    handle = Handle()
+    session = StarRocksSession("alice", handle)
+    monkeypatch.setattr(role_activation.role_activation_service, "activate", activate)
+
+    assert session.cursor() == "cursor"
+    assert session.cursor(streaming=True) == "cursor"
+    assert await session.activate_role(None) == ("DEFAULT", "assignments")
+    assert await session.activate_role("ANALYST") == ("ANALYST", "assignments")
+    assert calls == [
+        ("cursor", ()),
+        ("cursor", (asyncmy.cursors.SSCursor,)),
+        ("activate", True, "alice", None),
+        ("activate", True, "alice", "ANALYST"),
+    ]

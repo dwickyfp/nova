@@ -20,7 +20,6 @@ from app.core.security import create_access_token, decrypt_password, encrypt_pas
 from app.modules.access_control.role_activation import (
     RoleActivationError,
     parse_assigned_roles,
-    role_activation_service,
 )
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.auth.exceptions import (
@@ -96,9 +95,7 @@ class AuthService:
         """Resolve and verify the explicit default role on a real user session."""
         try:
             async with current_engine().connect_as_caller(username, password) as session:
-                active_role, assignments = await role_activation_service.activate(
-                    session.handle, principal=username, requested_role=None
-                )
+                active_role, assignments = await session.activate_role(None)
         except RoleActivationError as exc:
             raise InvalidCredentialsError(str(exc)) from exc
         roles = list(assignments.assigned_roles)
@@ -240,11 +237,7 @@ class AuthService:
             async with current_engine().connect_as_caller(
                 session["username"], password
             ) as engine_session:
-                active_role, assignments = await role_activation_service.activate(
-                    engine_session.handle,
-                    principal=session["username"],
-                    requested_role=requested_role,
-                )
+                active_role, assignments = await engine_session.activate_role(requested_role)
         except RoleActivationError as exc:
             raise InvalidCredentialsError(str(exc)) from exc
         try:
