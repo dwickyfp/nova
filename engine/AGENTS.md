@@ -13,7 +13,13 @@ rules apply; this guide adds the engine contracts.
   unsupported clause is an error before planning, never ignored.
 - No fork of `sqlparser`, DataFusion, Ballista or iceberg-rust. Versions are
   pinned exactly in `Cargo.toml`; an upgrade is its own pull request and
-  reruns the parser corpus and validator inventory.
+  reruns the parser corpus and validator inventory. After reviewing the new
+  output, regenerate the golden corpus with
+  `NOVA_UPDATE_GOLDEN=1 cargo test -p nova-sql --test corpus` and update
+  `PINNED_SQLPARSER` in `tests/corpus.rs`.
+- The admission validator (`src/validate.rs`) destructures every allowed
+  upstream struct without `..`. Do not add `..` or a passing wildcard arm; a
+  new field or variant is classified as handled, rewritten or rejected.
 - Conformance claims live in `crates/nova-sql/conformance/registry.tsv`. Mark
   an ID `pass` only when its whole case passes, `frontend` when only the
   parser/validator half does.
