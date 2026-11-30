@@ -2,16 +2,16 @@
 //!
 //! A session is created at sign-in and found again by its bearer token: 128
 //! random bits, opaque to the client, valid until it expires. Statements of
-//! one session run one at a time, in order. A statement's result waits under
-//! a handle until the client reads it, once; only the same session can read
-//! it.
+//! one session are planned one at a time, in order. A query's rows wait,
+//! unproduced, under a handle until the client reads them, once; only the
+//! same session can read them.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use arrow::record_batch::RecordBatch;
-use nova_sql::plan::NovaSession;
+use arrow::datatypes::SchemaRef;
+use nova_sql::plan::{NovaSession, RowStream};
 
 use crate::auth::Principal;
 
@@ -24,20 +24,20 @@ pub struct GatewaySession {
     pub principal: Principal,
     /// The Nova session; one statement at a time.
     pub nova: tokio::sync::Mutex<NovaSession>,
-    results: Mutex<HashMap<String, Vec<RecordBatch>>>,
+    results: Mutex<HashMap<String, (SchemaRef, RowStream)>>,
     expires: Instant,
 }
 
 impl GatewaySession {
-    /// Keeps a statement's result until it is read.
-    pub fn keep(&self, handle: String, batches: Vec<RecordBatch>) {
+    /// Keeps a query's rows until they are read.
+    pub fn keep(&self, handle: String, schema: SchemaRef, rows: RowStream) {
         if let Ok(mut r) = self.results.lock() {
-            r.insert(handle, batches);
+            r.insert(handle, (schema, rows));
         }
     }
 
     /// Takes a result; a handle can be read once.
-    pub fn take(&self, handle: &str) -> Option<Vec<RecordBatch>> {
+    pub fn take(&self, handle: &str) -> Option<(SchemaRef, RowStream)> {
         self.results.lock().ok()?.remove(handle)
     }
 }
@@ -96,8 +96,10 @@ impl Sessions {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
+    use arrow::datatypes::Schema;
     use nova_sql::plan::NovaSession;
 
     use super::Sessions;
@@ -131,7 +133,11 @@ mod tests {
     fn a_result_is_taken_once() {
         let live = Sessions::new(Duration::from_secs(60));
         let s = live.find(&live.open(alice(), NovaSession::new())).unwrap();
-        s.keep("q".into(), vec![]);
+        s.keep(
+            "q".into(),
+            Arc::new(Schema::empty()),
+            Box::pin(futures::stream::empty()),
+        );
         assert!(s.take("q").is_some());
         assert!(s.take("q").is_none());
     }

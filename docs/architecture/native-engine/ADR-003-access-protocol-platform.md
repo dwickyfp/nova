@@ -151,7 +151,8 @@ product behavior before the W5 cutover.
    and parameters follow the gateway's prepared-statement support; values are
    always bound, never spliced into SQL text.
 4. **Session end.** When the MySQL connection closes, the proxy closes the
-   gateway session. An open transaction rolls back (NSQL-TXN-010). The
+   gateway session with Flight's `CloseSession` action. An open transaction
+   rolls back (NSQL-TXN-010). The
    gateway also expires idle sessions on its own.
 5. **Query ID.** Every result carries its query ID: `app_metadata` on the
    `FlightInfo`, and `nova-query-id` on errors. The proxy writes it to its
@@ -162,11 +163,13 @@ product behavior before the W5 cutover.
 Results travel as Arrow record batches. The proxy converts each batch to
 MySQL text or binary rows as it arrives and **never materializes a whole
 result**. Its memory per connection is bounded by one batch. The gateway
-streams the same way: `DoGet` sends batches as execution produces them.
-**Current limit:** the first gateway slice (#316) still buffers a result in
-gateway memory between `GetFlightInfo` and `DoGet`. Replacing that with
-streaming execution is a W2 gateway item, and it is required before
-cutover.
+streams the same way. `GetFlightInfo` plans the statement and returns its
+schema, with the row count unknown (`total_records` = -1). `DoGet` runs the
+query and sends batches as execution produces them. Planning errors fail
+`GetFlightInfo`. An error while the rows run ends the `DoGet` stream with a
+status that carries the same `nova-*` fields, so the proxy sends a MySQL
+error packet after the rows it has already sent. A query planned and never
+read stays pending until the session closes, which drops it.
 
 ### Error mapping
 
@@ -231,5 +234,7 @@ to 1105.
   early. Lane C runs the proxy side with the benchmark harness in
   `backend/tests/benchmark/engine/`. The owner sets any threshold from the
   measured numbers.
-- **Streaming results** (above) before cutover.
-- **Session close** as a Flight SQL action, and transaction rollback on close.
+- **Streaming results** (above): done in the gateway; the proxy side follows
+  with Lane C.
+- **Session close**: the `CloseSession` action is served. Transaction
+  rollback on close follows with gateway transactions.

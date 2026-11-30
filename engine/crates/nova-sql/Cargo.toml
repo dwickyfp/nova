@@ -20,6 +20,7 @@ chrono-tz = { workspace = true }
 icu_normalizer = { workspace = true }
 datafusion-proto = { workspace = true }
 prost = { workspace = true }
+futures = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
