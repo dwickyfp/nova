@@ -268,6 +268,15 @@ Rules:
   local time that falls in a DST gap or overlap fails unless the statement
   resolves it explicitly. `CURRENT_TIMESTAMP` is fixed once per statement and
   shared by every worker.
+- **`TIMESTAMPTZ`** is a UTC instant shown in the session time zone
+  (NSQL-TYPE-007). A `TIMESTAMP`, or text without an offset, cast to it
+  (including `TO_TIMESTAMPTZ` and the casts type coercion adds) is
+  wall-clock time in the session zone; text with an offset keeps it. A
+  `TIMESTAMPTZ` cast to `TIMESTAMP`, `DATE`, `TIME` or text is its wall-clock
+  time in the session zone. A wall-clock time the zone skips or shows twice
+  fails with `NOVA_INVALID_CAST` (`NULL` under `TRY_`). The planner fixes the
+  session zone in the plan as a literal, so every worker converts in the zone
+  the statement was planned in.
 - **`TRY_CAST`** accepts every pair `CAST` accepts and returns NULL only when
   the value cannot be converted. A refused privilege, a missing object or a
   table file the store cannot read still fails the statement with its own

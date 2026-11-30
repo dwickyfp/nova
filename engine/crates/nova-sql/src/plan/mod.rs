@@ -118,6 +118,7 @@ impl NovaSession {
         ];
         analyzer_rules.extend(Analyzer::new().rules);
         analyzer_rules.push(Arc::new(semantics::NovaCheckedArithmetic));
+        analyzer_rules.push(Arc::new(datetime::NovaSessionZone));
         let state = SessionStateBuilder::new()
             .with_config(config)
             .with_default_features()

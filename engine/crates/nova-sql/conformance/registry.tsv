@@ -91,7 +91,7 @@ NSQL-TYPE-003	v1	pending	-	B-W2
 NSQL-TYPE-004	v1	pass	tests/frontend.rs	-
 NSQL-TYPE-005	v1	pass	tests/planner.rs	-
 NSQL-TYPE-006	v1	pending	-	B-W2
-NSQL-TYPE-007	v1	pending	-	A-W2
+NSQL-TYPE-007	v1	pass	tests/session.rs	-
 NSQL-TYPE-008	v1	pass	tests/session.rs	-
 NSQL-TYPE-009	v1	pending	-	B-W2
 NSQL-TYPE-010	v1	pending	-	B-W2

@@ -480,3 +480,102 @@ fn nsql_sess_005_parameter_levels() {
         [Err(ErrorCode::InvalidProperty)]
     );
 }
+
+/// NSQL-TYPE-007: a `TIMESTAMPTZ` is a UTC instant shown in the session time
+/// zone. Wall-clock values cast to it are read in the session zone; it casts
+/// to wall-clock values in the session zone.
+#[test]
+fn nsql_type_007_timestamptz_is_a_utc_instant() {
+    let jakarta = "alter session set timezone = 'Asia/Jakarta'";
+    let berlin = "alter session set timezone = 'Europe/Berlin'";
+    let in_jakarta = |q: &str| run(&[jakarta, q]).unwrap();
+
+    // Text without an offset is Jakarta wall-clock time: the stored instant
+    // is 05:00 UTC, the same one a UTC session writes with an offset.
+    let (shown_local, _, local) = shown(&[jakarta, "select timestamptz '2024-07-01 12:00:00'"]);
+    let (_, _, utc) = shown(&["select timestamptz '2024-07-01 05:00:00+00:00'"]);
+    assert_eq!(local, utc, "the stored instant is UTC");
+    assert_eq!(shown_local, "2024-07-01T12:00:00+07:00");
+    // Text with an offset keeps it.
+    assert_eq!(
+        in_jakarta("select '2024-07-01 12:00:00+00:00'::timestamptz::varchar"),
+        "2024-07-01T19:00:00+07:00"
+    );
+
+    // TIMESTAMP to TIMESTAMPTZ reads the wall clock in the session zone, and
+    // back again gives it unchanged.
+    assert_eq!(
+        in_jakarta("select (timestamp '2024-07-01 12:00:00')::timestamptz::varchar"),
+        "2024-07-01T12:00:00+07:00"
+    );
+    assert_eq!(
+        in_jakarta("select (timestamp '2024-07-01 12:00:00')::timestamptz::timestamp::varchar"),
+        "2024-07-01T12:00:00"
+    );
+    // 20:00 UTC is the next day in Jakarta.
+    for (q, want) in [
+        ("::timestamp", "2024-07-02T03:00:00"),
+        ("::date", "2024-07-02"),
+        ("::time", "03:00:00"),
+        ("", "2024-07-02T03:00:00+07:00"),
+    ] {
+        assert_eq!(
+            in_jakarta(&format!(
+                "select (timestamptz '2024-07-01 20:00:00+00:00'){q}::varchar"
+            )),
+            want,
+            "{q}"
+        );
+    }
+    // In UTC the same casts give the UTC wall clock.
+    assert_eq!(
+        run(&["select (timestamptz '2024-07-01 20:00:00+00:00')::date::varchar"]),
+        Ok("2024-07-01".into())
+    );
+
+    // Comparing with a TIMESTAMP reads it in the session zone.
+    assert_eq!(
+        in_jakarta(
+            "select count(*)::int from t \
+             where timestamptz '2024-07-01 12:00:00+00:00' = timestamp '2024-07-01 19:00:00'"
+        ),
+        "1"
+    );
+
+    // TO_TIMESTAMPTZ without an offset reads the session zone too.
+    for q in [
+        "select to_timestamptz('2024-07-01 12:00:00')::varchar",
+        "select to_timestamptz('2024-07-01 12:00', '%Y-%m-%d %H:%M')::varchar",
+    ] {
+        assert_eq!(in_jakarta(q), "2024-07-01T12:00:00+07:00", "{q}");
+    }
+    assert_eq!(
+        in_jakarta("select to_timestamptz('2024-07-01 12:00 +0000', '%Y-%m-%d %H:%M %z')::varchar"),
+        "2024-07-01T19:00:00+07:00"
+    );
+
+    // A wall-clock time that Berlin skips (31 March) or shows twice
+    // (27 October) has no single instant: it fails, or is NULL under TRY_.
+    for q in [
+        "select timestamptz '2024-03-31 02:30:00'",
+        "select (timestamp '2024-10-27 02:30:00')::timestamptz",
+        "select to_timestamptz('2024-03-31 02:30:00')",
+    ] {
+        assert_eq!(run(&[berlin, q]), Err(ErrorCode::InvalidCast), "{q}");
+    }
+    for q in [
+        "select try_cast('2024-03-31 02:30:00' as timestamptz) is null",
+        "select try_cast(timestamp '2024-10-27 02:30:00' as timestamptz) is null",
+        "select try_to_timestamptz('2024-03-31 02:30', '%Y-%m-%d %H:%M') is null",
+    ] {
+        assert_eq!(run(&[berlin, q]), Ok("true".into()), "{q}");
+    }
+    // The offset resolves it.
+    assert_eq!(
+        run(&[
+            berlin,
+            "select timestamptz '2024-03-31 02:30:00+01:00'::varchar"
+        ]),
+        Ok("2024-03-31T03:30:00+02:00".into())
+    );
+}
