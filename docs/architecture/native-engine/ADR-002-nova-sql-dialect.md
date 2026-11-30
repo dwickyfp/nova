@@ -431,6 +431,7 @@ by this ADR.
 | `NOVA_INVALID_CAST` | `22018` | no | A `CAST` value cannot be converted |
 | `NOVA_CONSTRAINT_VIOLATION` | `23502` | no | `NOT NULL` violated on write |
 | `NOVA_VALUE_TOO_LONG` | `22001` | no | A value is longer than its `VARCHAR(n)` on write |
+| `NOVA_INTERNAL_ERROR` | `XX000` | no | An engine fault no other code covers; the detail goes to the trace |
 
 Results of `SHOW` and `DESCRIBE` use the same snake_case columns as
 `information_schema`, and warnings (for example truncation) travel in result
@@ -595,6 +596,34 @@ Nova uses them as follows:
 | `RelationPlanner` | `AT/BEFORE` to an Iceberg snapshot scan; `CHANGES` to a change scan over row lineage; `SAMPLE` to a sample operator; `FLATTEN` and `TABLE(fn(...))` named-argument table functions; `PIVOT/UNPIVOT` (P2); `ASOF JOIN` (P2, or a custom logical node); `SEMANTIC_VIEW(...)` (P2). |
 | UDF, UDAF, UDTF registry | The canonical function list in §4, each with its volatility and signature, registered identically on scheduler and executors. |
 | Custom logical and physical nodes, Ballista codecs | Operators the hooks cannot express (for example `ASOF JOIN` if it needs its own physical operator), each with a versioned codec. |
+
+**Implementation note (M0, 2026-11-30).** The pinned DataFusion is 56.0.0
+(`engine/crates/nova-sql/src/plan/`). `NovaSession` plans a validated query in
+three steps:
+
+- An AST lowering pass rewrites what DataFusion does not plan the Nova way.
+  A complex type in a cast becomes a resolved type that carries its canonical
+  Nova text. A colon path (`v:a.b[0]`) becomes an internal
+  `nova$variant_get` call; the validator rejects user calls to any `nova$`
+  name. `* ILIKE` and `* RENAME` become explicit select lists: DataFusion 56
+  ignores `ILIKE` on a wildcard and rejects `RENAME`, so the session first
+  plans a probe of the select's `FROM` to learn the wildcard's columns.
+- The `TypePlanner` returns an Arrow field for every SQL type, so
+  `SMALLINT`, `TIMESTAMP` (µs), `TIMESTAMP(9)` (ns), `TIMESTAMPTZ` (UTC),
+  `UUID` and `VARIANT` keep their Nova mapping and extension metadata.
+- An `ExprPlanner` plans dot and bracket access on a `VARIANT` value as a
+  variant path, and an analyzer rule ahead of type coercion turns casts from
+  and to `VARIANT` into variant reads (`TRY_CAST` returns `NULL`) and
+  conversions. `PARSE_JSON` and `IS_VARIANT_NULL` are registered UDFs.
+
+DataFusion 56 plans `QUALIFY`, `GROUP BY ALL`, `* EXCLUDE`, `* REPLACE`,
+`UNION [ALL] BY NAME`, `ROLLUP`, `CUBE`, `GROUPING SETS` and `TRY_CAST`
+natively, and its default null order matches Nova's. Engine errors map to the
+§5 catalog without engine text; a fault no code covers is
+`NOVA_INTERNAL_ERROR`. Not yet lowered: the `RelationPlanner` forms
+(`AT/BEFORE`, `CHANGES`, `SAMPLE`, `FLATTEN`), the §4 function signatures and
+the `ExprPlanner` rows other than variant paths. The registry lists them as
+pending.
 
 DataFusion's `enable_ident_normalization` stays on, which gives the lowercase
 folding of Q1 without Nova code. Platform statements (DDL, stream, task,
