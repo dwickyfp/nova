@@ -6,6 +6,10 @@
 //!   with any existing DV of the file); on v2, one position-delete file per
 //!   affected data file. Updates also add the new row versions.
 //! - `compact`: rewrite all live rows into new files (`replace`).
+//! - `delete` / `update`: the mode the table's properties select.
+//!
+//! Every row-level change is checked against [`crate::row_level`] before
+//! any file is written.
 //! - MERGE ([`crate::merge`]) runs on the same two paths, with its inserts
 //!   in the same commit.
 //!
@@ -38,6 +42,7 @@ use roaring::RoaringTreemap;
 use crate::dv::{self, DvInput};
 use crate::files::{self, err};
 use crate::producer::{Change, LiveEntry, SpecFile, delete_key, live_files};
+use crate::row_level::{self, RowLevelMode, RowLevelOp};
 use crate::txn::{CommitReport, Coordinator, Txn};
 
 /// Selects rows of a batch (table columns plus `_pos` and, on v3, lineage).
@@ -154,9 +159,13 @@ async fn begin(
     c: &Coordinator,
     table: &str,
     op: &str,
+    mode: RowLevelMode,
 ) -> Result<(Txn, Vec<LiveEntry>, Vec<LiveEntry>)> {
-    let txn = c.begin(table, op).await?;
-    let live = live_files(&txn.base).await?;
+    let mut txn = c.begin(table, op).await?;
+    let live = live_files(&txn.base).await;
+    let live = or_abort(c, &mut txn, live).await?;
+    let ok = row_level::check(txn.base.metadata(), mode, &live.deletes);
+    or_abort(c, &mut txn, ok).await?;
     Ok((txn, live.data, live.deletes))
 }
 
@@ -174,7 +183,8 @@ pub async fn insert_overwrite(
     table: &str,
     batches: Vec<RecordBatch>,
 ) -> Result<CommitReport> {
-    let (mut txn, data, deletes) = begin(c, table, "insert-overwrite").await?;
+    let (mut txn, data, deletes) =
+        begin(c, table, "insert-overwrite", RowLevelMode::CopyOnWrite).await?;
     let mut change = base_change(&txn, Operation::Overwrite);
     change.added_data = c.write_local(&txn, "overwrite", false, batches).await?;
     change.removed_data = data
@@ -187,7 +197,7 @@ pub async fn insert_overwrite(
 
 /// Copy-on-write DELETE (`update` = None) or UPDATE.
 async fn rewrite_cow(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitReport> {
-    let (mut txn, data, deletes) = begin(c, table, dml.op).await?;
+    let (mut txn, data, deletes) = begin(c, table, dml.op, RowLevelMode::CopyOnWrite).await?;
     let lineage = is_v3(&txn);
     let mut change = base_change(&txn, Operation::Overwrite);
     let Dml {
@@ -236,6 +246,41 @@ async fn rewrite_cow(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRep
     c.commit(&mut txn, change).await
 }
 
+/// DELETE in the mode the table's `write.delete.mode` selects.
+pub async fn delete(c: &Coordinator, table: &str, pred: RowPredicate) -> Result<CommitReport> {
+    let mode = table_mode(c, table, RowLevelOp::Delete).await?;
+    run_dml(
+        c,
+        table,
+        Dml::plain("delete", pred, None),
+        mode == RowLevelMode::MergeOnRead,
+    )
+    .await
+}
+
+/// UPDATE in the mode the table's `write.update.mode` selects.
+pub async fn update(
+    c: &Coordinator,
+    table: &str,
+    pred: RowPredicate,
+    update: RowUpdate,
+) -> Result<CommitReport> {
+    let mode = table_mode(c, table, RowLevelOp::Update).await?;
+    run_dml(
+        c,
+        table,
+        Dml::plain("update", pred, Some(update)),
+        mode == RowLevelMode::MergeOnRead,
+    )
+    .await
+}
+
+/// The mode `table`'s properties select for `op` (see [`row_level`]).
+pub async fn table_mode(c: &Coordinator, table: &str, op: RowLevelOp) -> Result<RowLevelMode> {
+    let t = c.load(&crate::txn::parse_ident(table)?).await?;
+    row_level::mode_for(t.metadata(), op)
+}
+
 pub async fn delete_cow(c: &Coordinator, table: &str, pred: RowPredicate) -> Result<CommitReport> {
     rewrite_cow(c, table, Dml::plain("delete-cow", pred, None)).await
 }
@@ -252,7 +297,7 @@ pub async fn update_cow(
 /// Merge-on-read DELETE (`update` = None) or UPDATE: v3 deletion vectors, or
 /// v2 position-delete files.
 async fn row_delta(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitReport> {
-    let (mut txn, data, deletes) = begin(c, table, dml.op).await?;
+    let (mut txn, data, deletes) = begin(c, table, dml.op, RowLevelMode::MergeOnRead).await?;
     let Dml {
         pred,
         update,
@@ -402,7 +447,7 @@ pub(crate) async fn run_dml(
 
 /// Rewrites every live row into new files, keeping row lineage unchanged.
 pub async fn compact(c: &Coordinator, table: &str) -> Result<CommitReport> {
-    let (mut txn, data, deletes) = begin(c, table, "compact").await?;
+    let (mut txn, data, deletes) = begin(c, table, "compact", RowLevelMode::CopyOnWrite).await?;
     let lineage = is_v3(&txn);
     let mut rows = Vec::new();
     for entry in &data {

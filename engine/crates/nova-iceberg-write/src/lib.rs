@@ -10,7 +10,8 @@
 //!   [`pins`] holds reader snapshot pins.
 //! - [`actions`] and [`merge`] run DELETE, UPDATE and MERGE (copy-on-write
 //!   and merge-on-read); [`alter`] runs ALTER TABLE schema and partition
-//!   evolution.
+//!   evolution. [`row_level`] fixes which row-level changes a table
+//!   supports.
 //!
 //! Not wired into the Nova product path yet (see `engine/AGENTS.md`). Writes
 //! use the default spec only (rewrites move rows into it).
@@ -25,4 +26,5 @@ pub mod merge;
 pub mod pins;
 pub mod producer;
 pub mod rest;
+pub mod row_level;
 pub mod txn;
