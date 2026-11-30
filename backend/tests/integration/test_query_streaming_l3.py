@@ -4,6 +4,7 @@ import asyncmy
 import pytest
 
 from app.modules.query.repository import QueryRepository
+from app.sql_frontend.engine.starrocks import StarRocksSession
 from tests.conftest import engine_host_ports, require_stack, root_password
 
 
@@ -18,7 +19,7 @@ async def test_bounded_query_leaves_starrocks_connection_reusable(docker_service
     )
     try:
         result = await QueryRepository._execute_on(
-            conn,
+            StarRocksSession("root", conn),
             "SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3",
             role=None,
             max_rows=2,

@@ -109,12 +109,10 @@ async def test_execute_runs_the_existing_statement_path(monkeypatch) -> None:
         return QueryResult(executed_sql=sql)
 
     monkeypatch.setattr(QueryRepository, "_execute_on", staticmethod(execute_on))
-    handle = _Connection()
-    result = await StarRocksSession("analyst", handle).execute(
-        "SELECT 1", role="analyst_role", database="sales", max_rows=10
-    )
+    session = StarRocksSession("analyst", _Connection())
+    result = await session.execute("SELECT 1", role="analyst_role", database="sales", max_rows=10)
     assert result.executed_sql == "SELECT 1"
-    assert seen["conn"] is handle
+    assert seen["conn"] is session  # the executor drives the session, not its handle
     assert (seen["role"], seen["database"], seen["max_rows"]) == ("analyst_role", "sales", 10)
     assert seen["row_sink"] is None and seen["parameters"] is None
 
@@ -461,6 +459,7 @@ HANDLE_FREE = (
     "proxy/connection.py",
     "modules/streams/sources.py",
     "modules/query_autopilot/runtime.py",
+    "modules/query/repository.py",
 )
 
 
@@ -507,10 +506,7 @@ async def test_session_cursor_and_role_activation_stay_on_the_session(monkeypatc
     ]
 
 
-async def test_sessions_select_a_database_discard_and_unwrap_for_the_executor() -> None:
-    from unittest.mock import MagicMock
-
-    from app.sql_frontend.engine.port import driver_handle
+async def test_sessions_select_a_database_and_discard() -> None:
     from app.sql_frontend.engine.starrocks import StarRocksSession
 
     class Handle:
@@ -529,14 +525,8 @@ async def test_sessions_select_a_database_discard_and_unwrap_for_the_executor() 
     session.discard()
     assert handle.calls == [("select_db", "sales"), ("close",)]
 
-    assert driver_handle(session) is handle
-    raw = object()
-    assert driver_handle(raw) is raw  # producers not moved yet pass the live connection
-    double = MagicMock()
-    assert driver_handle(double) is double  # a test double is never unwrapped
 
-
-async def test_executor_checks_identity_on_the_held_session_and_drives_its_handle(
+async def test_executor_checks_identity_on_the_held_session_and_drives_that_session(
     monkeypatch,
 ) -> None:
     from app.modules.query.repository import QueryRepository
@@ -556,7 +546,7 @@ async def test_executor_checks_identity_on_the_held_session_and_drives_its_handl
     with holding(session):  # a worksheet run holds the session itself
         await repo.execute_as_user("SELECT 1", "alice", "", role="analyst", connected=session)
     await repo.execute_as_user("SELECT 1", "alice", "", role="analyst", connected=session)
-    assert seen == [(handle, False), (handle, True)]  # JSON for the worksheet, wire otherwise
+    assert seen == [(session, False), (session, True)]  # JSON for the worksheet, wire otherwise
 
 
 def test_task_dict_cursor_serves_owner_sessions_and_observer_connections() -> None:
@@ -588,3 +578,16 @@ async def test_proxy_login_closes_its_adopted_session_through_the_port() -> None
     await login.close()
     session.discard.assert_called_once_with()  # the socket closes with the session
     writer.close.assert_not_called()
+
+
+def test_wire_values_apply_only_to_a_live_driver_connection() -> None:
+    from unittest.mock import MagicMock
+
+    from app.sql_frontend.engine.starrocks import StarRocksSession
+
+    double = MagicMock()
+    with StarRocksSession("alice", double).wire_values(True) as applied:
+        assert applied is False  # a test double or another engine decodes as usual
+    assert not double.mock_calls
+    with StarRocksSession("alice", object()).wire_values(False) as applied:
+        assert applied is False

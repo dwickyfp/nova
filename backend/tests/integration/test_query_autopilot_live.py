@@ -18,6 +18,7 @@ from app.modules.query_autopilot.models import Observation, Scope, utcnow
 from app.modules.query_autopilot.repository import acting, repository
 from app.modules.query_autopilot.runtime import AuthorizedSQL, current_policy_revision
 from app.modules.query_autopilot.telemetry import collector, purpose
+from app.sql_frontend.engine import current_engine
 from app.sql_frontend.session_functions import CORRELATION_SESSION, QueryCorrelationSession
 
 pytestmark = pytest.mark.engine
@@ -145,7 +146,7 @@ async def test_disposable_resource_trial_preserves_enrolled_group(app):
     )
     runtime = AuthorizedSQL()
     password = os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
-    async with db.user_conn(scope.principal, password) as connection:
+    async with current_engine().connect_as_caller(scope.principal, password) as connection:
 
         async def execute(statement, **kwargs):
             return await runtime.execute(
@@ -455,7 +456,7 @@ async def test_authenticated_id_stream_limit_audit_and_proxy_session(
     collector.enabled = True
     token = CORRELATION_SESSION.set(QueryCorrelationSession())
     try:
-        async with db.user_conn(scope.principal, password) as connection:
+        async with current_engine().connect_as_caller(scope.principal, password) as connection:
             result = await query(
                 scope, "SELECT * FROM facts ORDER BY id", max_rows=1, connection=connection
             )
@@ -490,7 +491,7 @@ async def test_authenticated_id_stream_limit_audit_and_proxy_session(
 async def test_profile_plan_and_statistics_use_authenticated_connection(autopilot_engine):
     scope = autopilot_engine
     sql = AuthorizedSQL()
-    async with db.user_conn(
+    async with current_engine().connect_as_caller(
         scope.principal, os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
     ) as connection:
         await sql.execute(
@@ -596,7 +597,7 @@ async def test_baseline_engine_identity_and_exact_owned_cleanup(autopilot_engine
         enrollment_version=1,
         policy_version=1,
     )
-    async with db.user_conn(
+    async with current_engine().connect_as_caller(
         scope.principal, os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
     ) as conn:
         assert not (await baseline_for_sample(sql, sample, scope, conn)).exists
