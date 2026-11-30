@@ -13,12 +13,17 @@
 //! - [`flight`]: the Flight SQL endpoint.
 //! - [`status`]: Nova errors as gRPC statuses, with the structured fields in
 //!   metadata.
+//! - [`config`] and [`static_policy`]: the `nova-gateway` process's
+//!   configuration file and the static policy it serves until the Nova
+//!   policy store (W3).
 //!
 //! [`NovaSession`]: nova_sql::plan::NovaSession
 
 pub mod auth;
+pub mod config;
 pub mod flight;
 pub mod sessions;
+pub mod static_policy;
 pub mod status;
 
 pub use auth::{Authenticator, Principal};

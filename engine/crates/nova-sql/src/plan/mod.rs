@@ -317,7 +317,8 @@ impl NovaSession {
                     )
                     .with_hint("USE ROLE <role> first"));
                 };
-                policy::apply(plan, provider.as_ref(), role)?
+                let (database, schema) = self.current();
+                policy::apply(plan, provider.as_ref(), role, (&database, &schema))?
             }
         };
         match self.time_zone() {

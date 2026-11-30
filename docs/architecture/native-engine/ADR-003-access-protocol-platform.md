@@ -249,6 +249,12 @@ to 1105.
   with Lane C.
 - **Session close**: the `CloseSession` action is served. Transaction
   rollback on close follows with gateway transactions.
+- **Gateway process**: `nova-gateway --config <file>` runs the Flight SQL
+  endpoint with Parquet tables, a static fail-closed policy (grants, row
+  filters, masks) and TLS off loopback (`engine/README.md`, "Run the
+  gateway"), for Lane C's integration tests. The Nova policy and user
+  stores (W3), identity assertions and the Iceberg/Polaris table source
+  replace or extend it; no Compose service runs it yet.
 - **Fixed roles**: a gateway session opened for an identity assertion
   ([IDENTITY_ASSERTION.md](IDENTITY_ASSERTION.md)) fixes its role. `USE ROLE`
   on it is `NOVA_PERMISSION_DENIED`, even for a granted role, because the
