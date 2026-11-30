@@ -53,6 +53,53 @@ Git and never print it. `NOVA_ENGINE_FIXTURES` and
 CI runs the same commands in the `engine` job of `.github/workflows/ci.yml`
 and uploads a CycloneDX SBOM per crate.
 
+## Keep target/ small
+
+Cargo never removes old build units, so `target/` grows with every branch
+and dependency change. [cargo-gc](https://github.com/leostera/cargo-gc)
+(MIT) runs a Cargo command and then removes the build units, incremental
+caches and superseded object files that recent builds no longer use. It
+never removes binaries or `target/doc`, and removal only ever costs a
+rebuild. Install the pinned commit (Rust 1.89 or newer):
+
+```sh
+cargo install --git https://github.com/leostera/cargo-gc \
+  --rev 44c187148a2137320196a33d8504b9b00f2fb7af --locked
+```
+
+Then put `gc` in front of Cargo commands, or use `scripts/cargo.sh`, which
+runs plain Cargo when cargo-gc is missing:
+
+```sh
+cargo gc test --workspace --locked
+cargo gc clippy --workspace --all-targets --locked -- -D warnings
+scripts/cargo.sh test -p nova-sql
+```
+
+`engine/.cargo/config.toml` sets `[gc]`: `keep = 4` keeps what the last four
+builds used (about one fmt, clippy, test and deny cycle), and
+`max-size = "6G"` also drops the oldest generations once `target/debug`
+passes 6 GiB, never the newest. To reclaim a `target/` that grew before
+cargo-gc, run your usual commands through it once, then:
+
+```sh
+cargo gc --unused --dry-run   # list what would go
+cargo gc --unused             # remove what no cargo gc command used
+```
+
+Good to know:
+
+- Switching to a branch with a different `Cargo.lock` removes what only the
+  other lock can use, so switching back rebuilds it. Give a long-lived
+  branch its own worktree.
+- Building one `target/` with two toolchains removes what the other built on
+  each switch; give the second toolchain its own `--target-dir`.
+- rust-analyzer's checks run outside cargo-gc, so what only they use ages
+  out and is rebuilt when next needed. Set
+  `"rust-analyzer.cargo.targetDir": true` to give it its own directory.
+- CI does not use cargo-gc: `Swatinem/rust-cache` already prunes the
+  workspace's own artifacts before it saves the cache.
+
 ## Conformance
 
 `crates/nova-sql/conformance/registry.tsv` lists every ADR-002 conformance ID
