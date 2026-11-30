@@ -80,8 +80,8 @@ it after fencing its owner.
 
 `maintenance_runs` audits table maintenance: one row per snapshot expiry
 (`nova-iceberg-write` `expire`), orphan sweep (`orphan`), compaction
-(`compaction`) or manifest rewrite (`manifests`), including dry runs and
-refusals. It is append-only for `nova_engine_app`. The orphan sweep
+(`compaction`), manifest rewrite (`manifests`) or delete-file rewrite
+(`deletes`), including dry runs and refusals. It is append-only for `nova_engine_app`. The orphan sweep
 deletes only objects under the table's `data/` and `metadata/` that nothing
 references: no snapshot, no metadata file in the log or held by a pin, and no
 unfinished transaction. Each object must also be older than the grace period,

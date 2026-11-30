@@ -312,6 +312,21 @@ Rules:
   is read instead. On Iceberg tables the gateway resolves points from the
   table's snapshots and snapshot log (`BEFORE (SNAPSHOT => n)` reads `n`'s
   parent). `QUERY => id` waits for the query log.
+- **Discovery** (NSQL-SHOW-001, -002, -003, -005): `information_schema`
+  serves `databases`, `schemata`, `tables`, `views` and `columns`, and
+  `SHOW DATABASES | SCHEMAS | TABLES | VIEWS | COLUMNS` returns the rows and
+  columns of the matching view. Every row comes from the tables the active
+  role may read, with the columns a read returns under its policy; a
+  database or schema appears only when it holds such a table. Without `IN`,
+  `SHOW DATABASES` reads the account, `SHOW SCHEMAS` the current database
+  and the other kinds the current schema. `LIKE` is case-insensitive. The
+  server limit (10,000 rows) caps every `SHOW`; a result it cuts carries a
+  `nova.warning` entry in its schema metadata. `DESCRIBE TABLE | VIEW`
+  returns one row per column (`name`, `data_type`, `is_nullable`,
+  `comment`) and is refused where a read is. `owner_role`, `created_at` and
+  `comment` are `NULL` until the Nova object store records them. The other
+  `SHOW` and `DESCRIBE` kinds are `NOVA_FEATURE_UNSUPPORTED` until their
+  objects exist.
 - **Unsigned integers** are not Nova types. External unsigned columns read as
   the next wider signed type, or `DECIMAL(20,0)` for 64-bit.
 
