@@ -46,6 +46,8 @@ impl NovaSession {
         let mut out = vec![];
         let mut databases = self.ctx.catalog_names();
         databases.sort();
+        // The per-statement catalogs (`nova$...`) hold no user tables.
+        databases.retain(|d| !d.starts_with("nova$"));
         for database in databases {
             let Some(catalog) = self.ctx.catalog(&database) else {
                 continue;

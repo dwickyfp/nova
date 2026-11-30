@@ -213,33 +213,56 @@ pub(crate) fn lower(query: &mut Query) -> Result<Vec<Travel>> {
 /// The schema the statement's time-travel tables are registered in,
 /// created on first use.
 pub(crate) fn schema(ctx: &datafusion::prelude::SessionContext) -> Arc<dyn SchemaProvider> {
-    if let Some(s) = ctx.catalog(CATALOG).and_then(|c| c.schema(SCHEMA)) {
+    scratch_schema(ctx, CATALOG, SCHEMA)
+}
+
+/// A per-statement schema of the session, created on first use.
+pub(crate) fn scratch_schema(
+    ctx: &datafusion::prelude::SessionContext,
+    catalog_name: &str,
+    schema_name: &str,
+) -> Arc<dyn SchemaProvider> {
+    if let Some(s) = ctx
+        .catalog(catalog_name)
+        .and_then(|c| c.schema(schema_name))
+    {
         return s;
     }
     let catalog = MemoryCatalogProvider::new();
     let schema: Arc<dyn SchemaProvider> = Arc::new(MemorySchemaProvider::new());
-    let _ = catalog.register_schema(SCHEMA, schema.clone());
-    ctx.register_catalog(CATALOG, Arc::new(catalog));
+    let _ = catalog.register_schema(schema_name, schema.clone());
+    ctx.register_catalog(catalog_name, Arc::new(catalog));
     schema
 }
 
 /// Gives each time-travel scan its table's full name back.
 pub(crate) fn restore(plan: LogicalPlan, names: &[TableReference]) -> Result<LogicalPlan> {
+    rename_scans(plan, CATALOG, 't', names)
+}
+
+/// Gives each scan of a per-statement table `<catalog>.*.<prefix><N>` the
+/// name `names[N]`.
+pub(crate) fn rename_scans(
+    plan: LogicalPlan,
+    catalog: &str,
+    prefix: char,
+    names: &[TableReference],
+) -> Result<LogicalPlan> {
     let out = plan.transform_up_with_subqueries(|node| {
         let LogicalPlan::TableScan(scan) = &node else {
             return Ok(Transformed::yes(node.recompute_schema()?));
         };
-        if scan.table_name.catalog() != Some(CATALOG) {
+        if scan.table_name.catalog() != Some(catalog) {
             return Ok(Transformed::no(node));
         }
         let index: usize = scan
             .table_name
             .table()
-            .strip_prefix('t')
+            .strip_prefix(prefix)
             .and_then(|n| n.parse().ok())
             .filter(|i| *i < names.len())
             .ok_or_else(|| {
-                datafusion::error::DataFusionError::Plan("an unknown time-travel table".into())
+                datafusion::error::DataFusionError::Plan("an unknown per-statement table".into())
             })?;
         let LogicalPlan::TableScan(scan) = node else {
             unreachable!()

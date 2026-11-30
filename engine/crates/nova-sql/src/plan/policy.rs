@@ -89,6 +89,12 @@ pub(crate) fn apply_noting(
             // A parent sees the masked columns' nullability.
             return Ok(Transformed::yes(node.recompute_schema()?));
         };
+        // An information_schema view holds only the role's own rows.
+        if let Ok(p) = datafusion::datasource::source_as_provider(&scan.source)
+            && super::discovery::Information::is(p.as_ref())
+        {
+            return Ok(Transformed::no(node));
+        }
         let resolved = scan.table_name.clone().resolve(current.0, current.1);
         let table = TableReference::full(resolved.catalog, resolved.schema, resolved.table);
         let policy = match provider.table_policy(&table, role) {

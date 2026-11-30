@@ -39,6 +39,70 @@ pub(crate) fn is_uuid(field: &Field) -> bool {
     field.extension_type_name() == Some(UuidType::NAME)
 }
 
+/// The Nova type name of a column, for `DESCRIBE` and
+/// `information_schema.columns`. A column of an Arrow type outside the Nova
+/// mapping shows the Arrow type.
+pub fn type_name(field: &Field) -> String {
+    match nova_type(field) {
+        Some(t) => t.to_string(),
+        None => field.data_type().to_string(),
+    }
+}
+
+/// The Nova type of an Arrow field, the inverse of [`arrow_field`].
+fn nova_type(field: &Field) -> Option<NovaType> {
+    if is_variant(field) {
+        return Some(NovaType::Variant);
+    }
+    if is_uuid(field) {
+        return Some(NovaType::Uuid);
+    }
+    Some(match field.data_type() {
+        DataType::Boolean => NovaType::Boolean,
+        DataType::Int16 => NovaType::SmallInt,
+        DataType::Int32 => NovaType::Int,
+        DataType::Int64 => NovaType::BigInt,
+        DataType::Decimal128(p, s) if *s >= 0 => NovaType::Decimal {
+            precision: *p,
+            scale: *s as u8,
+        },
+        DataType::Float32 => NovaType::Real,
+        DataType::Float64 => NovaType::Double,
+        DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => NovaType::Varchar(None),
+        DataType::Binary | DataType::LargeBinary | DataType::BinaryView => NovaType::Binary,
+        DataType::Date32 => NovaType::Date,
+        DataType::Time64(TimeUnit::Microsecond) => NovaType::Time,
+        DataType::Timestamp(u @ (TimeUnit::Microsecond | TimeUnit::Nanosecond), zone) => {
+            let nanos = *u == TimeUnit::Nanosecond;
+            match zone {
+                None => NovaType::Timestamp { nanos },
+                Some(_) => NovaType::TimestampTz { nanos },
+            }
+        }
+        DataType::List(item) | DataType::LargeList(item) | DataType::ListView(item) => {
+            NovaType::Array(Box::new(nova_type(item)?))
+        }
+        DataType::Map(entries, _) => match entries.data_type() {
+            DataType::Struct(kv) if kv.len() == 2 => {
+                NovaType::Map(Box::new(nova_type(&kv[0])?), Box::new(nova_type(&kv[1])?))
+            }
+            _ => return None,
+        },
+        DataType::Struct(fields) => NovaType::Struct(
+            fields
+                .iter()
+                .map(|f| {
+                    Some(crate::types::StructField {
+                        name: sqlparser::ast::Ident::new(f.name()),
+                        data_type: nova_type(f)?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        _ => return None,
+    })
+}
+
 /// The Arrow field for a Nova type (ADR-002 §3 type table).
 pub fn arrow_field(name: &str, t: &NovaType) -> Field {
     let plain = |dt: DataType| Field::new(name, dt, true);
