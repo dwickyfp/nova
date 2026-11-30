@@ -1,0 +1,100 @@
+# Ranger → Nova policy migration
+
+- Decision: [ADR-003](ADR-003-access-protocol-platform.md) D1.6.
+- Target syntax: [governance grammar](grammar/governance.md) sections 1 to 4.
+- Code: `backend/app/integrations/ranger/migration.py` (translation) and
+  `backend/app/integrations/ranger/migrate.py` (command).
+- Tests: `backend/tests/unit/test_ranger_policy_migration.py`.
+
+This is cutover tooling for roadmap wave W5. Ranger and the patched FE govern
+the product until then. Nothing here is active product behavior. The tool
+applies nothing: it writes a SQL plan and a report.
+
+## What it does
+
+It reads the roles and policies of Nova's Ranger service and writes them in
+the Nova dialect:
+
+| Ranger | Nova |
+|---|---|
+| Role with users and member roles | `CREATE ROLE IF NOT EXISTS`, `GRANT ROLE … TO USER`, `GRANT ROLE … TO ROLE`. `ACCOUNTADMIN` is built in and is never created. |
+| Access policy on a table or view | `GRANT SELECT/INSERT/UPDATE/DELETE ON TABLE …`, `GRANT SELECT ON VIEW …` |
+| Access policy with table `*` | `GRANT … ON ALL TABLES IN SCHEMA …` (covers future tables, as Ranger's wildcard does) |
+| `create table` / `create view` on a database | `GRANT CREATE TABLE / CREATE VIEW ON SCHEMA …` |
+| Row-filter policy on one table | `CREATE ROW ACCESS POLICY` with a `CASE` on `CURRENT_ROLE()` and `ELSE TRUE`, then `ALTER TABLE … ADD ROW ACCESS POLICY` |
+| Data-mask policy on one column | `CREATE MASKING POLICY` with a `CASE` on `CURRENT_ROLE()` and `ELSE val`, then `ALTER TABLE … ALTER COLUMN … SET MASKING POLICY` |
+
+Mask types map as in the grammar: `MASK_NONE` to the value, `MASK_NULL` to
+`NULL`, `MASK` to `MASK_SHAPE`, `MASK_HASH` to `MASK_HASH`,
+`MASK_DATE_SHOW_YEAR` to `MASK_YEAR`. A `CUSTOM` mask becomes its expression,
+with `{col}` replaced by the argument.
+
+Each role with object grants in a database also gets `USAGE` on that database
+and its schema, because Ranger table access implies seeing the database. The
+plan's notes say so.
+
+## Exact or reported
+
+A policy is translated whole or reported whole, never approximated. The report
+lists every reason found, with the policy name and id, the item and a
+reason code:
+
+| Area | Reason codes |
+|---|---|
+| Policy settings | `disabled`, `validity_schedule`, `policy_condition`, `deny_all_else`, `security_zone`, `unknown_policy_type` |
+| Deny and exceptions | `deny_item`, `deny_exception`, `allow_exception` |
+| Grantees and items | `user_grantee`, `group_grantee`, `no_role`, `item_condition`, `delegate_admin`, `not_allowed_access`, `no_access`, `no_items` |
+| Roles | `group_member`, `role_admin` |
+| Resources | `external_catalog`, `excludes`, `empty_resource`, `partial_wildcard`, `all_databases`, `column_level_access`, `not_one_object`, `no_nova_equivalent`, `unmapped_access` |
+| Row filters and masks | `several_policies`, `column_type_unknown`, `no_column`, `unmapped_mask_type`, `other_column` |
+| Expressions | `user_attribute`, `function_call`, `unsupported_expression`, `qualified_name`, `comment_in_expression`, `escaped_string`, `empty_expression`, `unreadable_expression` |
+
+An expression is accepted only in the form the grammar allows. It may use
+column names, string and number literals, comparisons, `AND`/`OR`/`NOT`,
+`IN` lists, `IS NULL`, `BETWEEN` and `LIKE`. The policy function allowlist
+does not exist yet, so every function call is reported.
+
+Nova's own role-scope row filters read Ranger user attributes
+(`GET_USER_ATTR_Q`). They are reported as `user_attribute`, because the
+ADR-002 policy form has no user attributes. Moving them needs an owner
+decision: extend the policy form, or express scopes another way.
+
+## Semantics it relies on
+
+- In a row-filter or mask policy, Ranger applies the first item that names
+  the principal's role. A role named again later is unreachable, and the plan
+  notes it. A principal that no item names is neither filtered nor masked,
+  hence `ELSE TRUE` and `ELSE val`.
+- Nova sessions have exactly one active role. `CURRENT_ROLE()` is that role,
+  the same role the patched FE evaluates in Ranger.
+- Allow items in access policies add up, so each becomes its own grant.
+
+These are checked against Ranger by the equivalence run (ADR-003 D1.7), not
+by this tool.
+
+## Inputs that need decisions
+
+- **Namespace.** The default maps `default_catalog.<database>.<table>` to
+  `<database>.PUBLIC.<table>`. `--schema` changes the schema name. The table
+  migration (ADR-003 D4) must use the same layout.
+- **Column types.** Row access and masking policies need Nova argument types.
+  `--column-types` takes a JSON object from `database.table.column` to the
+  Nova type that the table migration assigns. Without it, those policies are
+  reported as `column_type_unknown`.
+
+## Running it
+
+```bash
+cd backend
+uv run python -m app.integrations.ranger.migrate --out ../tmp/ranger-migration \
+    --column-types column_types.json
+```
+
+It reads Ranger with the deployment's existing Ranger client settings and
+writes:
+- `nova_grants.sql`: the statements in apply order;
+- `report.json`: the summary, notes and reported policies.
+
+The exit status is 0 for an empty report and 3 otherwise. A non-empty report
+needs an owner decision before cutover. Nothing is applied: the plan is
+applied through the Nova gateway when the policy engine exists (W3).

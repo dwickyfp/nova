@@ -1,0 +1,331 @@
+"""Ranger → Nova policy migration (ADR-003 D1.6): translate exactly or report."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from app.integrations.ranger import migrate
+from app.integrations.ranger.compiler import (
+    compile_access_policy,
+    compile_mask_policy,
+    compile_row_filter_policy,
+)
+from app.integrations.ranger.migration import (
+    NamespaceMap,
+    _Refused,
+    check_expression,
+    render_sql,
+    translate,
+)
+
+TYPES = {
+    "sales.orders.region": "VARCHAR",
+    "sales.orders.amount": "DECIMAL(12,2)",
+    "sales.customers.email": "VARCHAR",
+    "sales.customers.birth_date": "DATE",
+}
+
+
+def access(policy_id: int, resources: dict, items: list[dict], **extra) -> dict:
+    return {
+        "id": policy_id, "name": f"p{policy_id}", "policyType": 0,
+        "resources": {key: {"values": values} for key, values in resources.items()},
+        "policyItems": items, **extra,
+    }
+
+
+def item(roles=(), accesses=("select",), **extra) -> dict:
+    return {"roles": list(roles), "accesses": [{"type": a, "isAllowed": True} for a in accesses],
+            **extra}
+
+
+def table(db="sales", tbl="orders", column=("*",)) -> dict:
+    return {
+        "catalog": ["default_catalog"], "database": [db], "table": [tbl], "column": list(column),
+    }
+
+
+def reasons(plan, name=None) -> set[str]:
+    return {e.reason for e in plan.report if name is None or e.name == name}
+
+
+# ── Roles ────────────────────────────────────────────────────────────────────
+
+
+def test_roles_become_nova_roles_and_memberships():
+    plan = translate(
+        [
+            {"name": "ANALYST", "users": [{"name": "alice"}], "roles": [{"name": "SENIOR"}]},
+            {"name": "ACCOUNTADMIN", "users": [{"name": "nova_admin"}]},
+            {"name": "OPS", "groups": [{"name": "ops-team"}]},
+            {"name": "LEADS", "users": [{"name": "bob", "isAdmin": True}]},
+        ],
+        [],
+    )
+    assert plan.roles == ["CREATE ROLE IF NOT EXISTS ANALYST;"]  # ACCOUNTADMIN is built in
+    assert plan.role_grants == [
+        "GRANT ROLE ACCOUNTADMIN TO USER nova_admin;",
+        "GRANT ROLE ANALYST TO USER alice;",
+        "GRANT ROLE ANALYST TO ROLE SENIOR;",
+    ]
+    assert reasons(plan, "OPS") == {"group_member"}
+    assert reasons(plan, "LEADS") == {"role_admin"}
+
+
+# ── Access policies ──────────────────────────────────────────────────────────
+
+
+def test_nova_managed_access_policy_round_trips_to_a_grant():
+    policy = compile_access_policy(
+        role="ANALYST", catalog="default_catalog", database="sales", table="orders",
+        accesses=["select"],
+    ).to_api()
+    plan = translate([], [{**policy, "id": 7}])
+    assert plan.report == []
+    assert plan.object_grants == ["GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE ANALYST;"]
+    assert plan.usage_grants == [
+        "GRANT USAGE ON DATABASE sales TO ROLE ANALYST;",
+        "GRANT USAGE ON SCHEMA sales.PUBLIC TO ROLE ANALYST;",
+    ]
+
+
+def test_wildcards_lists_views_and_schema_privileges():
+    plan = translate([], [
+        access(1, table(tbl="*"), [item(["ANALYST"], ["select", "insert"])]),
+        access(2, {"catalog": ["default_catalog"], "database": ["sales", "hr"],
+                   "view": ["v_orders"]}, [item(["ANALYST"])]),
+        access(3, {"catalog": ["default_catalog"], "database": ["sales"]},
+               [item(["ENGINEER"], ["create table", "create view"])]),
+    ], namespace=NamespaceMap(schema="MAIN"))
+    assert plan.report == []
+    assert plan.object_grants == [
+        "GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA sales.MAIN TO ROLE ANALYST;",
+        "GRANT SELECT ON VIEW sales.MAIN.v_orders TO ROLE ANALYST;",
+        "GRANT SELECT ON VIEW hr.MAIN.v_orders TO ROLE ANALYST;",
+        "GRANT CREATE TABLE, CREATE VIEW ON SCHEMA sales.MAIN TO ROLE ENGINEER;",
+    ]
+
+
+@pytest.mark.parametrize(("policy", "expected"), [
+    (access(1, table(), [item(["A"]), {**item(), "users": ["alice"]}]), {"user_grantee"}),
+    (access(1, table(), [{**item(), "groups": ["public"]}]), {"group_grantee"}),
+    (access(1, table(), [item(["A"])], denyPolicyItems=[item(["B"])]), {"deny_item"}),
+    (access(1, table(), [item(["A"])], allowExceptions=[item(["B"])]), {"allow_exception"}),
+    (access(1, table(), [item(["A"])], denyExceptions=[item(["B"])]), {"deny_exception"}),
+    (access(1, table(column=("region",)), [item(["A"])]), {"column_level_access"}),
+    (access(1, table(tbl="ord*"), [item(["A"])]), {"partial_wildcard"}),
+    (access(1, {**table(), "catalog": ["pg_lake"]}, [item(["A"])]), {"external_catalog"}),
+    (access(1, table(), [item(["A"], ["drop"])]), {"unmapped_access"}),
+    (access(1, table(), [{**item(["A"]), "delegateAdmin": True}]), {"delegate_admin"}),
+    (access(1, table(), [{**item(["A"]), "conditions": [{"type": "ip"}]}]), {"item_condition"}),
+    (access(1, table(), [item(["A"])], isEnabled=False), {"disabled"}),
+    (access(1, table(), [item(["A"])], validitySchedules=[{"startTime": "x"}]),
+     {"validity_schedule"}),
+    (access(1, {"catalog": ["default_catalog"], "database": ["*"]}, [item(["A"])]),
+     {"all_databases"}),
+    (access(1, {"catalog": ["default_catalog"]}, [item(["A"], ["usage"])]),
+     {"no_nova_equivalent"}),
+    (access(1, {"catalog": ["default_catalog"], "database": ["sales"], "function": ["f"]},
+            [item(["A"])]), {"no_nova_equivalent"}),
+])
+def test_inexpressible_access_policies_are_reported_whole(policy, expected):
+    plan = translate([], [policy])
+    assert reasons(plan) == expected
+    assert plan.statements == []  # nothing from a reported policy, not even its good items
+    assert all(e.name == "p1" and e.object_id == 1 for e in plan.report)
+
+
+def test_excluded_resources_are_reported():
+    policy = access(1, table(), [item(["A"])])
+    policy["resources"]["table"]["isExcludes"] = True
+    assert reasons(translate([], [policy])) == {"excludes"}
+
+
+# ── Row access policies ──────────────────────────────────────────────────────
+
+
+def row_filter(policy_id: int, items: list[tuple[list[str], str]], tbl="orders", **extra) -> dict:
+    return {
+        "id": policy_id, "name": f"rf{policy_id}", "policyType": 2,
+        "resources": {k: {"values": v} for k, v in
+                      {"catalog": ["default_catalog"], "database": ["sales"],
+                       "table": [tbl]}.items()},
+        "rowFilterPolicyItems": [
+            {"roles": roles, "accesses": [{"type": "select"}],
+             "rowFilterInfo": {"filterExpr": expr}}
+            for roles, expr in items
+        ],
+        **extra,
+    }
+
+
+def test_row_filter_becomes_a_role_case_with_first_match_and_else_true():
+    plan = translate([], [row_filter(5, [
+        (["WEST"], "region = 'west'"),
+        (["SALES", "WEST"], "region IN ('west', 'east') AND amount >= 10"),
+    ])], column_types=TYPES)
+    assert plan.report == []
+    assert plan.policies == [
+        "CREATE ROW ACCESS POLICY sales.PUBLIC.rap_orders\n"
+        "  ON (region VARCHAR, amount DECIMAL(12,2))\n"
+        "  COMMENT = 'Migrated from Ranger policy 5'\n"
+        "  AS CASE\n"
+        "       WHEN CURRENT_ROLE() IN (WEST) THEN region = 'west'\n"
+        "       WHEN CURRENT_ROLE() IN (SALES) THEN region IN ('west', 'east') AND amount >= 10\n"
+        "       ELSE TRUE\n"
+        "     END;",
+        "ALTER TABLE sales.PUBLIC.orders ADD ROW ACCESS POLICY sales.PUBLIC.rap_orders "
+        "ON (region, amount);",
+    ]
+    assert any("WEST again" in note for note in plan.notes)
+
+
+def test_nova_scope_filters_read_user_attributes_and_are_reported():
+    policy = compile_row_filter_policy(
+        role="WEST", catalog="default_catalog", database="sales", table="orders",
+        bindings=[("region", "region", ["west"])],
+    ).to_api()
+    plan = translate([], [{**policy, "id": 9}], column_types=TYPES)
+    assert reasons(plan) == {"user_attribute"}
+    assert plan.statements == []
+
+
+@pytest.mark.parametrize(("expr", "reason"), [
+    ("upper(region) = 'WEST'", "function_call"),
+    ("region IN (SELECT r FROM allowed)", "unsupported_expression"),
+    ("current_user() = 'alice'", "unsupported_expression"),
+    ('region = "west"', "unsupported_expression"),
+    ("o.region = 'west'", "qualified_name"),
+    ("region = 'west' /* note */", "comment_in_expression"),
+    ("region = 'it\\'s'", "escaped_string"),
+    ("`region` = 'west'", "unsupported_expression"),
+    ("", "empty_expression"),
+])
+def test_expressions_outside_the_policy_form_are_refused(expr, reason):
+    with pytest.raises(_Refused) as refused:
+        check_expression(expr, "item 1")
+    assert refused.value.reason == reason
+
+
+def test_row_filter_needs_types_one_table_and_one_policy():
+    assert reasons(translate([], [row_filter(1, [(["A"], "region = 'w'")])])) == {
+        "column_type_unknown"
+    }
+    assert reasons(translate([], [row_filter(1, [(["A"], "region = 'w'")], tbl="*")],
+                             column_types=TYPES)) == {"not_one_object"}
+    two = translate([], [row_filter(1, [(["A"], "region = 'w'")]),
+                         row_filter(2, [(["B"], "region = 'e'")])], column_types=TYPES)
+    assert reasons(two) == {"several_policies"} and {e.object_id for e in two.report} == {1, 2}
+    assert reasons(translate([], [row_filter(1, [(["A"], "TRUE")])], column_types=TYPES)) == {
+        "no_column"
+    }
+
+
+# ── Masking policies ─────────────────────────────────────────────────────────
+
+
+def mask(policy_id: int, items: list[tuple[list[str], str, str | None]], column="email") -> dict:
+    return {
+        "id": policy_id, "name": f"m{policy_id}", "policyType": 1,
+        "resources": {k: {"values": v} for k, v in
+                      {"catalog": ["default_catalog"], "database": ["sales"],
+                       "table": ["customers"], "column": [column]}.items()},
+        "dataMaskPolicyItems": [
+            {"roles": roles, "accesses": [{"type": "select"}],
+             "dataMaskInfo": {"dataMaskType": kind, **({"valueExpr": v} if v else {})}}
+            for roles, kind, v in items
+        ],
+    }
+
+
+def test_nova_managed_mask_round_trips():
+    policy = compile_mask_policy(
+        role="SUPPORT", catalog="default_catalog", database="sales", table="customers",
+        column="email", mask_type="MASK",
+    ).to_api()
+    plan = translate([], [{**policy, "id": 4}], column_types=TYPES)
+    assert plan.report == []
+    assert plan.policies[0] == (
+        "CREATE MASKING POLICY sales.PUBLIC.mask_customers_email\n"
+        "  ON (val VARCHAR)\n"
+        "  COMMENT = 'Migrated from Ranger policy 4'\n"
+        "  AS CASE\n"
+        "       WHEN CURRENT_ROLE() IN (SUPPORT) THEN MASK_SHAPE(val)\n"
+        "       ELSE val\n"
+        "     END;"
+    )
+    assert plan.policies[1] == (
+        "ALTER TABLE sales.PUBLIC.customers ALTER COLUMN email "
+        "SET MASKING POLICY sales.PUBLIC.mask_customers_email;"
+    )
+
+
+def test_every_exact_mask_type_and_custom_expressions():
+    plan = translate([], [mask(1, [
+        (["ADMIN"], "MASK_NONE", None),
+        (["AUDIT"], "MASK_HASH", None),
+        (["GUEST"], "MASK_NULL", None),
+        (["OPS"], "CUSTOM", "{col} = 'x'"),
+    ]), mask(2, [(["HR"], "MASK_DATE_SHOW_YEAR", None)], column="birth_date")],
+        column_types=TYPES)
+    assert plan.report == []
+    body = "\n".join(plan.policies)
+    for branch in ("THEN val\n", "THEN MASK_HASH(val)", "THEN NULL", "THEN val = 'x'",
+                   "THEN MASK_YEAR(val)"):
+        assert branch in body
+
+
+@pytest.mark.parametrize(("items", "reason"), [
+    ([(["A"], "MASK_SHOW_LAST_4", None)], "unmapped_mask_type"),
+    ([(["A"], "CUSTOM", "concat({col}, 'x')")], "function_call"),
+    ([(["A"], "CUSTOM", "CASE WHEN other = 1 THEN {col} END")], "unsupported_expression"),
+    ([(["A"], "CUSTOM", "other")], "other_column"),
+])
+def test_inexact_masks_are_reported(items, reason):
+    plan = translate([], [mask(1, items)], column_types=TYPES)
+    assert reasons(plan) == {reason}
+    assert plan.statements == []
+
+
+# ── Output and command ───────────────────────────────────────────────────────
+
+
+def test_rendered_script_is_in_apply_order_and_counts_the_report():
+    plan = translate(
+        [{"name": "ANALYST", "users": [{"name": "alice"}]}],
+        [access(1, table(), [item(["ANALYST"])]), access(2, table(), [{**item(), "users": ["x"]}])],
+    )
+    script = render_sql(plan)
+    order = [script.index(marker) for marker in (
+        "CREATE ROLE", "GRANT ROLE", "GRANT USAGE ON DATABASE", "GRANT SELECT ON TABLE",
+    )]
+    assert order == sorted(order)
+    assert "Reported, not migrated: 1 objects" in script
+
+
+def test_command_writes_plan_and_report_and_fails_on_a_non_empty_report(tmp_path, monkeypatch):
+    async def read():
+        return ([{"name": "ANALYST"}],
+                [access(1, table(), [item(["ANALYST"])]),
+                 access(2, table(), [item(["ANALYST"])], denyPolicyItems=[item(["X"])])])
+
+    monkeypatch.setattr(migrate, "_read_ranger", read)
+    types = tmp_path / "types.json"
+    types.write_text(json.dumps(TYPES), encoding="utf-8")
+    status = migrate.main(["--out", str(tmp_path / "out"), "--column-types", str(types)])
+    assert status == 3
+    report = json.loads((tmp_path / "out" / "report.json").read_text(encoding="utf-8"))
+    assert report["summary"]["reasons"] == {"deny_item": 1}
+    assert report["reported"][0]["id"] == 2
+    sql = (tmp_path / "out" / "nova_grants.sql").read_text(encoding="utf-8")
+    assert "GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE ANALYST;" in sql
+
+
+def test_command_succeeds_when_everything_translates(tmp_path, monkeypatch):
+    async def read():
+        return [{"name": "ANALYST"}], [access(1, table(), [item(["ANALYST"])])]
+
+    monkeypatch.setattr(migrate, "_read_ranger", read)
+    assert migrate.main(["--out", str(tmp_path)]) == 0
