@@ -1,6 +1,7 @@
 # ADR-001: Engine strategy
 
-- Status: accepted for Q1, Q2, Q10, Q12 and Q13. Q3 to Q9 and Q11 are open. Phase C1 (steps S1 to
+- Status: accepted for Q1, Q2, Q10, Q12, Q13 and Q14. Q3 to Q9 and Q11 are open.
+  Verification item V1 (StarRocks support for Iceberg v3) is open. Phase C1 (steps S1 to
   S5 below) is in progress; nothing in this ADR changes product behavior.
 - Date: 2026-11-30.
 - Scope: the analytical engine behind Nova's governed SQL. StarRocks remains
@@ -47,6 +48,7 @@ The owner decided on 2026-11-30:
 | Q10 | Team for R1/R2 | **A separate coding agent with weekly owner review.** R1/R2 are not part of Phase C1. |
 | Q12 | Language scope of "full Rust" | **The engine and the SQL layer are Rust. The app and AI layer (API, Studio, Neva, Dataviz backend) stays Python.** |
 | Q13 | Owner of the SQL language in the end state | **A Rust SQL frontend inside the engine replaces the Python `sql_frontend`.** The end state has one parser, not two. Until that replacement is approved and cut over, `backend/app/sql_frontend/` stays the only owner of SQL syntax, binding and policy. |
+| Q14 | Iceberg table format | **Nova uses the latest Iceberg table format, version 3** (deletion vectors, row lineage, the v3 types). This applies to every Iceberg table Nova manages, on any engine. |
 | — | Engine Port (S4) | **`EngineSession` is the app-to-engine boundary that the Python app layer keeps using after the frontend moves to Rust:** connect as the caller, execute, catalog introspection, output schema, capability and transaction runner. It contains no parser or planner logic. StarRocks is the only implementation for now. |
 
 Consequences of these decisions:
@@ -67,7 +69,12 @@ Consequences of these decisions:
 5. Because the long-term goal is T5, Phase C work must not deepen StarRocks
    coupling where a neutral owner already exists. New engine access goes
    through the Engine Port once it exists.
-6. Because the SQL layer moves to Rust (Q12, Q13), the Engine Port stays
+6. Because Nova's Iceberg tables are format v3 (Q14), every Iceberg path must
+   read and write v3: the C-track path through the StarRocks Iceberg catalog
+   (Phase C2) and the research track's Rust stack. Support is checked before
+   either path is used (see V1 below); a path that cannot handle v3 is not
+   used for managed tables.
+7. Because the SQL layer moves to Rust (Q12, Q13), the Engine Port stays
    free of parsing and planning. Python callers hand it SQL that the current
    frontend already validated and authorized; a future Rust engine accepts
    the same calls. The Rust frontend arrives only through a later approved
@@ -99,7 +106,7 @@ a decision. Options are summarized from [PLAN §6](analysis/PLAN.md#6-owner-deci
 
 | # | Question | Options | Recommendation | Why |
 |---|---|---|---|---|
-| Q3 | Iceberg/Polaris as a managed format on top of StarRocks (Phase C2) | (a) yes, opt-in per object for new tables; (b) yes, default for new tables; (c) not yet | **(a)** after R2 | Gives an open format and Track B data without changing existing tables. Today the product path rejects `CREATE EXTERNAL CATALOG` for Iceberg ([INFRA](../starrocks-compat/INFRA.md)), so C2 needs user identity and Ranger on Iceberg first. |
+| Q3 | Iceberg/Polaris as a managed format on top of StarRocks (Phase C2) | (a) yes, opt-in per object for new tables; (b) yes, default for new tables; (c) not yet | **(a)** after R2 | Gives an open format and Track B data without changing existing tables. Today the product path rejects `CREATE EXTERNAL CATALOG` for Iceberg ([INFRA](../starrocks-compat/INFRA.md)), so C2 needs user identity and Ranger on Iceberg first, and v3 support (V1). |
 | Q4 | Public SQL dialect | (a) stay StarRocks-compatible; (b) new Nova dialect plus a migration tool for saved SQL; (c) two dialects with a language version per session | **(a)** | Saved worksheets, tasks, pipes, dashboards, semantic views and every SQL generator emit StarRocks-style backtick SQL. The root contract forbids a generic dialect-rewrite proxy. Under Q13 the Rust frontend must then accept the same dialect, and S5 contract tests define what "the same" means. |
 | Q5 | Client protocol | (a) keep the MySQL protocol (proxy) as required; (b) add Flight SQL/ADBC beside it; (c) replace with Flight SQL/REST | **(a)** now, **(b)** only after R2 | BI and JDBC clients and the notebook `novaduck` path depend on the MySQL proxy. |
 | Q6 | Authentication if StarRocks is replaced | (a) external IdP (OIDC/LDAP); (b) a Nova user store in PostgreSQL; (c) defer and keep StarRocks | **(c)** until R2, then **(a)** if A or B is chosen | Changes the "StarRocks authenticates Nova users" contract; deciding before R2 adds risk without evidence. An IdP avoids building a password store. |
@@ -107,6 +114,14 @@ a decision. Options are summarized from [PLAN §6](analysis/PLAN.md#6-owner-deci
 | Q8 | Two engines during a transition | (a) yes, explicit routing per object; (b) no, full cutover only; (c) only for research outside the product path | **(c)** until R2; revisit (a) at the R2 decision | The root contract forbids parallel old/new behavior unless explicitly required. Per-object routing is the only safe form if B continues. |
 | Q9 | Production topology | (a) one single-host Compose file; (b) multi-host Compose; (c) Kubernetes | **(a)** | Matches the accepted production target. Kubernetes is a scope change the spec assumes but does not justify. |
 | Q11 | Multi-tenancy (`tenant_id`) | (a) no, one organization per deployment; (b) yes, as a separate design | **(a)** | `nova_meta` has no `tenant_id`; the spec adds a product requirement inside an engine project. |
+
+## Open verification items
+
+| # | Item | Known on 2026-11-30 | To verify |
+|---|---|---|---|
+| V1 | StarRocks Iceberg catalog support for format v3 on the pinned image (4.1.4 with Nova patches) | The StarRocks 4.1 docs state that, from v4.1, StarRocks can query the v3 row-lineage metadata columns `_row_id` and `_last_updated_sequence_number` ([Iceberg metadata tables](https://docs.starrocks.io/docs/data_source/catalog/iceberg/iceberg_meta_table/)). The [Iceberg catalog page](https://docs.starrocks.io/docs/data_source/catalog/iceberg/) says nothing about v3 deletion vectors or about creating or writing v3 tables. The upstream request [StarRocks#63819 "Support Iceberg v3 Capabilities"](https://github.com/StarRocks/starrocks/issues/63819) is closed as not planned; commits referenced there mention reading v3 merge-on-read deletion vectors. | Against the pinned image, with tables written by a reference writer (Iceberg Java or PyIceberg) through the REST/Polaris fixture: read v3 tables, read deletion vectors (correct results after deletes), read row-lineage columns, and `CREATE TABLE … format-version=3` and INSERT. Also v3 types (variant, geometry, nanosecond timestamps). Every unsupported item blocks Phase C2 for managed tables or needs a decision. |
+
+The research track checks the same items for iceberg-rust and DataFusion.
 
 ## Alternatives considered
 
