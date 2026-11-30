@@ -6,6 +6,7 @@ import asyncmy.cursors
 import pytest
 
 from app.modules.query.repository import QueryRepository, QueryResult, _stream_result
+from app.sql_frontend.engine.starrocks import StarRocksSession
 
 
 class Cursor:
@@ -42,7 +43,8 @@ async def test_bounded_user_query_uses_unbuffered_cursor():
     conn = Connection()
 
     result = await QueryRepository._execute_on(
-        conn, "SELECT value FROM large_table", role=None, max_rows=2, start=0.0
+        StarRocksSession("alice", conn),
+        "SELECT value FROM large_table", role=None, max_rows=2, start=0.0
     )
 
     assert conn.cursor_type is asyncmy.cursors.SSDictCursor
@@ -62,7 +64,9 @@ async def test_stream_failure_closes_connection_before_cursor_cleanup(failure):
         fetch_batch_rows=1, begin=AsyncMock(), rows=AsyncMock(side_effect=failure)
     )
     with pytest.raises(type(failure)):
-        await _stream_result(cursor, conn, sink, QueryResult(columns=["value"]), False)
+        await _stream_result(
+            cursor, StarRocksSession("alice", conn), sink, QueryResult(columns=["value"]), False
+        )
     conn.close.assert_called_once()
     cursor.fetchmany.assert_awaited_once_with(1)
     assert not result_set.unbuffered_active and not result_set.has_next
@@ -74,7 +78,7 @@ async def test_existing_stream_sinks_keep_the_default_batch_and_empty_result():
     cursor = SimpleNamespace(fetchmany=AsyncMock(return_value=[]))
     sink = SimpleNamespace(begin=AsyncMock(), rows=AsyncMock())
     result = QueryResult(columns=["value"])
-    await _stream_result(cursor, conn, sink, result, False)
+    await _stream_result(cursor, StarRocksSession("alice", conn), sink, result, False)
     cursor.fetchmany.assert_awaited_once_with(1000)
     assert result.streamed and result.row_count == 0
     conn.close.assert_not_called()
@@ -92,7 +96,8 @@ async def test_bound_stream_enforces_the_limit_even_if_the_sink_accepts_more(cou
     )
     sink = SimpleNamespace(begin=AsyncMock(), rows=AsyncMock())
     result = QueryResult(columns=["value"])
-    pending = _stream_result(cursor, conn, sink, result, False, row_limit=2)
+    session = StarRocksSession("alice", conn)
+    pending = _stream_result(cursor, session, sink, result, False, row_limit=2)
     if count > 2:
         with pytest.raises(StarRocksError, match="streaming result limit"):
             await pending
@@ -143,7 +148,7 @@ async def test_bound_parameters_use_the_existing_unbuffered_sink_without_losing_
         (ParameterSpec("amount", "decimal", precision=38, scale=12),), (("amount", exact),),
     )
     result = await QueryRepository._execute_on(
-        conn, "SELECT :amount AS value", role="analyst", max_rows=1,
+        StarRocksSession("alice", conn), "SELECT :amount AS value", role="analyst", max_rows=1,
         start=0, row_sink=sink, parameters=bindings,
     )
     assert conn.cursor_type is asyncmy.cursors.SSCursor

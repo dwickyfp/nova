@@ -13,6 +13,7 @@ from app.sql_frontend.binding.catalog import Binder
 from app.sql_frontend.binding.starrocks import StarRocksCatalogProvider
 from app.sql_frontend.capabilities.starrocks import StarRocksCapabilityProvider
 from app.sql_frontend.context import ExecutionContext, PlanningContext
+from app.sql_frontend.engine.starrocks import StarRocksSession
 from app.sql_frontend.execution.executor import SQLExecutor
 from app.sql_frontend.execution.transactions import TransactionRunner
 from app.sql_frontend.parser import parse_statement
@@ -68,7 +69,7 @@ async def shared_data():
                 autocommit=True,
             )
             try:
-                yield conn
+                yield StarRocksSession(name, conn)
             finally:
                 conn.close()
 

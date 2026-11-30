@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -62,10 +62,10 @@ class EngineCursor(Protocol):
 class EngineSession(Protocol):
     """One authenticated engine session, held as one caller.
 
-    ``handle`` is the implementation's live session. Only that implementation
-    and the existing owners that still drive the session themselves (the
-    worksheet state, the MySQL proxy and composite transactions) may use it;
-    new code calls ``execute``, ``cursor`` or ``activate_role``.
+    ``handle`` is the implementation's live session, for that implementation
+    only. Every owner, including the statement executor, drives a session
+    through ``execute``, ``cursor``, ``select_database``, ``wire_values``,
+    ``discard`` and ``activate_role``.
     """
 
     @property
@@ -103,6 +103,14 @@ class EngineSession(Protocol):
         """Close the session so it is never reused, for example after an unknown commit."""
         ...
 
+    def wire_values(self, enabled: bool) -> AbstractContextManager[bool]:
+        """While active, results keep the engine's wire encoding for a MySQL-wire client.
+
+        Yields whether the mode applies; an implementation without a wire
+        encoding yields ``False`` and results are decoded as usual.
+        """
+        ...
+
     async def activate_role(
         self, requested_role: str | None, *, known_default_role: str | None = None
     ) -> tuple[str, RoleAssignments]:
@@ -112,21 +120,6 @@ class EngineSession(Protocol):
         (``RoleActivationError``) on an ambiguous, missing or unconfirmed role.
         """
         ...
-
-
-def driver_handle(connection: Any) -> Any:
-    """The implementation's live connection behind ``connection``.
-
-    Transitional: the query pipeline's held connections (``ExecutionContext.
-    connection``) move to ``EngineSession`` one producer at a time. Until every
-    producer yields a session, the StarRocks executor accepts either and
-    unwraps here. Composite transactions already pass sessions.
-    """
-    # A class marker, not ``isinstance`` on the protocol: test doubles such as
-    # ``MagicMock`` answer every attribute and would be unwrapped by mistake.
-    if getattr(type(connection), "is_engine_session", False) is True:
-        return connection.handle
-    return connection
 
 
 class EngineAdmin(Protocol):

@@ -17,15 +17,13 @@ import asyncio
 import re
 import time
 from collections.abc import Mapping
-from contextlib import contextmanager, suppress
+from contextlib import suppress
 from dataclasses import dataclass, field
-from functools import partial
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import asyncmy
 import asyncmy.cursors
 from asyncmy.constants import FIELD_TYPE
-from asyncmy.converters import through
 
 from app.common.identifiers import check_identifier
 from app.common.sql_guard import redact_sql_credentials
@@ -34,29 +32,8 @@ from app.core.exceptions import StarRocksError
 from app.modules.query.provenance import current_dataset_query
 from app.sql_frontend.parameters import BoundParameters, driver_parameters
 
-
-def _convert_ascii(converter, value):
-    return converter(value.decode("ascii") if isinstance(value, bytes) else value)
-
-
-@contextmanager
-def _binary_result_mode(conn, enabled: bool):
-    if not enabled or not isinstance(conn, asyncmy.Connection):
-        yield False
-        return
-    unicode_mode, decoders = conn._use_unicode, conn._decoders
-    try:
-        # StarRocks geometry is opaque binary carried in a VARCHAR column.
-        conn._use_unicode = False
-        conn._decoders = {
-            code: partial(_convert_ascii, converter)
-            if converter is not None and converter is not through
-            else converter
-            for code, converter in decoders.items()
-        }
-        yield True
-    finally:
-        conn._use_unicode, conn._decoders = unicode_mode, decoders
+if TYPE_CHECKING:
+    from app.sql_frontend.engine.port import EngineSession
 
 
 def _decode_result_rows(cursor, raw_rows):
@@ -106,7 +83,13 @@ class RowSink(Protocol):
 
 
 async def _stream_result(
-    cur, conn, sink: RowSink, result: QueryResult, raw_text: bool, *, row_limit: int | None = None,
+    cur,
+    session: EngineSession,
+    sink: RowSink,
+    result: QueryResult,
+    raw_text: bool,
+    *,
+    row_limit: int | None = None,
 ) -> None:
     try:
         if row_limit is not None and (type(row_limit) is not int or not 1 <= row_limit <= 100_000):
@@ -136,7 +119,7 @@ async def _stream_result(
             result_set.has_next = False
             result_set.connection = None
         cur.connection = None
-        conn.close()
+        session.discard()
         raise
 
 
@@ -329,14 +312,14 @@ class QueryRepository:
         database: str | None = None,
         role: str | None = None,
         max_rows: int | None = None,
-        connected: asyncmy.Connection | None = None,
+        connected: EngineSession | None = None,
         session_prepared: bool = False,
         row_sink: RowSink | None = None,
         parameters: BoundParameters | None = None,
     ) -> QueryResult:
         """Execute SQL as an authenticated user (RBAC-respecting).
 
-        ``connected`` lets a caller supply a connection that is **already
+        ``connected`` lets a caller supply an engine session that is **already
         authenticated** instead of one this method opens from ``username`` and
         ``password``. The MySQL proxy needs this: it authenticates by relaying
         StarRocks' own challenge (see ``app/proxy/auth.py``), so it holds a live
@@ -351,19 +334,11 @@ class QueryRepository:
         """
         if not role:
             raise StarRocksError("User-data execution requires exactly one explicit active role")
-        # Identity checks use the object the caller holds (a session or, until
-        # its producer moves, the live connection); the executor drives the
-        # connection behind it.
-        held = connected
-        if connected is not None:
-            from app.sql_frontend.engine.port import driver_handle
-
-            connected = driver_handle(connected)
         # A client's connection carries its own session state, so private dataset
         # SQL and bound values never run on it. The one exception is the task
         # worker's delegated session: opened for a single scheduled run, as
         # exactly this account and role, and shared with no client.
-        client_socket = held is not None and not _worker_session(held, username)
+        client_socket = connected is not None and not _worker_session(connected, username)
         if parameters is not None and client_socket:
             raise StarRocksError("Bound queries require a managed session")
         if current_dataset_query() is not None and client_socket:
@@ -386,7 +361,7 @@ class QueryRepository:
                 session_prepared=session_prepared,
                 # A MySQL client gets wire values; a worksheet run that holds
                 # its connection gets the same JSON values as a pooled run.
-                binary_results=not _worksheet_connection(held),
+                binary_results=not _worksheet_connection(connected),
                 row_sink=row_sink,
                 parameters=parameters,
             )
@@ -395,7 +370,7 @@ class QueryRepository:
 
             async with current_engine().connect_as_caller(username, password) as session:
                 return await self._execute_on(
-                    session.handle,
+                    session,
                     sql,
                     role=role,
                     database=database,
@@ -409,7 +384,7 @@ class QueryRepository:
 
     @staticmethod
     async def _execute_on(
-        conn: asyncmy.Connection,
+        conn: EngineSession,
         sql: str,
         *,
         role: str | None,
@@ -461,19 +436,15 @@ class QueryRepository:
 
             # A streamed result is read as tuples: one dict per row is the
             # largest per-row cost on that path, and the sink needs positions only.
-            cursor_type = (
-                asyncmy.cursors.SSCursor
-                if row_sink is not None
-                else asyncmy.cursors.SSDictCursor
-                if max_rows
-                else asyncmy.cursors.DictCursor
-            )
-            with _binary_result_mode(conn, binary_results) as raw_text:
-                async with conn.cursor(cursor_type) as cur:
+            # A bounded result streams too, so only ``max_rows + 1`` rows are read.
+            with conn.wire_values(binary_results) as raw_text:
+                async with conn.cursor(
+                    streaming=row_sink is not None or bool(max_rows), dicts=row_sink is None
+                ) as cur:
                     if role and not session_prepared:
                         await cur.execute(f"SET ROLE {check_identifier(role, field='role')}")
                     if database and not session_prepared:
-                        await conn.select_db(database)
+                        await conn.select_database(database)
                     if parameters is not None or private_query:
                         # Private inputs must not enter an engine profile, even if an
                         # operator enabled profiling globally after process startup.
@@ -539,7 +510,7 @@ class QueryRepository:
             )
             if identity is not None and correlate:
                 try:
-                    async with conn.cursor(asyncmy.cursors.DictCursor) as correlation:
+                    async with conn.cursor(dicts=True) as correlation:
                         identity.scope_checked = True
                         await correlation.execute(
                             "SELECT LAST_QUERY_ID() AS nova_engine_query_id, "
@@ -576,7 +547,7 @@ class QueryRepository:
             result.redact_metadata()
             return result
         except asyncio.CancelledError:
-            conn.close()
+            conn.discard()
             raise
         except asyncmy.errors.DatabaseError as e:
             if parameters is not None or private_query:
@@ -594,7 +565,7 @@ class QueryRepository:
                         await cleanup.execute("SET enable_profile = false")
                 except Exception:
                     # A session whose setting cannot be restored must not be reused.
-                    conn.close()
+                    conn.discard()
 
     @staticmethod
     async def _set_role(cur: asyncmy.cursors.DictCursor, role: str) -> None:

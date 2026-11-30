@@ -13,6 +13,7 @@ from app.sql_frontend.binding.catalog import Binder
 from app.sql_frontend.binding.models import TableName
 from app.sql_frontend.binding.starrocks import StarRocksCatalogProvider
 from app.sql_frontend.context import ExecutionContext
+from app.sql_frontend.engine.starrocks import StarRocksSession
 from tests.conftest import engine_host_ports, s3_credentials
 
 pytestmark = pytest.mark.engine
@@ -163,7 +164,10 @@ async def test_frontend_http_native_forms_task_metadata_and_explicit_binding(
                 StarRocksCatalogProvider(
                     QueryRepository(),
                     ExecutionContext(
-                        "nova_admin", database=database, role=role, connection=connection
+                        "nova_admin",
+                        database=database,
+                        role=role,
+                        connection=StarRocksSession("nova_admin", connection),
                     ),
                     lambda: "",
                 )
