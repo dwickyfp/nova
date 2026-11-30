@@ -93,8 +93,68 @@ uv run python -m app.integrations.ranger.migrate --out ../tmp/ranger-migration \
 It reads Ranger with the deployment's existing Ranger client settings and
 writes:
 - `nova_grants.sql`: the statements in apply order;
-- `report.json`: the summary, notes and reported policies.
+- `report.json`: the summary, notes and reported policies, and under
+  `source` the Ranger service and when it was read.
+
+## Snapshots
+
+`--snapshot FILE` also writes what was read from Ranger to `FILE`: the roles
+and policies exactly as Ranger returned them, the service name and the time
+of the read, in a JSON file with `"format": "nova-ranger-snapshot"` and
+`"version": 1`. `--from-snapshot FILE` makes the plan from such a file
+instead of reading Ranger, so the plan can be made again offline, reviewed
+against the same input, and the equivalence run (ADR-003 D1.7) can compare
+Nova with Ranger on the roles and policies the plan came from. Either way
+`report.json` names the snapshot's SHA-256 under `source`.
+
+```bash
+uv run python -m app.integrations.ranger.migrate --out ../tmp/ranger-migration \
+    --snapshot ../tmp/ranger-snapshot.json
+uv run python -m app.integrations.ranger.migrate --out ../tmp/ranger-replan \
+    --from-snapshot ../tmp/ranger-snapshot.json --column-types column_types.json
+```
+
+A snapshot holds role memberships, resources and policy expressions, not
+Ranger's service configuration or any credential. It is still governance
+data: the file is written readable by its owner only, and it stays outside
+Git. A file of another format or version, or one whose roles or policies are
+not lists of objects, is refused before anything is written.
 
 The exit status is 0 for an empty report and 3 otherwise. A non-empty report
 needs an owner decision before cutover. Nothing is applied: the plan is
 applied through the Nova gateway when the policy engine exists (W3).
+
+## Loading the plan into the policy engine
+
+The `nova-policy` crate (`engine/crates/nova-policy`) loads the plan as it is
+written. `Governance::load` reads the statements in order, and
+`NovaPolicy::compile` compiles each row access and masking policy through the
+Nova planner. The result is the planner's `PolicyProvider`. The crate's tests
+load a plan in this tool's output form and run queries under each role.
+
+Loading fails closed and refuses the whole script when:
+
+- a statement is not a role, grant or policy statement;
+- a name is not fully qualified;
+- a role or policy is missing, or a role grant makes a cycle;
+- a table already has a row access policy, or a column already has a mask;
+- a policy does not compile on its table.
+
+How the engine applies the plan:
+
+- **Reads.** A role reads a table when it, or a role it inherits, has `USAGE`
+  on the database and the schema and `SELECT` on the table or on all tables
+  in the schema. `ACCOUNTADMIN` exists but has no privilege that is not
+  granted to it.
+- **Policy branches.** The `CASE` branch is chosen by the active role alone
+  (`CURRENT_ROLE()`), never by inherited roles. A role no branch names reads
+  `ELSE`.
+- **Masks.** A masked value replaces the column wherever the query reads it,
+  in filters as well as in output.
+
+Open decision, name case: the plan writes names unquoted, and Nova folds
+unquoted names to lowercase (ADR-002 Q1). A Ranger role `ANALYST` therefore
+becomes `analyst`, and a Nova session must assert that folded name. The
+policy engine compares names exactly, so an assertion for `ANALYST` is
+refused. Before cutover, either the tool quotes names whose case matters, or
+the app asserts the folded role name.

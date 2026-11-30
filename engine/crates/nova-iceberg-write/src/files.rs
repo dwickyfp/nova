@@ -470,6 +470,43 @@ pub async fn read_live_rows(table: &Table, data_file: &str) -> Result<Vec<Record
         .await
 }
 
+/// File positions of the live rows of one live data file, after every delete
+/// that applies to it now (position, equality or deletion vector).
+pub async fn live_positions(table: &Table, data_file: &str) -> Result<RoaringTreemap> {
+    let tasks: Vec<FileScanTask> = table
+        .scan()
+        .select([RESERVED_COL_NAME_POS])
+        .build()?
+        .plan_files()
+        .await?
+        .try_filter(|t| futures::future::ready(t.data_file_path() == data_file))
+        .try_collect()
+        .await?;
+    if tasks.len() != 1 {
+        return Err(err(format!(
+            "{data_file}: expected one scan task, got {}",
+            tasks.len()
+        )));
+    }
+    let reader = ArrowReaderBuilder::new(table.file_io().clone(), Runtime::try_current()?).build();
+    let batches: Vec<RecordBatch> = reader
+        .read(Box::pin(stream::iter(tasks.into_iter().map(Ok))))?
+        .stream()
+        .try_collect()
+        .await?;
+    let mut out = RoaringTreemap::new();
+    for b in &batches {
+        let pos = b
+            .column_by_name(RESERVED_COL_NAME_POS)
+            .and_then(|c| c.as_any().downcast_ref::<Int64Array>())
+            .ok_or_else(|| err(format!("{data_file}: no {RESERVED_COL_NAME_POS} column")))?;
+        for p in pos.iter().flatten() {
+            out.insert(p as u64);
+        }
+    }
+    Ok(out)
+}
+
 /// A file as stored in an intent (Iceberg's DataFile JSON plus its spec id).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredFile {
@@ -525,6 +562,8 @@ pub struct StoredChange {
     pub removed_deletes: Vec<String>,
     #[serde(default)]
     pub validate_deletes_after: Option<i64>,
+    #[serde(default)]
+    pub rewrite_manifests: Option<crate::producer::ManifestRewrite>,
 }
 
 impl StoredChange {
@@ -544,6 +583,7 @@ impl StoredChange {
                 .collect::<Result<_>>()?,
             removed_deletes: change.removed_deletes.iter().cloned().collect(),
             validate_deletes_after: change.validate_deletes_after,
+            rewrite_manifests: change.rewrite_manifests.clone(),
         })
     }
 
@@ -568,6 +608,7 @@ impl StoredChange {
                 .collect::<Result<_>>()?,
             removed_deletes: self.removed_deletes.iter().cloned().collect(),
             validate_deletes_after: self.validate_deletes_after,
+            rewrite_manifests: self.rewrite_manifests.clone(),
         })
     }
 }
