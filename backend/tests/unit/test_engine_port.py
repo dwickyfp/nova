@@ -273,6 +273,10 @@ ADMIN_MIGRATED = (
     "modules/task_orchestration/native.py",
     "modules/task_orchestration/execution.py",
     "modules/task_orchestration/repository.py",
+    "proxy/__main__.py",
+    "scheduler/__main__.py",
+    "worker/__main__.py",
+    "modules/agents/examples/seed_demo.py",
 )
 
 #: Documented exceptions (C1 exit report): the monitoring security probe opens
