@@ -1089,12 +1089,12 @@ fn nsql_fn_002_rejected_function_spellings() {
     };
     let mut checked = 0;
     for row in rows.iter().filter(|r| r.len() == 4) {
-        let canonical: Vec<String> = ticks(&row[1])
+        let canonical: Vec<String> = ticks(row[1])
             .into_iter()
-            .chain(ticks(&row[3]).into_iter().filter(|_| row[3].contains('→')))
+            .chain(ticks(row[3]).into_iter().filter(|_| row[3].contains('→')))
             .map(|c| c.split(['(', ' ']).next().unwrap_or_default().to_owned())
             .collect();
-        for written in ticks(&row[3]) {
+        for written in ticks(row[3]) {
             let name = written.trim_end_matches("()");
             let is_name = name
                 .chars()

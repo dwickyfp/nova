@@ -1224,10 +1224,10 @@ impl Validator<'_> {
 
     /// The only v1 table function is `FLATTEN`; its synonyms get a hint.
     fn table_function_name(&self, name: &ObjectName) -> Result<()> {
-        if let [ObjectNamePart::Identifier(id)] = name.0.as_slice() {
-            if let Some(canonical) = functions::synonym(&id.value) {
-                return Err(synonym(id.span, &id.value.to_lowercase(), canonical));
-            }
+        if let [ObjectNamePart::Identifier(id)] = name.0.as_slice()
+            && let Some(canonical) = functions::synonym(&id.value)
+        {
+            return Err(synonym(id.span, &id.value.to_lowercase(), canonical));
         }
         Ok(())
     }
