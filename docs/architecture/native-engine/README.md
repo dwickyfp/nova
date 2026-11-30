@@ -12,6 +12,9 @@ product behavior unless it says so.
   the Nova policy engine and Polaris RBAC replacing Ranger, the PostgreSQL user
   store, MySQL wire plus Flight SQL, migration of all tables to Iceberg v3, and
   single-host Compose.
+- [Identity assertion](IDENTITY_ASSERTION.md): the contract by which
+  the app and the MySQL proxy open gateway sessions as a user or service
+  principal without a password (ADR-003 D3.4).
 - [Analysis](analysis/SUMMARY.md): summary, [plan](analysis/PLAN.md),
   [critique](analysis/CRITIQUE.md) and [gap against the codebase](analysis/GAP-VS-CURRENT.md).
 - [Spec source](source/README.md): the v2.0 draft spec, status proposal.
