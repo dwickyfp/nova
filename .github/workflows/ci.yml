@@ -343,6 +343,8 @@ jobs:
     # and the Polaris + MinIO test stack (engine/test-stack), its own Compose
     # project on 127.0.0.1. Secrets are generated per run and never printed.
     name: Engine stack gates (Iceberg Java oracle, Polaris + MinIO)
+    needs: [changes]
+    if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
