@@ -27,6 +27,9 @@
 //! the expiry is left begun: new pins on the candidates stay refused, which
 //! is the conservative state until a later run resolves it.
 //!
+//! Every run, dry runs and failures included, is recorded in the
+//! maintenance audit (`maintenance_runs`).
+//!
 //! Expiry removes metadata only. Data, delete and manifest files that only
 //! expired snapshots referenced are reclaimed by the orphan sweep (M4-006),
 //! which proves them unreferenced before deleting anything. Refs themselves
@@ -38,7 +41,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use iceberg::spec::{MAIN_BRANCH, SnapshotReference, SnapshotRetention, TableMetadata};
 use iceberg::{Error, ErrorKind, Result, TableRequirement, TableUpdate};
 
-use crate::intent::GATE_BUSY;
+use crate::intent::{GATE_BUSY, MaintenanceRun};
 use crate::pins::{ExpiryPlan, SnapshotPins};
 use crate::producer::CONFLICT;
 use crate::rest::CommitOutcome;
@@ -211,9 +214,48 @@ fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
-/// Expires `table`'s snapshots per `opts`. `c.port` must commit as the
-/// maintenance principal.
+/// Expires `table`'s snapshots per `opts`, and records the run in the
+/// maintenance audit. `c.port` must commit as the maintenance principal.
 pub async fn expire_snapshots(
+    c: &Coordinator,
+    pins: &SnapshotPins,
+    table: &str,
+    opts: &ExpireOptions,
+) -> Result<ExpireReport> {
+    let started_at_ms = now_ms();
+    let result = run(c, pins, table, opts).await;
+    let (outcome, reason, stats) = match &result {
+        Ok(r) => (
+            if opts.dry_run { "DRY_RUN" } else { "DONE" },
+            None,
+            serde_json::json!({
+                "candidates": r.candidates,
+                "expired": r.expired,
+                "kept_by_pins": r.kept_by_pins,
+                "suspect_pins": r.suspect_pins.len(),
+                "retained": r.retained,
+                "rounds": r.rounds,
+                "sends": r.sends,
+            }),
+        ),
+        Err(e) => ("FAILED", Some(e.to_string()), serde_json::json!({})),
+    };
+    c.store
+        .record_maintenance(&MaintenanceRun {
+            run_id: uuid::Uuid::now_v7().to_string(),
+            table: table.to_string(),
+            kind: "EXPIRE_SNAPSHOTS".into(),
+            dry_run: opts.dry_run,
+            outcome: outcome.into(),
+            reason,
+            stats,
+            started_at_ms,
+        })
+        .await?;
+    result
+}
+
+async fn run(
     c: &Coordinator,
     pins: &SnapshotPins,
     table: &str,

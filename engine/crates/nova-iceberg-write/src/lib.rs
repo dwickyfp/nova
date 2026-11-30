@@ -12,7 +12,8 @@
 //!   and merge-on-read); [`alter`] runs ALTER TABLE schema and partition
 //!   evolution. [`row_level`] fixes which row-level changes a table
 //!   supports.
-//! - [`expire`] expires snapshots on the reader pin protocol (M4).
+//! - [`expire`] expires snapshots on the reader pin protocol and
+//!   [`orphan`] removes unreferenced files (M4); both are audited.
 //!
 //! Not wired into the Nova product path yet (see `engine/AGENTS.md`). Writes
 //! use the default spec only (rewrites move rows into it).
@@ -25,6 +26,7 @@ pub mod expire;
 pub mod files;
 pub mod intent;
 pub mod merge;
+pub mod orphan;
 pub mod pins;
 pub mod producer;
 pub mod rest;

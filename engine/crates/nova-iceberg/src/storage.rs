@@ -281,6 +281,22 @@ impl StorageProfile {
         prefix: &str,
         props: &BTreeMap<String, String>,
     ) -> Result<Vec<String>> {
+        Ok(self
+            .list_objects(prefix, props)
+            .await?
+            .into_iter()
+            .map(|o| o.location)
+            .collect())
+    }
+
+    /// Lists the objects under `prefix` with their size and age. An entry the
+    /// listing returns without a modification time is looked up; if it still
+    /// has none, `last_modified_ms` is `None`.
+    async fn list_objects(
+        &self,
+        prefix: &str,
+        props: &BTreeMap<String, String>,
+    ) -> Result<Vec<ObjectInfo>> {
         let dir = format!("{}/", prefix.trim_end_matches('/'));
         let (op, rel, base) = match &self.root {
             Root::Local(_) => {
@@ -320,11 +336,22 @@ impl StorageProfile {
             Err(e) if e.kind() == opendal::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(list_error(e)),
         };
-        Ok(entries
-            .into_iter()
-            .filter(|e| e.metadata().is_file())
-            .map(|e| format!("{base}{}", e.path()))
-            .collect())
+        let mut out = Vec::new();
+        for e in entries.into_iter().filter(|e| e.metadata().is_file()) {
+            let mut size = e.metadata().content_length();
+            let mut modified = e.metadata().last_modified();
+            if modified.is_none() {
+                let m = op.stat(e.path()).await.map_err(list_error)?;
+                size = m.content_length();
+                modified = m.last_modified();
+            }
+            out.push(ObjectInfo {
+                location: format!("{base}{}", e.path()),
+                size,
+                last_modified_ms: modified.map(|t| t.into_inner().as_millisecond()),
+            });
+        }
+        Ok(out)
     }
 
     /// The profile root, for writers that create files under it.
@@ -334,6 +361,16 @@ impl StorageProfile {
             Root::S3(r) => r.clone(),
         }
     }
+}
+
+/// One listed object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectInfo {
+    /// Full location, in the profile's scheme.
+    pub location: String,
+    pub size: u64,
+    /// Last modification, epoch ms; `None` if the store reports none.
+    pub last_modified_ms: Option<i64>,
 }
 
 impl fmt::Debug for StorageProfile {
@@ -468,6 +505,26 @@ impl StorageProfiles {
             Some(v) => {
                 let vended = profile.load_vended(v, table).await?;
                 profile.list_prefix(prefix, &vended.props).await
+            }
+        }
+    }
+
+    /// Lists every object under `prefix` (a directory of `table`) with its
+    /// size and modification time, with the table's vended credential for a
+    /// vended profile. Maintenance uses it to find unreferenced files.
+    pub async fn table_list_objects(
+        &self,
+        name: &str,
+        table: &str,
+        prefix: &str,
+    ) -> Result<Vec<ObjectInfo>> {
+        let profile = self.profile(name)?;
+        profile.check_location(prefix)?;
+        match &profile.vending {
+            None => profile.list_objects(prefix, &profile.private_props).await,
+            Some(v) => {
+                let vended = profile.load_vended(v, table).await?;
+                profile.list_objects(prefix, &vended.props).await
             }
         }
     }

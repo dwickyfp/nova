@@ -78,6 +78,16 @@ after its catalog commit refuses pins on the removed snapshots for good. A pin
 whose heartbeat lapsed still protects its snapshot until an operator reclaims
 it after fencing its owner.
 
+`maintenance_runs` audits table maintenance: one row per snapshot expiry
+(`nova-iceberg-write` `expire`) or orphan sweep (`orphan`), including dry runs
+and refusals. It is append-only for `nova_engine_app`. The orphan sweep
+deletes only objects under the table's `data/` and `metadata/` that nothing
+references: no snapshot, no metadata file in the log or held by a pin, and no
+unfinished transaction. Each object must also be older than the grace period,
+and every candidate is re-checked against the table just before deletion. A
+failed metadata read or an unexpected delete volume aborts the sweep before it
+deletes anything.
+
 ## Credential vending
 
 The catalog is S3 with STS. When an engine process loads a table with the
