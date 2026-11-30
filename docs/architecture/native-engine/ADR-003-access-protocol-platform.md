@@ -180,7 +180,12 @@ read stays pending until the session closes, which drops it.
 A Nova error reaches the proxy as a gRPC status. Its message is the Nova
 message, and `nova-code`, `nova-sqlstate`, `nova-line`, `nova-column`,
 `nova-query-id`, `nova-retryable` and `nova-hint` are in the status metadata.
-The proxy builds the MySQL `ERR` packet as follows:
+A value that is not printable ASCII, such as a hint quoting the name `café`,
+is sent as gRPC binary metadata under the same key with `-bin`
+(`nova-hint-bin`), in UTF-8; the code and SQLSTATE are always ASCII. The
+gateway sends every code in ADR-002 §5 with its own SQLSTATE and retry class
+(`nova-gateway` `status` tests). The proxy builds the MySQL `ERR` packet as
+follows:
 
 - The **SQLSTATE** is the Nova SQLSTATE, unchanged, so clients see the same
   SQLSTATE on every protocol (NSQL-ERR-004).
