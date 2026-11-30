@@ -519,6 +519,19 @@ enum NovaStatement {
 
 Every node keeps its source span so errors report line and column.
 
+**Implementation note (M0, 2026-11-30).** The pinned `sqlparser` 0.63.0
+cannot read the normative grammar losslessly: typed durations
+(`RETENTION = 7 DAYS`), `PARTITION BY (DAY(c))`, symmetric `SET`/`UNSET`,
+`INSERT ... BY NAME` and `ARRAY(T)` fail, and `STRUCT(...)`/`MAP(...)` become
+raw strings. `NovaParser` in `engine/crates/nova-sql` therefore parses every
+statement except queries and `INSERT`/`UPDATE`/`DELETE`/`MERGE` into the Nova
+AST, including `CREATE TABLE/VIEW/SCHEMA/DATABASE`, `DROP`, `GRANT/REVOKE`,
+`USE`, `ALTER SESSION`, stages, `COPY`, transactions and `EXPLAIN`. Complex
+types in casts are parsed with the Nova type grammar and passed to the upstream
+parser as opaque references. No upstream contribution is needed for parsing,
+and no fork or local patch is carried.
+
+
 ### 6.3 Admission validator (mandatory)
 
 The validator runs after parsing and **before** `SqlToRel` or any command
@@ -558,6 +571,15 @@ Design:
 - **Order.** The validator runs before name binding and authorization, so a
   rejected form reveals nothing about which objects exist.
 - The same validator runs on the local and the distributed path.
+
+**Implementation note (M0, 2026-11-30).** Allowed upstream structs are
+destructured without `..`, so a new field fails to compile (NSQL-VAL-002), and
+the `Query`, `SetExpr`, `Select`, `TableFactor`, `JoinOperator`, `Expr` and
+`FunctionArgumentClause` matches list every variant. Four large or open enums
+(`Statement` outside the DML forms, operators and literal kinds) use one
+rejecting arm instead, so a new upstream variant there is refused at run time
+rather than at compile time. `AT`/`BEFORE`, `CHANGES` and `SAMPLE` are rejected
+until their rewrites exist; they never reach the planner.
 
 ### 6.4 Lowering to DataFusion
 

@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+sqlparser = { workspace = true }
 
 [lints]
 workspace = true

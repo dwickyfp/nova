@@ -3553,6 +3553,9 @@ dependencies = [
 [[package]]
 name = "nova-sql"
 version = "0.0.0"
+dependencies = [
+ "sqlparser",
+]
 
 [[package]]
 name = "nova-testkit"

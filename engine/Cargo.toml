@@ -43,6 +43,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 futures = "0.3"
 async-trait = "0.1"
 log = "0.4"
+# Pinned to the version DataFusion 56 uses (ADR-002 §6.1). An upgrade reruns
+# the parser corpus and the validator inventory (NSQL-PARSE-004).
+sqlparser = { version = "=0.63.0", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -52,6 +55,10 @@ unreachable_pub = "warn"
 dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
+# `NovaError` is the structured, public SQL error (ADR-002 §5). It is returned
+# on the failure path only; boxing it would allocate on every error and hide
+# the fields callers match on.
+result_large_err = "allow"
 
 [profile.dev]
 # Keep the debug target small on developer machines and CI caches.
