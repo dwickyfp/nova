@@ -705,6 +705,14 @@ hook fails closed. A provider error, a missing active role or a mask for an
 unknown column fails the query. `CURRENT_ROLE()` returns the session's
 active role.
 
+Session statements (`NovaSession::execute`): `USE DATABASE d` resolves
+unqualified names in `d.public`, and `USE SCHEMA s` or `USE SCHEMA d.s` in
+that schema. Both fail with `NOVA_OBJECT_NOT_FOUND` and leave the session
+unchanged when the target does not exist. `CURRENT_DATABASE()` and
+`CURRENT_SCHEMA()` follow them, and an unresolved name is never looked up in
+another schema. `USE ROLE` waits for the Nova policy store, since it must
+check the role's grants.
+
 DataFusion's `enable_ident_normalization` stays on, which gives the lowercase
 folding of Q1 without Nova code. Platform statements (DDL, stream, task,
 dynamic table, policy, grant, maintenance) never reach `SqlToRel`; they go to
