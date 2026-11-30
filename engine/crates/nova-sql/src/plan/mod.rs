@@ -22,6 +22,7 @@ mod flatten;
 mod functions;
 mod lower;
 mod object;
+mod params;
 pub mod policy;
 mod sample;
 mod semantics;
@@ -44,6 +45,8 @@ use datafusion::prelude::{DataFrame, SessionConfig, SessionContext};
 use datafusion::sql::parser::Statement as DfStatement;
 use futures::{Stream, StreamExt, TryStreamExt};
 use sqlparser::ast::{Ident, ObjectName, ObjectNamePart, Query};
+
+pub use params::Parameters;
 
 use crate::ast::{ParsedStatement, PropertyChange, PropertyValue, Statement, Use};
 use crate::error::{ErrorCode, NovaError, Position, Result};
@@ -214,6 +217,45 @@ impl NovaSession {
 
     /// Plans a validated query.
     pub async fn plan(&self, stmt: &ParsedStatement) -> Result<LogicalPlan> {
+        self.plan_with(stmt, &Parameters::default()).await
+    }
+
+    /// Plans a validated query and binds its parameters.
+    pub async fn plan_with(
+        &self,
+        stmt: &ParsedStatement,
+        params: &Parameters,
+    ) -> Result<LogicalPlan> {
+        let plan = self.plan_unbound(stmt, params).await?;
+        params::bind_values(plan, params).map_err(|e| e.at_if_unset(Some(stmt.position)))
+    }
+
+    /// The output schema and parameter types of a validated query, without
+    /// running it: `None` for a parameter whose type the query leaves open.
+    pub async fn describe(
+        &self,
+        stmt: &ParsedStatement,
+        params: &Parameters,
+    ) -> Result<(SchemaRef, Vec<Option<arrow::datatypes::DataType>>)> {
+        let plan = self.plan_unbound(stmt, params).await?;
+        let fields = plan.get_parameter_fields().map_err(engine_error)?;
+        let types = (1..=fields.len())
+            .map(|i| {
+                fields
+                    .get(&format!("${i}"))
+                    .and_then(|f| f.as_ref().map(|f| f.data_type().clone()))
+            })
+            .collect();
+        Ok((Arc::new(plan.schema().as_arrow().clone()), types))
+    }
+
+    /// Plans a validated query with `IDENTIFIER(:name)` bound and its value
+    /// parameters still open.
+    async fn plan_unbound(
+        &self,
+        stmt: &ParsedStatement,
+        params: &Parameters,
+    ) -> Result<LogicalPlan> {
         let Statement::Query(query) = &stmt.statement else {
             return Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,
@@ -225,6 +267,7 @@ impl NovaSession {
             .at(stmt.position));
         };
         let mut query = query.as_ref().clone();
+        params::bind_text(&mut query, params).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         let samples = sample::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         let flattens =
             flatten::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
@@ -319,7 +362,17 @@ impl NovaSession {
     /// so an empty result still has its schema. Every error carries the
     /// statement's query ID and a position.
     pub async fn execute(&mut self, sql: &str) -> Result<Vec<RecordBatch>> {
-        match self.execute_stream(sql).await? {
+        self.execute_with(sql, &Parameters::default()).await
+    }
+
+    /// Runs one statement like [`execute`](Self::execute), with values for
+    /// its parameters.
+    pub async fn execute_with(
+        &mut self,
+        sql: &str,
+        params: &Parameters,
+    ) -> Result<Vec<RecordBatch>> {
+        match self.execute_stream_with(sql, params).await? {
             Output::Done => Ok(vec![]),
             Output::Rows { schema, stream } => {
                 let batches: Vec<RecordBatch> = stream.try_collect().await?;
@@ -338,8 +391,15 @@ impl NovaSession {
     /// here; execution errors arrive in the stream. Both carry the
     /// statement's query ID and a position.
     pub async fn execute_stream(&mut self, sql: &str) -> Result<Output> {
+        self.execute_stream_with(sql, &Parameters::default()).await
+    }
+
+    /// Runs one statement like [`execute_stream`](Self::execute_stream),
+    /// with values for its `?` or `$n` parameters and names for its
+    /// `IDENTIFIER(:name)` parameters.
+    pub async fn execute_stream_with(&mut self, sql: &str, params: &Parameters) -> Result<Output> {
         let id = self.begin_statement();
-        match self.run_statement(sql).await {
+        match self.run_statement(sql, params).await {
             Ok(Output::Rows { schema, stream }) => Ok(Output::Rows {
                 schema,
                 stream: Box::pin(stream.map(move |r| r.map_err(|e| tagged(e, &id)))),
@@ -349,7 +409,7 @@ impl NovaSession {
         }
     }
 
-    async fn run_statement(&mut self, sql: &str) -> Result<Output> {
+    async fn run_statement(&mut self, sql: &str, params: &Parameters) -> Result<Output> {
         let stmt = NovaParser::new().parse_one(sql)?;
         validate(
             &stmt,
@@ -359,13 +419,13 @@ impl NovaSession {
             },
         )?;
         let position = stmt.position;
-        self.run_parsed(&stmt)
+        self.run_parsed(&stmt, params)
             .await
             .map_err(|e| e.at_if_unset(Some(position)))
     }
 
     /// Runs a validated statement.
-    async fn run_parsed(&mut self, stmt: &ParsedStatement) -> Result<Output> {
+    async fn run_parsed(&mut self, stmt: &ParsedStatement, params: &Parameters) -> Result<Output> {
         match &stmt.statement {
             Statement::Use(Use::Database(name)) => {
                 let parts = parts(name);
@@ -403,7 +463,7 @@ impl NovaSession {
                 Ok(Output::Done)
             }
             Statement::Query(_) => {
-                let plan = self.plan(stmt).await?;
+                let plan = self.plan_with(stmt, params).await?;
                 let df = self
                     .ctx
                     .execute_logical_plan(plan)

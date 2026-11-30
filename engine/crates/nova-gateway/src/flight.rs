@@ -14,34 +14,53 @@
 //! - The `CloseSession` action (Flight's session action) closes the caller's
 //!   session and drops its unread results; the token stops working.
 //!
-//! Prepared statements, catalog listings and transactions are not served yet
-//! and fail as unimplemented.
+//! - Prepared statements: `CreatePreparedStatement` parses, validates and
+//!   describes a statement (its result schema, and a `$n` parameter schema).
+//!   `DoPut` with the statement binds one row of values; `GetFlightInfo` or
+//!   a prepared update runs it. Values are bound into the plan, never into
+//!   SQL text. `IDENTIFIER(:name)` is not bindable over Flight SQL yet.
+//!
+//! Catalog listings and transactions are not served yet and fail as
+//! unimplemented.
 
 use std::pin::Pin;
 use std::sync::Arc;
 
-use arrow::datatypes::{Schema, SchemaRef};
+use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
+use arrow::ipc::writer::IpcWriteOptions;
+use arrow::record_batch::RecordBatch;
+use arrow_flight::decode::FlightRecordBatchStream;
 use arrow_flight::encode::FlightDataEncoderBuilder;
 use arrow_flight::error::FlightError;
 use arrow_flight::flight_service_server::FlightService;
 use arrow_flight::sql::server::FlightSqlService;
+use arrow_flight::sql::server::PeekableFlightDataStream;
 use arrow_flight::sql::{
-    CommandStatementQuery, CommandStatementUpdate, ProstMessageExt, SqlInfo, TicketStatementQuery,
+    ActionClosePreparedStatementRequest, ActionCreatePreparedStatementRequest,
+    ActionCreatePreparedStatementResult, CommandPreparedStatementQuery,
+    CommandPreparedStatementUpdate, CommandStatementQuery, CommandStatementUpdate,
+    DoPutPreparedStatementResult, ProstMessageExt, SqlInfo, TicketStatementQuery,
 };
 use arrow_flight::{
     Action, ActionType, FlightDescriptor, FlightEndpoint, FlightInfo, HandshakeRequest,
     HandshakeResponse, Ticket,
 };
+use arrow_flight::{FlightData, IpcMessage, SchemaAsIpc};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
+use datafusion::common::ScalarValue;
 use futures::{Stream, TryStreamExt, stream};
-use nova_sql::plan::{Output, RowStream};
+use nova_sql::ast::Statement;
+use nova_sql::features::Phase;
+use nova_sql::parser::NovaParser;
+use nova_sql::plan::{Output, Parameters, RowStream};
+use nova_sql::validate::{ValidationContext, validate};
 use prost::Message;
 use tonic::metadata::MetadataMap;
 use tonic::{Request, Response, Status, Streaming};
 
 use crate::auth::Authenticator;
-use crate::sessions::{GatewaySession, SessionFactory, Sessions};
+use crate::sessions::{GatewaySession, Prepared, SessionFactory, Sessions};
 use crate::status::{no_session, status, unauthenticated};
 
 /// The Flight SQL service of a gateway.
@@ -106,6 +125,99 @@ const CLOSED: [u8; 2] = [0x08, 0x01];
 
 type BoxStream<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send + 'static>>;
 
+/// Runs a statement in `session` and keeps its rows for one `DoGet`.
+async fn run(
+    session: &GatewaySession,
+    sql: &str,
+    parameters: &Parameters,
+    descriptor: FlightDescriptor,
+) -> Result<FlightInfo, Status> {
+    let (output, query_id) = {
+        let mut nova = session.nova.lock().await;
+        let output = nova.execute_stream_with(sql, parameters).await;
+        (output.map_err(|e| status(&e))?, nova.query_id())
+    };
+    let query_id = query_id.unwrap_or_default();
+    let (schema, rows): (SchemaRef, RowStream) = match output {
+        Output::Rows { schema, stream } => (schema, stream),
+        Output::Done => (Arc::new(Schema::empty()), Box::pin(stream::empty())),
+    };
+    session.keep(query_id.clone(), schema.clone(), rows);
+    let ticket = TicketStatementQuery {
+        statement_handle: query_id.clone().into(),
+    };
+    FlightInfo::new()
+        .try_with_schema(&schema)
+        .map_err(|e| Status::internal(format!("result schema: {e}")))
+        .map(|info| {
+            info.with_endpoint(
+                FlightEndpoint::new().with_ticket(Ticket::new(ticket.as_any().encode_to_vec())),
+            )
+            .with_descriptor(descriptor)
+            .with_total_records(-1)
+            .with_app_metadata(query_id)
+        })
+}
+
+fn no_statement() -> Status {
+    Status::not_found("no prepared statement has this handle in this session")
+}
+
+fn handle_text(handle: &[u8]) -> Result<String, Status> {
+    String::from_utf8(handle.to_vec())
+        .map_err(|_| Status::invalid_argument("the handle is not a Nova prepared statement"))
+}
+
+/// The prepared statement a handle names in `session`.
+fn prepared(session: &GatewaySession, handle: &[u8]) -> Result<Prepared, Status> {
+    session
+        .prepared(&handle_text(handle)?)
+        .ok_or_else(no_statement)
+}
+
+/// A schema as a Flight IPC message.
+fn ipc_schema(schema: &Schema) -> Result<prost::bytes::Bytes, Status> {
+    let message = IpcMessage::try_from(SchemaAsIpc::new(schema, &IpcWriteOptions::default()))
+        .map_err(|e| Status::internal(format!("schema: {e}")))?;
+    Ok(message.0)
+}
+
+/// The values of a parameter batch: one row, one column per parameter in
+/// order. No values is no batch.
+async fn bound_values(data: PeekableFlightDataStream) -> Result<Parameters, Status> {
+    let messages: Vec<FlightData> = data.try_collect().await?;
+    // A client without values sends the descriptor alone.
+    if messages.iter().all(|m| m.data_header.is_empty()) {
+        return Ok(Parameters::default());
+    }
+    let batches: Vec<RecordBatch> = FlightRecordBatchStream::new_from_flight_data(stream::iter(
+        messages.into_iter().map(Ok::<_, FlightError>),
+    ))
+    .try_collect()
+    .await
+    .map_err(|_| Status::invalid_argument("the parameter values are not an Arrow batch"))?;
+    let rows: usize = batches.iter().map(|b| b.num_rows()).sum();
+    if rows == 0 {
+        return Ok(Parameters::default());
+    }
+    if rows != 1 {
+        return Err(Status::invalid_argument(
+            "bind one row of parameter values at a time",
+        ));
+    }
+    let batch = batches
+        .iter()
+        .find(|b| b.num_rows() == 1)
+        .ok_or_else(|| Status::invalid_argument("bind one row of parameter values at a time"))?;
+    let values = batch
+        .columns()
+        .iter()
+        .map(|c| ScalarValue::try_from_array(c, 0))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| Status::invalid_argument("a parameter value has an unsupported type"))?;
+    Ok(Parameters::values(values))
+}
+
 #[tonic::async_trait]
 impl FlightSqlService for FlightSqlGateway {
     type FlightService = FlightSqlGateway;
@@ -143,30 +255,124 @@ impl FlightSqlService for FlightSqlGateway {
         request: Request<FlightDescriptor>,
     ) -> Result<Response<FlightInfo>, Status> {
         let session = self.session(request.metadata())?;
-        let (output, query_id) = {
-            let mut nova = session.nova.lock().await;
-            let output = nova.execute_stream(&query.query).await;
-            (output.map_err(|e| status(&e))?, nova.query_id())
-        };
-        let query_id = query_id.unwrap_or_default();
-        let (schema, rows): (SchemaRef, RowStream) = match output {
-            Output::Rows { schema, stream } => (schema, stream),
-            Output::Done => (Arc::new(Schema::empty()), Box::pin(stream::empty())),
-        };
-        session.keep(query_id.clone(), schema.clone(), rows);
-        let ticket = TicketStatementQuery {
-            statement_handle: query_id.clone().into(),
-        };
-        let info = FlightInfo::new()
-            .try_with_schema(&schema)
-            .map_err(|e| Status::internal(format!("result schema: {e}")))?
-            .with_endpoint(
-                FlightEndpoint::new().with_ticket(Ticket::new(ticket.as_any().encode_to_vec())),
-            )
-            .with_descriptor(request.into_inner())
-            .with_total_records(-1)
-            .with_app_metadata(query_id);
+        let info = run(
+            &session,
+            &query.query,
+            &Parameters::default(),
+            request.into_inner(),
+        )
+        .await?;
         Ok(Response::new(info))
+    }
+
+    async fn get_flight_info_prepared_statement(
+        &self,
+        query: CommandPreparedStatementQuery,
+        request: Request<FlightDescriptor>,
+    ) -> Result<Response<FlightInfo>, Status> {
+        let session = self.session(request.metadata())?;
+        let prepared = prepared(&session, &query.prepared_statement_handle)?;
+        let info = run(
+            &session,
+            &prepared.sql,
+            &prepared.parameters,
+            request.into_inner(),
+        )
+        .await?;
+        Ok(Response::new(info))
+    }
+
+    async fn do_action_create_prepared_statement(
+        &self,
+        query: ActionCreatePreparedStatementRequest,
+        request: Request<Action>,
+    ) -> Result<ActionCreatePreparedStatementResult, Status> {
+        let session = self.session(request.metadata())?;
+        let stmt = NovaParser::new()
+            .parse_one(&query.query)
+            .map_err(|e| status(&e))?;
+        validate(
+            &stmt,
+            &ValidationContext {
+                release: Phase::V1,
+                in_transaction: false,
+            },
+        )
+        .map_err(|e| status(&e))?;
+        let (dataset, parameters) = match &stmt.statement {
+            Statement::Query(_) => {
+                let nova = session.nova.lock().await;
+                nova.describe(&stmt, &Parameters::default())
+                    .await
+                    .map_err(|e| status(&e))?
+            }
+            _ => (Arc::new(Schema::empty()), vec![]),
+        };
+        // An open type takes text, which converts where the statement uses it.
+        let parameter_schema = Schema::new(
+            parameters
+                .iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    Field::new(
+                        format!("${}", i + 1),
+                        t.clone().unwrap_or(DataType::Utf8),
+                        true,
+                    )
+                })
+                .collect::<Vec<_>>(),
+        );
+        let handle = session.prepare(query.query);
+        Ok(ActionCreatePreparedStatementResult {
+            prepared_statement_handle: handle.into(),
+            dataset_schema: ipc_schema(&dataset)?,
+            parameter_schema: ipc_schema(&parameter_schema)?,
+        })
+    }
+
+    async fn do_put_prepared_statement_query(
+        &self,
+        query: CommandPreparedStatementQuery,
+        request: Request<PeekableFlightDataStream>,
+    ) -> Result<DoPutPreparedStatementResult, Status> {
+        let session = self.session(request.metadata())?;
+        let handle = handle_text(&query.prepared_statement_handle)?;
+        let parameters = bound_values(request.into_inner()).await?;
+        if !session.bind(&handle, parameters) {
+            return Err(no_statement());
+        }
+        Ok(DoPutPreparedStatementResult {
+            prepared_statement_handle: Some(query.prepared_statement_handle),
+        })
+    }
+
+    async fn do_put_prepared_statement_update(
+        &self,
+        query: CommandPreparedStatementUpdate,
+        request: Request<PeekableFlightDataStream>,
+    ) -> Result<i64, Status> {
+        let session = self.session(request.metadata())?;
+        let mut prepared = prepared(&session, &query.prepared_statement_handle)?;
+        let values = bound_values(request.into_inner()).await?;
+        if !values.values.is_empty() {
+            prepared.parameters = values;
+        }
+        let mut nova = session.nova.lock().await;
+        let batches = nova
+            .execute_with(&prepared.sql, &prepared.parameters)
+            .await
+            .map_err(|e| status(&e))?;
+        Ok(batches.iter().map(|b| b.num_rows() as i64).sum())
+    }
+
+    async fn do_action_close_prepared_statement(
+        &self,
+        query: ActionClosePreparedStatementRequest,
+        request: Request<Action>,
+    ) -> Result<(), Status> {
+        let session = self.session(request.metadata())?;
+        session.unprepare(&handle_text(&query.prepared_statement_handle)?);
+        Ok(())
     }
 
     async fn do_get_statement(
@@ -191,7 +397,7 @@ impl FlightSqlService for FlightSqlGateway {
     async fn do_put_statement_update(
         &self,
         update: CommandStatementUpdate,
-        request: Request<arrow_flight::sql::server::PeekableFlightDataStream>,
+        request: Request<PeekableFlightDataStream>,
     ) -> Result<i64, Status> {
         let session = self.session(request.metadata())?;
         let mut nova = session.nova.lock().await;

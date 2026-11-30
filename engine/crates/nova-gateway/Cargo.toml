@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 nova-sql = { path = "../nova-sql" }
 arrow = { workspace = true }
+datafusion = { workspace = true }
 arrow-flight = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
@@ -20,7 +21,6 @@ tonic = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-datafusion = { workspace = true }
 tokio-stream = { workspace = true }
 
 [lints]

@@ -376,3 +376,162 @@ fn close_session_ends_the_token() {
         assert!(c.do_get(ticket).await.is_err());
     });
 }
+
+fn one_row(name: &str, values: Arc<dyn arrow::array::Array>) -> RecordBatch {
+    RecordBatch::try_new(
+        Arc::new(Schema::new(vec![Field::new(
+            name,
+            values.data_type().clone(),
+            true,
+        )])),
+        vec![values],
+    )
+    .unwrap()
+}
+
+/// NSQL-LEX-008 (Flight SQL half): a prepared statement describes its result
+/// and parameters, binds values as values, and runs again with new ones.
+#[test]
+fn prepared_statements_bind_values() {
+    with_gateway(|channel| async move {
+        let mut c = signed_in(&channel, "alice", "alice-pw").await;
+        let mut ps = c
+            .prepare("select v from t where v >= ? order by v".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(ps.dataset_schema().unwrap().field(0).name(), "v");
+        let params = ps.parameter_schema().unwrap();
+        assert_eq!(params.field(0).name(), "$1");
+        assert_eq!(params.field(0).data_type(), &DataType::Int32);
+
+        ps.set_parameters(one_row("$1", Arc::new(Int32Array::from(vec![2]))))
+            .unwrap();
+        let info = ps.execute().await.unwrap();
+        assert_eq!(rows(&read(&mut c, &info).await), ["2", "3"]);
+        ps.set_parameters(one_row("$1", Arc::new(Int32Array::from(vec![3]))))
+            .unwrap();
+        let info = ps.execute().await.unwrap();
+        assert_eq!(rows(&read(&mut c, &info).await), ["3"]);
+
+        // A text value is compared as text, never run as SQL.
+        let mut ps = c
+            .prepare(
+                "select count(*) from t where cast(v as varchar) = ?".into(),
+                None,
+            )
+            .await
+            .unwrap();
+        ps.set_parameters(one_row(
+            "$1",
+            Arc::new(arrow::array::StringArray::from(vec!["1' or '1'='1"])),
+        ))
+        .unwrap();
+        let info = ps.execute().await.unwrap();
+        assert_eq!(rows(&read(&mut c, &info).await), ["0"]);
+        ps.close().await.unwrap();
+    });
+}
+
+/// Creates a prepared statement over the raw protocol; returns its handle.
+async fn raw_prepare(channel: &Channel, token: &str, sql: &str) -> prost::bytes::Bytes {
+    let cmd = arrow_flight::sql::ActionCreatePreparedStatementRequest {
+        query: sql.into(),
+        transaction_id: None,
+    };
+    let mut request = Request::new(arrow_flight::Action::new(
+        "CreatePreparedStatement",
+        cmd.as_any().encode_to_vec(),
+    ));
+    request
+        .metadata_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    let results: Vec<arrow_flight::Result> = FlightServiceClient::new(channel.clone())
+        .do_action(request)
+        .await
+        .unwrap()
+        .into_inner()
+        .try_collect()
+        .await
+        .unwrap();
+    let any = arrow_flight::sql::Any::decode(results[0].body.clone()).unwrap();
+    any.unpack::<arrow_flight::sql::ActionCreatePreparedStatementResult>()
+        .unwrap()
+        .unwrap()
+        .prepared_statement_handle
+}
+
+/// Runs a prepared statement over the raw protocol.
+async fn raw_run(
+    channel: &Channel,
+    token: &str,
+    handle: prost::bytes::Bytes,
+) -> Result<FlightInfo, tonic::Status> {
+    let cmd = arrow_flight::sql::CommandPreparedStatementQuery {
+        prepared_statement_handle: handle,
+    };
+    let mut request = Request::new(FlightDescriptor::new_cmd(cmd.as_any().encode_to_vec()));
+    request
+        .metadata_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    FlightServiceClient::new(channel.clone())
+        .get_flight_info(request)
+        .await
+        .map(|r| r.into_inner())
+}
+
+/// A prepared statement belongs to its session and ends when it is closed.
+#[test]
+fn prepared_statements_are_per_session() {
+    with_gateway(|channel| async move {
+        let alice = signed_in(&channel, "alice", "alice-pw").await;
+        let alice_token = alice.token().unwrap().clone();
+        let bob = signed_in(&channel, "bob", "bob-pw").await;
+        let bob_token = bob.token().unwrap().clone();
+        let handle = raw_prepare(&channel, &alice_token, "select current_role()").await;
+        assert!(
+            raw_run(&channel, &alice_token, handle.clone())
+                .await
+                .is_ok()
+        );
+        let e = raw_run(&channel, &bob_token, handle.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), Code::NotFound);
+
+        let cmd = arrow_flight::sql::ActionClosePreparedStatementRequest {
+            prepared_statement_handle: handle.clone(),
+        };
+        let mut request = Request::new(arrow_flight::Action::new(
+            "ClosePreparedStatement",
+            cmd.as_any().encode_to_vec(),
+        ));
+        request.metadata_mut().insert(
+            "authorization",
+            format!("Bearer {alice_token}").parse().unwrap(),
+        );
+        FlightServiceClient::new(channel.clone())
+            .do_action(request)
+            .await
+            .unwrap();
+        let e = raw_run(&channel, &alice_token, handle).await.unwrap_err();
+        assert_eq!(e.code(), Code::NotFound);
+    });
+}
+
+/// A prepared statement without rows runs as an update.
+#[test]
+fn a_prepared_session_statement_runs_as_an_update() {
+    with_gateway(|channel| async move {
+        let mut c = signed_in(&channel, "alice", "alice-pw").await;
+        let mut ps = c
+            .prepare("alter session set timezone = 'Asia/Jakarta'".into(), None)
+            .await
+            .unwrap();
+        assert!(ps.parameter_schema().unwrap().fields().is_empty());
+        ps.execute_update().await.unwrap();
+        assert_eq!(
+            query(&mut c, "select timestamptz '2024-07-01 12:00:00+00:00'").await,
+            ["2024-07-01T19:00:00+07:00"]
+        );
+    });
+}

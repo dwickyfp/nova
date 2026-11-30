@@ -147,9 +147,13 @@ product behavior before the W5 cutover.
    `DoGet` with the returned ticket. A statement without rows (`USE`,
    `ALTER SESSION`, later `USE ROLE`, DML and DDL) goes through `DoPut`
    (statement update), which returns the affected row count. Statements of one
-   connection run in order, one at a time, as on MySQL. Prepared statements
-   and parameters follow the gateway's prepared-statement support; values are
-   always bound, never spliced into SQL text.
+   connection run in order, one at a time, as on MySQL. A MySQL prepared
+   statement maps to a Flight SQL prepared statement. `CreatePreparedStatement`
+   returns the result schema and a `$1..$n` parameter schema. `DoPut` binds
+   one row of values, and `GetFlightInfo` or a prepared update runs it. A
+   statement uses `?` or `$n`. Values are always bound into the plan and never
+   spliced into SQL text (NSQL-LEX-008). A handle belongs to its gateway
+   session.
 4. **Session end.** When the MySQL connection closes, the proxy closes the
    gateway session with Flight's `CloseSession` action. An open transaction
    rolls back (NSQL-TXN-010). The
