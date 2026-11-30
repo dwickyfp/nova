@@ -4,9 +4,9 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from app.core.database import db
 from app.core.security import decrypt_password
 from app.modules.access_control.role_activation import role_activation_service
+from app.sql_frontend.engine import current_engine
 
 ADMIN_ROLES = frozenset({"ACCOUNTADMIN", "user_admin", "security_admin"})
 
@@ -43,9 +43,9 @@ async def verify_active_role(user: dict[str, Any]) -> None:
         return
     try:
         password = decrypt_password(user["encrypted_password"])
-        async with db.user_conn(user["username"], password) as conn:
+        async with current_engine().connect_as_caller(user["username"], password) as session:
             await role_activation_service.activate(
-                conn, principal=user["username"], requested_role=role
+                session.handle, principal=user["username"], requested_role=role
             )
     except Exception:
         raise HTTPException(

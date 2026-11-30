@@ -41,6 +41,7 @@ from app.modules.task_orchestration.credentials import (
     CredentialUnavailable,
     OwnerCredentialProvider,
 )
+from app.sql_frontend.engine import current_engine
 
 logger = logging.getLogger(__name__)
 
@@ -376,8 +377,8 @@ class DelegateExecutor:
                 raise CredentialUnavailable("The triggering session expired; sign in and run again")
             try:
                 password = decrypt_password(session["encrypted_password"])
-                connection = db.user_conn(owner, password)
-                conn = await connection.__aenter__()
+                connection = current_engine().connect_as_caller(owner, password)
+                conn = (await connection.__aenter__()).handle
                 del password
             except Exception:
                 raise CredentialUnavailable(
@@ -447,9 +448,9 @@ class DelegateExecutor:
 
         assert self._credentials is not None
         password = await self._credentials.password_for(owner)
-        async with db.user_conn(owner, password) as conn:
+        async with current_engine().connect_as_caller(owner, password) as owner_session:
             del password
-            yield conn
+            yield owner_session.handle
 
     async def _prepare_task_session(self, cur: Any, spec: TaskSpec) -> None:
         # USE itself checks database privileges, which may exist only on the stored role.
