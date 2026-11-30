@@ -26,7 +26,7 @@ use datafusion::arrow::record_batch::RecordBatch;
 use iceberg::metadata_columns::{
     RESERVED_COL_NAME_LAST_UPDATED_SEQUENCE_NUMBER, RESERVED_COL_NAME_POS,
 };
-use iceberg::spec::{FormatVersion, Operation};
+use iceberg::spec::{FormatVersion, Operation, PartitionKey};
 use iceberg::{Error, ErrorKind, Result};
 use roaring::RoaringTreemap;
 
@@ -221,7 +221,9 @@ async fn row_delta(
     };
     let (mut txn, data, deletes) = begin(c, table, op).await?;
     let v3 = is_v3(&txn);
-    let io = c.file_io(&txn.intent.write_prefix)?;
+    let io = c
+        .file_io(&txn.intent.table, &txn.intent.write_prefix)
+        .await?;
     let opts = files::WriteOptions::from_table(txn.base.metadata())?;
     let mut change = base_change(
         &txn,
@@ -248,11 +250,24 @@ async fn row_delta(
             // v2: the reader already applied older deletes, so these positions
             // are all new; older position-delete files stay.
             let name = format!("pos-{}", uuid::Uuid::now_v7().simple());
+            let md = txn.base.metadata();
+            let spec = md.partition_spec_by_id(entry.spec_id).ok_or_else(|| {
+                Error::new(
+                    ErrorKind::DataInvalid,
+                    format!("no partition spec {}", entry.spec_id),
+                )
+            })?;
+            let partition = PartitionKey::new(
+                spec.as_ref().clone(),
+                md.current_schema().clone(),
+                entry.file.partition().clone(),
+            );
             for file in files::write_position_deletes(
                 &io,
                 &txn.intent.write_prefix,
                 &name,
                 path,
+                Some(partition),
                 &s.positions,
                 &opts,
             )

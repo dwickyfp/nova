@@ -79,6 +79,7 @@ impl NovaParser {
             .tokenize_with_location()
             .map_err(|e| tokenizer_error(&self.dialect, sql, &e))?;
         lexical_checks(sql, &tokens)?;
+        let tokens = normalize_names(tokens);
         let (tokens, type_refs) = rewrite_complex_types(&self.dialect, tokens)?;
         let mut parser = Parser::new(&self.dialect).with_tokens_with_locations(tokens);
         let mut out = Vec::new();
@@ -129,6 +130,26 @@ impl NovaParser {
         }
         Ok(all.remove(0))
     }
+}
+
+/// Quoted identifiers in Unicode NFC, so two spellings of one name compare
+/// equal and are duplicates where a name must be unique. Unquoted identifiers
+/// are ASCII; string literals are values and stay as written.
+fn normalize_names(mut tokens: Vec<TokenWithSpan>) -> Vec<TokenWithSpan> {
+    let nfc = icu_normalizer::ComposingNormalizerBorrowed::new_nfc();
+    for t in &mut tokens {
+        if let Token::Word(Word {
+            value,
+            quote_style: Some(_),
+            ..
+        }) = &mut t.token
+            && !value.is_ascii()
+            && let std::borrow::Cow::Owned(n) = nfc.normalize(value)
+        {
+            *value = n;
+        }
+    }
+    tokens
 }
 
 impl ParsedStatement {

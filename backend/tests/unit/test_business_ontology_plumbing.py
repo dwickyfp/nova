@@ -9,9 +9,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.core import database as core_database
 from app.core.deps import get_current_user
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
-from app.modules.ontology import repository as repository_module
 from app.modules.ontology import representations
 from app.modules.ontology import router as router_module
 from app.modules.ontology.contracts import Actor, Domain, Release, ReleaseMember, manifest_hash
@@ -66,7 +66,7 @@ def row(record, branches=1):
 
 async def test_runtime_does_not_create_ontology_tables(monkeypatch):
     forbidden = AsyncMock(side_effect=AssertionError("runtime DDL"))
-    monkeypatch.setattr(repository_module.db, "execute_system", forbidden)
+    monkeypatch.setattr(core_database.db, "execute_system", forbidden)
     await ensure_ontology_schema()
     forbidden.assert_not_awaited()
     from app.core.metadata_schema import load_migrations

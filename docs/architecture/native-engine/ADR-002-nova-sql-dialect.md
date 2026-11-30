@@ -638,9 +638,35 @@ fraction is a `DOUBLE`. `CURRENT_USER()` fails when the session has no
 signed-in user, as `CURRENT_ROLE()` does without an active role. `AVG` over
 an integer is `DECIMAL(38,4)`. A name outside the list is
 `NOVA_OBJECT_NOT_FOUND` with a `did you mean` hint, a synonym is
-`NOVA_SYNONYM_NOT_ALLOWED`, and a §4 function not yet lowered (the object and
-mask functions, `OBJECT_AGG`, `PERCENTILE_DISC`, `CURRENT_QUERY_ID`) is
-`NOVA_FEATURE_UNSUPPORTED`.
+`NOVA_SYNONYM_NOT_ALLOWED`. Every §4 function is planned (NSQL-FN-001).
+Each statement a session runs gets a time-ordered (version 7) UUID query ID:
+`CURRENT_QUERY_ID()` returns it while the statement runs, and every error
+the statement raises carries it with a position (NSQL-ERR-001). `FLATTEN`
+called in an expression is
+`NOVA_SYNTAX_ERROR`, since it is a table function. A call that would match
+its signature only by casting an argument from one type family to another
+(string, number, date and time, boolean, binary) is `NOVA_TYPE_MISMATCH`, so
+`ROUND('1.5')` and `LPAD(n, 5, '0')` need an explicit cast. Widening inside a
+family stays implicit (`NovaStrictTypes`, NSQL-FN-007). `PERCENTILE_DISC(p)` returns the
+`ceil(p × n)`-th non-`NULL` value in the `WITHIN GROUP` order (at least the
+first). `p` must be a literal from 0 to 1, and the function is not yet
+available with `OVER`. `OBJECT_AGG(k, v)` builds one object per group from
+its non-`NULL` pairs; a key repeated in a group is
+`NOVA_CONSTRAINT_VIOLATION`.
+
+Object functions (`plan/object.rs`) leave out a pair whose key or value is
+SQL `NULL` and keep a JSON `null`. A key given twice, or an `OBJECT_INSERT`
+of an existing key without `TRUE` as the fourth argument, is
+`NOVA_CONSTRAINT_VIOLATION`. `OBJECT_KEYS` returns `ARRAY(VARCHAR)` in the
+variant's key order, and `NULL` for a variant that is not an object.
+`OBJECT_INSERT` and `OBJECT_DELETE` on such a variant are
+`NOVA_TYPE_MISMATCH`. The masks follow Ranger's semantics:
+
+- `MASK_SHAPE` replaces upper-case letters with `X`, lower-case letters with
+  `x` and digits with `n`, for any script.
+- `MASK_HASH` is the hex SHA-256 of the value's text.
+- `MASK_YEAR` keeps only the year: the first instant of that year, in the
+  argument's type.
 
 Date and time functions (`plan/datetime.rs`) follow these rules:
 
@@ -655,8 +681,10 @@ Date and time functions (`plan/datetime.rs`) follow these rules:
   holds.
 - `CONVERT_TIMEZONE(zone, t)` returns the wall-clock `TIMESTAMP` in an IANA
   zone. It reads a `TIMESTAMPTZ` as an instant and a `TIMESTAMP` in the
-  session time zone, which is UTC until session time zones exist
-  (NSQL-SESS-003).
+  session time zone (UTC by default). A `TIMESTAMP` that the session zone
+  skips or shows twice at a daylight-saving change fails with
+  `NOVA_INVALID_CAST`; writing the instant as a `TIMESTAMPTZ` with its offset
+  resolves it (NSQL-TYPE-008).
 - With a format, `TO_DATE`, `TO_TIMESTAMP` and `TO_TIMESTAMPTZ` read strftime
   fields, as `TO_VARCHAR` writes them. Without one, the call is a cast. The
   `TRY_` forms return `NULL` where the plain forms fail with
@@ -685,6 +713,56 @@ replaces each masked column with its mask, cast to the column's type. The
 hook fails closed. A provider error, a missing active role or a mask for an
 unknown column fails the query. `CURRENT_ROLE()` returns the session's
 active role.
+
+Flatten (`plan/flatten.rs`). DataFusion 56 plans a lateral subquery but
+cannot execute one, so `, LATERAL FLATTEN(...)` and `TABLE(FLATTEN(...))` are
+lowered to a lateral marker subquery. In it, `nova$flatten_row(input, ...)`
+binds the input against the relations to its left and gives the alias the
+six output columns. After planning, the join with the marker becomes a
+projection of the left columns and `nova$flatten(input, ...)`, an unnest of
+that list, and the six fields under the alias. A marker with a constant
+input becomes the same pipeline over one row. The input is a `VARIANT`,
+`ARRAY` or `MAP`; a scalar has no elements. `PATH` takes keys and `[n]`
+indexes, output paths are written in that form from the input, and object
+keys come in key order. `seq` numbers the input rows of one call: it is
+unique in the statement but not ordered. `FLATTEN` without `LATERAL` or
+`TABLE()` is `NOVA_SYNTAX_ERROR` (NSQL-QRY-010, NSQL-QRY-011).
+
+Sampling (`plan/sample.rs`). The validator admits only the dialect's
+form on a named table: `SAMPLE (n ROWS)` or `SAMPLE (p PERCENT)` with
+`0 ≤ p ≤ 100`, an optional `SEED (s)`, and the alias after the clause. A
+sample on a subquery or table function stays held (NSQL-VAL-005).
+`TABLESAMPLE` and `REPEATABLE` are rejected synonyms, and method keywords are
+syntax errors. The lowering pass wraps the table in an internal derived table.
+After planning, the operator goes under it: `n ROWS` sorts on a sample key
+and keeps `n` rows, and `p PERCENT` keeps each row whose key is below
+`p/100`. Without a seed the key is `RANDOM()`. With `SEED (s)` it is a hash
+of `s` and the row's values: Arrow row encoding, FNV-1a and a splitmix64
+finish, all portable. The same seed on the same snapshot therefore gives the
+same sample on any machine.
+
+Session statements (`NovaSession::execute`): `USE DATABASE d` resolves
+unqualified names in `d.public`, and `USE SCHEMA s` or `USE SCHEMA d.s` in
+that schema. Both fail with `NOVA_OBJECT_NOT_FOUND` and leave the session
+unchanged when the target does not exist. `CURRENT_DATABASE()` and
+`CURRENT_SCHEMA()` follow them, and an unresolved name is never looked up in
+another schema. `USE ROLE` waits for the Nova policy store, since it must
+check the role's grants.
+
+`ALTER SESSION SET` checks every value before applying any, so a failed
+statement leaves the session unchanged, and `ALTER SESSION UNSET` restores
+the default. `TIMEZONE` takes an IANA zone name. It sets the zone that
+`CURRENT_DATE` and `CURRENT_TIMESTAMP` read the clock in, and a final
+projection shows each `TIMESTAMPTZ` output column in that zone. Only the
+Arrow time zone of the column changes, never the stored instant
+(NSQL-SESS-003). The session keeps the other v1 parameters for the gateway,
+which applies the output formats and the statement timeout where results
+leave the engine.
+
+Quoted identifiers are put in Unicode NFC right after tokenizing, so two
+spellings of one name compare equal everywhere and collide where a name must
+be unique (NSQL-LEX-004). Unquoted identifiers are ASCII, and string literals
+keep their code points.
 
 DataFusion's `enable_ident_normalization` stays on, which gives the lowercase
 folding of Q1 without Nova code. Platform statements (DDL, stream, task,

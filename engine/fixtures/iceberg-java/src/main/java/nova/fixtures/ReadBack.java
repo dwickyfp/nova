@@ -14,28 +14,36 @@ import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.MetadataColumns;
+import org.apache.iceberg.PartitionKey;
+import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
+import org.apache.iceberg.StructLike;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.TableMetadataParser;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.IcebergGenerics;
+import org.apache.iceberg.data.InternalRecordWrapper;
 import org.apache.iceberg.data.Record;
+import org.apache.iceberg.data.parquet.GenericParquetReaders;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DataWriter;
 import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.rest.RESTCatalog;
+import org.apache.iceberg.types.Comparators;
 import org.apache.iceberg.types.TypeUtil;
 
 /**
  * Write gate, Iceberg Java side: loads tables Nova wrote into Polaris, re-parses their
  * metadata, plans every snapshot, checks snapshot summaries and deletion vectors, and writes
  * canonical rows (with row lineage on v3) per snapshot for the Rust test to compare with Nova's
- * reader. With {@code --interop-append <table>} it also commits a Java append on top of Nova's
- * last snapshot.
+ * reader. For a partitioned table it recomputes the partition of every row of every live data
+ * file with Iceberg Java's transforms and reports a file whose rows do not all belong to its
+ * recorded partition. With {@code --interop-append <table>} it also commits a Java append on top
+ * of Nova's last snapshot.
  *
  * <p>Usage: ReadBack out-dir [--interop-append ns.table] ns.table...
  */
@@ -64,6 +72,7 @@ public final class ReadBack {
       List<String> violations = new ArrayList<>();
       StringBuilder snaps = new StringBuilder();
       Long prevEnd = null;
+      java.util.Set<String> partitionChecked = new java.util.HashSet<>();
       List<Snapshot> history = new ArrayList<>();
       t.snapshots().forEach(history::add);
       history.sort((a, b) -> Long.compare(a.sequenceNumber(), b.sequenceNumber()));
@@ -74,6 +83,9 @@ public final class ReadBack {
           for (FileScanTask task : tasks) {
             DataFile f = task.file();
             dataFiles++;
+            PartitionSpec spec = t.specs().get(f.specId());
+            if (!spec.isUnpartitioned() && partitionChecked.add(f.location()))
+              checkPartition(t, spec, t.schemas().get(s.schemaId()), f, s, violations);
             records += f.recordCount();
             for (DeleteFile d : task.deletes()) {
               String key = d.location() + "#" + d.contentOffset();
@@ -129,12 +141,35 @@ public final class ReadBack {
       firstTable = false;
       report.append(String.format(
           "{\"table\":\"%s\",\"format_version\":%d,\"metadata_reparsed\":true,\"next_row_id\":%d,"
-              + "\"violations\":%s,\"snapshots\":[%s]}",
-          name, md.formatVersion(), md.nextRowId(), jsonList(violations), snaps));
+              + "\"partition_checked_files\":%d,\"violations\":%s,\"snapshots\":[%s]}",
+          name, md.formatVersion(), md.nextRowId(), partitionChecked.size(), jsonList(violations),
+          snaps));
     }
     report.append("]}");
     Files.writeString(out.resolve("report.json"), report.toString());
     catalog.close();
+  }
+
+  /** Reports {@code f} when one of its rows belongs to another partition than the file's. */
+  private static void checkPartition(
+      Table t, PartitionSpec spec, Schema schema, DataFile f, Snapshot s, List<String> v)
+      throws Exception {
+    PartitionKey key = new PartitionKey(spec, schema);
+    InternalRecordWrapper wrap = new InternalRecordWrapper(schema.asStruct());
+    java.util.Comparator<StructLike> cmp = Comparators.forType(spec.partitionType());
+    try (CloseableIterable<Record> rows = Parquet.read(t.io().newInputFile(f.location()))
+        .project(schema)
+        .createReaderFunc(fs -> GenericParquetReaders.buildReader(schema, fs))
+        .build()) {
+      for (Record r : rows) {
+        key.partition(wrap.wrap(r));
+        if (cmp.compare(key, f.partition()) != 0) {
+          v.add(s.snapshotId() + ": a row of " + f.location() + " belongs to " + key.toPath()
+              + ", the file is recorded in " + spec.partitionToPath(f.partition()));
+          return;
+        }
+      }
+    }
   }
 
   private static void check(List<String> v, Snapshot s, Map<String, String> sum, String key, long actual) {
