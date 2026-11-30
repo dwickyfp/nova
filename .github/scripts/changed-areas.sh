@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Prints the CI areas a change touches as GitHub step outputs
-# (engine, backend, frontend, notebook = true|false).
+# (engine, engine_stack, backend, frontend, notebook = true|false).
+# engine_stack (the container-backed engine gates) runs only for engine code,
+# not for the native-engine documents the conformance tests read.
 #
 # Every area runs for pushes, merge-queue runs, CI changes, an unreadable diff
 # and any path this script does not classify. Documentation outside the code
@@ -8,11 +10,11 @@
 set -euo pipefail
 
 out="${GITHUB_OUTPUT:-/dev/stdout}"
-engine=false backend=false frontend=false notebook=false
+engine=false engine_stack=false backend=false frontend=false notebook=false
 
 all() {
   echo "changed areas: all ($1)"
-  printf 'engine=true\nbackend=true\nfrontend=true\nnotebook=true\n' >>"$out"
+  printf 'engine=true\nengine_stack=true\nbackend=true\nfrontend=true\nnotebook=true\n' >>"$out"
   exit 0
 }
 
@@ -24,9 +26,10 @@ while IFS= read -r f; do
   [ -n "$f" ] || continue
   case "$f" in
     .github/*) all "CI changed: $f" ;;
-    engine/*) engine=true ;;
-    # The engine conformance tests read these documents.
-    docs/architecture/native-engine/*) engine=true ;;
+    engine/*) engine=true engine_stack=true ;;
+    # The nova-sql conformance tests read these documents.
+    docs/architecture/native-engine/ADR-002-nova-sql-dialect.md \
+      | docs/architecture/native-engine/grammar/*) engine=true ;;
     docker/notebook-runtime/*) notebook=true ;;
     backend/* | docker/* | docker-compose* | patches/* | dev.sh) backend=true ;;
     # The assistant loads these at process start.
@@ -38,6 +41,6 @@ while IFS= read -r f; do
   esac
 done <<<"$files"
 
-echo "changed areas: engine=$engine backend=$backend frontend=$frontend notebook=$notebook"
-printf 'engine=%s\nbackend=%s\nfrontend=%s\nnotebook=%s\n' \
-  "$engine" "$backend" "$frontend" "$notebook" >>"$out"
+echo "changed areas: engine=$engine engine_stack=$engine_stack backend=$backend frontend=$frontend notebook=$notebook"
+printf 'engine=%s\nengine_stack=%s\nbackend=%s\nfrontend=%s\nnotebook=%s\n' \
+  "$engine" "$engine_stack" "$backend" "$frontend" "$notebook" >>"$out"
