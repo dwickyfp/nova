@@ -405,14 +405,25 @@ jobs:
 
       # Maven and the Iceberg Java jars, keyed on the pinned versions, so a
       # run does not depend on Maven Central answering (it rate-limits: 429).
-      - name: Cache Maven and the Iceberg Java jars
-        uses: actions/cache@v4
+      - name: Restore Maven and the Iceberg Java jars
+        id: tools
+        uses: actions/cache/restore@v4
         with:
           path: engine/.tools
-          key: engine-tools-${{ hashFiles('engine/fixtures/generate.sh', 'engine/fixtures/iceberg-java/pom.xml') }}
+          key: engine-tools-${{ hashFiles('engine/fixtures/iceberg-java/pom.xml') }}-mvn-3.9.11
 
       - name: Iceberg Java fixtures and reference rows
+        env:
+          NOVA_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
         run: fixtures/generate.sh
+
+      # Saved right after the download, so a later failing step still keeps it.
+      - name: Save Maven and the Iceberg Java jars
+        if: steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: engine/.tools
+          key: engine-tools-${{ hashFiles('engine/fixtures/iceberg-java/pom.xml') }}-mvn-3.9.11
 
       - name: Start the test stack
         working-directory: engine/test-stack
