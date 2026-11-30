@@ -9,6 +9,7 @@ members = [
   "crates/nova-iceberg-write",
   "crates/nova-testkit",
   "crates/nova-gateway",
+  "crates/nova-policy",
 ]
 
 [workspace.package]

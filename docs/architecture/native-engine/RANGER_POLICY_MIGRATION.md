@@ -98,3 +98,38 @@ writes:
 The exit status is 0 for an empty report and 3 otherwise. A non-empty report
 needs an owner decision before cutover. Nothing is applied: the plan is
 applied through the Nova gateway when the policy engine exists (W3).
+
+## Loading the plan into the policy engine
+
+The `nova-policy` crate (`engine/crates/nova-policy`) loads the plan as it is
+written. `Governance::load` reads the statements in order, and
+`NovaPolicy::compile` compiles each row access and masking policy through the
+Nova planner. The result is the planner's `PolicyProvider`. The crate's tests
+load a plan in this tool's output form and run queries under each role.
+
+Loading fails closed and refuses the whole script when:
+
+- a statement is not a role, grant or policy statement;
+- a name is not fully qualified;
+- a role or policy is missing, or a role grant makes a cycle;
+- a table already has a row access policy, or a column already has a mask;
+- a policy does not compile on its table.
+
+How the engine applies the plan:
+
+- **Reads.** A role reads a table when it, or a role it inherits, has `USAGE`
+  on the database and the schema and `SELECT` on the table or on all tables
+  in the schema. `ACCOUNTADMIN` exists but has no privilege that is not
+  granted to it.
+- **Policy branches.** The `CASE` branch is chosen by the active role alone
+  (`CURRENT_ROLE()`), never by inherited roles. A role no branch names reads
+  `ELSE`.
+- **Masks.** A masked value replaces the column wherever the query reads it,
+  in filters as well as in output.
+
+Open decision, name case: the plan writes names unquoted, and Nova folds
+unquoted names to lowercase (ADR-002 Q1). A Ranger role `ANALYST` therefore
+becomes `analyst`, and a Nova session must assert that folded name. The
+policy engine compares names exactly, so an assertion for `ANALYST` is
+refused. Before cutover, either the tool quotes names whose case matters, or
+the app asserts the folded role name.
