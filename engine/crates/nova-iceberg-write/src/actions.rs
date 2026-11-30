@@ -45,6 +45,9 @@ use crate::producer::{Change, LiveEntry, SpecFile, delete_key, live_files};
 use crate::row_level::{self, RowLevelMode, RowLevelOp};
 use crate::txn::{CommitReport, Coordinator, Txn};
 
+/// The error of a DELETE or UPDATE that matched no row (nothing committed).
+pub const NO_ROWS_MATCHED: &str = "no rows matched";
+
 /// Selects rows of a batch (table columns plus `_pos` and, on v3, lineage).
 pub type RowPredicate = Arc<dyn Fn(&RecordBatch) -> Result<BooleanArray> + Send + Sync>;
 /// Returns the new version of the given (matching) rows, same columns.
@@ -240,8 +243,8 @@ async fn rewrite_cow(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRep
         }
     }
     if change.removed_data.is_empty() && change.added_data.is_empty() {
-        c.abort(&mut txn, "no rows matched").await?;
-        return Err(Error::new(ErrorKind::DataInvalid, "no rows matched"));
+        c.abort(&mut txn, NO_ROWS_MATCHED).await?;
+        return Err(Error::new(ErrorKind::DataInvalid, NO_ROWS_MATCHED));
     }
     c.commit(&mut txn, change).await
 }
@@ -388,8 +391,8 @@ async fn row_delta(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRepor
     };
     let inserted: Vec<RecordBatch> = inserted.into_iter().filter(|b| b.num_rows() > 0).collect();
     if dvs.is_empty() && change.added_deletes.is_empty() && inserted.is_empty() {
-        c.abort(&mut txn, "no rows matched").await?;
-        return Err(Error::new(ErrorKind::DataInvalid, "no rows matched"));
+        c.abort(&mut txn, NO_ROWS_MATCHED).await?;
+        return Err(Error::new(ErrorKind::DataInvalid, NO_ROWS_MATCHED));
     }
     if !dvs.is_empty() {
         let puffin = format!(
