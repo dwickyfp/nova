@@ -7,6 +7,46 @@ set -eu
 cd "$(dirname "$0")"
 set -a; . ./.env; set +a
 umask 077
+
+# The engine's database: roles, schema and migrations. SQL goes to psql on
+# stdin (never in arguments), so the passwords stay out of process lists.
+psql_as() { docker compose exec -T catalog-db psql -q -v ON_ERROR_STOP=1 -U "$1" -d "$2"; }
+psql_as catalog_admin polaris <<SQL
+SELECT 'CREATE ROLE nova_engine_owner LOGIN'
+  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nova_engine_owner') \gexec
+SELECT 'CREATE ROLE nova_engine_app LOGIN'
+  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nova_engine_app') \gexec
+ALTER ROLE nova_engine_owner PASSWORD '$NOVA_ENGINE_DB_OWNER_PASSWORD';
+ALTER ROLE nova_engine_app PASSWORD '$NOVA_ENGINE_DB_APP_PASSWORD';
+SELECT 'CREATE DATABASE nova_engine OWNER nova_engine_owner'
+  WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'nova_engine') \gexec
+REVOKE ALL ON DATABASE nova_engine FROM PUBLIC;
+GRANT CONNECT ON DATABASE nova_engine TO nova_engine_owner, nova_engine_app;
+SQL
+psql_as nova_engine_owner nova_engine <<'SQL'
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA IF NOT EXISTS nova_engine AUTHORIZATION nova_engine_owner;
+GRANT USAGE ON SCHEMA nova_engine TO nova_engine_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA nova_engine
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO nova_engine_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA nova_engine
+  GRANT USAGE, SELECT ON SEQUENCES TO nova_engine_app;
+CREATE TABLE IF NOT EXISTS nova_engine.schema_migrations (
+  name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
+REVOKE ALL ON nova_engine.schema_migrations FROM nova_engine_app;
+SQL
+applied=0
+for f in ../crates/*/migrations/*.sql; do
+  name="$(basename "$(dirname "$(dirname "$f")")")/$(basename "$f")"
+  done_already=$(echo "SELECT 1 FROM nova_engine.schema_migrations WHERE name = '$name'" \
+    | docker compose exec -T catalog-db psql -tA -U nova_engine_owner -d nova_engine)
+  [ -n "$done_already" ] && continue
+  { echo "BEGIN;"; cat "$f"; echo "INSERT INTO nova_engine.schema_migrations (name) VALUES ('$name'); COMMIT;"; } \
+    | psql_as nova_engine_owner nova_engine
+  applied=$((applied + 1))
+done
+echo "nova_engine: $applied migration(s) applied"
+
 exec python3 -I - <<'PY'
 import json, os, time, urllib.error, urllib.parse, urllib.request
 

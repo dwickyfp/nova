@@ -1,7 +1,8 @@
 //! Vended, table-scoped storage credentials (ADR-003 M1 addendum, Q2).
 //!
 //! Against the production-shaped catalog stack: no engine process holds a
-//! storage key. The coordinator writes as the writer principal; three
+//! storage key. The coordinator writes as the writer principal and keeps its
+//! intents in the engine's PostgreSQL database; three
 //! executors each authenticate as the executor principal (reads) and the
 //! writer principal (write tasks) and load their own short-lived credentials
 //! per table; the client and the scheduler (which plans physically) each run
@@ -93,7 +94,9 @@ async fn executors_load_their_own_vended_credentials() {
                 .await
                 .unwrap(),
         ),
-        store: IntentStore::open(intent_dir("vended")).unwrap(),
+        store: IntentStore::postgres(&stack.engine_db_config())
+            .await
+            .unwrap(),
         profiles: coordinator_profiles.clone(),
         profile: LAKE_WRITE.into(),
     };
