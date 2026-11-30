@@ -31,6 +31,7 @@ from app.modules.auth.exceptions import (
     SignInUnavailableError,
     WeakPasswordError,
 )
+from app.sql_frontend.engine import current_engine
 
 logger = logging.getLogger(__name__)
 
@@ -94,9 +95,9 @@ class AuthService:
     async def _resolve_security_state(self, username: str, password: str) -> dict:
         """Resolve and verify the explicit default role on a real user session."""
         try:
-            async with db.user_conn(username=username, password=password) as conn:
+            async with current_engine().connect_as_caller(username, password) as session:
                 active_role, assignments = await role_activation_service.activate(
-                    conn, principal=username, requested_role=None
+                    session.handle, principal=username, requested_role=None
                 )
         except RoleActivationError as exc:
             raise InvalidCredentialsError(str(exc)) from exc
@@ -236,9 +237,11 @@ class AuthService:
 
         password = decrypt_password(session["encrypted_password"])
         try:
-            async with db.user_conn(session["username"], password) as conn:
+            async with current_engine().connect_as_caller(
+                session["username"], password
+            ) as engine_session:
                 active_role, assignments = await role_activation_service.activate(
-                    conn,
+                    engine_session.handle,
                     principal=session["username"],
                     requested_role=requested_role,
                 )

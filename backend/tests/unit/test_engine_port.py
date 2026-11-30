@@ -170,6 +170,18 @@ def _calls_user_conn(source: str) -> list[int]:
     return lines
 
 
+#: Modules whose caller sessions go through the port but which still open a
+#: driver connection for another purpose: sign-in verifies credentials and reads
+#: grants with its own short timeout, before any Nova session exists.
+CALLER_SESSIONS_ONLY = ("modules/auth/service.py",)
+
+
+@pytest.mark.parametrize("module", CALLER_SESSIONS_ONLY)
+def test_role_activation_sessions_go_through_the_port(module: str) -> None:
+    source = (APP / module).read_text(encoding="utf-8")
+    assert _calls_user_conn(source) == [], f"{module} opens a caller session past the port"
+
+
 @pytest.mark.parametrize("module", MIGRATED)
 def test_migrated_modules_open_caller_sessions_through_the_port(module: str) -> None:
     source = (APP / module).read_text(encoding="utf-8")
