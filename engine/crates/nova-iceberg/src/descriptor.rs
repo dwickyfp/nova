@@ -77,6 +77,13 @@ pub struct TableBinding {
     /// empty reads every file. Compaction reads one group this way.
     #[prost(string, repeated, tag = "10")]
     pub data_files: Vec<String>,
+    /// Bound to the current state of the metadata file, not to a snapshot
+    /// by ID: read with the table's current schema, as Iceberg reads the
+    /// current table. `snapshot_id` is the metadata's current snapshot, or
+    /// 0 when the table has none (it reads no rows). Time travel binds a
+    /// snapshot and reads with the schema it was written with.
+    #[prost(bool, tag = "11")]
+    pub current: bool,
 }
 
 /// The distributed scan: one entry per output partition. Carried scheduler -> executors.

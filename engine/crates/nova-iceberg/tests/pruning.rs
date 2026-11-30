@@ -205,7 +205,7 @@ async fn pruned_scans_return_the_oracle_rows() {
             target_partitions: 6,
             target_split_bytes: 64 * 1024,
             row_lineage: false,
-            data_files: vec![],
+            ..BindOptions::default()
         };
         let provider = Arc::new(
             NovaIcebergTableProvider::bind(

@@ -21,6 +21,6 @@ pub mod task;
 
 pub use codec::{NovaLogicalCodec, NovaPhysicalCodec, PayloadObserver};
 pub use exec::{NovaDistributedIcebergScanExec, NovaSliceableResolver};
-pub use planner::BindOptions;
+pub use planner::{BindOptions, ReadSchema};
 pub use provider::NovaIcebergTableProvider;
 pub use storage::{ObjectInfo, StorageProfile, StorageProfiles};
