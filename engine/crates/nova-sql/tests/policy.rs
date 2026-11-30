@@ -190,6 +190,17 @@ fn script(
     role: Option<&str>,
     statements: &[&str],
 ) -> Vec<Result<Vec<String>, ErrorCode>> {
+    script_with(user, role, false, statements)
+}
+
+/// As [`script`]; with `fixed`, the session's role is fixed as for a
+/// session opened by an identity assertion.
+fn script_with(
+    user: Option<&str>,
+    role: Option<&str>,
+    fixed: bool,
+    statements: &[&str],
+) -> Vec<Result<Vec<String>, ErrorCode>> {
     let user = user.map(str::to_owned);
     let role = role.map(str::to_owned);
     let statements: Vec<String> = statements.iter().map(|s| s.to_string()).collect();
@@ -202,6 +213,9 @@ fn script(
             let mut s = session(role.as_deref());
             if let Some(u) = user {
                 s.set_user(u);
+            }
+            if fixed {
+                s.fix_role();
             }
             statements
                 .iter()
@@ -263,6 +277,20 @@ fn nsql_sess_001_use_role_switches_only_to_granted_roles() {
     let out = script(
         None,
         Some("analyst"),
+        &["use role auditor", "select current_role()"],
+    );
+    assert_eq!(out[0], Err(ErrorCode::PermissionDenied));
+    assert_eq!(out[1], Ok(vec!["analyst".into()]));
+}
+
+/// A session whose role an identity assertion fixed refuses `USE ROLE`,
+/// even to a granted role, and keeps its role.
+#[test]
+fn a_fixed_role_refuses_use_role() {
+    let out = script_with(
+        Some("alice"),
+        Some("analyst"),
+        true,
         &["use role auditor", "select current_role()"],
     );
     assert_eq!(out[0], Err(ErrorCode::PermissionDenied));

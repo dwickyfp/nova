@@ -242,3 +242,9 @@ to 1105.
   with Lane C.
 - **Session close**: the `CloseSession` action is served. Transaction
   rollback on close follows with gateway transactions.
+- **Fixed roles**: a gateway session opened for an identity assertion
+  ([IDENTITY_ASSERTION.md](IDENTITY_ASSERTION.md)) fixes its role. `USE ROLE`
+  on it is `NOVA_PERMISSION_DENIED`, even for a granted role, because the
+  role is bound to the caller's security context version; the app switches
+  roles by opening a new session. Done in the gateway
+  (`Sessions::open_fixed_role`); the assertion verifier follows.

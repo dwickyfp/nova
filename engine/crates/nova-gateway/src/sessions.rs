@@ -106,10 +106,25 @@ impl Sessions {
         }
     }
 
-    /// Opens a session for `principal`; returns its bearer token.
-    pub fn open(&self, principal: Principal, mut nova: NovaSession) -> String {
+    /// Opens a session for `principal`; returns its bearer token. The
+    /// session may switch roles with `USE ROLE`.
+    pub fn open(&self, principal: Principal, nova: NovaSession) -> String {
+        self.open_with(principal, nova, false)
+    }
+
+    /// Opens a session whose role is fixed: `USE ROLE` is refused. For
+    /// sessions opened by an identity assertion, which binds the role to the
+    /// caller's security context version (IDENTITY_ASSERTION.md).
+    pub fn open_fixed_role(&self, principal: Principal, nova: NovaSession) -> String {
+        self.open_with(principal, nova, true)
+    }
+
+    fn open_with(&self, principal: Principal, mut nova: NovaSession, fixed: bool) -> String {
         nova.set_user(principal.user.clone());
         nova.set_role(principal.role.clone());
+        if fixed {
+            nova.fix_role();
+        }
         let token = uuid::Uuid::new_v4().simple().to_string();
         let session = Arc::new(GatewaySession {
             principal,
@@ -177,6 +192,29 @@ mod tests {
         let expired = Sessions::new(Duration::ZERO);
         let t = expired.open(alice(), NovaSession::new());
         assert!(expired.find(&t).is_none());
+    }
+
+    #[test]
+    fn a_fixed_role_session_refuses_use_role() {
+        let live = Sessions::new(Duration::from_secs(60));
+        let fixed = live
+            .find(&live.open_fixed_role(alice(), NovaSession::new()))
+            .unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let mut nova = rt.block_on(fixed.nova.lock());
+        let refused = rt.block_on(nova.execute("use role auditor")).unwrap_err();
+        assert_eq!(refused.code, nova_sql::ErrorCode::PermissionDenied);
+        let role = rt.block_on(nova.execute("select current_role()")).unwrap();
+        let role = arrow::util::display::ArrayFormatter::try_new(
+            role[0].column(0).as_ref(),
+            &Default::default(),
+        )
+        .unwrap()
+        .value(0)
+        .to_string();
+        assert_eq!(role, "analyst");
     }
 
     #[test]

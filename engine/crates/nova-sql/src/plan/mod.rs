@@ -85,6 +85,9 @@ pub struct NovaSession {
     role: Option<String>,
     /// The store revision `USE ROLE` checked the active role against.
     role_revision: Option<String>,
+    /// Whether the role was fixed by the identity that opened the session,
+    /// so `USE ROLE` is refused.
+    role_fixed: bool,
     policy: Option<Arc<dyn policy::PolicyProvider>>,
     /// Session parameters set by `ALTER SESSION SET`, by upper-case key.
     parameters: BTreeMap<String, PropertyValue>,
@@ -155,6 +158,7 @@ impl NovaSession {
             user: None,
             role: None,
             role_revision: None,
+            role_fixed: false,
             policy: None,
             parameters: BTreeMap::new(),
             account_parameters: BTreeMap::new(),
@@ -170,6 +174,14 @@ impl NovaSession {
             .register_udf(context::current_role(Some(role.clone())));
         self.role = Some(role);
         self.role_revision = None;
+    }
+
+    /// Fixes the active role: `USE ROLE` is refused from now on. For
+    /// sessions opened by an identity assertion, whose role is bound to the
+    /// caller's security context version; a role switch opens a new session
+    /// (IDENTITY_ASSERTION.md).
+    pub fn fix_role(&mut self) {
+        self.role_fixed = true;
     }
 
     /// Sets the signed-in user that `CURRENT_USER()` returns.
@@ -609,6 +621,13 @@ impl NovaSession {
     /// store, without a user, or when the role is not granted; the refusal
     /// does not say whether the role exists.
     fn use_role(&mut self, role: &Ident) -> Result<()> {
+        if self.role_fixed {
+            return Err(NovaError::new(
+                ErrorCode::PermissionDenied,
+                "the session's role cannot change",
+            )
+            .with_hint("switch roles in Nova; the new role opens a new session"));
+        }
         let name = match role.quote_style {
             None => role.value.to_lowercase(),
             Some(_) => role.value.clone(),
