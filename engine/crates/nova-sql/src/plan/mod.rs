@@ -264,8 +264,9 @@ impl NovaSession {
     }
 
     /// Runs one statement: `USE DATABASE` and `USE SCHEMA` change where
-    /// unqualified names resolve; a query returns its batches. Every error
-    /// carries the statement's query ID and a position.
+    /// unqualified names resolve; a query returns its batches, at least one,
+    /// so an empty result still has its schema. Every error carries the
+    /// statement's query ID and a position.
     pub async fn execute(&mut self, sql: &str) -> Result<Vec<RecordBatch>> {
         let id = self.begin_statement();
         self.run_statement(sql).await.map_err(|e| tagged(e, &id))
@@ -331,9 +332,17 @@ impl NovaSession {
                     .execute_logical_plan(plan)
                     .await
                     .map_err(engine_error)?;
-                df.collect()
+                // A result always carries its schema, even with no rows.
+                let schema = Arc::new(df.schema().as_arrow().clone());
+                let batches = df
+                    .collect()
                     .await
-                    .map_err(|e| engine_error(e).at_if_unset(Some(stmt.position)))
+                    .map_err(|e| engine_error(e).at_if_unset(Some(stmt.position)))?;
+                if batches.is_empty() {
+                    Ok(vec![RecordBatch::new_empty(schema)])
+                } else {
+                    Ok(batches)
+                }
             }
             other => Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,

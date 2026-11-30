@@ -3503,6 +3503,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-gateway"
+version = "0.0.0"
+dependencies = [
+ "arrow",
+ "arrow-flight",
+ "async-trait",
+ "base64 0.22.1",
+ "datafusion",
+ "futures",
+ "nova-sql",
+ "prost",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "uuid",
+]
+
+[[package]]
 name = "nova-iceberg"
 version = "0.0.0"
 dependencies = [
