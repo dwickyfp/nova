@@ -30,8 +30,9 @@ import contextlib
 import re
 import threading
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import partial
+from types import MappingProxyType
 from typing import Any
 
 import pyarrow as pa
@@ -133,42 +134,56 @@ def _update_count(data: bytes) -> int:
 # ── errors ─────────────────────────────────────────────────────────────
 
 
-@dataclass(frozen=True)
 class GatewayFailure(Exception):
     """A statement or sign-in the gateway refused or failed.
 
     ``message`` is the Nova message; ``fields`` holds the ``nova-*`` metadata
     by name without the prefix (``code``, ``sqlstate``, ``query-id``, …).
+    A plain exception with read-only properties: Python sets
+    ``__traceback__`` and ``__context__`` as an exception propagates, which a
+    frozen dataclass would refuse.
     """
 
-    message: str
-    fields: Mapping[str, str] = field(default_factory=dict)
+    def __init__(self, message: str, fields: Mapping[str, str] | None = None) -> None:
+        super().__init__(message)
+        self._message = message
+        self._fields: Mapping[str, str] = MappingProxyType(dict(fields or {}))
 
     def __str__(self) -> str:
-        return self.message
+        return self._message
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(message={self._message!r}, fields={dict(self._fields)!r})"
+
+    @property
+    def message(self) -> str:
+        return self._message
+
+    @property
+    def fields(self) -> Mapping[str, str]:
+        return self._fields
 
     @property
     def code(self) -> str | None:
-        return self.fields.get("code")
+        return self._fields.get("code")
 
     @property
     def sqlstate(self) -> str | None:
-        return self.fields.get("sqlstate")
+        return self._fields.get("sqlstate")
 
     @property
     def query_id(self) -> str | None:
-        return self.fields.get("query-id")
+        return self._fields.get("query-id")
 
     @property
     def retryable(self) -> str | None:
-        return self.fields.get("retryable")
+        return self._fields.get("retryable")
 
     @property
     def hint(self) -> str | None:
-        return self.fields.get("hint")
+        return self._fields.get("hint")
 
 
-@dataclass(frozen=True)
 class GatewaySessionExpired(GatewayFailure):
     """The gateway session is gone; sign a new assertion and open another.
 
@@ -178,7 +193,19 @@ class GatewaySessionExpired(GatewayFailure):
     statement's outcome is unknown and it is never replayed.
     """
 
-    before_statement: bool = False
+    def __init__(
+        self,
+        message: str,
+        fields: Mapping[str, str] | None = None,
+        *,
+        before_statement: bool = False,
+    ) -> None:
+        super().__init__(message, fields)
+        self._before_statement = before_statement
+
+    @property
+    def before_statement(self) -> bool:
+        return self._before_statement
 
 
 class GatewaySignInRefused(GatewayFailure):

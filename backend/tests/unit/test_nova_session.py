@@ -12,7 +12,6 @@ import base64
 import json
 import re
 import shutil
-import threading
 
 import pyarrow as pa
 import pyarrow.flight as flight
@@ -113,9 +112,7 @@ class Gateway(FakeGateway):
 
 @pytest.fixture
 def server():
-    fake = Gateway()
-    thread = threading.Thread(target=fake.serve, daemon=True)
-    thread.start()
+    fake = Gateway()  # runs from construction; see test_gateway_client.server
     try:
         yield fake
     finally:
@@ -225,11 +222,13 @@ async def test_cursors_fetch_tuples_or_dicts_batch_by_batch(session) -> None:
 
 
 async def test_the_active_role_is_fixed_for_the_session(session) -> None:
+    # Role names are folded to lowercase, as Nova stores them (ADR-002 Q1).
     assert await session.activate_role(None) == (
-        "ANALYST",
-        RoleAssignments(("ANALYST",), "ANALYST"),
+        "analyst",
+        RoleAssignments(("analyst",), "analyst"),
     )
-    assert (await session.activate_role("ANALYST"))[0] == "ANALYST"
+    assert (await session.activate_role("ANALYST"))[0] == "analyst"
+    assert (await session.activate_role("analyst"))[0] == "analyst"
     with pytest.raises(RoleActivationError):
         await session.activate_role("ADMIN")
 
@@ -243,7 +242,7 @@ async def test_select_database_validates_the_name(server, session) -> None:
 
 def test_discard_closes_the_gateway_session_and_repr_hides_it(server, session) -> None:
     assert session.principal == "alice" and session.is_engine_session
-    assert repr(session) == "NovaSession(principal='alice', role='ANALYST')"
+    assert repr(session) == "NovaSession(principal='alice', role='analyst')"
     with session.wire_values(True) as applied:
         assert applied is False
     session.discard()
@@ -283,9 +282,10 @@ async def test_open_nova_session_signs_one_identity_and_opens_its_session(
     )
     header, claims = _claims(signed[0])
     assert header["kid"] == "k1" and header["typ"] == "nova-assertion+jwt"
+    # The asserted role is folded to lowercase, as Nova stores role names.
     assert (claims["sub"], claims["role"], claims["scv"], claims["sid"], claims["kind"]) == (
         "alice",
-        "ANALYST",
+        "analyst",
         7,
         "sid-1",
         "user",
@@ -609,3 +609,22 @@ async def test_a_refused_renewal_reads_as_an_engine_refusal(server, client, monk
     with pytest.raises(StarRocksError, match="refused the caller's identity"):
         await session.execute("SELECT * FROM orders", role="ANALYST")
     assert _ran(server, "SELECT * FROM orders") == 0
+
+
+def test_a_gateway_failure_leaves_a_with_block_intact() -> None:
+    """Python sets ``__traceback__`` on an exception leaving a ``with`` block
+    of a ``contextmanager``; a frozen failure used to refuse it and turn the
+    error into ``FrozenInstanceError``."""
+    from contextlib import contextmanager
+
+    from app.sql_frontend.engine.gateway import GatewayFailure, GatewaySessionExpired
+
+    @contextmanager
+    def block():
+        yield
+
+    for failure in (GatewayFailure("engine unavailable"), GatewaySessionExpired("gone")):
+        with pytest.raises(type(failure)) as raised, block():
+            raise failure
+        assert raised.value is failure and raised.value.__traceback__ is not None
+        assert failure in {failure}  # hashable by identity

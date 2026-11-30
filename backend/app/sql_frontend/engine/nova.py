@@ -34,7 +34,7 @@ import pyarrow as pa
 from app.common.identifiers import check_identifier
 from app.common.sql_guard import strip_sql_comments
 from app.core.exceptions import StarRocksError
-from app.sql_frontend.engine.assertion import AssertionKey, Kind, sign_assertion
+from app.sql_frontend.engine.assertion import AssertionKey, Kind, fold_role, sign_assertion
 from app.sql_frontend.engine.gateway import (
     GatewayClient,
     GatewayFailure,
@@ -207,7 +207,7 @@ class NovaSession:
         reopen: Callable[[], GatewaySession] | None = None,
     ) -> None:
         self._principal = principal
-        self._role = role
+        self._role = fold_role(role)
         self._gateway = gateway
         self._reopen = reopen
         self._database: str | None = None
@@ -259,7 +259,7 @@ class NovaSession:
     def _require_role(self, role: str | None) -> None:
         if not role:
             raise StarRocksError("User-data execution requires exactly one explicit active role")
-        if role != self._role:
+        if fold_role(role) != self._role:
             raise StarRocksError("This session's active role is fixed; switch roles through Nova")
 
     async def execute(
@@ -351,7 +351,7 @@ class NovaSession:
         )
 
         wanted = requested_role or known_default_role or self._role
-        if wanted != self._role:
+        if fold_role(wanted) != self._role:
             raise RoleActivationError(
                 "This session's active role is fixed; switch roles through Nova"
             )
@@ -374,10 +374,15 @@ def open_nova_session(
 ) -> NovaSession:
     """Sign an assertion for this identity and open its gateway session.
 
+    The only place Nova builds an assertion: the role is folded to lowercase
+    here, as Nova stores role names (``fold_role``).
+
     The session renews itself the same way when the gateway expires it: each
     renewal signs a new assertion (a new ``jti``) for the same identity.
     Blocking (a Flight handshake); async callers use ``asyncio.to_thread``.
     """
+
+    role = fold_role(role)
 
     def sign_in() -> GatewaySession:
         assertion = sign_assertion(

@@ -37,6 +37,16 @@ MAX_LIFETIME_SECONDS = 60
 Kind = Literal["user", "service"]
 
 
+def fold_role(role: str) -> str:
+    """A role name as Nova stores it: lowercase (ADR-002 Q1).
+
+    Nova folds unquoted names to lowercase and role names are never quoted,
+    so a Nova session asserts the folded name; the policy engine compares
+    names exactly. The Ranger migration folds role names the same way.
+    """
+    return role.lower()
+
+
 class AssertionRefused(ValueError):
     """The identity cannot be asserted; nothing was signed."""
 

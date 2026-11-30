@@ -14,7 +14,6 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
-import threading
 
 import pyarrow as pa
 import pyarrow.flight as flight
@@ -154,9 +153,12 @@ class FakeGateway(flight.FlightServerBase):
 
 @pytest.fixture
 def server():
+    # A Flight server runs from construction; serve() is never called. Its
+    # ServeWithSignals registers the server in Arrow's process-wide
+    # ``running_instance_``, and the signal thread of a server shut down
+    # without joining it then shuts down whichever server is registered: on a
+    # busy runner, the next test's (Arrow 24 server.cc, WaitForSignals).
     fake = FakeGateway()
-    thread = threading.Thread(target=fake.serve, daemon=True)
-    thread.start()
     try:
         yield fake
     finally:
