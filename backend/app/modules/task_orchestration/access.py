@@ -5,7 +5,6 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.core.security import decrypt_password
-from app.modules.access_control.role_activation import role_activation_service
 from app.sql_frontend.engine import current_engine
 
 ADMIN_ROLES = frozenset({"ACCOUNTADMIN", "user_admin", "security_admin"})
@@ -44,9 +43,7 @@ async def verify_active_role(user: dict[str, Any]) -> None:
     try:
         password = decrypt_password(user["encrypted_password"])
         async with current_engine().connect_as_caller(user["username"], password) as session:
-            await role_activation_service.activate(
-                session.handle, principal=user["username"], requested_role=role
-            )
+            await session.activate_role(role)
     except Exception:
         raise HTTPException(
             403, "Your active role is no longer available. Select a role again."

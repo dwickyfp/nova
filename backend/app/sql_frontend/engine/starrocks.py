@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
 
 if TYPE_CHECKING:
+    from app.modules.access_control.role_activation import RoleAssignments
     from app.modules.query.repository import QueryResult, RowSink
     from app.sql_frontend.binding.models import BoundColumn
     from app.sql_frontend.binding.starrocks import StarRocksCatalogProvider
@@ -79,6 +80,25 @@ class StarRocksSession:
             start=time.monotonic(),
             row_sink=row_sink,
             parameters=parameters,
+        )
+
+    def cursor(self, *, streaming: bool = False) -> Any:
+        if streaming:
+            import asyncmy.cursors  # type: ignore[import-untyped]
+
+            return self._handle.cursor(asyncmy.cursors.SSCursor)
+        return self._handle.cursor()
+
+    async def activate_role(
+        self, requested_role: str | None, *, known_default_role: str | None = None
+    ) -> tuple[str, RoleAssignments]:
+        from app.modules.access_control.role_activation import role_activation_service
+
+        return await role_activation_service.activate(
+            self._handle,
+            principal=self._principal,
+            requested_role=requested_role,
+            known_default_role=known_default_role,
         )
 
     def __repr__(self) -> str:  # never the handle: it can carry connection state
