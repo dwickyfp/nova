@@ -163,6 +163,21 @@ impl IntentStore {
         }
     }
 
+    /// Reader snapshot pins in the same database. Only the PostgreSQL store
+    /// can protect a snapshot from expiry; the file store refuses.
+    pub fn snapshot_pins(&self) -> Result<crate::pins::SnapshotPins> {
+        match self {
+            Self::Postgres(s) => Ok(crate::pins::SnapshotPins::new(
+                s.client.clone(),
+                s.schema.clone(),
+            )),
+            Self::File(_) => Err(Error::new(
+                ErrorKind::FeatureUnsupported,
+                "snapshot pins need the PostgreSQL store",
+            )),
+        }
+    }
+
     /// Sets the commit-gate lease (PostgreSQL store).
     pub fn with_gate_ttl(self, ttl: Duration) -> Self {
         match self {

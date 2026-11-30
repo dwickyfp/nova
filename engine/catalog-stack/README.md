@@ -62,6 +62,14 @@ fenced before it sends anything (TX2-005). A known outcome resolves the
 dispatch. An unresolved dispatch whose lease ran out freezes the table for
 every other transaction until that transaction is recovered.
 
+`snapshot_pins` and `snapshot_pin_gates` hold reader pins (Storage Safety
+spec, reader acquisition). A query pins each snapshot it reads, renews the pin
+while it runs and releases it at the end. Snapshot expiry first blocks new pins
+on its candidates, then keeps every candidate that an active pin protects, and
+after its catalog commit refuses pins on the removed snapshots for good. A pin
+whose heartbeat lapsed still protects its snapshot until an operator reclaims
+it after fencing its owner.
+
 ## Credential vending
 
 The catalog is S3 with STS. When an engine process loads a table with the
