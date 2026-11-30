@@ -116,6 +116,9 @@ class FakeGateway(flight.FlightServerBase):
                 "nova-hint-bin": "did you mean café?".encode(),
             })
             raise flight.FlightServerError("syntax error: unexpected SELEC")
+        if query.startswith("SHOW "):
+            # Statuses such as UNIMPLEMENTED reach the client as Arrow errors.
+            raise pa.ArrowNotImplementedError("the session does not run show statements yet")
         table = pa.table({"n": pa.array([1, 2, 3], pa.int64())})
         handle = f"q-{len(self.statements)}".encode()
         self.results[handle] = table
@@ -200,6 +203,14 @@ def test_a_nova_error_keeps_its_code_sqlstate_and_query_id(server, client) -> No
     )
     assert error.fields["line"] == "1" and error.fields["column"] == "1"
     assert error.hint == "did you mean café?"  # read from nova-hint-bin, UTF-8
+
+
+def test_a_status_without_nova_fields_is_still_a_gateway_failure(server, client) -> None:
+    session = client.open_session(server.accepted_assertion)
+    with pytest.raises(GatewayFailure) as failed:
+        session.query("SHOW TABLES")
+    assert str(failed.value) == "the session does not run show statements yet"
+    assert failed.value.code is None and not isinstance(failed.value, GatewaySessionExpired)
 
 
 def test_an_expired_session_asks_for_a_new_assertion(server, client) -> None:
