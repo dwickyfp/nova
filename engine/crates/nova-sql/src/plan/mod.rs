@@ -16,6 +16,7 @@
 //! Nova's. The conformance tests in `tests/planner.rs` check the results.
 
 mod lower;
+mod semantics;
 pub mod types;
 mod variant;
 
@@ -27,7 +28,7 @@ use datafusion::common::{DataFusionError, SchemaError};
 use datafusion::execution::{SessionStateBuilder, SessionStateDefaults};
 use datafusion::logical_expr::LogicalPlan;
 use datafusion::logical_expr::planner::ExprPlanner;
-use datafusion::optimizer::Analyzer;
+use datafusion::optimizer::{Analyzer, AnalyzerRule};
 use datafusion::prelude::{DataFrame, SessionConfig, SessionContext};
 use datafusion::sql::parser::Statement as DfStatement;
 use sqlparser::ast::Query;
@@ -62,11 +63,20 @@ impl Default for NovaSession {
 impl NovaSession {
     /// A session whose unqualified names resolve in `nova.public`.
     pub fn new() -> Self {
-        let config = SessionConfig::new().with_default_catalog_and_schema("nova", "public");
+        // A numeric literal with a decimal point is an exact DECIMAL.
+        let config = SessionConfig::new()
+            .with_default_catalog_and_schema("nova", "public")
+            .set_bool("datafusion.sql_parser.parse_float_as_decimal", true);
         let mut expr_planners: Vec<Arc<dyn ExprPlanner>> = vec![Arc::new(variant::NovaExprPlanner)];
         expr_planners.extend(SessionStateDefaults::default_expr_planners());
-        let mut analyzer_rules = Analyzer::new().rules;
-        analyzer_rules.insert(0, Arc::new(variant::NovaVariantCasts));
+        // Nova rules that see the written types run before type coercion;
+        // checked arithmetic runs after it, on the coerced operands.
+        let mut analyzer_rules: Vec<Arc<dyn AnalyzerRule + Send + Sync>> = vec![
+            Arc::new(variant::NovaVariantCasts),
+            Arc::new(semantics::NovaStrictTypes),
+        ];
+        analyzer_rules.extend(Analyzer::new().rules);
+        analyzer_rules.push(Arc::new(semantics::NovaCheckedArithmetic));
         let state = SessionStateBuilder::new()
             .with_config(config)
             .with_default_features()
@@ -77,6 +87,11 @@ impl NovaSession {
         let ctx = SessionContext::new_with_state(state);
         for f in variant::udfs() {
             ctx.register_udf(f);
+        }
+        for name in ["greatest", "least"] {
+            if let Some(f) = ctx.state().scalar_functions().get(name).cloned() {
+                ctx.register_udf(semantics::null_strict(f));
+            }
         }
         NovaSession { ctx }
     }
@@ -149,10 +164,19 @@ pub fn engine_error(e: DataFusionError) -> NovaError {
     let root = e.find_root();
     match root {
         DataFusionError::SchemaError(s, _) => match s.as_ref() {
-            SchemaError::FieldNotFound { field, .. } => NovaError::new(
-                ErrorCode::ColumnNotFound,
-                format!("column {} does not exist", field.name),
-            ),
+            SchemaError::FieldNotFound {
+                field,
+                valid_fields,
+            } => {
+                let e = NovaError::new(
+                    ErrorCode::ColumnNotFound,
+                    format!("column {} does not exist", field.name),
+                );
+                match closest(&field.name, valid_fields.iter().map(|c| c.name.as_str())) {
+                    Some(name) => e.with_hint(format!("did you mean {name}?")),
+                    None => e,
+                }
+            }
             SchemaError::AmbiguousReference { field } => NovaError::new(
                 ErrorCode::AmbiguousName,
                 format!("column {} is ambiguous", field.name),
@@ -166,10 +190,15 @@ pub fn engine_error(e: DataFusionError) -> NovaError {
             .with_hint("give each column a distinct alias"),
         },
         DataFusionError::ArrowError(a, _) => arrow_error(a),
-        DataFusionError::External(x) => match x.downcast_ref::<ArrowError>() {
-            Some(a) => arrow_error(a),
-            None => NovaError::new(ErrorCode::Internal, "internal error"),
-        },
+        DataFusionError::External(x) => {
+            if let Some(n) = x.downcast_ref::<NovaError>() {
+                n.clone()
+            } else if let Some(a) = x.downcast_ref::<ArrowError>() {
+                arrow_error(a)
+            } else {
+                NovaError::new(ErrorCode::Internal, "internal error")
+            }
+        }
         DataFusionError::NotImplemented(_) => NovaError::new(
             ErrorCode::FeatureUnsupported,
             "this form is not supported yet",
@@ -187,6 +216,16 @@ pub fn engine_error(e: DataFusionError) -> NovaError {
                 || m.contains("Cannot coerce") =>
         {
             NovaError::new(ErrorCode::TypeMismatch, "operand types do not fit")
+                .with_hint("cast an operand explicitly, for example CAST(x AS INT)")
+        }
+        DataFusionError::Plan(m)
+            if m.starts_with("Projections require unique expression names") =>
+        {
+            NovaError::new(
+                ErrorCode::AmbiguousName,
+                "two select items have the same name",
+            )
+            .with_hint("give each select item a distinct alias")
         }
         DataFusionError::ResourcesExhausted(_) => {
             NovaError::new(ErrorCode::ResourceExhausted, "the query ran out of memory")
@@ -197,12 +236,24 @@ pub fn engine_error(e: DataFusionError) -> NovaError {
 
 fn arrow_error(a: &ArrowError) -> NovaError {
     match a {
+        // A numeric value that does not fit its target type: Arrow reports
+        // it as a cast error with this wording.
+        ArrowError::CastError(m) if m.starts_with("Can't cast value") || m.contains("verflow") => {
+            NovaError::new(
+                ErrorCode::NumericOutOfRange,
+                "a value is out of range for its type",
+            )
+        }
         ArrowError::CastError(_) | ArrowError::ParseError(_) => NovaError::new(
             ErrorCode::InvalidCast,
             "a value cannot be converted to the target type",
         )
         .with_hint("use TRY_CAST to return NULL instead"),
         ArrowError::DivideByZero => NovaError::new(ErrorCode::DivisionByZero, "division by zero"),
+        ArrowError::ComputeError(m) if m.contains("overflow") => NovaError::new(
+            ErrorCode::NumericOutOfRange,
+            "a value is out of range for its type",
+        ),
         ArrowError::ArithmeticOverflow(_) => NovaError::new(
             ErrorCode::NumericOutOfRange,
             "a value is out of range for its type",
@@ -211,5 +262,60 @@ fn arrow_error(a: &ArrowError) -> NovaError {
             NovaError::new(ErrorCode::InvalidCast, "a value is not valid JSON")
         }
         _ => NovaError::new(ErrorCode::Internal, "internal error"),
+    }
+}
+
+/// The candidate closest to a misspelled name, if any is close enough to be
+/// the likely intent: at most one edit per three characters, at least one.
+fn closest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let limit = (name.chars().count() / 3).max(1);
+    let mut best: Option<(usize, &str)> = None;
+    for c in candidates {
+        let d = edit_distance(&name.to_lowercase(), &c.to_lowercase());
+        if d <= limit && best.is_none_or(|(bd, bc)| d < bd || (d == bd && c < bc)) {
+            best = Some((d, c));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
+/// Edit distance over characters where a swap of two adjacent characters
+/// counts as one edit (optimal string alignment).
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut v = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                v = v.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = v;
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{closest, edit_distance};
+
+    #[test]
+    fn suggestions_pick_the_nearest_name() {
+        assert_eq!(edit_distance("salry", "salary"), 1);
+        let cols = ["dept", "name", "salary"];
+        assert_eq!(closest("salry", cols.into_iter()), Some("salary"));
+        assert_eq!(closest("NAEM", cols.into_iter()), Some("name"));
+        assert_eq!(closest("zzz", cols.into_iter()), None);
     }
 }
