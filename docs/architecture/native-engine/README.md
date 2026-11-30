@@ -21,6 +21,8 @@ product behavior unless it says so.
 - [Workload inventory](WORKLOAD_INVENTORY.md) and the [redacted corpus](corpus/README.md).
 - [Benchmark harness](BASELINE.md): tooling only; no StarRocks baseline is run.
 - [C1 exit report](C1_EXIT_REPORT.md): exit gate state and Engine Port coverage.
+- [M1 exit record](M1_EXIT.md): distributed Iceberg reads, handoff items and
+  ICE acceptance cases mapped to their tests.
 - [Ranger → Nova policy migration](RANGER_POLICY_MIGRATION.md): cutover tooling
   that translates Ranger roles and policies exactly or reports them (ADR-003 D1.6).
 
