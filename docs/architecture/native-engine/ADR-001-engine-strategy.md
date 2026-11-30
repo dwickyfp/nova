@@ -1,6 +1,7 @@
 # ADR-001: Engine strategy
 
-- Status: accepted for Q1, Q2, Q10, Q12, Q13 and Q14. Q3 to Q9 and Q11 are open.
+- Status: accepted for Q1, Q2, Q4 (direction), Q10, Q12, Q13 and Q14. Q3, Q5 to Q9
+  and Q11 are open. The Q4 dialect details are pending research.
   Verification item V1 (StarRocks support for Iceberg v3) is open. Phase C1 (steps S1 to
   S5 below) is in progress; nothing in this ADR changes product behavior.
 - Date: 2026-11-30.
@@ -48,6 +49,7 @@ The owner decided on 2026-11-30:
 | Q10 | Team for R1/R2 | **A separate coding agent with weekly owner review.** R1/R2 are not part of Phase C1. |
 | Q12 | Language scope of "full Rust" | **The engine and the SQL layer are Rust. The app and AI layer (API, Studio, Neva, Dataviz backend) stays Python.** |
 | Q13 | Owner of the SQL language in the end state | **A Rust SQL frontend inside the engine replaces the Python `sql_frontend`.** The end state has one parser, not two. Until that replacement is approved and cut over, `backend/app/sql_frontend/` stays the only owner of SQL syntax, binding and policy. |
+| Q4 | Public SQL dialect | **Nova builds its own SQL dialect, modelled on Snowflake SQL** (clean, consistent, easy to understand). StarRocks compatibility is not the target. This decides the direction only: the syntax, semantics and migration design come from a separate dialect research proposal and need their own approval. |
 | Q14 | Iceberg table format | **Nova uses the latest Iceberg table format, version 3** (deletion vectors, row lineage, the v3 types). This applies to every Iceberg table Nova manages, on any engine. |
 | — | Engine Port (S4) | **`EngineSession` is the app-to-engine boundary that the Python app layer keeps using after the frontend moves to Rust:** connect as the caller, execute, catalog introspection, output schema, capability and transaction runner. It contains no parser or planner logic. StarRocks is the only implementation for now. |
 
@@ -74,12 +76,24 @@ Consequences of these decisions:
    (Phase C2) and the research track's Rust stack. Support is checked before
    either path is used (see V1 below); a path that cannot handle v3 is not
    used for managed tables.
-7. Because the SQL layer moves to Rust (Q12, Q13), the Engine Port stays
+7. Because the public dialect becomes a Nova dialect modelled on Snowflake
+   (Q4), SQL saved in today's StarRocks dialect needs a migration path:
+   worksheets, tasks, pipes, Dataviz datasets and dashboards, semantic views,
+   notebooks, and the SQL that Studio, Neva and other generators emit. The
+   path is designed with the dialect proposal. It must convert stored SQL as
+   an explicit, reviewable step per object. It must not be a generic
+   dialect-rewrite proxy, which the root contract forbids, and must not keep
+   two dialects active in parallel without an approved transition decision
+   (see Q8). Until the new dialect is approved and cut over, today's dialect
+   stays the only product dialect and `sql_frontend` stays its owner. The S5
+   contract tests record today's value and error semantics: the migration
+   must either keep each one or change it as a recorded decision.
+8. Because the SQL layer moves to Rust (Q12, Q13), the Engine Port stays
    free of parsing and planning. Python callers hand it SQL that the current
    frontend already validated and authorized; a future Rust engine accepts
    the same calls. The Rust frontend arrives only through a later approved
    replacement, never as a second parser beside `sql_frontend` in the product
-   path.
+   path. It implements the Nova dialect (Q4).
 
 ### Phase C1 steps
 
@@ -107,7 +121,6 @@ a decision. Options are summarized from [PLAN §6](analysis/PLAN.md#6-owner-deci
 | # | Question | Options | Recommendation | Why |
 |---|---|---|---|---|
 | Q3 | Iceberg/Polaris as a managed format on top of StarRocks (Phase C2) | (a) yes, opt-in per object for new tables; (b) yes, default for new tables; (c) not yet | **(a)** after R2 | Gives an open format and Track B data without changing existing tables. Today the product path rejects `CREATE EXTERNAL CATALOG` for Iceberg ([INFRA](../starrocks-compat/INFRA.md)), so C2 needs user identity and Ranger on Iceberg first, and v3 support (V1). |
-| Q4 | Public SQL dialect | (a) stay StarRocks-compatible; (b) new Nova dialect plus a migration tool for saved SQL; (c) two dialects with a language version per session | **(a)** | Saved worksheets, tasks, pipes, dashboards, semantic views and every SQL generator emit StarRocks-style backtick SQL. The root contract forbids a generic dialect-rewrite proxy. Under Q13 the Rust frontend must then accept the same dialect, and S5 contract tests define what "the same" means. |
 | Q5 | Client protocol | (a) keep the MySQL protocol (proxy) as required; (b) add Flight SQL/ADBC beside it; (c) replace with Flight SQL/REST | **(a)** now, **(b)** only after R2 | BI and JDBC clients and the notebook `novaduck` path depend on the MySQL proxy. |
 | Q6 | Authentication if StarRocks is replaced | (a) external IdP (OIDC/LDAP); (b) a Nova user store in PostgreSQL; (c) defer and keep StarRocks | **(c)** until R2, then **(a)** if A or B is chosen | Changes the "StarRocks authenticates Nova users" contract; deciding before R2 adds risk without evidence. An IdP avoids building a password store. |
 | Q7 | Ranger | (a) keep Ranger as policy store and decision point and build an equivalent evaluator for a new engine; (b) replace with a Nova policy engine; (c) keep Ranger in the StarRocks FE | **(c)** during C, **(a)** if a new engine is approved | Ranger semantics (allow/deny/exceptions, row filters, masks, user attributes) must match exactly. An evaluator must pass equivalence tests against the patched FE and fail closed. |
