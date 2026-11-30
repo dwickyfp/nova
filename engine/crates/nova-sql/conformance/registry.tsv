@@ -77,7 +77,7 @@ NSQL-TT-007	v1.x	pending	-	A-W4
 NSQL-TT-008	v1	pending	-	A-W3
 NSQL-EXPR-001	v1	pass	tests/planner.rs	-
 NSQL-EXPR-002	v1	pass	tests/planner.rs	-
-NSQL-EXPR-003	v1	pending	-	A-W2
+NSQL-EXPR-003	v1	pass	tests/try_cast_errors.rs	-
 NSQL-EXPR-004	v1	pass	tests/planner.rs	-
 NSQL-EXPR-005	v1	pass	tests/planner.rs	-
 NSQL-EXPR-006	v1	pass	tests/planner.rs	-

@@ -279,3 +279,32 @@ fn nsql_fn_005_one_current_timestamp_across_workers() {
         std::fs::remove_dir_all(&data).ok();
     });
 }
+
+/// NSQL-EXPR-003 on executors: a table file that is gone is a storage
+/// error, locally and distributed, never `NULL`s from `TRY_CAST`.
+#[test]
+fn storage_errors_keep_their_code_on_executors() {
+    with_runtime(|| async {
+        let data = data_dir();
+        let (mut local, mut distributed) = sessions(&data).await;
+        let sql = "select try_cast(region as int) from sales";
+        // Both sessions have listed the table's files.
+        for s in [&mut local, &mut distributed] {
+            assert_eq!(outcome(s, sql).await.unwrap().len(), 12);
+        }
+        std::fs::remove_file(data.join("part-2.parquet")).unwrap();
+        // The reader reports a vanished file in more than one form, so ask
+        // several times.
+        for _ in 0..8 {
+            assert_eq!(
+                outcome(&mut local, sql).await,
+                Err(ErrorCode::StorageUnavailable)
+            );
+            assert_eq!(
+                outcome(&mut distributed, sql).await,
+                Err(ErrorCode::StorageUnavailable)
+            );
+        }
+        std::fs::remove_dir_all(&data).ok();
+    });
+}
