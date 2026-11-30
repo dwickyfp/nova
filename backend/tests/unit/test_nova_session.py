@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import threading
 
 import pyarrow as pa
@@ -20,12 +21,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from app.common.identifiers import InvalidIdentifierError
 from app.core.exceptions import StarRocksError
 from app.modules.access_control.role_activation import RoleActivationError, RoleAssignments
-from app.sql_frontend.engine import nova
+from app.sql_frontend.engine import gateway, nova
 from app.sql_frontend.engine.assertion import AssertionKey
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.nova import NovaSession, open_nova_session
 from app.sql_frontend.engine.port import EngineSession
-from tests.unit.test_gateway_client import FakeGateway, _unpack
+from tests.unit.test_gateway_client import FakeGateway, _read_field, _unpack
 
 
 class Gateway(FakeGateway):
@@ -40,7 +41,52 @@ class Gateway(FakeGateway):
             }
         )
 
+    #: What the role may read: (database, schema, table), each with ``table``'s schema.
+    listed = (("sales", "public", "orders"), ("sales", "public", "order_x"))
+
+    def _listing(self, command: bytes) -> pa.Table:
+        """``GetTables`` for the stand-in: filters, then the role's tables."""
+        fields: dict[int, str] = {}
+        _, message, _ = _read_field(command, _read_field(command, 0)[2])
+        position = 0
+        while position < len(message):
+            key, position = gateway._read_varint(message, position)
+            if key & 7 == 0:  # include_schema
+                _, position = gateway._read_varint(message, position)
+                continue
+            length, position = gateway._read_varint(message, position)
+            fields[key >> 3] = message[position : position + length].decode()
+            position += length
+        self.statements.append(("CommandGetTables", (fields.get(1), fields.get(2), fields.get(3))))
+        rows = [
+            (database, schema, name)
+            for database, schema, name in self.listed
+            if fields.get(1) in (None, database)
+            and fields.get(2) in (None, schema)
+            # A Flight SQL pattern: ``_`` matches any one character.
+            and re.fullmatch((fields.get(3) or "%").replace("%", ".*").replace("_", "."), name)
+        ]
+        encoded = self.table.schema.serialize().to_pybytes()
+        return pa.table({
+            "catalog_name": pa.array([r[0] for r in rows], pa.string()),
+            "db_schema_name": pa.array([r[1] for r in rows], pa.string()),
+            "table_name": pa.array([r[2] for r in rows], pa.string()),
+            "table_type": pa.array(["TABLE"] * len(rows), pa.string()),
+            "table_schema": pa.array([encoded] * len(rows), pa.binary()),
+        })
+
+    def do_get(self, context, ticket):
+        if ticket.ticket.startswith(b"listing-"):
+            return flight.RecordBatchStream(self.results.pop(ticket.ticket))
+        return super().do_get(context, ticket)
+
     def get_flight_info(self, context, descriptor):
+        if b"CommandGetTables" in descriptor.command:
+            handle = b"listing-" + descriptor.command
+            self.results[handle] = self._listing(descriptor.command)
+            return flight.FlightInfo(
+                self.results[handle].schema, descriptor, [flight.FlightEndpoint(handle, [])]
+            )
         _, query = _unpack(descriptor.command)
         if "missing" in query:
             self.statements.append(("CommandStatementQuery", query))
@@ -354,10 +400,21 @@ async def test_the_catalog_reads_columns_the_role_can_see(server, client) -> Non
         assert [(c.name, c.data_type, c.sql_type.kind) for c in table.columns] == [
             ("region", "VARCHAR", "VARCHAR"), ("amount", "BIGINT", "INTEGER")
         ]
-        assert await catalog.resolve_table(TableName("missing")) is None
+        assert await catalog.resolve_table(TableName("missing")) is None  # not listed
         with pytest.raises(BindingError):
             await catalog.get_details(TableName("missing"))
-    assert ("CommandStatementQuery", 'SELECT * FROM "sales"."orders" LIMIT 0') in server.statements
+        # ``order_x`` matches the pattern ``order_x`` and so does nothing else;
+        # ``order_`` would match it by pattern, but only an exact name binds.
+        assert await catalog.resolve_table(TableName("order_")) is None
+        three = await catalog.resolve_table(
+            TableName("orders", database="public", catalog="sales")
+        )
+        assert three is not None
+    assert server.statements[:2] == [
+        ("CommandGetTables", ("sales", None, "orders")),
+        ("CommandGetTables", ("sales", None, "missing")),
+    ]
+    assert server.statements[-1] == ("CommandGetTables", ("sales", "public", "orders"))
 
 
 def test_engine_surface_outside_user_data(server, client) -> None:

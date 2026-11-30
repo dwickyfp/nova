@@ -26,6 +26,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
@@ -40,6 +41,7 @@ from app.sql_frontend.engine.gateway import (
     GatewayResult,
     GatewaySession,
     GatewaySignInRefused,
+    GatewayTable,
 )
 
 if TYPE_CHECKING:
@@ -194,6 +196,17 @@ class NovaSession:
         except GatewayFailure as failure:
             raise _engine_error(failure) from None
 
+    async def _tables(
+        self, database: str | None, schema: str | None, table: str
+    ) -> list[GatewayTable]:
+        try:
+            return await asyncio.to_thread(
+                partial(self._gateway.tables, database=database, schema_pattern=schema,
+                        table_pattern=table)
+            )
+        except GatewayFailure as failure:
+            raise _engine_error(failure) from None
+
     async def _update(self, sql: str) -> int:
         try:
             return await asyncio.to_thread(self._gateway.update, sql)
@@ -333,58 +346,72 @@ def open_nova_session(
 # ── the engine ────────────────────────────────────────────────────────
 
 
-def _quoted(part: str) -> str:
-    return '"' + part.replace('"', '""') + '"'
-
-
 class NovaCatalogProvider:
     """The binder's catalog on Nova, read through the caller's own session.
 
-    A relation's columns come from the Arrow schema of a zero-row probe
-    (``SELECT * FROM <name> LIMIT 0``), so the caller sees exactly the
-    columns its role's policy leaves, and an object the role cannot read is
-    not found. Flight SQL ``GetTables`` with schemas replaces the probe once
-    the gateway serves catalog listings.
+    Tables come from Flight SQL ``GetTables`` with their schemas, which the
+    gateway scopes to the session's active role: a table the role cannot
+    read is not listed, so it is not found, and its columns are the ones a
+    ``SELECT *`` returns under the role's policy.
+
+    Nova names are ``database.schema.table``. The parser reads three parts
+    as ``catalog.database.table`` and two as ``database.table``, so: three
+    parts name all three; two name the schema in the session's database; one
+    names the table in the session's database and schema.
     """
 
     def __init__(self, engine: NovaEngine, context: ExecutionContext) -> None:
         self._engine = engine
         self._context = context
 
-    def _qualified(self, name: TableName) -> str:
-        parts = [name.database or self._context.database or "", name.table]
+    def _parts(self, name: TableName) -> tuple[str | None, str | None, str]:
         if name.catalog and name.catalog != "default_catalog":
-            parts.insert(0, name.catalog)
-        return ".".join(_quoted(part) for part in parts if part)
+            return name.catalog, name.database, name.table
+        if name.database:
+            return self._context.database, name.database, name.table
+        return self._context.database, self._context.schema, name.table
 
-    async def _probe(self, name: TableName) -> tuple[BoundColumn, ...] | None:
+    async def _listed(self, name: TableName) -> GatewayTable | None:
+        from app.sql_frontend.errors import BindingError
+
+        database, schema, table = self._parts(name)
+        async with self._engine.connect_as_caller(self._context.username, "") as session:
+            listed = await session._tables(database, schema, table)
+        # Patterns match ``_`` and ``%`` too; only the exact name counts.
+        matches = [
+            item for item in listed
+            if item.name == table
+            and (database is None or item.database == database)
+            and (schema is None or item.schema == schema)
+        ]
+        if len(matches) > 1:
+            raise BindingError(f"Table name is ambiguous: {table}")
+        return matches[0] if matches else None
+
+    async def _columns(self, name: TableName) -> tuple[BoundColumn, ...] | None:
         from app.sql_frontend.binding.models import BoundColumn
 
-        async with self._engine.connect_as_caller(self._context.username, "") as session:
-            try:
-                answer = await session._query(f"SELECT * FROM {self._qualified(name)} LIMIT 0")
-            except StarRocksError as error:
-                if "NOVA_OBJECT_NOT_FOUND" in str(error) or "NOVA_PERMISSION_DENIED" in str(error):
-                    return None
-                raise
-            return tuple(
-                BoundColumn(
-                    name=field.name,
-                    data_type=_column_type(field),
-                    ordinal=position,
-                    nullable=field.nullable,
-                )
-                for position, field in enumerate(answer.schema, 1)
+        listed = await self._listed(name)
+        if listed is None:
+            return None
+        return tuple(
+            BoundColumn(
+                name=field.name,
+                data_type=_column_type(field),
+                ordinal=position,
+                nullable=field.nullable,
             )
+            for position, field in enumerate(listed.columns, 1)
+        )
 
     async def resolve_table(self, name: TableName) -> BoundTable | None:
         from app.sql_frontend.binding.models import BoundTable
 
-        columns = await self._probe(name)
+        columns = await self._columns(name)
         return None if columns is None else BoundTable(name, "TABLE", columns)
 
     async def get_columns(self, name: TableName) -> tuple[BoundColumn, ...]:
-        return await self._probe(name) or ()
+        return await self._columns(name) or ()
 
     async def get_details(self, name: TableName) -> BoundTable:
         from app.sql_frontend.errors import BindingError

@@ -245,3 +245,22 @@ async def test_a_role_the_principal_lacks_never_opens_a_session(
     logged = gateway_audit.read_text()
     assert "role_not_granted" in logged
     assert "eyJ" not in logged and "Bearer" not in logged  # no assertion, no token
+
+
+async def test_the_binder_sees_only_what_the_role_may_read(nova) -> None:
+    from app.sql_frontend.binding.models import TableName
+    from app.sql_frontend.context import ExecutionContext
+
+    emp = TableName("emp", database="public", catalog="nova")
+    alice, bob = _studio_user(), _studio_user("bob", "reader")
+    async with acting_as(SecurityContext.from_session(alice)):
+        catalog = nova.catalog(ExecutionContext(username="alice"), lambda: "")
+        table = await catalog.resolve_table(emp)
+    assert table is not None
+    assert [(c.name, c.data_type) for c in table.columns] == [
+        ("dept", "VARCHAR"), ("name", "VARCHAR"), ("salary", "INT")
+    ]
+    assert table.columns[2].nullable  # masked to NULL under analyst's policy
+    async with acting_as(SecurityContext.from_session(bob)):
+        hidden = await nova.catalog(ExecutionContext(username="bob"), lambda: "").resolve_table(emp)
+    assert hidden is None  # no grant: not listed, so not found
