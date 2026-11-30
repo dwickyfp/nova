@@ -50,6 +50,8 @@ the proven research crates (Iceberg v3 scan, codecs and writes) and the
 | `nova-sql` parser and admission validator | In review |
 | `nova-sql` canonical type and function names | In review |
 | `nova-sql` DataFusion planner hooks (queries, types, variant paths) | In review |
+| `nova-sql` expression semantics (strict typing, checked overflow, exact decimals) | In review |
+| `nova-sql` policy-injection hook for the Nova policy engine | In review |
 
 Conformance status per ID is machine-readable in
 `engine/crates/nova-sql/conformance/registry.tsv`.
