@@ -13,13 +13,15 @@
 //!   evolution. [`row_level`] fixes which row-level changes a table
 //!   supports.
 //! - [`expire`] expires snapshots on the reader pin protocol and
-//!   [`orphan`] removes unreferenced files (M4); both are audited.
+//!   [`orphan`] removes unreferenced files; [`compaction`] rewrites small
+//!   files and files with many deletes (M4). All three are audited.
 //!
 //! Not wired into the Nova product path yet (see `engine/AGENTS.md`). Writes
 //! use the default spec only (rewrites move rows into it).
 
 pub mod actions;
 pub mod alter;
+pub mod compaction;
 pub mod dv;
 pub mod exec;
 pub mod expire;
