@@ -31,6 +31,7 @@ import re
 import threading
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 import pyarrow as pa
@@ -80,6 +81,18 @@ def _any(type_name: str, message: bytes) -> bytes:
 def _statement(type_name: str, sql: str) -> bytes:
     # CommandStatementQuery and CommandStatementUpdate: field 1 is the query.
     return _any(type_name, _bytes_field(1, sql.encode("utf-8")))
+
+
+def _get_tables(
+    catalog: str | None, schema_pattern: str | None, table_pattern: str | None
+) -> bytes:
+    """``CommandGetTables`` with ``include_schema`` set."""
+    message = b""
+    for number, value in ((1, catalog), (2, schema_pattern), (3, table_pattern)):
+        if value is not None:
+            message += _bytes_field(number, value.encode("utf-8"))
+    message += _varint(5 << 3) + _varint(1)  # include_schema = true
+    return _any("CommandGetTables", message)
 
 
 def _read_varint(data: bytes, position: int) -> tuple[int, int]:
@@ -265,6 +278,21 @@ class GatewayResult:
     batches: Iterator[pa.RecordBatch]
 
 
+@dataclass(frozen=True)
+class GatewayTable:
+    """One table the session's active role may read, from ``GetTables``.
+
+    ``columns`` is the Arrow schema a ``SELECT *`` returns under the role's
+    policy, so a masked column may be nullable.
+    """
+
+    database: str
+    schema: str
+    name: str
+    table_type: str
+    columns: pa.Schema
+
+
 class GatewaySession:
     """One gateway session: one principal with exactly one active role.
 
@@ -306,6 +334,40 @@ class GatewaySession:
                 return
             if chunk.data is not None:
                 yield chunk.data
+
+    def tables(
+        self,
+        *,
+        database: str | None = None,
+        schema_pattern: str | None = None,
+        table_pattern: str | None = None,
+    ) -> list[GatewayTable]:
+        """The tables this session's role may read (Flight SQL ``GetTables``).
+
+        Patterns are Flight SQL patterns (``%`` and ``_`` match); callers that
+        need one name compare names exactly. The gateway fails the whole
+        listing rather than return part of it.
+        """
+        descriptor = flight.FlightDescriptor.for_command(
+            _get_tables(database, schema_pattern, table_pattern)
+        )
+        info = self._client._call(
+            lambda: self._client._flight.get_flight_info(descriptor, self._options())
+        )
+        listed: list[GatewayTable] = []
+        for endpoint in info.endpoints:
+            reader = self._client._call(
+                partial(self._client._flight.do_get, endpoint.ticket, self._options())
+            )
+            for row in self._client._call(reader.read_all).to_pylist():
+                listed.append(GatewayTable(
+                    database=row["catalog_name"] or "",
+                    schema=row["db_schema_name"] or "",
+                    name=row["table_name"],
+                    table_type=row["table_type"],
+                    columns=pa.ipc.read_schema(pa.py_buffer(row["table_schema"])),
+                ))
+        return listed
 
     def update(self, sql: str) -> int:
         """Run a statement without rows; returns its affected row count."""

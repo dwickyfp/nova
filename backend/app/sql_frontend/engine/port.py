@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from app.modules.access_control.role_activation import RoleAssignments
+    from app.modules.access_control.security_context import SecurityContext
     from app.modules.query.repository import QueryResult, RowSink
     from app.sql_frontend.binding.models import BoundColumn
     from app.sql_frontend.capabilities.starrocks import EngineCapabilities
@@ -157,8 +158,21 @@ class Engine(Protocol):
     def name(self) -> str: ...
 
     def connect_as_caller(
-        self, username: str, password: str, *, database: str | None = None
-    ) -> AbstractAsyncContextManager[EngineSession]: ...
+        self,
+        username: str,
+        password: str,
+        *,
+        database: str | None = None,
+        identity: SecurityContext | None = None,
+    ) -> AbstractAsyncContextManager[EngineSession]:
+        """The caller's own session.
+
+        ``identity`` is the caller's security context (active role, version,
+        session). An engine that opens sessions by identity assertion needs it
+        and, when it is not given, takes the actor bound to the request; an
+        engine that signs in with the caller's login ignores it.
+        """
+        ...
 
     def connect_as_service_principal(
         self, principal: str, password: str, *, purpose: str

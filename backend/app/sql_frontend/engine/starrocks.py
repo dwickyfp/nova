@@ -23,6 +23,7 @@ from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
 
 if TYPE_CHECKING:
     from app.modules.access_control.role_activation import RoleAssignments
+    from app.modules.access_control.security_context import SecurityContext
     from app.modules.query.repository import QueryResult, RowSink
     from app.sql_frontend.binding.models import BoundColumn
     from app.sql_frontend.binding.starrocks import StarRocksCatalogProvider
@@ -172,9 +173,18 @@ class StarRocksEngine:
             yield StarRocksSession(username, conn)
 
     def connect_as_caller(
-        self, username: str, password: str, *, database: str | None = None
+        self,
+        username: str,
+        password: str,
+        *,
+        database: str | None = None,
+        identity: SecurityContext | None = None,
     ) -> AbstractAsyncContextManager[StarRocksSession]:
-        """Open a session with the caller's own login; the role is set per statement."""
+        """Open a session with the caller's own login; the role is set per statement.
+
+        ``identity`` is not used: StarRocks signs in with the login.
+        """
+        del identity
         return self._connect(username, password, database)
 
     @asynccontextmanager

@@ -50,7 +50,7 @@ from app.sql_frontend.analysis.validation import (
 from app.sql_frontend.ast.builder import AstBuilderRegistry, ast_builders
 from app.sql_frontend.binding.catalog import Binder, CatalogProvider
 from app.sql_frontend.binding.starrocks import StarRocksCatalogProvider
-from app.sql_frontend.capabilities.starrocks import EngineCapabilities, resolve_engine_capabilities
+from app.sql_frontend.capabilities.starrocks import EngineCapabilities
 from app.sql_frontend.context import ExecutionContext, PlanningContext
 from app.sql_frontend.errors import (
     CapabilityUnsupportedError,
@@ -382,6 +382,24 @@ def _refusal_status(exc: BaseException) -> str:
     return "CONFIRMATION_REQUIRED" if isinstance(exc, ConfirmationRequiredError) else "ERROR"
 
 
+
+def _engine_catalog(repo: QueryRepository, context: ExecutionContext, password) -> CatalogProvider:
+    """The binder's catalog from the engine this process runs governed SQL on."""
+    from app.sql_frontend.engine import current_engine
+    from app.sql_frontend.engine.starrocks import StarRocksEngine
+
+    engine = current_engine()
+    if isinstance(engine, StarRocksEngine):
+        # Reads through this service's repository, as before the port existed.
+        return StarRocksCatalogProvider(repo, context, password)
+    return engine.catalog(context, password)
+
+
+async def _engine_capabilities() -> EngineCapabilities:
+    from app.sql_frontend.engine import current_engine
+
+    return await current_engine().capabilities()
+
 class QueryService:
     """Orchestrates SQL execution with @stage dialect support."""
 
@@ -390,17 +408,15 @@ class QueryService:
         *,
         builders: AstBuilderRegistry | None = None,
         planner: SQLPlanner | None = None,
-        catalog_provider_factory: Callable[..., CatalogProvider] = StarRocksCatalogProvider,
-        capability_resolver: Callable[
-            [], Awaitable[EngineCapabilities]
-        ] = resolve_engine_capabilities,
+        catalog_provider_factory: Callable[..., CatalogProvider] | None = None,
+        capability_resolver: Callable[[], Awaitable[EngineCapabilities]] | None = None,
     ) -> None:
         self._repo = QueryRepository()
         self._frontend = parse_statement_async
         self._builders = builders if builders is not None else ast_builders
         self._planner = planner if planner is not None else SQLPlanner()
-        self._catalog_provider_factory = catalog_provider_factory
-        self._capability_resolver = capability_resolver
+        self._catalog_provider_factory = catalog_provider_factory or _engine_catalog
+        self._capability_resolver = capability_resolver or _engine_capabilities
 
     @_observe_sql_execution
     async def execute(
