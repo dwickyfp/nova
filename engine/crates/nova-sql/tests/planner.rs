@@ -980,6 +980,159 @@ fn nsql_lex_004_nfc_duplicate_names() {
     assert_eq!(rows(&format!("select length('{decomposed}')::int")), ["2"]);
 }
 
+/// Rows of `(id, v)` with `v` a VARIANT: an array, an empty array, an
+/// object, a scalar and NULL.
+const DOCS: &str = "(select 1 as id, parse_json('[10, 20]') as v \
+     union all select 2, parse_json('[]') \
+     union all select 3, parse_json('{\"b\": 2, \"a\": {\"c\": [1, {\"d\": 3}]}}') \
+     union all select 4, parse_json('7') \
+     union all select 5, parse_json(null)) as t";
+
+/// NSQL-QRY-010: `LATERAL FLATTEN` over arrays, objects, nested paths and
+/// `OUTER => TRUE`.
+#[test]
+fn nsql_qry_010_lateral_flatten() {
+    let cols = "t.id, f.key, f.path, f.index, to_json(f.value), to_json(f.this)";
+    // Arrays give one row per element with its index; objects one per key,
+    // in key order. A scalar and NULL have no elements.
+    assert_eq!(
+        sorted(&format!(
+            "select {cols} from {DOCS}, lateral flatten(input => t.v) f"
+        )),
+        [
+            "1|NULL|[0]|0|10|[10,20]",
+            "1|NULL|[1]|1|20|[10,20]",
+            r#"3|a|a|NULL|{"c":[1,{"d":3}]}|{"a":{"c":[1,{"d":3}]},"b":2}"#,
+            r#"3|b|b|NULL|2|{"a":{"c":[1,{"d":3}]},"b":2}"#,
+        ]
+    );
+    // A nested path flattens the value there; paths start from it.
+    assert_eq!(
+        sorted(&format!(
+            "select t.id, f.path, to_json(f.value) from {DOCS}, \
+             lateral flatten(input => t.v, path => 'a.c') f"
+        )),
+        ["3|a.c[0]|1", r#"3|a.c[1]|{"d":3}"#]
+    );
+    // OUTER => TRUE keeps every input row: one row of NULLs where there is
+    // nothing to expand, with `this` the value that was not expandable.
+    assert_eq!(
+        sorted(&format!(
+            "select t.id, f.key, f.path, f.index, to_json(f.value), to_json(f.this) \
+             from {DOCS}, lateral flatten(input => t.v, outer => true) f where t.id <> 1 and t.id <> 3"
+        )),
+        [
+            "2|NULL|NULL|NULL|NULL|[]",
+            "4|NULL|NULL|NULL|NULL|7",
+            "5|NULL|NULL|NULL|NULL|NULL"
+        ]
+    );
+    // RECURSIVE expands every level; MODE limits which containers expand.
+    assert_eq!(
+        sorted(&format!(
+            "select f.path from {DOCS}, lateral flatten(input => t.v, recursive => true) f \
+             where t.id = 3"
+        )),
+        ["a", "a.c", "a.c[0]", "a.c[1]", "a.c[1].d", "b"]
+    );
+    assert_eq!(
+        sorted(&format!(
+            "select f.path from {DOCS}, \
+             lateral flatten(input => t.v, recursive => true, mode => object) f where t.id = 3"
+        )),
+        ["a", "a.c", "b"]
+    );
+    assert!(
+        rows(&format!(
+            "select f.path from {DOCS}, lateral flatten(input => t.v, mode => array) f where t.id = 3"
+        ))
+        .is_empty()
+    );
+    // `value` is a VARIANT: paths and casts work on it.
+    assert_eq!(
+        rows(&format!(
+            "select f.value:c[1]:d::int from {DOCS}, lateral flatten(input => t.v) f \
+             where f.key = 'a'"
+        )),
+        ["3"]
+    );
+    // `seq` tells the input rows apart; unqualified output names resolve.
+    assert_eq!(
+        rows(&format!(
+            "select count(distinct seq)::int, count(*)::int from {DOCS}, \
+             lateral flatten(input => t.v) where id in (1, 3)"
+        )),
+        ["2|4"]
+    );
+    // An ARRAY flattens like a variant array; flattens chain left to right.
+    assert_eq!(
+        sorted(
+            "select a.index, b.index, to_json(b.value) from \
+             table(flatten(input => array_construct(array_construct(1, 2), array_construct(3)))) a, \
+             lateral flatten(input => a.value) b"
+        ),
+        ["0|0|1", "0|1|2", "1|0|3"]
+    );
+    // Errors.
+    assert_eq!(
+        fails("select flatten(input => parse_json('[1]'))"),
+        ErrorCode::SyntaxError
+    );
+    assert_eq!(
+        fails(&format!("select 1 from {DOCS}, flatten(input => t.v) f")),
+        ErrorCode::SyntaxError
+    );
+    assert_eq!(
+        fails(&format!(
+            "select 1 from {DOCS}, lateral flatten(input => t.id) f"
+        )),
+        ErrorCode::TypeMismatch
+    );
+    assert_eq!(
+        fails(&format!(
+            "select 1 from {DOCS}, lateral flatten(input => t.v, path => 'a..b') f"
+        )),
+        ErrorCode::InvalidProperty
+    );
+    assert_eq!(
+        fails(&format!(
+            "select 1 from {DOCS}, lateral flatten(input => t.v, colour => true) f"
+        )),
+        ErrorCode::SyntaxError
+    );
+}
+
+/// NSQL-QRY-011: `TABLE(FLATTEN(...))` returns the same rows as the lateral
+/// form, and over a constant needs no other relation.
+#[test]
+fn nsql_qry_011_table_flatten() {
+    let cols = "t.id, f.seq is not null, f.key, f.path, f.index, to_json(f.value), to_json(f.this)";
+    for args in [
+        "input => t.v",
+        "input => t.v, outer => true",
+        "input => t.v, recursive => true",
+    ] {
+        assert_eq!(
+            sorted(&format!(
+                "select {cols} from {DOCS}, table(flatten({args})) f"
+            )),
+            sorted(&format!(
+                "select {cols} from {DOCS}, lateral flatten({args}) f"
+            )),
+            "{args}"
+        );
+    }
+    assert_eq!(
+        run(
+            "select index, to_json(value) from table(flatten(input => parse_json('[\"x\", \"y\"]')))"
+        ),
+        (
+            vec!["index".to_owned(), "to_json(flatten.value)".to_owned()],
+            vec![r#"0|"x""#.to_owned(), r#"1|"y""#.to_owned()]
+        )
+    );
+}
+
 /// NSQL-EXPR-002: for every castable pair, a value that does not convert is
 /// `NULL` under `TRY_CAST` and fails under `CAST`; a value that converts is
 /// the same under both.
