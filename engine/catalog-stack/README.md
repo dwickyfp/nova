@@ -78,6 +78,11 @@ after its catalog commit refuses pins on the removed snapshots for good. A pin
 whose heartbeat lapsed still protects its snapshot until an operator reclaims
 it after fencing its owner.
 
+`table_health` keeps the history of table health collections
+(`nova-iceberg-write` `health`, M4-001): one row per collection with its
+snapshot, the recommended action and every measure as JSON. `nova_engine_app`
+may insert and delete rows, not update them.
+
 `maintenance_runs` audits table maintenance: one row per snapshot expiry
 (`nova-iceberg-write` `expire`), orphan sweep (`orphan`), compaction
 (`compaction`), manifest rewrite (`manifests`), delete-file rewrite

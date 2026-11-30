@@ -309,6 +309,71 @@ impl IntentStore {
         }
     }
 
+    /// Appends one table health collection to the history (PostgreSQL
+    /// store only).
+    pub async fn record_health(&self, h: &crate::health::TableHealth) -> Result<()> {
+        match self {
+            Self::Postgres(s) => {
+                let health = crate::health::health_json(h)?;
+                s.client
+                    .execute(
+                        &format!(
+                            "INSERT INTO {}.table_health (table_name, collected_at, snapshot_id, \
+                               recommended_action, health) \
+                             VALUES ($1, to_timestamp($2::float8 / 1000), $3, $4, ($5::text)::jsonb)",
+                            s.schema
+                        ),
+                        &[
+                            &h.table,
+                            &(h.collected_at_ms as f64),
+                            &h.current_snapshot_id,
+                            &h.recommended_action(),
+                            &health,
+                        ],
+                    )
+                    .await
+                    .map_err(pg)?;
+                Ok(())
+            }
+            Self::File(_) => Err(Error::new(
+                ErrorKind::FeatureUnsupported,
+                "the table health history needs the PostgreSQL store",
+            )),
+        }
+    }
+
+    /// The last `limit` health collections of `table`, newest first.
+    pub async fn health_history(
+        &self,
+        table: &str,
+        limit: i64,
+    ) -> Result<Vec<crate::health::TableHealth>> {
+        match self {
+            Self::Postgres(s) => {
+                let rows = s
+                    .client
+                    .query(
+                        &format!(
+                            "SELECT health::text FROM {}.table_health WHERE table_name = $1 \
+                             ORDER BY collected_at DESC, id DESC LIMIT $2",
+                            s.schema
+                        ),
+                        &[&table, &limit],
+                    )
+                    .await
+                    .map_err(pg)?;
+                rows.iter()
+                    .map(|r| {
+                        serde_json::from_str(r.get::<_, &str>(0)).map_err(|e| {
+                            Error::new(ErrorKind::DataInvalid, format!("table health: {e}"))
+                        })
+                    })
+                    .collect()
+            }
+            Self::File(_) => Ok(vec![]),
+        }
+    }
+
     /// Sets the commit-gate lease (PostgreSQL store).
     pub fn with_gate_ttl(self, ttl: Duration) -> Self {
         match self {
