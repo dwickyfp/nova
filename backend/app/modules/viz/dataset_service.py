@@ -24,7 +24,6 @@ from app.modules.agents.semantic.planning import SemanticPlan
 from app.modules.intelligence.semantic_views import semantic_view_service
 from app.modules.query.admission import QueryCapacityError, audit_refusal, query_admission
 from app.modules.query.provenance import DatasetQuery, dataset_query
-from app.modules.query.repository import QueryRepository
 from app.modules.query.service import query_service
 from app.observability.metrics import dataviz_read
 from app.sql_frontend.analysis.lineage import read_query_sources
@@ -32,10 +31,10 @@ from app.sql_frontend.binding.models import BoundColumn, BoundTable, TableName
 from app.sql_frontend.binding.starrocks import (
     StarRocksCatalogProvider,
     _identifier,
-    query_output_schema,
     source_projection,
 )
 from app.sql_frontend.context import ExecutionContext
+from app.sql_frontend.engine import current_engine
 from app.sql_frontend.errors import SemanticError, SQLFrontendError
 from app.sql_frontend.parameters import BoundParameters, parameter_slots
 from app.sql_frontend.parser import parse_statement_async, run_sql_cpu
@@ -123,7 +122,6 @@ async def held_engine_session(user: Mapping[str, Any]) -> AsyncIterator[None]:
     request ends, timed out or not. A scheduled run already holds its worker's
     session for this account and keeps it.
     """
-    from app.core.database import db
     from app.modules.query.service import delegated_connection, delegated_connection_for
 
     username = str(user.get("username") or "")
@@ -133,8 +131,8 @@ async def held_engine_session(user: Mapping[str, Any]) -> AsyncIterator[None]:
         yield
         return
     try:
-        opened = db.user_conn(username=username, password=decrypt_password(encrypted))
-        connection = await opened.__aenter__()
+        opened = current_engine().connect_as_caller(username, decrypt_password(encrypted))
+        connection = (await opened.__aenter__()).handle
     except asyncmy.errors.OperationalError as error:
         code = error.args[0] if error.args and isinstance(error.args[0], int) else None
         if code == 1045:  # The password changed since sign-in: the session is over.
@@ -665,8 +663,8 @@ class NativeDatasetService:
             encrypted_password=encrypted,
             connection=delegated,
         )
-        provider = StarRocksCatalogProvider(
-            QueryRepository(), context,
+        provider = current_engine().catalog(
+            context,
             (lambda: "") if delegated is not None else (lambda: decrypt_password(encrypted)),
         )
         if isinstance(request, SqlInspect):
@@ -714,7 +712,7 @@ class NativeDatasetService:
             session_id=context.session_id,
             security_context_version=context.security_context_version,
         )
-        output_columns = _as_saved(query_output_schema(result), saved)
+        output_columns = _as_saved(current_engine().output_schema(result), saved)
         if tuple(column.name for column in output_columns) != selected:
             raise SemanticError("Source projection changed during inspection")
         fields = tuple(_field(request.dataset_id, table, column) for column in output_columns)
@@ -777,7 +775,7 @@ class NativeDatasetService:
             session_id=context.session_id,
             security_context_version=context.security_context_version,
         )
-        columns = _as_saved(query_output_schema(result), saved)
+        columns = _as_saved(current_engine().output_schema(result), saved)
         for table in tables:
             observed = await _source(provider, table.name)
             if (observed.physical_id, observed.schema_version) != (

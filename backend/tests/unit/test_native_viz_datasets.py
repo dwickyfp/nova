@@ -313,7 +313,11 @@ def setup(monkeypatch, source):
         contexts.append(context)
         return provider
 
-    monkeypatch.setattr(module, "StarRocksCatalogProvider", factory)
+    from app.sql_frontend.engine import current_engine
+
+    monkeypatch.setattr(
+        current_engine(), "catalog", lambda context, password: factory(None, context, password)
+    )
     execute = AsyncMock(return_value=schema_result(source.columns))
     monkeypatch.setattr(module.query_service, "execute", execute)
     monkeypatch.setattr(module, "configured_timezone", lambda: "Asia/Jakarta")

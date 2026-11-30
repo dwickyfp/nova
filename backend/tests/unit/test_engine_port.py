@@ -27,6 +27,7 @@ MIGRATED = (
     "modules/query/worksheet_session.py",
     "sql_frontend/execution/adapters.py",
     "proxy/auth.py",
+    "modules/viz/dataset_service.py",
 )
 
 
