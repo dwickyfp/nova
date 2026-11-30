@@ -856,14 +856,31 @@ fn nsql_val_001_002_allowlist_is_exhaustive() {
     }
 }
 
-/// NSQL-VAL-003: `AT` and `BEFORE` never reach the planner until rewritten.
+/// NSQL-VAL-003: `AT` and `BEFORE` reach the planner only in the forms it
+/// rewrites (query.md §2.1); every other point is held.
 #[test]
 fn nsql_val_003_time_travel_is_held() {
     for sql in [
         "select * from t at (snapshot => 1)",
-        "select * from t before (statement => 'q')",
+        "select * from t before (snapshot => 1) as x",
+        "select * from t at (offset => -1 hour)",
+        "select * from t at (offset => -30 minutes)",
+        "select * from t at (timestamp => timestamptz '2026-01-01 00:00:00 +07:00')",
     ] {
-        rejects(sql, ErrorCode::FeatureUnsupported);
+        ok(sql);
+    }
+    rejects(
+        "select * from t at (query => 'q')",
+        ErrorCode::FeatureUnsupported,
+    );
+    for sql in [
+        "select * from t before (statement => 'q')",
+        "select * from t at (offset => -3600)",
+        "select * from t at (snapshot => 'x')",
+        "select * from t at (snapshot => 1, offset => -1 hour)",
+        "select * from t during (snapshot => 1)",
+    ] {
+        rejects(sql, ErrorCode::SyntaxError);
     }
     rejects_with_hint(
         "select * from t for system_time as of '2026-01-01'",

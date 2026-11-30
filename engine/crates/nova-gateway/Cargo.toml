@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+iceberg = { workspace = true }
 iceberg-catalog-rest = { workspace = true }
 nova-iceberg = { path = "../nova-iceberg" }
 nova-sql = { path = "../nova-sql" }
@@ -34,7 +35,6 @@ name = "nova-gateway"
 path = "src/main.rs"
 
 [dev-dependencies]
-iceberg = { workspace = true }
 nova-iceberg-write = { path = "../nova-iceberg-write" }
 nova-testkit = { path = "../nova-testkit" }
 

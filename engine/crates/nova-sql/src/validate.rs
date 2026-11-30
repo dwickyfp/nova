@@ -1199,8 +1199,15 @@ impl Validator<'_> {
                 }
                 match version {
                     None => {}
-                    Some(TableVersion::Function(_)) => {
-                        return Err(not_rewritten(span, "time travel (AT, BEFORE)", None));
+                    Some(v @ TableVersion::Function(_)) => {
+                        let (_, point) = crate::plan::travel::point_of(v)
+                            .map_err(|e| e.at_if_unset(pos(span)))?;
+                        if let crate::ast::Point::Timestamp(e) = &point {
+                            self.expr(e)?;
+                        }
+                        if args.is_some() {
+                            return Err(not_nova(span, "time travel on a table function"));
+                        }
                     }
                     Some(TableVersion::Changes { .. }) => {
                         gate("query.changes", self.release, pos(span))?;
