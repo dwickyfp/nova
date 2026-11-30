@@ -34,6 +34,16 @@ pub const MAX_ATTEMPTS: u32 = 6;
 /// Directory (under the write prefix) where writer tasks leave commit fragments.
 pub const FRAGMENT_DIR: &str = "_commit";
 
+/// The fragment directory (under the write prefix) of job `job` of a
+/// transaction; the empty job is the transaction's single job.
+pub fn fragment_dir(job: &str) -> String {
+    if job.is_empty() {
+        FRAGMENT_DIR.to_string()
+    } else {
+        format!("{FRAGMENT_DIR}/jobs/{job}")
+    }
+}
+
 /// What one writer task attempt wrote. A fragment is written only after every
 /// data file of the attempt is closed, so its presence marks a complete attempt.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -207,7 +217,17 @@ impl Coordinator {
     /// Reads the fragments distributed writers left, one complete attempt per
     /// partition (the lowest attempt id), and checks every partition reported.
     pub async fn collect_fragments(&self, txn: &Txn) -> Result<(Vec<SpecFile>, u64)> {
-        let dir = format!("{}/{FRAGMENT_DIR}", txn.intent.write_prefix);
+        self.collect_job_fragments(txn, "").await
+    }
+
+    /// [`Self::collect_fragments`] for job `job` of the transaction.
+    pub async fn collect_job_fragments(
+        &self,
+        txn: &Txn,
+        job: &str,
+    ) -> Result<(Vec<SpecFile>, u64)> {
+        let dir = format!("{}/{}", txn.intent.write_prefix, fragment_dir(job));
+        let own_dir = format!("/{}", fragment_dir(job));
         let io = self.file_io(&txn.intent.table, &dir).await?;
         let mut chosen: BTreeMap<usize, Fragment> = BTreeMap::new();
         let mut partitions = None;
@@ -217,6 +237,13 @@ impl Coordinator {
             .await
             .map_err(err)?
         {
+            // Only this job's own fragments, not those of nested jobs.
+            let own = path
+                .rsplit_once('/')
+                .is_some_and(|(parent, _)| parent.ends_with(&own_dir));
+            if !own {
+                continue;
+            }
             let bytes = io.new_input(&path)?.read().await?;
             let f: Fragment = serde_json::from_slice(&bytes).map_err(err)?;
             if f.txn_id != txn.intent.txn_id {

@@ -104,6 +104,7 @@ async fn insert_select_runs_on_executors_and_commits_once() {
             target_partitions: 6,
             target_split_bytes: 1,
             row_lineage: false,
+            data_files: vec![],
         },
     )
     .await

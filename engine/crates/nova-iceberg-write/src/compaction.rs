@@ -28,20 +28,30 @@
 //! conflict leaves the others committed. Every run is recorded in the
 //! maintenance audit (`REWRITE_DATA_FILES`).
 //!
-//! The rewrite runs in the coordinator process. The distributed rewrite on
-//! Ballista executors uses the same plan and commit.
+//! A group's rows are rewritten in the coordinator process
+//! ([`Rewriter::Local`]) or on Ballista executors
+//! ([`Rewriter::Distributed`]): the scan binds the transaction's base
+//! snapshot restricted to the group's files, and the executors write
+//! through a rewrite target that keeps lineage. The plan, validation and
+//! commit are the same for both.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use std::sync::Arc;
+
+use datafusion::arrow::array::{Array, UInt64Array};
+use datafusion::prelude::SessionContext;
 use iceberg::spec::{FormatVersion, Operation};
-use iceberg::{Error, ErrorKind, Result};
+use iceberg::{Catalog, Error, ErrorKind, Result};
+use nova_iceberg::{BindOptions, NovaIcebergTableProvider, StorageProfiles};
 use serde_json::json;
 
+use crate::exec::{NovaIcebergWriteTarget, WriteBinding};
 use crate::files;
 use crate::intent::MaintenanceRun;
-use crate::producer::{Change, LiveEntry, delete_key, live_files};
-use crate::txn::{CommitReport, Coordinator};
+use crate::producer::{Change, LiveEntry, SpecFile, delete_key, live_files};
+use crate::txn::{CommitReport, Coordinator, Txn};
 
 #[derive(Debug, Clone)]
 pub struct CompactionOptions {
@@ -79,6 +89,31 @@ impl Default for CompactionOptions {
             dry_run: false,
         }
     }
+}
+
+/// Where a group's rows are rewritten.
+#[derive(Clone)]
+pub enum Rewriter {
+    /// In the coordinator process.
+    Local,
+    /// On Ballista executors: `INSERT INTO <rewrite target> SELECT * FROM
+    /// <the group's files>`, as a distributed append whose fragments the
+    /// coordinator collects.
+    Distributed(Arc<DistributedRewrite>),
+}
+
+/// A Ballista session and what binds the group's scan.
+pub struct DistributedRewrite {
+    /// A session on the cluster (client profiles installed).
+    pub ctx: SessionContext,
+    /// The catalog the scan is bound from (planner principal).
+    pub catalog: Arc<dyn Catalog>,
+    /// Client profiles and the profile name the scan reads with.
+    pub read_profiles: StorageProfiles,
+    pub read_profile: String,
+    /// The profile name executors write with.
+    pub write_profile: String,
+    pub target_partitions: u32,
 }
 
 /// One group of files rewritten together.
@@ -219,11 +254,22 @@ fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
-/// Compacts `table` per `o`, and records the run in the maintenance audit.
+/// Compacts `table` per `o` in the coordinator process, and records the
+/// run in the maintenance audit.
 pub async fn rewrite_data_files(
     c: &Coordinator,
     table: &str,
     o: &CompactionOptions,
+) -> Result<CompactionReport> {
+    rewrite_data_files_with(c, table, o, &Rewriter::Local).await
+}
+
+/// Compacts `table` per `o`, rewriting groups with `rewriter`.
+pub async fn rewrite_data_files_with(
+    c: &Coordinator,
+    table: &str,
+    o: &CompactionOptions,
+    rewriter: &Rewriter,
 ) -> Result<CompactionReport> {
     let started_at_ms = now_ms();
     let mut report = CompactionReport {
@@ -231,7 +277,7 @@ pub async fn rewrite_data_files(
         dry_run: o.dry_run,
         ..Default::default()
     };
-    let result = run(c, table, o, &mut report).await;
+    let result = run(c, table, o, rewriter, &mut report).await;
     let (outcome, reason) = match &result {
         Ok(()) if o.dry_run => ("DRY_RUN", None),
         Ok(()) if report.failed_groups.is_empty() => ("DONE", None),
@@ -261,6 +307,7 @@ pub async fn rewrite_data_files(
                 "bytes_added": report.bytes_added,
                 "deletes_removed": report.deletes_removed,
                 "partial_progress": o.partial_progress,
+                "distributed": matches!(rewriter, Rewriter::Distributed(_)),
             }),
             started_at_ms,
         })
@@ -272,6 +319,7 @@ async fn run(
     c: &Coordinator,
     table: &str,
     o: &CompactionOptions,
+    rewriter: &Rewriter,
     report: &mut CompactionReport,
 ) -> Result<()> {
     let ident = crate::txn::parse_ident(table)?;
@@ -297,7 +345,7 @@ async fn run(
         }
         if o.partial_progress {
             for (i, g) in report.groups.clone().iter().enumerate() {
-                match rewrite(c, table, std::slice::from_ref(g)).await {
+                match rewrite(c, table, o, rewriter, std::slice::from_ref(g)).await {
                     Ok(r) => record(report, std::slice::from_ref(g), &r),
                     Err(e) => report.failed_groups.push((i, e.to_string())),
                 }
@@ -305,7 +353,7 @@ async fn run(
             Ok(())
         } else {
             let groups = report.groups.clone();
-            let r = rewrite(c, table, &groups).await?;
+            let r = rewrite(c, table, o, rewriter, &groups).await?;
             record(report, &groups, &r);
             Ok(())
         }
@@ -337,7 +385,13 @@ fn record(report: &mut CompactionReport, groups: &[Group], r: &Rewritten) {
 /// Rewrites `groups` in one transaction. The rows are read from the
 /// transaction's base, so its file-scoped deletes are what the rewrite
 /// removes, and any delete added after that base makes the commit conflict.
-async fn rewrite(c: &Coordinator, table: &str, groups: &[Group]) -> Result<Rewritten> {
+async fn rewrite(
+    c: &Coordinator,
+    table: &str,
+    o: &CompactionOptions,
+    rewriter: &Rewriter,
+    groups: &[Group],
+) -> Result<Rewritten> {
     let mut txn = c.begin(table, "rewrite-data-files").await?;
     let lineage = txn.base.metadata().format_version() >= FormatVersion::V3;
     let result = async {
@@ -345,7 +399,6 @@ async fn rewrite(c: &Coordinator, table: &str, groups: &[Group]) -> Result<Rewri
         let scoped = scoped_deletes(&live.deletes);
         let mut removed_data = BTreeSet::new();
         let mut removed_deletes = BTreeSet::new();
-        let mut rows = Vec::new();
         for path in groups.iter().flat_map(|g| &g.data_files) {
             if live.data_file(path).is_none() {
                 return Err(Error::new(
@@ -357,13 +410,24 @@ async fn rewrite(c: &Coordinator, table: &str, groups: &[Group]) -> Result<Rewri
             for d in scoped.get(path).into_iter().flatten() {
                 removed_deletes.insert(delete_key(&d.file));
             }
-            rows.extend(files::read_live_rows(&txn.base, path).await?);
         }
-        let rows: Vec<_> = rows.into_iter().filter(|b| b.num_rows() > 0).collect();
-        let added = if rows.is_empty() {
-            vec![]
-        } else {
-            c.write_local(&txn, "compact", lineage, rows).await?
+        let added = match rewriter {
+            Rewriter::Local => {
+                let paths: Vec<String> = removed_data.iter().cloned().collect();
+                rewrite_local(c, &txn, &paths, lineage).await?
+            }
+            Rewriter::Distributed(d) => {
+                let target = thresholds(&txn.base, o)?.target;
+                let jobs = groups
+                    .iter()
+                    .enumerate()
+                    .map(|(i, g)| rewrite_distributed(c, d, &txn, i, g, target, lineage));
+                futures::future::try_join_all(jobs)
+                    .await?
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            }
         };
         Ok((added, removed_data, removed_deletes))
     }
@@ -394,4 +458,96 @@ async fn rewrite(c: &Coordinator, table: &str, groups: &[Group]) -> Result<Rewri
         bytes_added,
         deletes_removed,
     })
+}
+
+async fn rewrite_local(
+    c: &Coordinator,
+    txn: &Txn,
+    paths: &[String],
+    lineage: bool,
+) -> Result<Vec<SpecFile>> {
+    let mut rows = Vec::new();
+    for path in paths {
+        rows.extend(files::read_live_rows(&txn.base, path).await?);
+    }
+    let rows: Vec<_> = rows.into_iter().filter(|b| b.num_rows() > 0).collect();
+    if rows.is_empty() {
+        return Ok(vec![]);
+    }
+    c.write_local(txn, "compact", lineage, rows).await
+}
+
+fn df(e: impl std::fmt::Display) -> Error {
+    Error::new(ErrorKind::Unexpected, format!("distributed rewrite: {e}"))
+}
+
+/// Group `g`'s live rows, read on executors from the transaction's base
+/// snapshot restricted to its files and written by executors under the
+/// transaction prefix, as job `g<index>` of the transaction. The job has one task
+/// per `target` bytes of input, so a group below the target becomes one
+/// file. The coordinator collects one attempt per task.
+async fn rewrite_distributed(
+    c: &Coordinator,
+    d: &DistributedRewrite,
+    txn: &Txn,
+    index: usize,
+    g: &Group,
+    target: u64,
+    lineage: bool,
+) -> Result<Vec<SpecFile>> {
+    let job = format!("g{index}");
+    let tasks = g
+        .bytes
+        .div_ceil(target.max(1))
+        .clamp(1, d.target_partitions.max(1) as u64);
+    let snapshot_id = txn.base.metadata().current_snapshot_id();
+    let source = NovaIcebergTableProvider::bind_from_catalog(
+        d.catalog.as_ref(),
+        &d.read_profiles,
+        &d.read_profile,
+        &txn.intent.table,
+        &BindOptions {
+            snapshot_id,
+            target_partitions: tasks as u32,
+            target_split_bytes: target.max(1),
+            row_lineage: lineage,
+            data_files: g.data_files.clone(),
+        },
+    )
+    .await
+    .map_err(df)?;
+    let target = NovaIcebergWriteTarget::new(
+        WriteBinding::for_rewrite(txn, &d.write_profile)
+            .map_err(df)?
+            .with_job(&job),
+    )
+    .map_err(df)?;
+    let id = uuid::Uuid::now_v7().simple().to_string();
+    let (src, dst) = (format!("compact_src_{id}"), format!("compact_dst_{id}"));
+    d.ctx.register_table(&src, Arc::new(source)).map_err(df)?;
+    d.ctx.register_table(&dst, Arc::new(target)).map_err(df)?;
+    let result = async {
+        d.ctx
+            .sql(&format!("INSERT INTO {dst} SELECT * FROM {src}"))
+            .await
+            .map_err(df)?
+            .collect()
+            .await
+            .map_err(df)
+    }
+    .await;
+    let _ = d.ctx.deregister_table(&src);
+    let _ = d.ctx.deregister_table(&dst);
+    let reported: u64 = result?
+        .iter()
+        .filter_map(|b| b.column(0).as_any().downcast_ref::<UInt64Array>().cloned())
+        .map(|a| (0..a.len()).map(|i| a.value(i)).sum::<u64>())
+        .sum();
+    let (files, rows) = c.collect_job_fragments(txn, &job).await?;
+    if rows != reported {
+        return Err(df(format!(
+            "the job reported {reported} rows but its fragments hold {rows}"
+        )));
+    }
+    Ok(files)
 }
