@@ -6,11 +6,11 @@ from cryptography.fernet import InvalidToken
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.core.database import db
 from app.core.exceptions import InsufficientRoleError, SessionExpiredError
 from app.core.metadata_actor import bind_request_actor
 from app.core.redis import session_store
 from app.core.security import decode_token, decrypt_password
+from app.sql_frontend.engine import current_engine
 
 bearer_scheme = HTTPBearer()
 
@@ -97,5 +97,5 @@ async def get_user_connection(user: Annotated[dict, Depends(get_current_user)]):
                 await cur.execute("SHOW TABLES")
     """
     password = decrypt_password(user["encrypted_password"])
-    async with db.user_conn(user["username"], password) as conn:
-        yield conn
+    async with current_engine().connect_as_caller(user["username"], password) as session:
+        yield session.handle

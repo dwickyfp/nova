@@ -19,8 +19,8 @@ from typing import Any
 import asyncmy.errors
 
 from app.common.identifiers import check_identifier
-from app.core.database import db
 from app.core.security import decrypt_password
+from app.sql_frontend.engine import current_engine
 
 #: Engine errors for a database that no longer exists (dropped while listing).
 _MISSING_DATABASE = {1049, 5501}
@@ -40,8 +40,8 @@ class ObjectRepository:
     ) -> dict:
         password = decrypt_password(encrypted_password)
         async with (
-            db.user_conn(username, password, database=database) as conn,
-            conn.cursor() as cur,
+            current_engine().connect_as_caller(username, password, database=database) as session,
+            session.handle.cursor() as cur,
         ):
             if role:
                 await cur.execute(f"SET ROLE {check_identifier(role, field='role')}")
@@ -316,7 +316,10 @@ class ObjectRepository:
     ) -> AsyncIterator[Any]:
         """One caller connection, with the requested role set once."""
         password = decrypt_password(encrypted_password)
-        async with db.user_conn(username, password) as conn, conn.cursor() as cur:
+        async with (
+            current_engine().connect_as_caller(username, password) as session,
+            session.handle.cursor() as cur,
+        ):
             if role:
                 await cur.execute(f"SET ROLE {check_identifier(role, field='role')}")
             yield cur

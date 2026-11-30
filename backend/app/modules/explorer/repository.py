@@ -24,6 +24,7 @@ from app.common.identifiers import check_identifier
 from app.core.database import db
 from app.core.exceptions import InsufficientRoleError
 from app.core.security import decrypt_password
+from app.sql_frontend.engine import current_engine
 
 log = logging.getLogger(__name__)
 
@@ -109,7 +110,10 @@ async def caller_metadata(user: dict) -> AsyncIterator[CallerMetadata]:
     if not active_role:
         raise InsufficientRoleError("An active role is required")
     password = decrypt_password(user["encrypted_password"])
-    async with db.user_conn(user["username"], password) as conn, conn.cursor() as cur:
+    async with (
+        current_engine().connect_as_caller(user["username"], password) as session,
+        session.handle.cursor() as cur,
+    ):
         await cur.execute(f"SET ROLE {check_identifier(active_role, field='role')}")
         yield CallerMetadata(cur)
 

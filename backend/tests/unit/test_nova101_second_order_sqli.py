@@ -238,7 +238,7 @@ class TestSetRoleIsAllowListed:
             "app.modules.objects.repository.decrypt_password", lambda _: "pw"
         )
         monkeypatch.setattr(
-            "app.modules.objects.repository.db.user_conn", lambda *a, **k: _Ctx(conn)
+            "app.core.database.db.user_conn", lambda *a, **k: _Ctx(conn)
         )
         with pytest.raises(ForbiddenSQLError):
             await repo.list_databases(
@@ -251,7 +251,7 @@ class TestSetRoleIsAllowListed:
             "app.modules.objects.repository.decrypt_password", lambda _: "pw"
         )
         monkeypatch.setattr(
-            "app.modules.objects.repository.db.user_conn", lambda *a, **k: _Ctx(conn)
+            "app.core.database.db.user_conn", lambda *a, **k: _Ctx(conn)
         )
         await repo.list_databases(username="u", encrypted_password="enc", role="analyst")
         assert conn.calls[0] == "SET ROLE analyst"
@@ -262,7 +262,7 @@ class TestSetRoleIsAllowListed:
             "app.modules.objects.repository.decrypt_password", lambda _: "pw"
         )
         monkeypatch.setattr(
-            "app.modules.objects.repository.db.user_conn", lambda *a, **k: _Ctx(conn)
+            "app.core.database.db.user_conn", lambda *a, **k: _Ctx(conn)
         )
         await repo.list_databases(username="u", encrypted_password="enc", role=None)
         assert all("SET ROLE" not in c for c in conn.calls)
