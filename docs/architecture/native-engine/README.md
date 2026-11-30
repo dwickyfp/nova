@@ -20,11 +20,12 @@ product behavior unless it says so.
 | Step | State | Evidence |
 |---|---|---|
 | S1 ADR and analysis | Merged (#272) | [ADR-001](ADR-001-engine-strategy.md) |
-| S2 Workload inventory | Code-derived inventory and extractor merged (#273); query-history corpus and live table inventory pending | [WORKLOAD_INVENTORY](WORKLOAD_INVENTORY.md) |
+| S2 Workload inventory | Complete, code-based (#273); query-history corpus dropped, extractor kept as optional tooling | [WORKLOAD_INVENTORY](WORKLOAD_INVENTORY.md) |
 | S3 Benchmark harness | Merged as tooling (#274) (product HTTP path or Engine Port); no StarRocks baseline is run (owner, 2026-11-30) | [BASELINE](BASELINE.md) |
 | S4 Engine Port | QueryService (#276), MySQL proxy (#278), Dataviz dataset service (#279) and catalog browsing (#281) merged; workloads (#282) and auth plus service principals (#286) in review | `backend/app/sql_frontend/engine/` |
 | S5 Type and error contract tests | Merged (#275); documents today's behavior only | `backend/tests/integration/sql_contract/` |
 
-The C1 exit gate is not met: the inventory is incomplete (see the
+The C1 exit gate is not met yet: the remaining Engine Port PRs, including the
+administration interface, are in progress (see the
 [exit report](C1_EXIT_REPORT.md)). It no longer includes a StarRocks baseline
 (owner, 2026-11-30: no StarRocks testing, focus on Nova).

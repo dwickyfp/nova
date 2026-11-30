@@ -1,8 +1,10 @@
 # Workload inventory (C1 S2)
 
-Status: **incomplete.** The code-derived parts below are done. The query
-history corpus and the live table inventory are pending, because their
-sources were not readable from this session (see [Pending](#pending)). This
+Status: **complete (code-based).** On 2026-11-30 the owner decided that the
+code-based inventory is enough: the query-history corpus is dropped from the
+inventory, and the extractor stays as optional tooling. The live engine items
+are not required either, under the same day's decision that the engine change
+needs no StarRocks testing (see [Not required](#not-required)). This
 inventory feeds the [benchmark harness](../../../backend/tests/benchmark/engine/)
 and the ADR-001 C1 exit gate; it describes Nova at commit `9a6c5749` plus the
 C1 branches.
@@ -107,16 +109,14 @@ at `9a6c5749`.
 | SQL generators | Dataviz compiler, semantic compiler, assistant tools, views, Autopilot; all emit StarRocks backtick SQL | `modules/viz/compiler.py`, `modules/agents/semantic/compiler.py` |
 | Clients | HTTP Query API, MySQL protocol proxy, notebook `novaduck` via the proxy | `modules/query/`, `app/proxy/`, `docker/notebook-runtime/` |
 
-## Pending
+## Not required
 
-The inventory is complete only when every item here has evidence.
+These items were planned and are no longer needed for the inventory
+(owner, 2026-11-30). They can still be collected later if a decision needs them.
 
 | Item | Source | State |
 |---|---|---|
-| Redacted SQL corpus and class shares | `nova_meta.audit_log` through `extract_corpus.py` | **Pending.** The owner runs the extractor (decided 2026-11-30) with the [run and verify steps](../../../backend/tests/benchmark/engine/README.md#run-the-query-history-extractor). |
-| User tables by model (primary/duplicate/aggregate/unique), partitions, buckets, row and size buckets | `information_schema.tables_config` and `partitions_meta`, read as a non-root user | **Pending.** StarRocks was not running on the shared host. |
-| Materialized views, indexes, routine loads, pipes and resource groups in use | `information_schema.materialized_views`, `SHOW INDEX`, `SHOW ROUTINE LOAD`, Nova pipe and task metadata | **Pending**, same reason |
-| BI client mix on the MySQL protocol | Proxy session metrics (client attribute names only) | **Pending**, same reason |
-
-Once the corpus exists, its `summary.json` class shares and drop counts are
-added here, and the files go under [corpus/](corpus/README.md).
+| Redacted SQL corpus and class shares | `nova_meta.audit_log` through `extract_corpus.py` | **Dropped**; the code-based inventory is enough. The extractor stays as optional tooling with its [run and verify steps](../../../backend/tests/benchmark/engine/README.md#run-the-query-history-extractor). |
+| User tables by model, partitions, buckets, row and size buckets | `information_schema.tables_config` and `partitions_meta`, read as a non-root user | **Not required**: a StarRocks read, and no StarRocks testing is done |
+| Materialized views, indexes, routine loads, pipes and resource groups in use | `information_schema.materialized_views`, `SHOW INDEX`, `SHOW ROUTINE LOAD`, Nova pipe and task metadata | **Not required**, same reason |
+| BI client mix on the MySQL protocol | Proxy session metrics (client attribute names only) | **Not required**, same reason |
