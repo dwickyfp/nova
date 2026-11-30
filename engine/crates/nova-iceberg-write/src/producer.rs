@@ -112,6 +112,50 @@ pub struct Change {
     /// that applies to a removed data file and is newer than this was added
     /// concurrently; committing would resurrect its rows, so it is a conflict.
     pub validate_deletes_after: Option<i64>,
+    /// Rewrite small manifests of the parent (M4-007). Applied to whatever
+    /// parent the attempt is produced on, so concurrent commits never
+    /// conflict with it.
+    pub rewrite_manifests: Option<ManifestRewrite>,
+}
+
+/// A manifest rewrite: per (content, spec), manifests smaller than
+/// `target_bytes` are merged, their live entries sorted by partition and
+/// written into manifests of about `target_bytes`, when there are at least
+/// `min_manifests` of them. Entries keep their snapshot id, sequence
+/// numbers and (v3) first row id; deleted entries are dropped.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ManifestRewrite {
+    pub target_bytes: u64,
+    pub min_manifests: usize,
+}
+
+/// Summary properties of a manifest rewrite (named as Iceberg Java's).
+pub const MANIFESTS_REPLACED: &str = "manifests-replaced";
+pub const MANIFESTS_CREATED: &str = "manifests-created";
+pub const MANIFESTS_KEPT: &str = "manifests-kept";
+pub const ENTRIES_PROCESSED: &str = "entries-processed";
+
+/// Manifests a [`ManifestRewrite`] would merge, per (content, spec): only
+/// groups with at least `min_manifests` small manifests.
+pub fn manifest_rewrite_groups(
+    manifests: &[ManifestFile],
+    r: &ManifestRewrite,
+) -> BTreeMap<(u8, i32), Vec<ManifestFile>> {
+    let mut groups: BTreeMap<(u8, i32), Vec<ManifestFile>> = BTreeMap::new();
+    for mf in manifests {
+        if (mf.manifest_length.max(0) as u64) < r.target_bytes {
+            let content = match mf.content {
+                ManifestContentType::Data => 0,
+                ManifestContentType::Deletes => 1,
+            };
+            groups
+                .entry((content, mf.partition_spec_id))
+                .or_default()
+                .push(mf.clone());
+        }
+    }
+    groups.retain(|_, v| v.len() >= r.min_manifests.max(2));
+    groups
 }
 
 impl Change {
@@ -397,6 +441,57 @@ pub async fn produce(
         }
     }
 
+    // Manifest rewrite: merge small manifests into target-size ones.
+    let mut manifest_stats = None;
+    if let Some(r) = &change.rewrite_manifests {
+        let groups = manifest_rewrite_groups(&kept, r);
+        let merged: BTreeSet<String> = groups
+            .values()
+            .flatten()
+            .map(|m| m.manifest_path.clone())
+            .collect();
+        let mut out: Vec<ManifestFile> = kept
+            .into_iter()
+            .filter(|m| !merged.contains(&m.manifest_path))
+            .collect();
+        let kept_count = out.len();
+        let (mut created, mut entries_processed) = (0_usize, 0_usize);
+        for ((_, spec_id), mfs) in groups {
+            let content = mfs[0].content;
+            let (mut entries, mut bytes, mut count) = (Vec::new(), 0_u64, 0_u64);
+            for mf in &mfs {
+                let m = table.manifest_reader().read(mf).await?;
+                bytes += mf.manifest_length.max(0) as u64;
+                for e in m.entries() {
+                    count += 1;
+                    if e.is_alive() {
+                        entries.push(e.clone());
+                    }
+                }
+            }
+            entries_processed += count as usize;
+            // Entries per output manifest, from the inputs' bytes per entry.
+            let per = ((r.target_bytes as u128 * count as u128) / bytes.max(1) as u128)
+                .clamp(1, usize::MAX as u128) as usize;
+            entries.sort_by_cached_key(|e| format!("{:?}", e.data_file().partition()));
+            for chunk in entries.chunks(per) {
+                let mut w = build(next_path(&mut written), spec_id, content)?;
+                for e in chunk {
+                    w.add_existing_file(
+                        e.data_file().clone(),
+                        e.snapshot_id().unwrap_or_default(),
+                        e.sequence_number().unwrap_or_default(),
+                        e.file_sequence_number,
+                    )?;
+                }
+                out.push(w.write_manifest_file().await?);
+                created += 1;
+            }
+        }
+        manifest_stats = Some((merged.len(), created, kept_count, entries_processed));
+        kept = out;
+    }
+
     // Manifest list.
     let list_path = format!("{meta_dir}/snap-{snapshot_id}-{attempt}-{commit_uuid}.avro");
     written.push(list_path.clone());
@@ -430,6 +525,16 @@ pub async fn produce(
     let mut props: HashMap<String, String> = collector.build();
     props.extend(properties.iter().map(|(k, v)| (k.clone(), v.clone())));
     props.insert("engine-name".into(), "nova-iceberg-write".into());
+    if let Some((replaced, created, kept, entries)) = manifest_stats {
+        for (k, v) in [
+            (MANIFESTS_REPLACED, replaced),
+            (MANIFESTS_CREATED, created),
+            (MANIFESTS_KEPT, kept),
+            (ENTRIES_PROCESSED, entries),
+        ] {
+            props.insert(k.into(), v.to_string());
+        }
+    }
     let prev = parent.as_ref().map(|p| &p.summary().additional_properties);
     for (total, added, removed) in [
         ("total-data-files", "added-data-files", "deleted-data-files"),
