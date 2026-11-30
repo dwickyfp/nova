@@ -32,7 +32,9 @@ use arrow::compute::kernels::numeric::add;
 use arrow::compute::{CastOptions, cast, cast_with_options};
 use arrow::datatypes::{DataType, Field, FieldRef, Int64Type, IntervalMonthDayNano, TimeUnit};
 use arrow::util::display::FormatOptions;
-use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use chrono::{
+    DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeZone,
+};
 use datafusion::common::{Result as DfResult, ScalarValue};
 use datafusion::logical_expr::{
     ColumnarValue, ReturnFieldArgs, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature,
@@ -549,6 +551,30 @@ fn zone(name: &str) -> DfResult<chrono_tz::Tz> {
     })
 }
 
+/// The session zone a `TIMESTAMP` is read in; `None` for UTC.
+fn session_zone(args: &ScalarFunctionArgs) -> DfResult<Option<chrono_tz::Tz>> {
+    match &args.config_options.execution.time_zone {
+        None => Ok(None),
+        Some(z) => zone(z.as_str()).map(Some),
+    }
+}
+
+/// The UTC time of wall-clock `t` in `zone`. A time the zone skips (a DST
+/// gap) or shows twice (an overlap) has no single instant, so it fails
+/// rather than being moved.
+fn instant(zone: chrono_tz::Tz, t: NaiveDateTime) -> DfResult<NaiveDateTime> {
+    match zone.from_local_datetime(&t) {
+        LocalResult::Single(d) => Ok(d.naive_utc()),
+        LocalResult::None | LocalResult::Ambiguous(..) => Err(nova(
+            NovaError::new(
+                ErrorCode::InvalidCast,
+                "a local time in a daylight-saving gap or overlap has no single instant",
+            )
+            .with_hint("write the instant as a TIMESTAMPTZ with its UTC offset"),
+        )),
+    }
+}
+
 impl ScalarUDFImpl for ConvertTimezone {
     fn name(&self) -> &str {
         CONVERT_TIMEZONE
@@ -584,10 +610,20 @@ impl ScalarUDFImpl for ConvertTimezone {
         let tz = zone(&literal_value(&args, 0, CONVERT_TIMEZONE)?)?;
         let target = args.return_field.data_type().clone();
         let a = arrays(&args)?;
+        // A TIMESTAMP is a wall-clock time in the session zone; a TIMESTAMPTZ
+        // is already an instant.
+        let session = match a[1].data_type() {
+            DataType::Timestamp(_, None) => session_zone(&args)?,
+            _ => None,
+        };
         let local: Vec<Option<i64>> = naive(&a[1])?
             .into_iter()
             .map(|t| {
                 t.map(|t| {
+                    let t = match session {
+                        Some(s) => instant(s, t)?,
+                        None => t,
+                    };
                     let wall = tz.from_utc_datetime(&t).naive_local().and_utc();
                     match target {
                         DataType::Timestamp(TimeUnit::Nanosecond, _) => wall

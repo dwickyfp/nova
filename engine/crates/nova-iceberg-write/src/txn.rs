@@ -80,15 +80,22 @@ fn is_conflict(e: &Error) -> bool {
 }
 
 impl Coordinator {
-    pub fn file_io(&self, location: &str) -> Result<FileIO> {
+    /// Storage access to `location`, a file of `table` (`namespace.name`): the
+    /// profile's key, or the table's credential vended to this process.
+    pub async fn file_io(&self, table: &str, location: &str) -> Result<FileIO> {
         self.profiles
-            .file_io_for(&self.profile, location)
+            .table_file_io(&self.profile, table, location)
+            .await
             .map_err(err)
     }
 
     pub async fn load(&self, ident: &TableIdent) -> Result<Table> {
         // The profile root bounds every location this coordinator touches.
-        let io = self.profiles.profile_file_io(&self.profile).map_err(err)?;
+        let io = self
+            .profiles
+            .table_io(&self.profile, &ident.to_string())
+            .await
+            .map_err(err)?;
         let table = self.port.load(ident, &io).await?;
         self.profiles
             .check_location(&self.profile, table.metadata().location())
@@ -154,7 +161,9 @@ impl Coordinator {
         let spec = md.default_partition_spec().clone();
         let spec_id = spec.spec_id();
         let schema = files::write_schema(md.current_schema(), with_lineage)?;
-        let io = self.file_io(&txn.intent.write_prefix)?;
+        let io = self
+            .file_io(&txn.intent.table, &txn.intent.write_prefix)
+            .await?;
         let opts = files::WriteOptions::from_table(md)?;
         let written = files::write_data_files(
             &io,
@@ -176,12 +185,12 @@ impl Coordinator {
     /// partition (the lowest attempt id), and checks every partition reported.
     pub async fn collect_fragments(&self, txn: &Txn) -> Result<(Vec<SpecFile>, u64)> {
         let dir = format!("{}/{FRAGMENT_DIR}", txn.intent.write_prefix);
-        let io = self.file_io(&dir)?;
+        let io = self.file_io(&txn.intent.table, &dir).await?;
         let mut chosen: BTreeMap<usize, Fragment> = BTreeMap::new();
         let mut partitions = None;
         for path in self
             .profiles
-            .list_prefix(&self.profile, &dir)
+            .table_list_prefix(&self.profile, &txn.intent.table, &dir)
             .await
             .map_err(err)?
         {
@@ -392,11 +401,11 @@ impl Coordinator {
                     .map(|k| k.split('#').next().unwrap_or_default()),
             )
             .collect();
-        let io = self.file_io(&intent.write_prefix)?;
+        let io = self.file_io(&intent.table, &intent.write_prefix).await?;
         let mut removed = 0;
         for path in self
             .profiles
-            .list_prefix(&self.profile, &intent.write_prefix)
+            .table_list_prefix(&self.profile, &intent.table, &intent.write_prefix)
             .await
             .map_err(err)?
         {
@@ -410,7 +419,7 @@ impl Coordinator {
         for a in &intent.attempts {
             if Some(a.snapshot_id) != committed {
                 for f in &a.metadata_files {
-                    io_for_delete(self, f)?.delete(f).await?;
+                    self.file_io(&intent.table, f).await?.delete(f).await?;
                     removed += 1;
                 }
             }
@@ -453,11 +462,11 @@ impl Coordinator {
     }
 
     async fn abort_intent(&self, intent: &mut Intent, reason: &str) -> Result<()> {
-        let io = self.file_io(&intent.write_prefix)?;
+        let io = self.file_io(&intent.table, &intent.write_prefix).await?;
         io.delete_prefix(&intent.write_prefix).await?;
         for a in &intent.attempts {
             for f in &a.metadata_files {
-                io_for_delete(self, f)?.delete(f).await?;
+                self.file_io(&intent.table, f).await?.delete(f).await?;
             }
         }
         intent.transition(TxnState::Aborted, reason);
@@ -471,10 +480,6 @@ impl Coordinator {
         }
         self.abort_intent(&mut txn.intent, reason).await
     }
-}
-
-fn io_for_delete(c: &Coordinator, path: &str) -> Result<FileIO> {
-    c.file_io(path)
 }
 
 fn report(intent: &Intent, removed: usize) -> CommitReport {
