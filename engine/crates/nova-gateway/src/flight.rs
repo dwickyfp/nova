@@ -59,6 +59,7 @@ use prost::Message;
 use tonic::metadata::MetadataMap;
 use tonic::{Request, Response, Status, Streaming};
 
+use crate::assertion::AssertionVerifier;
 use crate::auth::Authenticator;
 use crate::sessions::{GatewaySession, Prepared, SessionFactory, Sessions};
 use crate::status::{no_session, status, unauthenticated};
@@ -67,6 +68,7 @@ use crate::status::{no_session, status, unauthenticated};
 #[derive(Clone)]
 pub struct FlightSqlGateway {
     auth: Arc<dyn Authenticator>,
+    assertions: Option<Arc<AssertionVerifier>>,
     factory: Arc<SessionFactory>,
     sessions: Arc<Sessions>,
 }
@@ -79,8 +81,45 @@ impl FlightSqlGateway {
     ) -> Self {
         FlightSqlGateway {
             auth,
+            assertions: None,
             factory,
             sessions,
+        }
+    }
+
+    /// Also accepts identity assertions (`authorization: Nova-Assertion
+    /// <jws>`) checked by `verifier`; their sessions have a fixed role.
+    pub fn with_assertions(mut self, verifier: Arc<AssertionVerifier>) -> Self {
+        self.assertions = Some(verifier);
+        self
+    }
+
+    /// Opens the session of an identity assertion. Every refusal is the
+    /// same `Unauthenticated`; the reason goes to the audit record with the
+    /// key, principal, assertion and Nova session IDs, never the token.
+    fn sign_in_asserted(&self, token: &str) -> Result<String, Status> {
+        let refused = || Status::unauthenticated("invalid identity assertion");
+        let verifier = self.assertions.as_ref().ok_or_else(refused)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        match verifier.verify(token, now) {
+            Ok(identity) => {
+                let session = (self.factory)(&identity.principal);
+                Ok(self.sessions.open_asserted(identity, session))
+            }
+            Err((reason, c)) => {
+                eprintln!(
+                    "nova-gateway audit: identity assertion refused reason={} kid={} sub={} jti={} sid={}",
+                    reason.as_str(),
+                    c.kid.as_deref().unwrap_or("-"),
+                    c.sub.as_deref().unwrap_or("-"),
+                    c.jti.as_deref().unwrap_or("-"),
+                    c.sid.as_deref().unwrap_or("-"),
+                );
+                Err(refused())
+            }
         }
     }
 
@@ -226,16 +265,29 @@ impl FlightSqlService for FlightSqlGateway {
         &self,
         request: Request<Streaming<HandshakeRequest>>,
     ) -> Result<Response<BoxStream<HandshakeResponse>>, Status> {
-        let (user, password) = basic_credentials(request.metadata()).ok_or_else(|| {
-            Status::invalid_argument("sign in with authorization: Basic <user:password>")
-        })?;
-        let principal = self
-            .auth
-            .authenticate(&user, &password)
-            .await
-            .ok_or_else(unauthenticated)?;
-        let session = (self.factory)(&principal);
-        let token = self.sessions.open(principal, session);
+        let assertion = request
+            .metadata()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Nova-Assertion "))
+            .map(str::to_owned);
+        let token = match assertion {
+            Some(jws) => self.sign_in_asserted(&jws)?,
+            None => {
+                let (user, password) = basic_credentials(request.metadata()).ok_or_else(|| {
+                    Status::invalid_argument(
+                        "sign in with authorization: Basic <user:password> or Nova-Assertion <jws>",
+                    )
+                })?;
+                let principal = self
+                    .auth
+                    .authenticate(&user, &password)
+                    .await
+                    .ok_or_else(unauthenticated)?;
+                let session = (self.factory)(&principal);
+                self.sessions.open(principal, session)
+            }
+        };
         let output: BoxStream<HandshakeResponse> =
             Box::pin(stream::iter([Ok(HandshakeResponse {
                 protocol_version: 0,

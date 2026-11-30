@@ -3524,6 +3524,7 @@ dependencies = [
  "arrow",
  "arrow-flight",
  "async-trait",
+ "aws-lc-rs",
  "base64 0.22.1",
  "datafusion",
  "futures",

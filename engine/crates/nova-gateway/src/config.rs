@@ -35,6 +35,10 @@ pub struct GatewayConfig {
     pub tables: Vec<TableConfig>,
     pub users: Vec<UserConfig>,
     pub roles: Vec<RoleConfig>,
+    /// Identity assertion public keys: `kid` to a standard-base64 Ed25519
+    /// key. Without them, assertion sign-in is refused.
+    #[serde(default)]
+    pub assertion_keys: BTreeMap<String, String>,
 }
 
 fn default_ttl() -> u64 {
@@ -64,13 +68,34 @@ pub struct TableConfig {
 #[serde(deny_unknown_fields)]
 pub struct UserConfig {
     pub name: String,
-    /// Hex salt; the stored hash is `SHA-256(salt || password)`, in hex.
-    pub salt: String,
-    pub password_sha256: String,
-    /// The role a session starts with; one of `roles`.
-    pub default_role: String,
-    /// The roles the user may activate.
+    /// `user` (default) or `service`. Only users sign in with a password.
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    /// A disabled principal cannot sign in at all.
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    /// The purposes a service principal's assertions may name.
+    #[serde(default)]
+    pub purposes: Vec<String>,
+    /// Password sign-in (tests): hex salt, and `SHA-256(salt || password)`
+    /// in hex. Without them the principal signs in only by assertion.
+    #[serde(default)]
+    pub salt: Option<String>,
+    #[serde(default)]
+    pub password_sha256: Option<String>,
+    /// The role a password session starts with; one of `roles`.
+    #[serde(default)]
+    pub default_role: Option<String>,
+    /// The roles the principal may activate.
     pub roles: Vec<String>,
+}
+
+fn default_kind() -> String {
+    "user".into()
+}
+
+fn default_enabled() -> bool {
+    true
 }
 
 /// A role and the tables it may read.
@@ -149,17 +174,38 @@ impl GatewayConfig {
                     u.name
                 ));
             }
-            if !u.roles.contains(&u.default_role) {
+            if u.kind != "user" && u.kind != "service" {
+                return Err(format!("user {}'s kind must be user or service", u.name));
+            }
+            if u.kind == "user" && !u.purposes.is_empty() {
                 return Err(format!(
-                    "user {}'s default role must be one of the user's roles",
+                    "user {} is not a service; it has no purposes",
                     u.name
                 ));
             }
-            if hex(&u.salt).is_none() || hex(&u.password_sha256).map(|h| h.len()) != Some(32) {
-                return Err(format!(
-                    "user {} needs a hex salt and a hex SHA-256 password hash",
-                    u.name
-                ));
+            match (&u.salt, &u.password_sha256, &u.default_role) {
+                (None, None, None) => {}
+                (Some(salt), Some(hash), Some(role)) if u.kind == "user" => {
+                    if !u.roles.contains(role) {
+                        return Err(format!(
+                            "user {}'s default role must be one of the user's roles",
+                            u.name
+                        ));
+                    }
+                    if hex(salt).is_none() || hex(hash).map(|h| h.len()) != Some(32) {
+                        return Err(format!(
+                            "user {} needs a hex salt and a hex SHA-256 password hash",
+                            u.name
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "user {}: password sign-in needs salt, password_sha256 and \
+                         default_role together, and only for kind user",
+                        u.name
+                    ));
+                }
             }
         }
         Ok(())

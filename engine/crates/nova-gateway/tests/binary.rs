@@ -263,3 +263,178 @@ fn a_configuration_it_cannot_apply_stops_it_before_it_listens() {
     assert!(err.contains("cannot be read"), "{err}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+mod asserted {
+    use super::*;
+    use arrow_flight::HandshakeRequest;
+    use arrow_flight::flight_service_client::FlightServiceClient;
+    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+    use base64::Engine;
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+
+    fn now() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    /// A compact EdDSA JWS over `claims` with the contract's header.
+    fn sign(key: &Ed25519KeyPair, kid: &str, claims: &serde_json::Value) -> String {
+        let header = serde_json::json!({"alg": "EdDSA", "typ": "nova-assertion+jwt", "kid": kid});
+        let input = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header.to_string()),
+            URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        let signature = URL_SAFE_NO_PAD.encode(key.sign(input.as_bytes()).as_ref());
+        format!("{input}.{signature}")
+    }
+
+    fn claims(sub: &str, kind: &str, role: &str, jti: &str) -> serde_json::Value {
+        let iat = now();
+        let mut c = serde_json::json!({
+            "iss": "nova-app", "aud": "nova-gateway", "sub": sub, "kind": kind,
+            "role": role, "scv": 7, "sid": "s-1", "iat": iat, "exp": iat + 30, "jti": jti,
+        });
+        if kind == "service" {
+            c["purpose"] = "refresh".into();
+        }
+        c
+    }
+
+    /// Signs in with `authorization: Nova-Assertion <token>`; returns a
+    /// client on the session, or the refusal's code.
+    async fn sign_in(
+        channel: &Channel,
+        token: &str,
+    ) -> Result<FlightSqlServiceClient<Channel>, Code> {
+        let mut request = tonic::Request::new(futures::stream::iter([HandshakeRequest::default()]));
+        request.metadata_mut().insert(
+            "authorization",
+            format!("Nova-Assertion {token}").parse().unwrap(),
+        );
+        let mut response = FlightServiceClient::new(channel.clone())
+            .handshake(request)
+            .await
+            .map_err(|s| s.code())?
+            .into_inner();
+        let reply = response.message().await.map_err(|s| s.code())?.unwrap();
+        let mut client = FlightSqlServiceClient::new(channel.clone());
+        client.set_token(String::from_utf8(reply.payload.to_vec()).unwrap());
+        Ok(client)
+    }
+
+    #[test]
+    fn an_identity_assertion_opens_a_session_with_its_role_fixed() {
+        let dir = dir();
+        let key = Ed25519KeyPair::generate().unwrap();
+        let path = config(&dir, "127.0.0.1:0", "dept = 'eng'");
+        let mut text: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        text["assertion_keys"] =
+            serde_json::json!({"k1": STANDARD.encode(key.public_key().as_ref())});
+        let users = text["users"].as_array_mut().unwrap();
+        users.push(serde_json::json!({"name": "refresher", "kind": "service",
+            "purposes": ["refresh"], "roles": ["auditor"]}));
+        users.push(serde_json::json!({"name": "carol", "enabled": false,
+            "salt": "0e0f", "password_sha256": password_hash("0e0f", "carol-pw"),
+            "default_role": "analyst", "roles": ["analyst"]}));
+        std::fs::write(&path, text.to_string()).unwrap();
+
+        let (mut child, address) = start(&path);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let channel = Channel::from_shared(format!("http://{address}"))
+                .unwrap()
+                .connect()
+                .await
+                .unwrap();
+
+            // alice asserted as auditor reads as auditor, and stays auditor.
+            let token = sign(&key, "k1", &claims("alice", "user", "auditor", "j-1"));
+            let mut alice = sign_in(&channel, &token).await.unwrap();
+            assert_eq!(
+                query(&mut alice, "select name, salary from emp order by salary").await,
+                Ok(vec!["***|100".into(), "***|200".into(), "***|300".into()])
+            );
+            let use_role = alice
+                .execute_update("use role analyst".into(), None)
+                .await
+                .map_err(code);
+            assert_eq!(use_role, Err(Code::PermissionDenied));
+
+            // The same assertion again is a replay.
+            assert_eq!(
+                sign_in(&channel, &token).await.err(),
+                Some(Code::Unauthenticated)
+            );
+
+            // A service principal with its purpose.
+            let mut svc = sign_in(
+                &channel,
+                &sign(
+                    &key,
+                    "k1",
+                    &claims("refresher", "service", "auditor", "j-2"),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                query(&mut svc, "select count(*) from emp").await,
+                Ok(vec!["3".into()])
+            );
+
+            // Refused alike: a role the principal does not hold, an unknown
+            // key, a key that did not sign it, a disabled principal.
+            let other = Ed25519KeyPair::generate().unwrap();
+            for token in [
+                sign(&key, "k1", &claims("bob", "user", "analyst", "j-3")),
+                sign(&key, "k2", &claims("alice", "user", "auditor", "j-4")),
+                sign(&other, "k1", &claims("alice", "user", "auditor", "j-5")),
+                sign(&key, "k1", &claims("carol", "user", "analyst", "j-6")),
+            ] {
+                assert_eq!(
+                    sign_in(&channel, &token).await.err(),
+                    Some(Code::Unauthenticated)
+                );
+            }
+            // A disabled user cannot sign in with a password either, and a
+            // service has none.
+            let mut c = FlightSqlServiceClient::new(channel.clone());
+            assert!(c.handshake("carol", "carol-pw").await.is_err());
+        });
+
+        drop(rt);
+        let pid = child.id().to_string();
+        assert!(
+            Command::new("kill")
+                .args(["-TERM", &pid])
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(exited(&mut child).success());
+        let mut audit = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut audit).unwrap();
+        for (reason, rest) in [
+            ("replayed", "kid=k1 sub=alice jti=j-1 sid=s-1"),
+            ("role_not_granted", "kid=k1 sub=bob jti=j-3 sid=s-1"),
+            // Claims are not read from an assertion whose signature failed.
+            ("unknown_kid", "kid=k2 sub=- jti=- sid=-"),
+            ("bad_signature", "kid=k1 sub=- jti=- sid=-"),
+            ("unknown_principal", "kid=k1 sub=carol jti=j-6 sid=s-1"),
+        ] {
+            let line =
+                format!("nova-gateway audit: identity assertion refused reason={reason} {rest}");
+            assert!(audit.lines().any(|l| l == line), "{reason}: {audit}");
+        }
+        // The audit never carries a JWS (base64url JSON starts `eyJ`).
+        assert!(!audit.contains("eyJ"), "{audit}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
