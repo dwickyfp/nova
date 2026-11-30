@@ -1,0 +1,60 @@
+# Table maintenance grammar
+
+Target grammar from [ADR-002](../ADR-002-nova-sql-dialect.md). Decision Q8:
+maintenance is an action on `ALTER TABLE`, following the common object form,
+not a separate top-level verb. The illustrative `OPTIMIZE TABLE t` form in
+the source spec (Master spec §3.4) is replaced by this grammar.
+
+## 1. Actions `[v1.x]`
+
+```ebnf
+maintenance_action ::= OPTIMIZE [ WHERE expr ] [ maintenance_option* ]
+                     | EXPIRE SNAPSHOTS ( OLDER THAN duration | RETAIN LAST integer_literal )
+                       [ DRY RUN ]
+                     | REMOVE ORPHAN FILES [ OLDER THAN duration ] [ DRY RUN ]
+                     | REWRITE MANIFESTS
+maintenance_option ::= STRATEGY '=' ( BINPACK | SORT )
+                     | TARGET_FILE_SIZE '=' integer_literal          -- bytes
+
+-- used as:  ALTER TABLE object_name maintenance_action
+```
+
+Examples:
+
+```sql
+ALTER TABLE orders OPTIMIZE;
+ALTER TABLE orders OPTIMIZE WHERE ordered_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00:00';
+ALTER TABLE orders EXPIRE SNAPSHOTS OLDER THAN 30 DAYS DRY RUN;
+ALTER TABLE orders REMOVE ORPHAN FILES OLDER THAN 7 DAYS;
+SHOW TABLE HEALTH IN SCHEMA sales.public;
+```
+
+Semantics:
+
+- `OPTIMIZE` compacts small files, applies deletion vectors into rewritten
+  data files and, with `STRATEGY = SORT` or a table `CLUSTER BY`, sorts the
+  rewritten files. It commits a `replace` snapshot; the table's rows do not
+  change. `WHERE` limits the rewrite to matching partitions; a predicate that
+  is not on partition columns is `NOVA_INVALID_PROPERTY`.
+- `EXPIRE SNAPSHOTS` removes snapshot metadata, and the files only they
+  reference, outside the retention window. It never removes a snapshot that
+  is inside `RETENTION`, the current snapshot, a snapshot a stream offset
+  points to, or one a running query has pinned. A request that would do so is
+  narrowed and the result lists what was kept and why.
+- `REMOVE ORPHAN FILES` deletes files in the table location that no snapshot
+  references. The minimum age is never below the storage safety floor.
+- `DRY RUN` returns what would be removed and changes nothing.
+- Destructive maintenance (`EXPIRE SNAPSHOTS`, `REMOVE ORPHAN FILES` without
+  `DRY RUN`) needs the destructive-action confirmation and the `OPERATE`
+  privilege on the table.
+- Maintenance runs as a Nova maintenance job. The statement returns the job
+  ID; `SHOW TABLE HEALTH` and `DESCRIBE TABLE` show its state.
+- Maintenance actions are DDL for transaction purposes: inside `BEGIN` they
+  fail with `NOVA_DDL_IN_TRANSACTION`.
+
+## 2. Table health `[v1.x]`
+
+`SHOW TABLE HEALTH [ IN scope ]` (grammar in [ddl.md](ddl.md)) returns one row
+per table with `name`, `database_name`, `schema_name`, `snapshot_count`,
+`data_file_count`, `small_file_ratio`, `delete_vector_ratio`,
+`oldest_snapshot_at`, `last_optimize_at` and `recommended_action`.

@@ -1,0 +1,253 @@
+# DDL, discovery and session grammar
+
+Target grammar from [ADR-002](../ADR-002-nova-sql-dialect.md). Notation,
+lexical rules, names and `property` are defined in [README.md](README.md).
+
+## 1. Common object forms
+
+Every object kind uses the same five verbs. Kind-specific grammar only adds
+structural clauses, properties and actions.
+
+```ebnf
+statement ::= create_stmt | alter_stmt | drop_stmt | undrop_stmt
+            | show_stmt | describe_stmt | use_stmt | session_stmt | explain_stmt
+            | query | dml_stmt | transaction_stmt            -- query.md, dml.md
+            | grant_stmt | revoke_stmt                       -- governance.md
+            | copy_stmt | list_stmt | remove_stmt | execute_task_stmt  -- pipelines.md
+
+-- [v1] general form; each kind below narrows it
+create_stmt ::= CREATE [ OR REPLACE ] kind [ IF NOT EXISTS ] object_name
+                kind_body
+-- OR REPLACE together with IF NOT EXISTS is NOVA_PROPERTY_CONFLICT.
+-- OR REPLACE replaces the object in one metadata commit; readers see the old
+-- or the new object, never neither. The old object enters the drop retention.
+
+-- [P2] declarative form; reserved in v1
+create_or_alter_stmt ::= CREATE OR ALTER kind object_name kind_body
+
+alter_stmt   ::= ALTER kind [ IF EXISTS ] object_name alter_action
+alter_action ::= SET property+                                   -- [v1]
+               | UNSET list(property_key)                        -- [v1]
+               | RENAME TO object_name                           -- [v1]
+               | kind_action                                     -- per kind
+
+drop_stmt    ::= DROP kind [ IF EXISTS ] object_name [ CASCADE | RESTRICT ]   -- [v1]
+-- Default is RESTRICT for every kind: the drop fails while another object
+-- depends on it. CASCADE drops the dependents in the same metadata commit.
+
+undrop_stmt  ::= UNDROP kind object_name [ RENAME TO object_name ]           -- [v1.x]
+-- Restores the most recently dropped object of that name while it is inside
+-- its RETENTION window. The target name must be free.
+
+kind ::= DATABASE | SCHEMA | TABLE | VIEW | DYNAMIC TABLE | STREAM | TASK
+       | STAGE | PIPE | CONNECTION | ROLE | USER | MODEL | SEMANTIC VIEW
+       | ROW ACCESS POLICY | MASKING POLICY | TAG | SECURE VIEW
+```
+
+Properties shared by every kind, with one meaning everywhere:
+
+| Property | Value | Notes |
+|---|---|---|
+| `COMMENT` | string | `UNSET COMMENT` clears it. There is no `COMMENT ON` statement. |
+| `RETENTION` | duration | Time travel and undrop window, capped by the storage safety policy. Kinds without data accept it for undrop only. |
+| `TAGS` | `( tag_name = string, ... )` | Phase 2 (Q6); rejected in v1. |
+
+There is no `OWNER` property. Ownership moves with `GRANT OWNERSHIP`
+([governance.md](governance.md)).
+
+## 2. Database and schema
+
+```ebnf
+-- [v1]
+create_database ::= CREATE [ OR REPLACE ] DATABASE [ IF NOT EXISTS ] database_name
+                    [ FROM CONNECTION object_name ]      -- [v1.x] linked database
+                    property*
+-- properties: COMMENT, RETENTION
+database_action ::= REFRESH [ SCHEMA identifier ]        -- [v1.x] linked database only
+
+create_schema   ::= CREATE [ OR REPLACE ] SCHEMA [ IF NOT EXISTS ] schema_name
+                    [ CLONE schema_name [ time_travel ] ]  -- [P2]
+                    property*
+-- properties: COMMENT, RETENTION
+```
+
+- A new database always contains `public`. `DROP SCHEMA public` is allowed
+  only together with its database.
+- A linked database exposes a foreign source (through a connection) as a
+  read-only database. Writes to it are `NOVA_FEATURE_UNSUPPORTED`.
+
+## 3. Table `[v1]`
+
+```ebnf
+create_table ::= CREATE [ OR REPLACE ] TABLE [ IF NOT EXISTS ] object_name
+                 ( '(' list(table_element) ')' [ table_clause* ] property* [ AS query ]
+                 | table_clause* property* AS query
+                 | CLONE object_name [ time_travel ] property* )     -- CLONE: [P2]
+
+table_element ::= column_def | table_constraint
+column_def    ::= column_name data_type [ column_option* ]
+column_option ::= NOT NULL
+                | DEFAULT expr                    -- constant or deterministic expression
+                | COMMENT '=' string_literal
+                | WITH MASKING POLICY object_name  -- [v1.x]
+table_constraint ::= [ CONSTRAINT identifier ] PRIMARY KEY '(' list(column_name) ')'
+                   -- informational only: not enforced, used by the optimizer and
+                   -- semantic views; NOT ENFORCED is implied and not written
+
+table_clause  ::= PARTITION BY '(' list(partition_transform) ')'
+                | CLUSTER BY '(' list(column_name) ')'
+partition_transform ::= column_name
+                      | ( YEAR | MONTH | DAY | HOUR ) '(' column_name ')'
+                      | BUCKET '(' integer_literal ',' column_name ')'
+                      | TRUNCATE '(' integer_literal ',' column_name ')'
+-- properties: COMMENT, RETENTION
+
+table_action ::= ADD COLUMN [ IF NOT EXISTS ] column_def
+               | DROP COLUMN [ IF EXISTS ] column_name
+               | RENAME COLUMN column_name TO column_name
+               | ALTER COLUMN column_name column_change
+               | PARTITION BY '(' list(partition_transform) ')'   -- partition evolution
+               | CLUSTER BY '(' list(column_name) ')'
+               | DROP CLUSTER BY
+               | ADD ROW ACCESS POLICY object_name ON '(' list(column_name) ')'   -- [v1.x]
+               | DROP ROW ACCESS POLICY object_name                              -- [v1.x]
+               | SWAP WITH object_name                                           -- [P2]
+               | maintenance_action                                              -- maintenance.md
+column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
+                | SET NOT NULL | DROP NOT NULL
+                | SET DEFAULT expr | DROP DEFAULT
+                | SET COMMENT '=' string_literal | UNSET COMMENT
+                | SET MASKING POLICY object_name | UNSET MASKING POLICY        -- [v1.x]
+```
+
+- `CREATE TABLE` always creates a managed Iceberg v3 table. There is no
+  `USING`, `ENGINE`, `DISTRIBUTED BY` or free-form `PROPERTIES (...)`.
+- Partition transforms are the Iceberg partition transforms. `CLUSTER BY` sets
+  the table sort order used by writers and `OPTIMIZE`.
+- `ADD COLUMN ... DEFAULT v` sets both the Iceberg `initial-default` (value
+  for existing rows) and `write-default`. `SET DEFAULT` changes only
+  `write-default`.
+- `SET DATA TYPE` accepts only promotions that Iceberg v3 allows without a
+  rewrite: `INT` to `BIGINT`, `REAL` to `DOUBLE`, widening `DECIMAL` precision
+  with the same scale, and `DATE` to `TIMESTAMP`. Anything else is
+  `NOVA_TYPE_MISMATCH` with a hint to use `CREATE TABLE ... AS SELECT`.
+- `CLONE` is parsed and rejected with `NOVA_FEATURE_UNSUPPORTED` and the hint
+  `use CREATE TABLE ... AS SELECT` until the object lifecycle gate OBJ-004
+  passes.
+- There is no `TRANSIENT`, `TEMPORARY` or `ICEBERG` table kind in v1.
+
+## 4. View `[v1]`
+
+```ebnf
+create_view ::= CREATE [ OR REPLACE ] [ SECURE ] VIEW [ IF NOT EXISTS ] object_name
+                [ '(' list(column_name [ COMMENT '=' string_literal ]) ')' ]
+                property* AS query
+-- SECURE: [P2]. properties: COMMENT
+view_action ::= SET SECURE | UNSET SECURE      -- [P2]
+```
+
+A view stores its bound query. Column types are fixed at `CREATE`; a source
+change that breaks the view makes the view invalid (visible in `DESCRIBE`)
+instead of silently changing its result type.
+
+## 5. Connection `[v1.x]`
+
+```ebnf
+create_connection ::= CREATE [ OR REPLACE ] CONNECTION [ IF NOT EXISTS ] object_name property+
+-- required: TYPE = POSTGRES | STARROCKS | SNOWFLAKE | S3 | ...
+--           ENDPOINT = string, SECRET = string (a reference to a managed secret)
+-- optional: COMMENT
+```
+
+`SECRET` holds a reference to a secret stored by Nova's secret service, never
+the credential itself. `DESCRIBE CONNECTION` shows the reference name only.
+
+## 6. Model `[v1.x]` and semantic view `[P2]`
+
+```ebnf
+create_model ::= CREATE [ OR REPLACE ] MODEL [ IF NOT EXISTS ] object_name
+                 property+ AS query
+-- properties: TYPE = FORECAST | CLASSIFICATION | REGRESSION | ANOMALY
+--             TARGET = column_name, TIMESTAMP_COLUMN = column_name,
+--             SERIES = ( list(column_name) ), OPTIONS = ( property+ ), COMMENT
+
+create_semantic_view ::= CREATE [ OR REPLACE ] SEMANTIC VIEW [ IF NOT EXISTS ] object_name
+    TABLES '(' list(sv_table) ')'
+    [ RELATIONSHIPS '(' list(sv_relationship) ')' ]
+    [ DIMENSIONS '(' list(sv_item) ')' ]
+    [ METRICS '(' list(sv_item) ')' ]
+    property*
+sv_table        ::= identifier AS object_name [ PRIMARY KEY '(' list(column_name) ')' ]
+sv_relationship ::= identifier '(' list(column_name) ')' REFERENCES identifier
+sv_item         ::= identifier '.' identifier AS expr [ COMMENT '=' string_literal ]
+```
+
+Models are queried with `TABLE(FORECAST(MODEL => m, HORIZON => 14))` and
+semantic views with `SEMANTIC_VIEW(...)` ([query.md](query.md)).
+
+## 7. Discovery: SHOW and DESCRIBE `[v1]`
+
+```ebnf
+show_stmt  ::= SHOW show_kind [ LIKE string_literal ] [ IN scope ] [ LIMIT integer_literal ]
+             | show_grants                               -- governance.md
+show_kind  ::= DATABASES | SCHEMAS | TABLES | VIEWS | DYNAMIC TABLES | STREAMS | TASKS
+             | STAGES | PIPES | CONNECTIONS | ROLES | USERS | MODELS | SEMANTIC VIEWS
+             | ROW ACCESS POLICIES | MASKING POLICIES | TAGS | COLUMNS | FUNCTIONS
+             | PARAMETERS | QUERIES | TABLE HEALTH
+scope      ::= ACCOUNT | DATABASE database_name | SCHEMA schema_name
+             | TABLE object_name | SESSION | ROLE role_name | USER user_name
+
+describe_stmt ::= DESCRIBE kind object_name
+                | DESCRIBE SESSION
+                | DESCRIBE QUERY string_literal          -- by query ID
+```
+
+- `SHOW <kinds>` returns exactly the rows of the matching
+  `information_schema` view, with the same lowercase snake_case columns
+  (`name`, `database_name`, `schema_name`, `owner_role`, `created_at`,
+  `comment`, then kind-specific columns). Anything more complex is a normal
+  `SELECT` on `information_schema`.
+- `LIKE` is case-insensitive. There is no `STARTS WITH`, `TERSE` or `FROM`.
+- Without `LIMIT`, the server limit applies. A truncated result carries a
+  warning in the result metadata; it is never cut silently.
+- `SHOW ROLES` lists the roles granted to the current user. `SHOW GRANTS`
+  always names its scope (`ON` object, `TO ROLE`, `TO USER`, `OF ROLE`); its
+  grammar is in [governance.md](governance.md).
+- `DESCRIBE <kind>` returns one row per property (`property`, `value`,
+  `default`, `source`); for tables and views, one row per column.
+- `DESCRIBE SESSION` returns the principal, the single active role, the
+  current database and schema, the session parameters and the policy revision.
+- `DESC` is not an abbreviation of `DESCRIBE` (`NOVA_SYNONYM_NOT_ALLOWED`).
+
+## 8. USE and session `[v1]`
+
+```ebnf
+use_stmt     ::= USE DATABASE database_name
+               | USE SCHEMA schema_name
+               | USE ROLE role_name
+session_stmt ::= ALTER SESSION SET property+
+               | ALTER SESSION UNSET list(property_key)
+               | ALTER USER user_name SET property+        -- user-level defaults
+               | ALTER ACCOUNT SET property+               -- ACCOUNTADMIN only
+```
+
+- `USE ROLE` switches the one active role. `USE SECONDARY ROLES` does not
+  exist and is a syntax error with a hint.
+- `USE <name>` without a kind is not accepted; the kind is always written.
+- Session parameters in v1: `TIMEZONE`, `QUERY_TAG`, `STATEMENT_TIMEOUT`,
+  `DATE_OUTPUT_FORMAT`, `TIMESTAMP_OUTPUT_FORMAT`, `BINARY_OUTPUT_FORMAT`.
+  Levels resolve account, then user, then session.
+- No parameter changes parsing, name binding, typing or whether an operation
+  is deterministic. A new parameter must pass this rule before it is added.
+- There is no `SET x = v` session variable statement in v1.
+
+## 9. EXPLAIN `[v1]`
+
+```ebnf
+explain_stmt ::= EXPLAIN [ LOGICAL | PHYSICAL | DISTRIBUTED ] [ ANALYZE ] statement
+```
+
+`EXPLAIN` redacts policy expressions and secrets. `EXPLAIN ANALYZE` runs the
+statement and needs the privileges of that statement. On DML, DDL and other
+statements with side effects it is `NOVA_FEATURE_UNSUPPORTED` in v1, so an
+`EXPLAIN` never writes.
