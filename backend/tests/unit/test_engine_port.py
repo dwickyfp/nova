@@ -421,6 +421,8 @@ HANDLE_FREE = (
     "core/deps.py",
     "modules/tasks/service.py",
     "modules/indexes/repository.py",
+    "sql_frontend/execution/adapters.py",
+    "sql_frontend/execution/transactions.py",
 )
 
 
@@ -465,3 +467,32 @@ async def test_session_cursor_and_role_activation_stay_on_the_session(monkeypatc
         ("activate", True, "alice", None),
         ("activate", True, "alice", "ANALYST"),
     ]
+
+
+async def test_sessions_select_a_database_discard_and_unwrap_for_the_executor() -> None:
+    from unittest.mock import MagicMock
+
+    from app.sql_frontend.engine.port import driver_handle
+    from app.sql_frontend.engine.starrocks import StarRocksSession
+
+    class Handle:
+        def __init__(self) -> None:
+            self.calls: list[tuple] = []
+
+        async def select_db(self, name):
+            self.calls.append(("select_db", name))
+
+        def close(self):
+            self.calls.append(("close",))
+
+    handle = Handle()
+    session = StarRocksSession("alice", handle)
+    await session.select_database("sales")
+    session.discard()
+    assert handle.calls == [("select_db", "sales"), ("close",)]
+
+    assert driver_handle(session) is handle
+    raw = object()
+    assert driver_handle(raw) is raw  # producers not moved yet pass the live connection
+    double = MagicMock()
+    assert driver_handle(double) is double  # a test double is never unwrapped

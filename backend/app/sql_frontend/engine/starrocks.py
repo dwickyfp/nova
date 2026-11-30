@@ -45,6 +45,9 @@ class StarRocksSession:
 
     __slots__ = ("_handle", "_principal")
 
+    #: Marks a port session for ``driver_handle`` (see ``port.py``).
+    is_engine_session = True
+
     def __init__(self, principal: str, handle: Any) -> None:
         self._principal = principal
         self._handle = handle
@@ -92,6 +95,12 @@ class StarRocksSession:
         else:
             kind = asyncmy.cursors.DictCursor
         return self._handle.cursor(kind)
+
+    async def select_database(self, name: str) -> None:
+        await self._handle.select_db(name)
+
+    def discard(self) -> None:
+        self._handle.close()
 
     async def activate_role(
         self, requested_role: str | None, *, known_default_role: str | None = None
