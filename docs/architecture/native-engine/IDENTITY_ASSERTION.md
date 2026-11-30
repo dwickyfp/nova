@@ -161,9 +161,16 @@ sign a new assertion. The Engine Port session on top of it is
 `backend/app/sql_frontend/engine/nova.py`: `open_nova_session` signs the
 assertion and opens the gateway session, and `NovaSession` runs statements
 only as the asserted role and refuses any other role, since a role switch
-needs a new assertion. The Nova `connect_as_caller` and
-`connect_as_service_principal` that call it come with the W5 cutover; until
-then none of these has a caller in the product path.
+needs a new assertion. `NovaEngine` in the same module implements the port.
+Its `connect_as_caller` signs for the caller's security context, passed as
+`identity` or taken from the actor bound to the request, and fails closed
+when there is none or it names another principal; Nova never receives the
+caller's login password. `connect_as_service_principal` and
+`adopt_authenticated` are refused until the W5 cutover. No product setting
+selects `NovaEngine`: the W2 end-to-end test
+(`backend/tests/integration/test_nova_gateway_e2e.py`) sets it inside the
+test and runs Studio's and Dataviz's query path against the `nova-gateway`
+binary.
 
 ## Tests both sides run
 

@@ -106,7 +106,7 @@ async def test_a_select_returns_rows_types_and_the_engine_query_id(server, sessi
         "SELECT region, amount FROM orders", role="ANALYST", database="sales"
     )
     assert result.columns == ["region", "amount"]
-    assert result.column_types == ("string", "int64")
+    assert result.column_types == ("VARCHAR", "BIGINT")
     assert result.rows[0] == ["north", 10] and result.row_count == 5
     assert not result.truncated and not result.streamed
     assert result.engine_query_ids == ["q-2"] and result.correlation_status == "available"
@@ -125,7 +125,7 @@ async def test_max_rows_truncates_without_reading_the_rest(session) -> None:
 async def test_a_row_sink_receives_the_rows_as_they_arrive(session) -> None:
     sink = Sink()
     result = await session.execute("SELECT * FROM orders", role="ANALYST", row_sink=sink)
-    assert sink.header == (["region", "amount"], ("string", "int64"))
+    assert sink.header == (["region", "amount"], ("VARCHAR", "BIGINT"))
     assert len(sink.received) == 5 and sink.received[-1] == ["central", 50]
     assert result.streamed and result.rows == [] and result.row_count == 5
 
@@ -270,3 +270,175 @@ def _as_port(session: NovaSession) -> EngineSession:
 
 def test_a_nova_session_is_an_engine_session(session) -> None:
     assert _as_port(session).principal == "alice"
+
+
+# ── the engine ────────────────────────────────────────────────────────
+
+
+class StandInEngine(nova.NovaEngine):
+    """The Nova engine on the stand-in, which accepts one fixed assertion."""
+
+    def __init__(self, server, client, system=None) -> None:
+        super().__init__(client, AssertionKey("k1", Ed25519PrivateKey.generate()),
+                         system=system or object())  # type: ignore[arg-type]
+        self.server = server
+        self.identities: list = []
+
+    def _open(self, identity) -> NovaSession:
+        self.identities.append(identity)
+        gateway = self._client.open_session(self.server.accepted_assertion)
+        return NovaSession(identity.principal, identity.active_role, gateway)
+
+
+def _actor(principal: str = "alice", **fields):
+    from app.modules.access_control.security_context import SecurityContext
+
+    return SecurityContext(principal=principal, active_role="ANALYST", session_id="sid-1",
+                           security_context_version=4, **fields)
+
+
+async def test_a_caller_session_opens_for_the_bound_identity_and_closes(server, client) -> None:
+    from app.core.metadata_scope import acting_as
+
+    engine = StandInEngine(server, client)
+    async with (
+        acting_as(_actor()),
+        engine.connect_as_caller("alice", "never-used", database="sales") as session,
+    ):
+        result = await session.execute("SELECT * FROM orders", role="ANALYST")
+    assert result.row_count == 5
+    assert [(i.principal, i.active_role, i.security_context_version) for i in engine.identities] \
+        == [("alice", "ANALYST", 4)]
+    assert server.statements[0] == ("CommandStatementUpdate", "USE DATABASE sales")
+    assert server.closed == ["token-1"]
+
+
+@pytest.mark.parametrize(
+    "bound",
+    [None, _actor("bob"), _actor(principal_type="SERVICE")],
+    ids=["no-identity", "another-principal", "service-principal"],
+)
+async def test_a_caller_session_fails_closed_without_the_callers_identity(
+    server, client, bound
+) -> None:
+    from app.core.metadata_scope import acting_as
+
+    engine = StandInEngine(server, client)
+    with pytest.raises(StarRocksError, match="security context"):
+        if bound is None:
+            async with engine.connect_as_caller("alice", ""):
+                pass
+        else:
+            async with acting_as(bound), engine.connect_as_caller("alice", ""):
+                pass
+    assert engine.identities == [] and not server.sessions
+
+
+async def test_an_explicit_identity_needs_no_bound_actor(server, client) -> None:
+    engine = StandInEngine(server, client)
+    async with engine.connect_as_caller("alice", "", identity=_actor()) as session:
+        assert session.principal == "alice"
+
+
+async def test_the_catalog_reads_columns_the_role_can_see(server, client) -> None:
+    from app.core.metadata_scope import acting_as
+    from app.sql_frontend.binding.models import TableName
+    from app.sql_frontend.context import ExecutionContext
+    from app.sql_frontend.errors import BindingError
+
+    engine = StandInEngine(server, client)
+    catalog = engine.catalog(ExecutionContext(username="alice", database="sales"), lambda: "")
+    async with acting_as(_actor()):
+        table = await catalog.resolve_table(TableName("orders"))
+        assert table is not None
+        assert [(c.name, c.data_type, c.sql_type.kind) for c in table.columns] == [
+            ("region", "VARCHAR", "VARCHAR"), ("amount", "BIGINT", "INTEGER")
+        ]
+        assert await catalog.resolve_table(TableName("missing")) is None
+        with pytest.raises(BindingError):
+            await catalog.get_details(TableName("missing"))
+    assert ("CommandStatementQuery", 'SELECT * FROM "sales"."orders" LIMIT 0') in server.statements
+
+
+def test_engine_surface_outside_user_data(server, client) -> None:
+    from unittest.mock import MagicMock
+
+    from app.modules.query.repository import QueryResult
+
+    system = MagicMock()
+    engine = StandInEngine(server, client, system)
+    assert engine.admin("system_metadata") is system.admin.return_value
+    system.admin.assert_called_once_with("system_metadata")
+    schema = engine.output_schema(
+        QueryResult(columns=["n", "s"], column_types=("BIGINT", "VARCHAR"))
+    )
+    assert [(c.name, c.ordinal, c.sql_type.kind) for c in schema] == [
+        ("n", 1, "INTEGER"), ("s", 2, "VARCHAR")
+    ]
+    with pytest.raises(StarRocksError):
+        engine.connect_as_service_principal("svc", "", purpose="stream_writer")
+    with pytest.raises(StarRocksError):
+        engine.adopt_authenticated("alice", None, None)  # type: ignore[arg-type]
+
+
+async def test_capabilities_keep_every_optional_feature_off(server, client) -> None:
+    capabilities = await StandInEngine(server, client).capabilities()
+    assert capabilities.engine == "nova"
+    assert not (capabilities.sql_transactions or capabilities.native_merge
+                or capabilities.describe_files)
+
+
+@pytest.mark.parametrize(
+    "arrow, sql",
+    [(pa.string_view(), "VARCHAR"), (pa.large_string(), "VARCHAR"), (pa.int32(), "INT"),
+     (pa.decimal128(12, 2), "DECIMAL(12,2)"), (pa.timestamp("us"), "DATETIME"),
+     (pa.date32(), "DATE"), (pa.bool_(), "BOOLEAN"), (pa.float64(), "DOUBLE"),
+     (pa.list_(pa.int64()), "list<item: int64>")],
+)
+def test_arrow_types_read_as_sql_types(arrow, sql) -> None:
+    assert nova._sql_type(arrow) == sql
+
+
+async def test_the_executor_hands_a_nova_session_its_own_statements(server, session) -> None:
+    from unittest.mock import MagicMock
+
+    from app.modules.query.repository import QueryRepository, _runs_its_own_statements
+    from app.sql_frontend.engine.starrocks import StarRocksSession
+
+    result = await QueryRepository().execute_as_user(
+        "SELECT * FROM orders", "alice", "", role="ANALYST", connected=session
+    )
+    assert result.row_count == 5
+    # Only the statement itself reaches Nova: no SET ROLE or profile variables.
+    assert server.statements == [("CommandStatementQuery", "SELECT * FROM orders")]
+    assert not _runs_its_own_statements(StarRocksSession("alice", object()))
+    assert not _runs_its_own_statements(MagicMock())  # a double answers every attribute
+
+
+def test_the_binder_catalog_comes_from_the_current_engine(monkeypatch) -> None:
+    from unittest.mock import MagicMock
+
+    from app.modules.query import service
+    from app.sql_frontend.binding.starrocks import StarRocksCatalogProvider
+    from app.sql_frontend.context import ExecutionContext
+    from app.sql_frontend.engine import starrocks
+
+    context = ExecutionContext(username="alice")
+    provider = service._engine_catalog(MagicMock(), context, lambda: "")
+    assert isinstance(provider, StarRocksCatalogProvider)  # unchanged on StarRocks
+    other = MagicMock()
+    monkeypatch.setattr(starrocks, "_ENGINE", other)
+    assert service._engine_catalog(MagicMock(), context, lambda: "") is \
+        other.catalog.return_value
+
+
+async def test_a_refused_assertion_reads_as_an_engine_refusal(server, client) -> None:
+    from app.sql_frontend.engine.gateway import GatewaySignInRefused
+
+    class Refused(StandInEngine):
+        def _open(self, identity) -> NovaSession:
+            raise GatewaySignInRefused("The gateway refused the identity assertion")
+
+    with pytest.raises(StarRocksError, match="refused the caller's identity"):
+        async with Refused(server, client).connect_as_caller("alice", "", identity=_actor()):
+            pass

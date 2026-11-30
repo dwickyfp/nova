@@ -23,8 +23,9 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+import uuid
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
@@ -38,11 +39,20 @@ from app.sql_frontend.engine.gateway import (
     GatewayFailure,
     GatewayResult,
     GatewaySession,
+    GatewaySignInRefused,
 )
 
 if TYPE_CHECKING:
+    import asyncio as _asyncio
+
     from app.modules.access_control.role_activation import RoleAssignments
+    from app.modules.access_control.security_context import SecurityContext
     from app.modules.query.repository import QueryResult, RowSink
+    from app.sql_frontend.binding.models import BoundColumn, BoundTable, TableName
+    from app.sql_frontend.capabilities.starrocks import EngineCapabilities
+    from app.sql_frontend.context import ExecutionContext
+    from app.sql_frontend.engine.port import Engine, EngineAdmin
+    from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters
 
 #: Statements that answer with rows; everything else is an update.
@@ -67,8 +77,26 @@ def _engine_error(failure: GatewayFailure) -> StarRocksError:
     return StarRocksError(message, overloaded=failure.retryable == "yes")
 
 
+def _sql_type(kind: pa.DataType) -> str:
+    """The SQL type name the binder reads for an Arrow type; Arrow's own otherwise."""
+    if pa.types.is_string(kind) or pa.types.is_large_string(kind) or pa.types.is_string_view(kind):
+        return "VARCHAR"
+    if pa.types.is_decimal(kind):
+        return f"DECIMAL({kind.precision},{kind.scale})"
+    if pa.types.is_timestamp(kind):
+        return "DATETIME"
+    if pa.types.is_binary(kind) or pa.types.is_large_binary(kind):
+        return "VARBINARY"
+    named = {
+        pa.bool_(): "BOOLEAN", pa.int8(): "TINYINT", pa.int16(): "SMALLINT",
+        pa.int32(): "INT", pa.int64(): "BIGINT", pa.float32(): "FLOAT",
+        pa.float64(): "DOUBLE", pa.date32(): "DATE",
+    }
+    return named.get(kind, str(kind))
+
+
 def _column_type(field: pa.Field) -> str:
-    return str(field.type)
+    return _sql_type(field.type)
 
 
 def _rows(batch: pa.RecordBatch) -> list[list]:
@@ -205,8 +233,14 @@ class NovaSession:
         result.columns = list(answer.schema.names)
         result.column_types = tuple(_column_type(field) for field in answer.schema)
         if answer.query_id:
+            from app.modules.query_autopilot.telemetry import EXECUTION
+
+            # The gateway returns the engine query ID with the result itself.
             result.engine_query_ids = [answer.query_id]
             result.correlation_status = "available"
+            execution = EXECUTION.get()
+            if execution is not None:
+                execution.query_ids.append(answer.query_id)
         if row_sink is not None:
             await row_sink.begin(result.columns, result.column_types)
         rows: list[list] = []
@@ -294,3 +328,186 @@ def open_nova_session(
         purpose=purpose,
     )
     return NovaSession(principal, role, client.open_session(assertion))
+
+
+# ── the engine ────────────────────────────────────────────────────────
+
+
+def _quoted(part: str) -> str:
+    return '"' + part.replace('"', '""') + '"'
+
+
+class NovaCatalogProvider:
+    """The binder's catalog on Nova, read through the caller's own session.
+
+    A relation's columns come from the Arrow schema of a zero-row probe
+    (``SELECT * FROM <name> LIMIT 0``), so the caller sees exactly the
+    columns its role's policy leaves, and an object the role cannot read is
+    not found. Flight SQL ``GetTables`` with schemas replaces the probe once
+    the gateway serves catalog listings.
+    """
+
+    def __init__(self, engine: NovaEngine, context: ExecutionContext) -> None:
+        self._engine = engine
+        self._context = context
+
+    def _qualified(self, name: TableName) -> str:
+        parts = [name.database or self._context.database or "", name.table]
+        if name.catalog and name.catalog != "default_catalog":
+            parts.insert(0, name.catalog)
+        return ".".join(_quoted(part) for part in parts if part)
+
+    async def _probe(self, name: TableName) -> tuple[BoundColumn, ...] | None:
+        from app.sql_frontend.binding.models import BoundColumn
+
+        async with self._engine.connect_as_caller(self._context.username, "") as session:
+            try:
+                answer = await session._query(f"SELECT * FROM {self._qualified(name)} LIMIT 0")
+            except StarRocksError as error:
+                if "NOVA_OBJECT_NOT_FOUND" in str(error) or "NOVA_PERMISSION_DENIED" in str(error):
+                    return None
+                raise
+            return tuple(
+                BoundColumn(
+                    name=field.name,
+                    data_type=_column_type(field),
+                    ordinal=position,
+                    nullable=field.nullable,
+                )
+                for position, field in enumerate(answer.schema, 1)
+            )
+
+    async def resolve_table(self, name: TableName) -> BoundTable | None:
+        from app.sql_frontend.binding.models import BoundTable
+
+        columns = await self._probe(name)
+        return None if columns is None else BoundTable(name, "TABLE", columns)
+
+    async def get_columns(self, name: TableName) -> tuple[BoundColumn, ...]:
+        return await self._probe(name) or ()
+
+    async def get_details(self, name: TableName) -> BoundTable:
+        from app.sql_frontend.errors import BindingError
+
+        table = await self.resolve_table(name)
+        if table is None:
+            raise BindingError(f"Table not found: {name.table}")
+        return table
+
+
+class NovaEngine:
+    """The Nova engine behind the Engine Port.
+
+    User data runs on gateway sessions opened by identity assertion, one per
+    caller identity (principal, active role, security context version and
+    Nova session). Nova never receives the caller's login password. Nova's
+    own control metadata stays with ``system`` (the engine that owns
+    ``NOVA_SYSTEM``) until its verified cutover.
+
+    Nothing in the product selects this engine before the W5 cutover.
+    """
+
+    name = "nova"
+
+    def __init__(self, client: GatewayClient, key: AssertionKey, *, system: Engine) -> None:
+        self._client = client
+        self._key = key
+        self._system = system
+
+    def _open(self, identity: SecurityContext) -> NovaSession:
+        return open_nova_session(
+            self._client,
+            self._key,
+            principal=identity.principal,
+            role=identity.active_role,
+            security_context_version=identity.security_context_version,
+            session=identity.session_id or uuid.uuid4().hex,
+        )
+
+    @asynccontextmanager
+    async def _caller(
+        self, username: str, identity: SecurityContext | None, database: str | None
+    ) -> AsyncIterator[NovaSession]:
+        from app.core.metadata_scope import acting_actor
+
+        identity = identity or acting_actor()
+        if (
+            identity is None
+            or identity.principal_type != "USER"
+            or identity.principal != username
+        ):
+            # Fail closed: a session is opened only for a known caller identity.
+            raise StarRocksError("User-data execution requires the caller's security context")
+        try:
+            session = await asyncio.to_thread(self._open, identity)
+        except GatewaySignInRefused:
+            # The gateway says why only in its own audit; neither does this.
+            raise StarRocksError("The engine refused the caller's identity") from None
+        except GatewayFailure as failure:
+            raise _engine_error(failure) from None
+        try:
+            if database:
+                await session.select_database(database)
+            yield session
+        finally:
+            await asyncio.to_thread(session.discard)
+
+    def connect_as_caller(
+        self,
+        username: str,
+        password: str,
+        *,
+        database: str | None = None,
+        identity: SecurityContext | None = None,
+    ) -> AbstractAsyncContextManager[NovaSession]:
+        del password  # Nova signs in by identity assertion, never with the login
+        return self._caller(username, identity, database)
+
+    def connect_as_service_principal(
+        self, principal: str, password: str, *, purpose: str
+    ) -> AbstractAsyncContextManager[NovaSession]:
+        raise StarRocksError("Service principals run on Nova from the W5 cutover")
+
+    def adopt_authenticated(
+        self, principal: str, reader: _asyncio.StreamReader, writer: _asyncio.StreamWriter
+    ) -> NovaSession:
+        raise StarRocksError("The MySQL proxy reaches Nova over Flight SQL from the W5 cutover")
+
+    def admin(self, purpose: str) -> EngineAdmin:
+        return self._system.admin(purpose)
+
+    async def capabilities(self) -> EngineCapabilities:
+        from app.sql_frontend.capabilities.starrocks import EngineCapabilities, EngineIdentity
+
+        # Conservative: every optional feature stays off until Nova serves it.
+        return EngineCapabilities(
+            engine="nova", version="0.0.0", identity=EngineIdentity(product="nova"),
+            source="nova-gateway",
+        )
+
+    def catalog(
+        self, context: ExecutionContext, password: Callable[[], str]
+    ) -> NovaCatalogProvider:
+        del password
+        return NovaCatalogProvider(self, context)
+
+    def output_schema(self, result: QueryResult) -> tuple[BoundColumn, ...]:
+        from app.sql_frontend.binding.models import BoundColumn
+
+        return tuple(
+            BoundColumn(name=name, data_type=kind, ordinal=position, nullable=None)
+            for position, (name, kind) in enumerate(
+                zip(result.columns, result.column_types, strict=True), 1
+            )
+        )
+
+    def transaction_runner(
+        self,
+        open_session: Callable[[ExecutionContext], AbstractAsyncContextManager[Any]],
+        audit: AuditCallback,
+    ) -> TransactionRunner:
+        from app.sql_frontend.execution.transactions import TransactionRunner
+
+        # Never reached while ``sql_transactions`` is off: the planner refuses
+        # a composite transaction before it runs.
+        return TransactionRunner(open_session, audit)
