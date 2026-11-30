@@ -223,6 +223,50 @@ pub async fn produce(
         }
     }
 
+    // Every added delete scoped to one data file (v2 position deletes, v3
+    // DVs) needs that file still live, and, for a change computed at
+    // `validate_deletes_after`, no delete applying to it added since: two
+    // concurrent row-level changes of the same file would otherwise both
+    // commit (a lost update, or a row updated twice into two new versions).
+    for d in &change.added_deletes {
+        let Some(target) = crate::files::scoped_data_file(&d.file) else {
+            continue;
+        };
+        let Some(entry) = live.data_file(&target) else {
+            return Err(conflict(format!(
+                "a delete file targets {target}, which is no longer live"
+            )));
+        };
+        if change.removed_data.contains(&target) {
+            return Err(conflict(format!(
+                "a delete file targets {target}, which this change removes"
+            )));
+        }
+        let Some(after) = change.validate_deletes_after else {
+            continue;
+        };
+        for other in &live.deletes {
+            if other.sequence_number <= after
+                || change.removed_deletes.contains(&delete_key(&other.file))
+            {
+                continue;
+            }
+            let applies = match crate::files::scoped_data_file(&other.file) {
+                Some(r) => r == target,
+                None => {
+                    other.spec_id == entry.spec_id
+                        && other.file.partition() == entry.file.partition()
+                }
+            };
+            if applies {
+                return Err(conflict(format!(
+                    "{} was added to {target} after the change was computed",
+                    other.file.file_path()
+                )));
+            }
+        }
+    }
+
     if let Some(after) = change.validate_deletes_after {
         for path in &change.removed_data {
             let Some(target) = live.data_file(path) else {
@@ -464,6 +508,11 @@ pub async fn produce(
             TableRequirement::RefSnapshotIdMatch {
                 r#ref: MAIN_BRANCH.to_string(),
                 snapshot_id: parent_id,
+            },
+            // A schema change does not move `main`: the change was computed
+            // under this schema and must not commit under another.
+            TableRequirement::CurrentSchemaIdMatch {
+                current_schema_id: metadata.current_schema_id(),
             },
         ],
         updates: vec![
