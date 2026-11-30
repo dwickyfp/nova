@@ -6,7 +6,14 @@ all-features = true
 
 [advisories]
 # Every RustSec advisory fails the check unless it is listed here with a reason.
-ignore = []
+# The three below are "unmaintained" notices (no vulnerability) on crates that
+# Arrow 60 / DataFusion 56 / object_store 0.14 depend on, with no maintained
+# replacement those pins accept. Revisit with every DataFusion upgrade.
+ignore = [
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained notice; required by arrow 60 and iceberg-rust, no safe upgrade" },
+  { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained notice; required by arrow-array 60, no safe upgrade" },
+  { id = "RUSTSEC-2026-0542", reason = "humantime unmaintained notice; required by object_store 0.14 (DataFusion 56), no safe upgrade" },
+]
 
 [licenses]
 # Permissive licenses only. Copyleft (GPL, LGPL, AGPL, MPL, EPL) is not allowed
@@ -24,6 +31,14 @@ allow = [
   "BSL-1.0",
 ]
 confidence-threshold = 0.9
+# Per-crate exceptions for permissive licenses outside the list above.
+exceptions = [
+  # Mozilla's root certificate data (permissive data license), used by
+  # rustls-platform-verifier through reqwest/opendal for TLS to object stores.
+  { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+  # The bzip2 license (BSD-style), via DataFusion's file compression codecs.
+  { allow = ["bzip2-1.0.6"], crate = "libbz2-rs-sys" },
+]
 unused-allowed-license = "allow"
 
 [bans]

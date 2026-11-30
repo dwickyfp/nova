@@ -1,7 +1,9 @@
 # ADR-001: Engine strategy
 
-- Status: accepted for Q1, Q2, Q4 (direction), Q10, Q12, Q13 and Q14. Q3, Q5 to Q9
-  and Q11 are open. The Q4 dialect details are pending research.
+- Status: accepted for Q1, Q2, Q4 (direction), Q10, Q12, Q13 and Q14. Q5, Q6,
+  Q7 and Q9 are decided in [ADR-003](ADR-003-access-protocol-platform.md). Q3,
+  Q8 and Q11 are open. The Q4 dialect details are in
+  [ADR-002](ADR-002-nova-sql-dialect.md).
   No StarRocks testing is done for the engine change (owner, 2026-11-30): the
   StarRocks baseline is not run and verification item V1 is dropped. Phase C1
   (steps S1 to S5 below) is in progress; nothing in this ADR changes product
@@ -125,6 +127,16 @@ sessions and audited, and StarRocks stays its only implementation. The sign-in
 credential check stays with Q6, and external source clusters stay outside the
 port.
 
+## Decided in ADR-003
+
+On 2026-11-30 the owner decided Q5, Q6, Q7 and Q9 for the Nova engine. They are
+recorded in [ADR-003](ADR-003-access-protocol-platform.md):
+- Q5: the MySQL wire protocol stays, and Flight SQL is added.
+- Q6: Nova's own PostgreSQL user store, with OIDC optional later.
+- Q7: a Nova policy engine in Rust plus Polaris RBAC replaces Ranger, and Ranger policies are migrated.
+- Q9: single-host Compose.
+The same ADR decides that all StarRocks tables are migrated to Iceberg v3.
+
 ## Open decisions
 
 Each open question lists the analyst's recommendation. A recommendation is not
@@ -133,11 +145,7 @@ a decision. Options are summarized from [PLAN §6](analysis/PLAN.md#6-owner-deci
 | # | Question | Options | Recommendation | Why |
 |---|---|---|---|---|
 | Q3 | Iceberg/Polaris as a managed format on top of StarRocks (Phase C2) | (a) yes, opt-in per object for new tables; (b) yes, default for new tables; (c) not yet | **(a)** after R2 | Gives an open format and Track B data without changing existing tables. Today the product path rejects `CREATE EXTERNAL CATALOG` for Iceberg ([INFRA](../starrocks-compat/INFRA.md)), so C2 needs user identity and Ranger on Iceberg first. StarRocks Iceberg v3 support is unverified (V1 dropped). |
-| Q5 | Client protocol | (a) keep the MySQL protocol (proxy) as required; (b) add Flight SQL/ADBC beside it; (c) replace with Flight SQL/REST | **(a)** now, **(b)** only after R2 | BI and JDBC clients and the notebook `novaduck` path depend on the MySQL proxy. |
-| Q6 | Authentication if StarRocks is replaced | (a) external IdP (OIDC/LDAP); (b) a Nova user store in PostgreSQL; (c) defer and keep StarRocks | **(c)** until R2, then **(a)** if A or B is chosen | Changes the "StarRocks authenticates Nova users" contract; deciding before R2 adds risk without evidence. An IdP avoids building a password store. |
-| Q7 | Ranger | (a) keep Ranger as policy store and decision point and build an equivalent evaluator for a new engine; (b) replace with a Nova policy engine; (c) keep Ranger in the StarRocks FE | **(c)** during C, **(a)** if a new engine is approved | Ranger semantics (allow/deny/exceptions, row filters, masks, user attributes) must match exactly. An evaluator must pass equivalence tests against the patched FE and fail closed. |
 | Q8 | Two engines during a transition | (a) yes, explicit routing per object; (b) no, full cutover only; (c) only for research outside the product path | **(c)** until R2; revisit (a) at the R2 decision | The root contract forbids parallel old/new behavior unless explicitly required. Per-object routing is the only safe form if B continues. |
-| Q9 | Production topology | (a) one single-host Compose file; (b) multi-host Compose; (c) Kubernetes | **(a)** | Matches the accepted production target. Kubernetes is a scope change the spec assumes but does not justify. |
 | Q11 | Multi-tenancy (`tenant_id`) | (a) no, one organization per deployment; (b) yes, as a separate design | **(a)** | `nova_meta` has no `tenant_id`; the spec adds a product requirement inside an engine project. |
 
 ## Dropped verification items
