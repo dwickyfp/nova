@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from app.core import database as core_database
 from app.modules.monitoring import repository as repo_module
 from app.modules.monitoring.repository import MonitoringRepository
 
@@ -46,7 +47,7 @@ def engine(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[Any]]]:
             return {"rows": [(1,)]}
         return {"rows": [_row("a"), _row("b", state="CANCELLED"), _row("c", kind="BROKER")]}
 
-    monkeypatch.setattr(repo_module.db, "execute_system", execute_system)
+    monkeypatch.setattr(core_database.db, "execute_system", execute_system)
     return calls
 
 
@@ -128,7 +129,7 @@ async def test_load_stats_scan_once_then_serve_from_cache(monkeypatch, redis):
         calls.append(sql)
         return {"rows": [(10, 7, 2, 1, 0)]}
 
-    monkeypatch.setattr(repo_module.db, "execute_system", execute_system)
+    monkeypatch.setattr(core_database.db, "execute_system", execute_system)
     repo = MonitoringRepository()
     first = await repo.get_load_stats()
     second = await repo.get_load_stats()
@@ -141,7 +142,7 @@ async def test_stale_load_stats_are_returned_while_one_scan_refreshes(monkeypatc
     async def execute_system(sql: str, params: list[Any] | None = None) -> dict[str, Any]:
         return {"rows": [(3, 3, 0, 0, 0)]}
 
-    monkeypatch.setattr(repo_module.db, "execute_system", execute_system)
+    monkeypatch.setattr(core_database.db, "execute_system", execute_system)
     old = {"total": 1, "finished": 1, "cancelled": 0, "loading": 0, "other": 0}
     redis.data[repo_module._STATS_CACHE_KEY] = json.dumps({"at": 0, "items": old})
     repo = MonitoringRepository()
@@ -160,7 +161,7 @@ async def test_alert_probes_run_concurrently_and_keep_their_failures_apart(monke
             return {"columns": ["Alive"], "rows": [("true",)]}
         raise RuntimeError("probe unavailable")
 
-    monkeypatch.setattr(repo_module.db, "execute_system", execute_system)
+    monkeypatch.setattr(core_database.db, "execute_system", execute_system)
     repo = MonitoringRepository()
     monkeypatch.setattr(repo, "_rows_to_maps", lambda result: [{"Alive": "true"}])
     metrics = await repo.collect_alert_metrics()

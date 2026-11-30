@@ -248,7 +248,17 @@ ADMIN_MIGRATED = (
     "modules/llm_functions/service.py",
     "modules/migration/repository.py",
     "core/metadata_export.py",
+    "modules/monitoring/repository.py",
+    "modules/explorer/repository.py",
+    "modules/explorer/service.py",
+    "modules/catalog/service.py",
+    "modules/catalog/sync.py",
+    "modules/functions/service.py",
 )
+
+#: Documented exceptions (C1 exit report): the monitoring security probe opens
+#: its own root login with an empty password to check that it is rejected.
+ADMIN_ALLOWED_BYPASS = {"modules/monitoring/repository.py": {"asyncmy.connect("}}
 
 
 @pytest.mark.parametrize("module", ADMIN_MIGRATED)
@@ -258,6 +268,8 @@ def test_migrated_modules_administer_the_engine_through_the_port(module: str) ->
         "db.system_conn(", "db.execute_system(", "execute_as_system(", "asyncmy.connect(",
         "init_system_pool(", "close_system_pool(", "STARROCKS_ROOT_PASSWORD",
     ):
+        if bypass in ADMIN_ALLOWED_BYPASS.get(module, ()):
+            continue
         assert bypass not in source, f"{module} administers the engine past the port: {bypass}"
 
 

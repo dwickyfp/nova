@@ -10,7 +10,6 @@ from app.common.identifiers import (
     check_property_key,
     check_property_value,
 )
-from app.core.database import db
 from app.modules.functions.schemas import (
     BuiltInFunction,
     FunctionCategory,
@@ -23,6 +22,14 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Built-in functions reference – organised by category
 # ---------------------------------------------------------------------------
+
+
+def _admin():
+    """Engine administration for this module (object_lifecycle)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("object_lifecycle")
+
 
 BUILTIN_FUNCTIONS: dict[str, list[dict]] = {
     "Aggregate": [
@@ -944,7 +951,7 @@ class FunctionService:
 
     @staticmethod
     async def _show(sql: str) -> tuple[list[tuple], list[str]]:
-        async with db.system_conn() as conn, conn.cursor() as cur:
+        async with _admin().connection() as conn, conn.cursor() as cur:
             await cur.execute(sql)
             rows = await cur.fetchall()
             return list(rows), [d[0] for d in cur.description or ()]
@@ -1069,7 +1076,7 @@ class FunctionService:
             raise ValueError(f"Unsupported function_type: {data.function_type}")
 
         if conn is None:
-            async with db.system_conn() as system_conn, system_conn.cursor() as cur:
+            async with _admin().connection() as system_conn, system_conn.cursor() as cur:
                 await cur.execute(sql)
         else:
             async with conn.cursor() as cur:
@@ -1122,7 +1129,7 @@ class FunctionService:
             return "; ".join(statements)
 
         if conn is None:
-            async with db.system_conn() as system_conn, system_conn.cursor() as cur:
+            async with _admin().connection() as system_conn, system_conn.cursor() as cur:
                 return await drop(cur)
         async with conn.cursor() as cur:
             return await drop(cur)

@@ -21,12 +21,19 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from app.common.identifiers import check_identifier
-from app.core.database import db
 from app.core.exceptions import InsufficientRoleError
 from app.core.security import decrypt_password
 from app.sql_frontend.engine import current_engine
 
 log = logging.getLogger(__name__)
+
+
+def _admin():
+    """Engine administration for this module (catalog_metadata)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("catalog_metadata")
+
 
 SYSTEM_DBS = frozenset({"_statistics_", "information_schema", "sys"})
 INTERNAL_CATALOG = "default_catalog"
@@ -136,7 +143,7 @@ class ExplorerRepository:
             "FROM information_schema.tables_config "
             "WHERE TABLE_SCHEMA = %s"
         )
-        result = await db.execute_system(sql, [database])
+        result = await _admin().execute(sql, [database])
 
         # Also get row counts and sizes from information_schema.tables
         stats_sql = (
@@ -144,7 +151,7 @@ class ExplorerRepository:
             "FROM information_schema.tables "
             "WHERE TABLE_SCHEMA = %s AND TABLE_TYPE = 'BASE TABLE'"
         )
-        stats_result = await db.execute_system(stats_sql, [database])
+        stats_result = await _admin().execute(stats_sql, [database])
         stats_map: dict[str, dict] = {}
         for row in stats_result["rows"]:
             stats_map[row[0]] = {
@@ -188,7 +195,7 @@ class ExplorerRepository:
             "FROM information_schema.views "
             "WHERE TABLE_SCHEMA = %s"
         )
-        result = await db.execute_system(sql, [database])
+        result = await _admin().execute(sql, [database])
         return [
             {
                 "name": row[0],
@@ -206,7 +213,7 @@ class ExplorerRepository:
             "FROM information_schema.materialized_views "
             "WHERE TABLE_SCHEMA = %s"
         )
-        result = await db.execute_system(sql, [database])
+        result = await _admin().execute(sql, [database])
         return [
             {
                 "name": row[0],
@@ -223,7 +230,7 @@ class ExplorerRepository:
         """UDFs via SHOW FULL FUNCTIONS."""
         database = check_identifier(database, field="database")
         try:
-            result = await db.execute_system(
+            result = await _admin().execute(
                 f"SHOW FULL FUNCTIONS FROM `{database}`"
             )
             return [
@@ -278,7 +285,7 @@ class ExplorerRepository:
             "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s "
             "ORDER BY ORDINAL_POSITION"
         )
-        cols_result = await db.execute_system(cols_sql, [database, table])
+        cols_result = await _admin().execute(cols_sql, [database, table])
         if not cols_result["rows"]:
             return None
 
@@ -308,7 +315,7 @@ class ExplorerRepository:
             "FROM information_schema.tables_config "
             "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s"
         )
-        props_result = await db.execute_system(props_sql, [database, table])
+        props_result = await _admin().execute(props_sql, [database, table])
         properties: dict = {}
         if props_result["rows"]:
             r = props_result["rows"][0]
@@ -335,7 +342,7 @@ class ExplorerRepository:
         # DDL
         create_ddl = None
         try:
-            ddl_result = await db.execute_system(
+            ddl_result = await _admin().execute(
                 f"SHOW CREATE TABLE `{database}`.`{table}`"
             )
             create_ddl = ddl_result["rows"][0][1] if ddl_result["rows"] else None
@@ -353,7 +360,7 @@ class ExplorerRepository:
                 "WHERE DB_NAME = %s AND TABLE_NAME = %s "
                 "ORDER BY PARTITION_ID"
             )
-            part_result = await db.execute_system(part_sql, [database, table])
+            part_result = await _admin().execute(part_sql, [database, table])
             partitions = [
                 {
                     "name": r[0],
@@ -382,7 +389,7 @@ class ExplorerRepository:
                 "FROM information_schema.tables "
                 "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s"
             )
-            stats_result = await db.execute_system(stats_sql, [database, table])
+            stats_result = await _admin().execute(stats_sql, [database, table])
             if stats_result["rows"]:
                 row_count = stats_result["rows"][0][0]
                 data_size = stats_result["rows"][0][1]
@@ -410,7 +417,7 @@ class ExplorerRepository:
             "FROM information_schema.views "
             "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s"
         )
-        result = await db.execute_system(sql, [database, view])
+        result = await _admin().execute(sql, [database, view])
         if not result["rows"]:
             return None
         r = result["rows"][0]
@@ -425,7 +432,7 @@ class ExplorerRepository:
 
         # DDL
         try:
-            ddl_result = await db.execute_system(
+            ddl_result = await _admin().execute(
                 f"SHOW CREATE VIEW `{database}`.`{view}`"
             )
             detail["create_ddl"] = ddl_result["rows"][0][1] if ddl_result["rows"] else None
@@ -448,7 +455,7 @@ class ExplorerRepository:
             "FROM information_schema.materialized_views "
             "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s"
         )
-        result = await db.execute_system(sql, [database, mv])
+        result = await _admin().execute(sql, [database, mv])
         if not result["rows"]:
             return None
         r = result["rows"][0]
@@ -474,7 +481,7 @@ class ExplorerRepository:
         """Function detail via SHOW FULL FUNCTIONS."""
         database = check_identifier(database, field="database")
         try:
-            result = await db.execute_system(
+            result = await _admin().execute(
                 f"SHOW FULL FUNCTIONS FROM `{database}`"
             )
             for row in result["rows"]:

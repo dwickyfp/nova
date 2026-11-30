@@ -10,6 +10,7 @@ from fastapi import HTTPException
 
 import app.modules.explorer.repository as repo_module
 import app.modules.explorer.service as module
+from app.core import database as core_database
 from app.core.exceptions import InsufficientRoleError
 
 USER = {
@@ -109,7 +110,7 @@ async def test_catalog_tree_comes_from_the_callers_session(monkeypatch):
     )
     opened = install_caller(monkeypatch, caller)
     execute_system = AsyncMock()
-    monkeypatch.setattr(repo_module.db, "execute_system", execute_system)
+    monkeypatch.setattr(core_database.db, "execute_system", execute_system)
     install_store(
         monkeypatch,
         catalogs=[
@@ -317,7 +318,7 @@ async def test_caller_session_activates_the_role_and_hides_system_databases(monk
         connections.append((username, password))
         yield FakeConnection(cursor)
 
-    monkeypatch.setattr(repo_module.db, "user_conn", user_conn)
+    monkeypatch.setattr(core_database.db, "user_conn", user_conn)
     monkeypatch.setattr(repo_module, "decrypt_password", lambda value: "pw")
 
     async with repo_module.caller_metadata(USER) as caller:
@@ -339,7 +340,7 @@ async def test_refused_metadata_statement_hides_the_object():
 @pytest.mark.asyncio
 async def test_caller_session_requires_an_active_role(monkeypatch):
     user_conn = AsyncMock()
-    monkeypatch.setattr(repo_module.db, "user_conn", user_conn)
+    monkeypatch.setattr(core_database.db, "user_conn", user_conn)
     with pytest.raises(InsufficientRoleError):
         async with repo_module.caller_metadata({**USER, "active_role": None}):
             pass

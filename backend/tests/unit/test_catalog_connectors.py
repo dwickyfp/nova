@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from app.core import database as core_database
 from app.modules.catalog import service as catalog_service_module
 from app.modules.catalog.connectors import CatalogError, connector_for
 from app.modules.catalog.schemas import ExternalCatalogAlter, is_secret_property
@@ -311,7 +312,7 @@ class TestServiceReadPathRedacts:
                 ]
             }
 
-        monkeypatch.setattr(catalog_service_module.db, "execute_system", fake_execute_system)
+        monkeypatch.setattr(core_database.db, "execute_system", fake_execute_system)
 
         response = await catalog_service(FakeRepo(), monkeypatch).get_catalog("lake", USER)
         assert response is not None and response.create_statement is not None
@@ -336,7 +337,7 @@ class TestServiceReadPathRedacts:
             ]
         )
         monkeypatch.setattr(
-            catalog_service_module.db, "execute_system", _async_return({"rows": []})
+            core_database.db, "execute_system", _async_return({"rows": []})
         )
 
         response = await catalog_service(repo, monkeypatch).get_catalog("lake", USER)
@@ -353,7 +354,7 @@ class TestServiceReadPathRedacts:
             executed.append(sql)
             return {"rows": []}
 
-        monkeypatch.setattr(catalog_service_module.db, "execute_system", fake_execute_system)
+        monkeypatch.setattr(core_database.db, "execute_system", fake_execute_system)
         assert await catalog_service(FakeRepo(), monkeypatch).get_catalog("hidden", USER) is None
         assert executed == []
 

@@ -42,7 +42,7 @@ from zoneinfo import ZoneInfo
 
 from app.common.identifiers import check_identifier
 from app.common.sql_guard import CredentialsRedactionError, redact_sql_credentials
-from app.core.database import configured_timezone, db
+from app.core.database import configured_timezone
 from app.core.metadata_db import MetadataConflict
 from app.modules.access_control.security_context import SecurityContext
 
@@ -52,6 +52,14 @@ from .metadata_repository import CatalogMetadataRepository, catalog_transaction
 from .repository import row_id
 
 log = logging.getLogger(__name__)
+
+
+def _admin():
+    """Engine administration for this module (catalog_metadata)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("catalog_metadata")
+
 
 SYSTEM_DBS = frozenset({"_statistics_", "information_schema", "sys"})
 
@@ -154,7 +162,7 @@ class EngineHarvester:
     """Reads one catalog's metadata from the engine on the system pool."""
 
     def __init__(self, execute: Execute | None = None) -> None:
-        self._execute = execute or db.execute_system
+        self._execute = execute or _admin().execute
 
     async def catalogs(self) -> list[dict]:
         result = await self._execute("SHOW CATALOGS")

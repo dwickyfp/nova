@@ -83,7 +83,7 @@ def engine(monkeypatch):
     executed: list[str] = []
     fail: dict[str, Exception] = {}
     monkeypatch.setattr(
-        "app.modules.functions.service.db.system_conn",
+        "app.core.database.db.system_conn",
         lambda: FakeConn(FakeCursor(BY_DATABASE, executed, fail)),
     )
     return executed, fail
