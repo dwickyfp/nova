@@ -1,6 +1,6 @@
 """Task Manager service — submit, schedule, and monitor StarRocks tasks.
 
-Every method takes the caller's StarRocks ``asyncmy.Connection`` as its first
+Every method takes the caller's engine session (Engine Port) as its first
 argument. The connection is opened by ``get_user_connection`` in the dependency
 layer, so queries run **as the authenticated user** and the engine's own
 privilege filter applies. Nothing here holds or opens a root connection.
@@ -8,7 +8,6 @@ privilege filter applies. Nothing here holds or opens a root connection.
 
 from __future__ import annotations
 
-import importlib
 import json
 import logging
 from typing import Any, Protocol
@@ -40,25 +39,19 @@ class TaskCursor(Protocol):
 
 
 class TaskConnection(Protocol):
-    """A StarRocks connection supplying cursors.
+    """The caller's engine session supplying cursors (``EngineSession``).
 
     Structural typing keeps mypy happy without asyncmy stubs and, more
     importantly, documents the injection contract: the service needs *a*
     connection, not specifically a root one.
     """
 
-    def cursor(self, cursor_class: Any = None) -> TaskCursor: ...
+    def cursor(self, *, streaming: bool = False, dicts: bool = False) -> TaskCursor: ...
 
 
 def _dict_cursor(conn: TaskConnection) -> TaskCursor:
-    """Open a row-as-dict cursor on *conn*.
-
-    Real asyncmy connections must be told to return mappings. ``asyncmy`` ships
-    no stubs, so the import is hidden from mypy via ``importlib`` while the
-    service keeps the runtime behaviour the previous implementation had.
-    """
-    dict_cursor = importlib.import_module("asyncmy.cursors").DictCursor
-    return conn.cursor(dict_cursor)
+    """Open a row-as-dict cursor on the caller's engine session."""
+    return conn.cursor(dicts=True)
 
 
 class TaskService:

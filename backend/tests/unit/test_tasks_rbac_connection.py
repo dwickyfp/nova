@@ -67,7 +67,7 @@ class FakeConnection:
         self.executed: list[tuple[str, Any]] = []
         self.closed = False
 
-    def cursor(self, _cursor_cls: Any = None) -> FakeCursor:
+    def cursor(self, _cursor_cls: Any = None, **_options: Any) -> FakeCursor:
         return FakeCursor(self)
 
     def close(self) -> None:

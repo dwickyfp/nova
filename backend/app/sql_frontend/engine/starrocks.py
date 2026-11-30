@@ -82,12 +82,16 @@ class StarRocksSession:
             parameters=parameters,
         )
 
-    def cursor(self, *, streaming: bool = False) -> Any:
-        if streaming:
-            import asyncmy.cursors  # type: ignore[import-untyped]
+    def cursor(self, *, streaming: bool = False, dicts: bool = False) -> Any:
+        if not streaming and not dicts:
+            return self._handle.cursor()
+        import asyncmy.cursors  # type: ignore[import-untyped]
 
-            return self._handle.cursor(asyncmy.cursors.SSCursor)
-        return self._handle.cursor()
+        if streaming:
+            kind = asyncmy.cursors.SSDictCursor if dicts else asyncmy.cursors.SSCursor
+        else:
+            kind = asyncmy.cursors.DictCursor
+        return self._handle.cursor(kind)
 
     async def activate_role(
         self, requested_role: str | None, *, known_default_role: str | None = None
