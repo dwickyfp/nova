@@ -1,0 +1,125 @@
+#!/bin/sh
+# Idempotent: creates the lake catalog with credential vending, one Polaris
+# principal per engine function and their catalog roles. New principal
+# credentials go to ./principals.env (mode 600); nothing secret is printed.
+# Reads ./.env. The root principal is used here only, never by the engine.
+set -eu
+cd "$(dirname "$0")"
+set -a; . ./.env; set +a
+umask 077
+exec python3 -I - <<'PY'
+import json, os, time, urllib.error, urllib.parse, urllib.request
+
+api = os.environ["NOVA_CATALOG_POLARIS_URI"].removesuffix("/api/catalog")
+cat = os.environ["NOVA_CATALOG_NAME"]
+bucket = os.environ["LAKE_BUCKET"]
+warehouse = f"s3://{bucket}/warehouse"
+
+for _ in range(120):
+    try:
+        urllib.request.urlopen(api.replace("28201", "28202") + "/q/health/ready", timeout=2)
+        break
+    except Exception:
+        time.sleep(2)
+else:
+    raise SystemExit("polaris did not become ready")
+
+def call(method, path, body=None, token=None, form=None, ok=(200, 201, 204)):
+    data, headers = None, {"Polaris-Realm": "nova"}
+    if form is not None:
+        data = urllib.parse.urlencode(form).encode()
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    elif body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(api + path, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            raw = r.read()
+            return r.status, (json.loads(raw) if raw else None)
+    except urllib.error.HTTPError as e:
+        if e.code in ok:
+            return e.code, None
+        # Never echo a body: it could carry credentials.
+        raise SystemExit(f"{method} {path}: HTTP {e.code}")
+
+_, tok = call("POST", "/api/catalog/v1/oauth/tokens", form={
+    "grant_type": "client_credentials", "client_id": "root",
+    "client_secret": os.environ["POLARIS_ROOT_SECRET"], "scope": "PRINCIPAL_ROLE:ALL"})
+T = tok["access_token"]
+M = "/api/management/v1"
+
+status, _ = call("GET", f"{M}/catalogs/{cat}", token=T, ok=(404,))
+if status == 404:
+    call("POST", f"{M}/catalogs", token=T, body={"catalog": {
+        "name": cat, "type": "INTERNAL",
+        "properties": {"default-base-location": warehouse},
+        "storageConfigInfo": {
+            "storageType": "S3",
+            "allowedLocations": [warehouse],
+            # What engines use; Polaris itself reaches MinIO on the network.
+            "endpoint": os.environ["NOVA_CATALOG_S3_ENDPOINT"],
+            "endpointInternal": "http://minio:9000",
+            "stsEndpoint": "http://minio:9000",
+            "stsUnavailable": False,
+            "pathStyleAccess": True,
+            # MinIO's AssumeRole narrows Polaris's own user by the session
+            # policy Polaris sends; the role ARN is required by the API only.
+            "roleArn": "arn:aws:iam::000000000000:role/nova-lake",
+            # MinIO's STS rejects the KMS statements Polaris adds for AWS.
+            "kmsUnavailable": True,
+            "region": "us-east-1"}}})
+
+# Engine functions (ADR-003 D1.4; M1 decision Q1): Polaris bounds what each
+# engine process can touch; per-user and per-role checks stay in Nova.
+READ = ["TABLE_READ_DATA"]
+LIST = ["NAMESPACE_LIST", "TABLE_LIST", "NAMESPACE_READ_PROPERTIES", "TABLE_READ_PROPERTIES"]
+ROLES = {
+    "nova_planner": ("engine_plan", READ + LIST),
+    "nova_executor": ("engine_scan", READ),
+    "nova_writer": ("engine_write", ["TABLE_WRITE_DATA", "TABLE_CREATE", "TABLE_DROP",
+        "TABLE_MANAGE_STRUCTURE", "TABLE_WRITE_PROPERTIES", "NAMESPACE_CREATE",
+        "NAMESPACE_DROP", "NAMESPACE_WRITE_PROPERTIES"] + LIST),
+    "nova_maintenance": ("engine_maintain", ["TABLE_WRITE_DATA", "TABLE_REMOVE_SNAPSHOTS",
+        "TABLE_SET_SNAPSHOT_REF", "TABLE_REMOVE_SNAPSHOT_REF", "TABLE_SET_STATISTICS",
+        "TABLE_REMOVE_STATISTICS"] + LIST),
+}
+
+saved = {}
+if os.path.exists("principals.env"):
+    for line in open("principals.env"):
+        k, _, v = line.strip().partition("=")
+        if k:
+            saved[k] = v
+
+for principal, (catalog_role, privileges) in ROLES.items():
+    call("POST", f"{M}/catalogs/{cat}/catalog-roles", token=T,
+         body={"catalogRole": {"name": catalog_role}}, ok=(409,))
+    for p in privileges:
+        call("PUT", f"{M}/catalogs/{cat}/catalog-roles/{catalog_role}/grants", token=T,
+             body={"grant": {"type": "catalog", "privilege": p}})
+    call("POST", f"{M}/principal-roles", token=T,
+         body={"principalRole": {"name": principal}}, ok=(409,))
+    call("PUT", f"{M}/principal-roles/{principal}/catalog-roles/{cat}", token=T,
+         body={"catalogRole": {"name": catalog_role}})
+    key = principal.upper()
+    if f"{key}_CLIENT_SECRET" not in saved:
+        status, body = call("POST", f"{M}/principals", token=T, ok=(409,),
+                            body={"principal": {"name": principal}, "credentialRotationRequired": False})
+        if status == 409:
+            # Exists but its secret was lost: issue a new one.
+            _, body = call("POST", f"{M}/principals/{principal}/rotate", token=T)
+        creds = body["credentials"]
+        saved[f"{key}_CLIENT_ID"] = creds["clientId"]
+        saved[f"{key}_CLIENT_SECRET"] = creds["clientSecret"]
+    call("PUT", f"{M}/principals/{principal}/principal-roles", token=T,
+         body={"principalRole": {"name": principal}})
+
+with open("principals.env.tmp", "w") as f:
+    for k in sorted(saved):
+        f.write(f"{k}={saved[k]}\n")
+os.replace("principals.env.tmp", "principals.env")
+print(f"polaris: catalog {cat} ready; {len(ROLES)} engine principals in principals.env")
+PY

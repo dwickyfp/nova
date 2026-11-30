@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import HTTPException
 
+from app.core import database as core_database
 from app.modules.catalog import refresher as catalog
 from app.modules.intelligence import newsroom_refresher as news
 from app.modules.intelligence import search
@@ -185,7 +186,7 @@ async def test_unauthorized_requests_do_not_queue_work(monkeypatch, operation):
     monkeypatch.setattr(service, "_source_access", AsyncMock(return_value=False))
     monkeypatch.setattr(service, "_owned", AsyncMock(return_value={"owner_name": "fixture"}))
     write = AsyncMock()
-    monkeypatch.setattr(search.db, "execute_system", write)
+    monkeypatch.setattr(core_database.db, "execute_system", write)
     with pytest.raises(HTTPException) as exc:
         if operation == "create":
             await service.create(

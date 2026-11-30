@@ -19,6 +19,7 @@ mod context;
 mod datetime;
 mod functions;
 mod lower;
+mod object;
 pub mod policy;
 mod semantics;
 pub mod types;
@@ -91,7 +92,11 @@ impl NovaSession {
             .with_analyzer_rules(analyzer_rules)
             .build();
         let ctx = SessionContext::new_with_state(state);
-        for f in variant::udfs().into_iter().chain(datetime::udfs()) {
+        for f in variant::udfs()
+            .into_iter()
+            .chain(datetime::udfs())
+            .chain(object::udfs())
+        {
             ctx.register_udf(f);
         }
         for name in ["greatest", "least"] {
@@ -296,6 +301,13 @@ fn arrow_error(a: &ArrowError) -> NovaError {
         // A numeric value that does not fit its target type: Arrow reports
         // it as a cast error with this wording.
         ArrowError::CastError(m) if m.starts_with("Can't cast value") || m.contains("verflow") => {
+            NovaError::new(
+                ErrorCode::NumericOutOfRange,
+                "a value is out of range for its type",
+            )
+        }
+        // A decimal with more digits than its precision.
+        ArrowError::InvalidArgumentError(m) if m.contains("too large to store in a Decimal") => {
             NovaError::new(
                 ErrorCode::NumericOutOfRange,
                 "a value is out of range for its type",

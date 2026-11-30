@@ -4,7 +4,14 @@ import asyncio
 import time
 
 from app.common.audit import write_audit_log
-from app.core.database import db
+
+
+def _admin():
+    """Engine administration for this module (system_metadata)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("system_metadata")
+
 
 HISTORY_SORT_KEYS: dict[str, tuple[str, ...]] = {
     "CONFIG_WORKSPACE_FILE_VERSIONS": ("entry_id", "version"),
@@ -13,7 +20,7 @@ HISTORY_SORT_KEYS: dict[str, tuple[str, ...]] = {
 
 
 async def history_sort_key_plan() -> list[dict]:
-    result = await db.execute_system(
+    result = await _admin().execute(
         "SELECT TABLE_NAME, SORT_KEY FROM information_schema.tables_config "
         "WHERE TABLE_SCHEMA = 'NOVA_SYSTEM'"
     )
@@ -47,10 +54,10 @@ async def apply_history_sort_keys(*, actor: str, timeout_seconds: float = 600) -
             sql_text=change["sql"],
         )
         await write_audit_log(**audit, status="STARTED")
-        await db.execute_system(change["sql"])
+        await _admin().execute(change["sql"])
         deadline = time.monotonic() + timeout_seconds
         while True:
-            result = await db.execute_system(
+            result = await _admin().execute(
                 "SHOW ALTER TABLE COLUMN FROM NOVA_SYSTEM "
                 f"WHERE TableName = '{table}' ORDER BY CreateTime DESC LIMIT 1"
             )

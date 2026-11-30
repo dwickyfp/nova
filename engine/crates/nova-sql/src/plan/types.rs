@@ -35,6 +35,10 @@ pub(crate) fn is_variant(field: &Field) -> bool {
     field.extension_type_name() == Some(VariantType::NAME)
 }
 
+pub(crate) fn is_uuid(field: &Field) -> bool {
+    field.extension_type_name() == Some(UuidType::NAME)
+}
+
 /// The Arrow field for a Nova type (ADR-002 §3 type table).
 pub fn arrow_field(name: &str, t: &NovaType) -> Field {
     let plain = |dt: DataType| Field::new(name, dt, true);
