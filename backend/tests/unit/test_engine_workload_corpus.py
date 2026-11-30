@@ -205,3 +205,10 @@ def test_verify_reports_missing_files(tmp_path) -> None:
     assert verify_corpus.verify(tmp_path, []) == [
         "corpus.jsonl: missing", "summary.json: missing",
     ]
+
+
+def test_only_where_values_count_towards_crossfilter() -> None:
+    shape = redact(
+        "SELECT a, SUM(x * (1 - d)), COUNT(*) FROM t WHERE s < DATE '2026-01-01' GROUP BY a"
+    )
+    assert classify(shape) == "grouped_aggregate"

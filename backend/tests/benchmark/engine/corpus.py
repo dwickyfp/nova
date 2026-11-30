@@ -190,6 +190,20 @@ def _qualified_upper(words: list[str]) -> set[str]:
     return {word.upper() for word in words}
 
 
+def _where_values(words: list[str]) -> int:
+    """Values compared in WHERE clauses (an IN-list counts as two), not in projections."""
+    count = 0
+    inside = False
+    for word in words:
+        if word == "WHERE":
+            inside = True
+        elif word in {"GROUP", "ORDER", "HAVING", "LIMIT", "UNION", "SELECT"}:
+            inside = False
+        elif inside:
+            count += {"?n": 1, "?s": 1, "?b": 1, "?list": 2}.get(word, 0)
+    return count
+
+
 def statement_kind(shape: str) -> str:
     words = _words(shape)
     first = words[0]
@@ -230,13 +244,13 @@ def classify(shape: str) -> str:
     grouped = "GROUP" in words
     ordered = "ORDER" in words
     limited = "LIMIT" in words
-    filters = words.count("?n") + words.count("?s") + words.count("?list")
+    filters = _where_values(words)
     if aggregated:
         if grouped and _has_call(words, _TIME_BUCKETS):
             return "time_intelligence"
         if grouped and ordered and limited:
             return "top_k"
-        if grouped and "WHERE" in words and (filters >= 2 or "?list" in words):
+        if grouped and filters >= 2:
             return "crossfilter"
         if not grouped:
             return "kpi"
