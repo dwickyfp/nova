@@ -64,7 +64,7 @@ q.before_statement	OK:Query	SELECT * FROM t BEFORE(STATEMENT => '8e5d0ca9-005e-4
 q.changes	OK:Query	SELECT * FROM t CHANGES(INFORMATION => DEFAULT) AT(OFFSET => -3600)	eef1d060bafa2d6a	ERR:NOVA_FEATURE_UNSUPPORTED
 q.semi_path_bracket	OK:Query	SELECT src['vehicle'][0]['price'] FROM t	5d16e3f41f8b42c8	OK:query
 q.semi_path_quoted	OK:Query	SELECT src:"my key".x FROM t	34e0bd87dd74fe07	OK:query
-q.iff_nvl	OK:Query	SELECT IFF(a > 0, 'p', 'n'), NVL(b, 0), ZEROIFNULL(c), DATEADD(day, 1, d), DATE_TRUNC('month', d) FROM t	25602e7457ac4870	OK:query
+q.iff_nvl	OK:Query	SELECT IFF(a > 0, 'p', 'n'), NVL(b, 0), ZEROIFNULL(c), DATEADD(day, 1, d), DATE_TRUNC('month', d) FROM t	25602e7457ac4870	ERR:NOVA_SYNONYM_NOT_ALLOWED
 q.named_args	OK:Query	SELECT * FROM TABLE(my_udtf(a => 1, b => 'x'))	6aa0c1696b8b250c	OK:query
 q.top	OK:Query	SELECT TOP 5 * FROM t	e39cd00469787d69	ERR:NOVA_SYNTAX_ERROR
 q.window_ignore_nulls	OK:Query	SELECT LAG(a) IGNORE NULLS OVER (ORDER BY b) FROM t	b2ca8871ce72af67	OK:query

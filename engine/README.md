@@ -13,7 +13,7 @@ ADR approves a cutover.
 
 | Crate | Owns |
 |---|---|
-| `nova-sql` | The Nova SQL frontend: error catalog, `NovaDialect`, `NovaParser` and the Nova AST, the admission validator and the feature registry; in later changes canonical function names and the DataFusion planner hooks |
+| `nova-sql` | The Nova SQL frontend: error catalog, `NovaDialect`, `NovaParser` and the Nova AST, the admission validator, the feature registry and the canonical function registry; in a later change the DataFusion planner hooks |
 | `nova-iceberg` | Iceberg scan: pins a snapshot, plans row-group-aligned ranges with filter pruning, the distributed scan exec (deletion vectors, position/equality deletes, row lineage), Ballista codecs, per-process storage profiles (plans carry profile names, never credentials) and REST catalog resolution |
 | `nova-iceberg-write` | Nova-internal Iceberg writes on iceberg-rust core types: snapshot producer, REST commit with outcome classification, durable intents, transaction coordinator (UNKNOWN_COMMIT reconciliation, recovery, orphan cleanup), distributed INSERT through Ballista, INSERT OVERWRITE, copy-on-write and merge-on-read DELETE/UPDATE (v3 deletion vectors, v2 position deletes), row lineage, compaction. Unpartitioned tables only so far |
 | `nova-testkit` | Dev-only test support: Iceberg Java fixture manifests, the canonical row form shared with the Java reference reader, in-process Ballista clusters, distribution and secret-leak checks, Polaris + MinIO test stack access |

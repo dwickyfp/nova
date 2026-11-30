@@ -10,6 +10,7 @@ pub mod ast;
 pub mod dialect;
 pub mod error;
 pub mod features;
+pub mod functions;
 pub mod parser;
 pub mod types;
 pub mod validate;

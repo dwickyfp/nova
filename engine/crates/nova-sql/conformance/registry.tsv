@@ -100,8 +100,8 @@ NSQL-TYPE-012	v1	pass	tests/frontend.rs
 NSQL-TYPE-013	v1	pending	-
 NSQL-TYPE-014	v1	pending	-
 NSQL-FN-001	v1	pending	-
-NSQL-FN-002	v1	pending	-
-NSQL-FN-003	v1	pending	-
+NSQL-FN-002	v1	pass	tests/frontend.rs
+NSQL-FN-003	v1	pass	tests/frontend.rs
 NSQL-FN-004	v1	pending	-
 NSQL-FN-005	v1	pending	-
 NSQL-FN-006	v1	pending	-

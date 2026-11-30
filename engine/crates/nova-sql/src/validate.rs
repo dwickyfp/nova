@@ -18,7 +18,7 @@
 use sqlparser::ast::{
     self as sql, Assignment, AssignmentTarget, BinaryOperator, CastKind, CeilFloorKind,
     ConnectByKind, Cte, DataType, Delete, Distinct, ExceptSelectItem, ExcludeSelectItem, Expr,
-    ExtractSyntax, Fetch, FromTable, Function, FunctionArg, FunctionArgExpr, FunctionArgOperator,
+    Fetch, FromTable, Function, FunctionArg, FunctionArgExpr, FunctionArgOperator,
     FunctionArgumentClause, FunctionArgumentList, FunctionArguments, GroupByExpr, Ident,
     IlikeSelectItem, Insert, Join, JoinConstraint, JoinOperator, LimitClause, Merge, MergeAction,
     MergeClause, MergeClauseKind, MergeInsertExpr, MergeInsertKind, MergeUpdateExpr,
@@ -35,6 +35,7 @@ use sqlparser::tokenizer::Span;
 use crate::ast::*;
 use crate::error::{ErrorCode, NovaError, Position, Result};
 use crate::features::{Phase, feature};
+use crate::functions;
 use crate::parser::TYPE_REF_PREFIX;
 use crate::parser::util::span_position;
 use crate::types::{NovaType, classify_data_type};
@@ -1156,7 +1157,9 @@ impl Validator<'_> {
                     if settings.is_some() {
                         return Err(not_nova(span, "SETTINGS"));
                     }
+                    self.table_function_name(name)?;
                     self.table_function_args(args, span)?;
+                    args.iter().try_for_each(|a| self.function_arg(a))?;
                 }
                 self.opt_alias(alias)
             }
@@ -1190,6 +1193,7 @@ impl Validator<'_> {
                     return Err(not_nova(span, "WITH ORDINALITY"));
                 }
                 self.object_name(name)?;
+                self.table_function_name(name)?;
                 self.table_function_args(args, span)?;
                 for a in args {
                     self.function_arg(a)?;
@@ -1216,6 +1220,16 @@ impl Validator<'_> {
             | TableFactor::OpenJsonTable { .. }
             | TableFactor::XmlTable { .. } => Err(not_nova(span, "this table function")),
         }
+    }
+
+    /// The only v1 table function is `FLATTEN`; its synonyms get a hint.
+    fn table_function_name(&self, name: &ObjectName) -> Result<()> {
+        if let [ObjectNamePart::Identifier(id)] = name.0.as_slice() {
+            if let Some(canonical) = functions::synonym(&id.value) {
+                return Err(synonym(id.span, &id.value.to_lowercase(), canonical));
+            }
+        }
+        Ok(())
     }
 
     /// Table functions take named arguments only (NSQL-QRY-015).
@@ -1403,17 +1417,9 @@ impl Validator<'_> {
                     None => Ok(()),
                 }
             }
-            Expr::RLike {
-                negated: _,
-                expr,
-                pattern,
-                regexp,
-            } => {
-                if *regexp {
-                    return Err(synonym(span, "regexp", "RLIKE"));
-                }
-                self.expr(expr)?;
-                self.expr(pattern)
+            Expr::RLike { regexp, .. } => {
+                let written = if *regexp { "regexp" } else { "rlike" };
+                Err(synonym(span, written, "REGEXP_LIKE(s, pattern)"))
             }
             Expr::AnyOp {
                 left,
@@ -1457,15 +1463,7 @@ impl Validator<'_> {
                 self.data_type(data_type, span)?;
                 self.expr(expr)
             }
-            Expr::Extract {
-                field: _,
-                syntax: ExtractSyntax::From,
-                expr,
-            } => self.expr(expr),
-            Expr::Extract {
-                syntax: ExtractSyntax::Comma,
-                ..
-            } => Err(syntax(span, "write EXTRACT(unit FROM expression)")),
+            Expr::Extract { .. } => Err(synonym(span, "extract", "DATE_PART(unit, t)")),
             Expr::Ceil { expr, field } | Expr::Floor { expr, field } => {
                 match field {
                     CeilFloorKind::DateTimeField(sql::DateTimeField::NoDateTime)
@@ -1486,9 +1484,16 @@ impl Validator<'_> {
                 expr,
                 substring_from,
                 substring_for,
-                special: _,
-                shorthand: _,
+                special,
+                shorthand,
             } => {
+                if *shorthand {
+                    return Err(synonym(span, "substr", "SUBSTRING"));
+                }
+                if !*special && substring_from.is_some() {
+                    return Err(syntax(span, "SUBSTRING takes its arguments in order")
+                        .with_hint("write SUBSTRING(s, start, length)"));
+                }
                 self.expr(expr)?;
                 if let Some(x) = substring_from {
                     self.expr(x)?;
@@ -1555,13 +1560,20 @@ impl Validator<'_> {
                 sets.iter().flatten().try_for_each(|x| self.expr(x))
             }
             Expr::Tuple(list) => list.iter().try_for_each(|x| self.expr(x)),
-            Expr::Array(sql::Array { elem, named }) => {
-                if *named {
-                    return Err(syntax(span, "ARRAY[...] is not Nova SQL")
-                        .with_hint("write the array as [...]"));
-                }
-                elem.iter().try_for_each(|x| self.expr(x))
+            Expr::Array(sql::Array { elem: _, named }) => {
+                let written = if *named { "array[...]" } else { "[...]" };
+                Err(synonym(span, written, "ARRAY_CONSTRUCT(...)"))
             }
+            Expr::Convert { .. } => Err(synonym(span, "convert", "CAST")),
+            Expr::AtTimeZone { .. } => {
+                Err(synonym(span, "at time zone", "CONVERT_TIMEZONE(zone, t)"))
+            }
+            Expr::Dictionary(_) => Err(synonym(span, "{...}", "OBJECT_CONSTRUCT(...)")),
+            Expr::Struct { .. } => Err(synonym(
+                span,
+                "struct(...)",
+                "STRUCT_CONSTRUCT(name => value, ...)",
+            )),
             Expr::Interval(sql::Interval {
                 value,
                 leading_field: _,
@@ -1583,14 +1595,10 @@ impl Validator<'_> {
             | Expr::IsNormalized { .. }
             | Expr::InUnnest { .. }
             | Expr::SimilarTo { .. }
-            | Expr::Convert { .. }
-            | Expr::AtTimeZone { .. }
             | Expr::Overlay { .. }
             | Expr::Collate { .. }
             | Expr::Prefixed { .. }
-            | Expr::Struct { .. }
             | Expr::Named { .. }
-            | Expr::Dictionary(_)
             | Expr::Map(_)
             | Expr::MatchAgainst { .. }
             | Expr::Wildcard(_)
@@ -1627,10 +1635,13 @@ impl Validator<'_> {
             | B::NotEq
             | B::And
             | B::Or => Ok(()),
-            B::Spaceship => Err(synonym(span, "<=>", "IS NOT DISTINCT FROM")),
+            B::Spaceship => Err(synonym(
+                span,
+                "<=>",
+                "IS NOT DISTINCT FROM or EQUAL_NULL(a, b)",
+            )),
             B::DuckIntegerDivide | B::MyIntegerDivide => {
-                Err(not_nova(span, "integer division operator")
-                    .with_hint("use DIV0 or FLOOR(a / b)"))
+                Err(not_nova(span, "integer division operator").with_hint("use TRUNC(a / b)"))
             }
             other => Err(not_nova(span, &format!("the {other} operator"))),
         }
@@ -1661,24 +1672,29 @@ impl Validator<'_> {
             over,
         } = f;
         let span = name.span();
+        let simple = match name.0.as_slice() {
+            [ObjectNamePart::Identifier(id)] if id.quote_style.is_none() => Some(id.value.as_str()),
+            _ => None,
+        };
+        if let Some(canonical) = simple.and_then(functions::synonym) {
+            return Err(synonym(
+                span,
+                &simple.unwrap_or_default().to_lowercase(),
+                canonical,
+            ));
+        }
+        let def = simple.and_then(functions::lookup);
         if let Some(feat) = self.policy {
-            let simple = match name.0.as_slice() {
-                [ObjectNamePart::Identifier(id)] => Some(id.value.to_ascii_uppercase()),
-                _ => None,
-            };
-            match simple.as_deref() {
-                None => return Err(policy_error(span, "a user-defined function", feat)),
-                Some(
-                    "CURRENT_USER" | "IS_ROLE_IN_SESSION" | "CURRENT_ROLE" | "INVOKER_ROLE"
-                    | "CURRENT_SESSION",
-                ) => {
+            match def {
+                Some(d) if d.policy => {}
+                Some(d) => {
                     return Err(policy_error(
                         span,
-                        &format!("{} in a branch", simple.unwrap_or_default().to_lowercase()),
+                        &format!("{} in a branch", d.name.to_lowercase()),
                         feat,
                     ));
                 }
-                Some(_) => {}
+                None => return Err(policy_error(span, "a user-defined function", feat)),
             }
         }
         if *uses_odbc_syntax {
@@ -1695,8 +1711,13 @@ impl Validator<'_> {
                 args,
                 clauses,
             }) => {
-                for a in args {
-                    self.function_arg(a)?;
+                let units = date_unit_positions(def, args.len());
+                for (n, a) in args.iter().enumerate() {
+                    if units.contains(&n) {
+                        date_unit_arg(a, def.map_or("", |d| d.name), span)?;
+                    } else {
+                        self.function_arg(a)?;
+                    }
                 }
                 for c in clauses {
                     match c {
@@ -1765,6 +1786,50 @@ impl Validator<'_> {
                 "* with options as an argument",
             )),
         }
+    }
+}
+
+/// Argument positions that hold a date unit keyword (ADR-002 §4 rule 3).
+fn date_unit_positions(def: Option<&functions::Function>, argc: usize) -> Vec<usize> {
+    match def {
+        Some(d) if d.unit_first => vec![0],
+        Some(d) if d.name == "LAST_DAY" && argc == 2 => vec![1],
+        _ => Vec::new(),
+    }
+}
+
+fn date_unit_arg(a: &FunctionArg, function: &str, call: Span) -> Result<()> {
+    let example = format!("{function}(MONTH, ...)");
+    let expr = match a {
+        FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => e,
+        _ => {
+            return Err(syntax(
+                call,
+                format!("expected a date unit, for example {example}"),
+            ));
+        }
+    };
+    match expr {
+        Expr::Identifier(id) if id.quote_style.is_none() => match functions::date_unit(&id.value) {
+            Ok(_) => Ok(()),
+            Err(Some(canonical)) => Err(synonym(id.span, &id.value.to_lowercase(), canonical)),
+            Err(None) => Err(syntax(id.span, format!("{} is not a date unit", id.value))
+                .with_hint(format!("use one of {}", functions::DATE_UNITS.join(", ")))),
+        },
+        Expr::Value(ValueWithSpan {
+            value: Value::SingleQuotedString(s),
+            span,
+        }) => {
+            let hint = match functions::date_unit(s) {
+                Ok(u) | Err(Some(u)) => format!("write the unit without quotes: {u}"),
+                Err(None) => format!("write the unit as a keyword, for example {example}"),
+            };
+            Err(syntax(*span, "a date unit is a keyword, not a string").with_hint(hint))
+        }
+        other => Err(syntax(
+            other.span(),
+            format!("expected a date unit, for example {example}"),
+        )),
     }
 }
 
