@@ -17,7 +17,7 @@
 //! The intent store is the file store, so the commit gate does not
 //! serialize the race away; the gate is tested in `commit_gate.rs`.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test conflicts -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored conflicts::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::sync::Arc;

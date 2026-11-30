@@ -8,7 +8,7 @@
 //! - a format v1 table is refused;
 //! - a refusal writes nothing and leaves the table unchanged.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test row_level -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored row_level::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::sync::Arc;

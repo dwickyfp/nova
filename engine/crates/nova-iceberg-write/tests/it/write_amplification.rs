@@ -13,8 +13,8 @@
 //! the sum of `qty` after each update); the numbers are evidence, not
 //! thresholds.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test write_amplification
-//! -- --ignored --nocapture` after setting up `engine/catalog-stack/`.
+//! Run with `cargo test -p nova-iceberg-write --test it
+//! -- --ignored write_amplification:: --nocapture` after setting up `engine/catalog-stack/`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

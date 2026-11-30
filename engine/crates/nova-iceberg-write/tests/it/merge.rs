@@ -12,7 +12,7 @@
 //! - duplicate source keys that match nothing are all inserted;
 //! - INSERT-only MERGE leaves matched target rows unrewritten.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test merge -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored merge::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::sync::Arc;

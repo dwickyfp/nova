@@ -11,7 +11,7 @@
 //! - Concurrent coordinators appending to one table all commit, serialized
 //!   by the gate.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test commit_gate -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored commit_gate::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::sync::Arc;

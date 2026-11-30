@@ -13,7 +13,7 @@
 //! - A second run finds nothing to do; every run is in the audit.
 //! - `retain_metadata_versions` keeps the metadata log at its maximum.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test manifests -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored manifests::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::collections::BTreeMap;

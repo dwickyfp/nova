@@ -8,7 +8,7 @@
 //! and a v3 table partitioned by `identity(region), bucket(4, id)`, where every
 //! write task fans its rows out into the table's partitions.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test write_distributed -- --ignored`.
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored write_distributed::`.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

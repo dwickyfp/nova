@@ -16,7 +16,7 @@
 //!   are listed and `last_optimize_at` is set.
 //! - Every collection is in the history, newest first, as returned.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test health -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored health::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::collections::HashMap;

@@ -152,7 +152,7 @@ PostgreSQL 17 persistence, one Polaris principal per engine function and
 credential vending through MinIO STS, with its own acceptance script. See
 its [README](catalog-stack/README.md). Engine processes use it through
 vended storage profiles and hold no storage key; its gate is
-`cargo test -p nova-iceberg-write --test vended -- --ignored` (directory
+`cargo test -p nova-iceberg-write --test it -- --ignored vended::` (directory
 `NOVA_ENGINE_CATALOG_STACK_DIR`, default `engine/catalog-stack/`).
 `NOVA_ENGINE_FIXTURES` and
 `NOVA_ENGINE_POLARIS_FIXTURES` point at fixtures in another directory.

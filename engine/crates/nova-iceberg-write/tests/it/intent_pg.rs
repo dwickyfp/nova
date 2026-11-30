@@ -5,7 +5,7 @@
 //! newer intent nor re-create one; concurrent updaters lose no update; the
 //! engine login cannot change the schema or the migration ledger.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test intent_pg -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored intent_pg::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::sync::Arc;

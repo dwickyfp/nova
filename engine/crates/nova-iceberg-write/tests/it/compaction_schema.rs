@@ -10,8 +10,8 @@
 //! and the new values. Both rewriters (in process, and on three Ballista
 //! executors through `ReadSchema::Current`) give the same rows.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test compaction_schema --
-//! --ignored` after setting up `engine/catalog-stack/`.
+//! Run with `cargo test -p nova-iceberg-write --test it --
+//! --ignored compaction_schema::` after setting up `engine/catalog-stack/`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

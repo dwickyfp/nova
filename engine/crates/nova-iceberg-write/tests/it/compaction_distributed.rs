@@ -18,8 +18,8 @@
 //!   row comes back.
 //! - The runs are in the maintenance audit, marked distributed.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test compaction_distributed
-//! -- --ignored` after setting up `engine/catalog-stack/`.
+//! Run with `cargo test -p nova-iceberg-write --test it
+//! -- --ignored compaction_distributed::` after setting up `engine/catalog-stack/`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

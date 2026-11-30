@@ -11,7 +11,7 @@
 //!
 //! Concurrent writers that would lose a delete are refused, not merged blindly.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test write_gate -- --ignored`.
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored write_gate::`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

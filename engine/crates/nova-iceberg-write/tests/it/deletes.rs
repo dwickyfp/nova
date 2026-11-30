@@ -17,7 +17,7 @@
 //! delete become one deletion vector per data file, rows and lineage are
 //! the same, and merge-on-read, refused before, works again.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test deletes -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored deletes::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::collections::BTreeMap;
