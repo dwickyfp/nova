@@ -1,6 +1,7 @@
 # Identity assertion: Nova app to the Nova gateway
 
-Status: proposed contract for [ADR-003](ADR-003-access-protocol-platform.md)
+Status: contract agreed with Lane A (2026-11-30) for
+[ADR-003](ADR-003-access-protocol-platform.md)
 D3.4, roadmap wave W2. Lane C owns the signer (Python app and MySQL proxy) and
 Lane A the verifier (`engine/crates/nova-gateway`). Nothing here is active
 product behavior: StarRocks is the only engine in the product path until the
@@ -62,9 +63,19 @@ change together.
 
 The assertion goes in the Flight SQL `Handshake` as
 `authorization: Nova-Assertion <jws>`, on the Compose-internal network with
-TLS (ADR-003 addendum, item 1). The gateway answers like a password sign-in:
-one `NovaSession` with `sub` and `role`, and an opaque bearer token. Basic
-sign-in (#316) stays for tests until W3 replaces it with the Nova user store.
+TLS (ADR-003 addendum, item 1). The gateway checks it with an
+`AssertionVerifier`, a trait separate from the password `Authenticator`
+(#316). On success it answers like a password sign-in: one `NovaSession` and
+an opaque bearer token. The session's `Principal` carries `user`, `role`,
+`kind`, `scv`, `sid` and `purpose` from the assertion. The bearer token stays
+opaque: `scv` lives on the server-side session and in audit records, never in
+the token. Basic sign-in (#316) stays for tests until W3 replaces it with the
+Nova user store.
+
+Gateway sessions have a fixed lifetime (#316). When a statement returns
+`Unauthenticated` because the session expired, the caller signs a fresh
+assertion and opens a new session. A statement whose outcome is unknown is
+never replayed on the new session (root AGENTS.md, state and effects).
 
 ## Verification order
 
@@ -72,11 +83,15 @@ The gateway checks, in this order, and stops at the first failure:
 
 1. The header is exactly the one above and `kid` names a configured public key.
 2. The signature verifies.
-3. `iss`, `aud`, `iat`, `exp` and the 60-second lifetime hold.
-4. `jti` has not been used.
+3. `iss`, `aud`, `iat`, `exp` and the 60-second lifetime hold, and `iat` is
+   not earlier than the gateway process's start.
+4. `jti` has not been used. Used IDs are kept in gateway memory until their
+   `exp`; the cache is not persisted, which the start-time rule in step 3
+   makes safe across a restart.
 5. `sub` exists and is enabled; a `service` assertion names a configured
    purpose for that principal.
-6. `role` is granted to `sub` in the policy store.
+6. `PolicyProvider::may_activate(sub, role)` allows exactly that role: an
+   exact match, with no role hierarchy, default-role or case substitution.
 
 Every failure returns `Unauthenticated` with the same message, "invalid
 identity assertion". The reason (for example `expired`, `replayed`,
@@ -92,6 +107,10 @@ gateway session is bound to the `scv` it was opened with:
 - The app opens a new gateway session, with a new assertion, when the Nova
   session's `scv` changes, and closes the old one. It never reuses a gateway
   session across versions.
+- A session opened by assertion refuses `USE ROLE`. Its role is the
+  assertion's role; a role switch goes through Nova, which raises `scv` and
+  signs a new assertion for a new session. The gateway enforces this; a
+  session opened by Basic sign-in (tests only) is not affected.
 - The gateway records `scv` on the session and returns it in its audit
   records. It does not keep its own copy of the Nova session store.
 - Revocation does not depend on `scv`: under D1 the policy engine checks the
@@ -136,15 +155,22 @@ gateway:
   is refused;
 - an expired one, one whose lifetime is over 60 seconds, one issued in the
   future, and one replayed `jti`, are refused;
-- an unknown or disabled `sub`, an empty or ungranted `role`, an unknown
-  claim, and a service assertion without a configured purpose, are refused;
+- an assertion issued before the gateway started is refused;
+- an unknown or disabled `sub`, an empty or ungranted `role`, a role that
+  differs from the granted one only in case, an unknown claim, and a service
+  assertion without a configured purpose, are refused;
+- `USE ROLE` on a session opened by assertion is refused;
 - every refusal has the same client message, and the audit record names the
   reason without the token.
 
-## Open points for Lane A
+## Decisions with Lane A (2026-11-30)
 
-- The replay cache: in gateway memory is enough on the single host (D5), but
-  it must survive for the 60-second window after a gateway restart, or the
-  gateway must refuse assertions issued before it started.
-- Whether the bearer session token from #316 should carry `scv` so it can be
-  returned with errors.
+- The replay cache is gateway memory only and is not persisted. The gateway
+  refuses an assertion issued before it started, so a restart cannot reopen
+  a replay window, and keeps each `jti` until its `exp`.
+- The bearer token does not carry `scv`; it stays opaque. `scv` is on the
+  server-side session and in audit records.
+- Sessions opened by assertion refuse `USE ROLE` (Lane A enforces it in the
+  gateway).
+- Verification is an `AssertionVerifier` trait, separate from `Authenticator`;
+  the role check is `PolicyProvider::may_activate(sub, role)`.
