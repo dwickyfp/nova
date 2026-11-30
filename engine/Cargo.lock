@@ -3532,6 +3532,7 @@ dependencies = [
  "iceberg-catalog-rest",
  "nova-iceberg",
  "nova-iceberg-write",
+ "nova-policy",
  "nova-sql",
  "nova-testkit",
  "prost",

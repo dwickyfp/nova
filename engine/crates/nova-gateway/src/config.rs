@@ -42,7 +42,15 @@ pub struct GatewayConfig {
     #[serde(default)]
     pub databases: Vec<DatabaseConfig>,
     pub users: Vec<UserConfig>,
+    #[serde(default)]
     pub roles: Vec<RoleConfig>,
+    /// A Nova governance script: roles, role and privilege grants, row
+    /// access and masking policies, such as the Ranger migration plan
+    /// (RANGER_POLICY_MIGRATION.md). With it, the Nova policy engine answers
+    /// every read, role activation and DDL check, and `roles` and each
+    /// user's `roles` stay empty: the grants are in the script.
+    #[serde(default)]
+    pub governance: Option<PathBuf>,
     /// Identity assertion public keys: `kid` to a standard-base64 Ed25519
     /// key. Without them, assertion sign-in is refused.
     #[serde(default)]
@@ -143,7 +151,9 @@ pub struct UserConfig {
     /// The role a password session starts with; one of `roles`.
     #[serde(default)]
     pub default_role: Option<String>,
-    /// The roles the principal may activate.
+    /// The roles the principal may activate. Empty with a governance
+    /// script, which grants them.
+    #[serde(default)]
     pub roles: Vec<String>,
 }
 
@@ -268,6 +278,19 @@ impl GatewayConfig {
                     && parts.iter().all(|p| !p.is_empty())
                     && databases.contains(parts[0]))
         };
+        if self.governance.is_some() {
+            if !self.roles.is_empty() {
+                return Err(
+                    "roles are granted in the governance script; leave roles empty".to_owned(),
+                );
+            }
+            if let Some(u) = self.users.iter().find(|u| !u.roles.is_empty()) {
+                return Err(format!(
+                    "user {}'s roles are granted in the governance script; leave them empty",
+                    u.name
+                ));
+            }
+        }
         let mut roles = BTreeSet::new();
         for r in &self.roles {
             if r.name.is_empty() || !roles.insert(r.name.as_str()) {
@@ -331,7 +354,8 @@ impl GatewayConfig {
             match (&u.salt, &u.password_sha256, &u.default_role) {
                 (None, None, None) => {}
                 (Some(salt), Some(hash), Some(role)) if u.kind == "user" => {
-                    if !u.roles.contains(role) {
+                    // With a governance script, the build checks it there.
+                    if self.governance.is_none() && !u.roles.contains(role) {
                         return Err(format!(
                             "user {}'s default role must be one of the user's roles",
                             u.name

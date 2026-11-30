@@ -28,6 +28,7 @@ use datafusion::datasource::listing::{
 use datafusion::execution::SessionStateBuilder;
 use datafusion::prelude::SessionContext;
 use nova_iceberg::StorageProfiles;
+use nova_policy::{Governance, NovaPolicy};
 use nova_sql::error::{ErrorCode, NovaError, Result as NovaResult};
 use nova_sql::plan::NovaSession;
 use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
@@ -217,7 +218,10 @@ impl Authenticator for StaticUsers {
 pub struct Built {
     pub auth: Arc<dyn Authenticator>,
     pub factory: Arc<SessionFactory>,
-    pub policy: Arc<StaticPolicy>,
+    /// The static policy, or the Nova policy engine with a governance script.
+    pub policy: Arc<dyn PolicyProvider>,
+    /// The configured principals: kind, purposes and whether enabled.
+    pub principals: Arc<dyn PrincipalStore>,
 }
 
 /// Opens the Parquet tables, connects to the catalog databases and
@@ -263,7 +267,38 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
             .collect();
         privileges.insert(r.name.clone(), held);
     }
-    let pins = Arc::new(Pins::new(granted, governed));
+    let governance = match &config.governance {
+        Some(path) => {
+            let script = std::fs::read_to_string(path)
+                .map_err(|_| "the governance script cannot be read".to_owned())?;
+            Some(
+                Governance::load(&script)
+                    .map_err(|e| format!("the governance script does not load: {}", e.message))?,
+            )
+        }
+        None => None,
+    };
+    let pins = Arc::new(match &governance {
+        // Listings open only tables some role of the script may read.
+        Some(g) => {
+            let governed = g
+                .governed_tables()
+                .into_iter()
+                .map(|(d, s, t)| format!("{d}.{s}.{t}"))
+                .collect();
+            let readable = g.clone();
+            Pins::granting(
+                Arc::new(
+                    move |table: &str| match table.split('.').collect::<Vec<_>>()[..] {
+                        [d, s, t] => readable.readable_by_any_role(&(d.into(), s.into(), t.into())),
+                        _ => false,
+                    },
+                ),
+                governed,
+            )
+        }
+        None => Pins::new(granted, governed),
+    });
 
     let mut tables: BTreeMap<String, Arc<dyn TableProvider>> = BTreeMap::new();
     for t in &config.tables {
@@ -363,8 +398,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         .collect();
 
     let ddl = (!sources.is_empty()).then(|| Arc::new(IcebergDdl::new(sources.clone())));
-    let session_policy = policy.clone();
-    let factory: Arc<SessionFactory> = Arc::new(move |_: &Principal| {
+    let open: Arc<dyn Fn() -> NovaSession + Send + Sync> = Arc::new(move || {
         let mut session = NovaSession::new();
         let ctx = session.context();
         for (name, table) in &tables {
@@ -403,6 +437,31 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         if let Some(ddl) = &ddl {
             session.set_table_ddl(ddl.clone());
         }
+        session
+    });
+
+    let provider: Arc<dyn PolicyProvider> = match governance {
+        Some(g) => {
+            let compiled = NovaPolicy::compile(g, &open())
+                .await
+                .map_err(|e| format!("the governance policies do not compile: {}", e.message))?;
+            for u in config.users.iter().filter(|u| u.enabled) {
+                if let Some(role) = &u.default_role
+                    && !compiled.may_activate(&u.name, role).unwrap_or(false)
+                {
+                    return Err(format!(
+                        "user {}'s default role {role} is not granted to it in the governance script",
+                        u.name
+                    ));
+                }
+            }
+            Arc::new(compiled)
+        }
+        None => policy.clone(),
+    };
+    let session_policy = provider.clone();
+    let factory: Arc<SessionFactory> = Arc::new(move |_: &Principal| {
+        let mut session = open();
         session.set_policy_provider(session_policy.clone());
         session
     });
@@ -410,7 +469,8 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
     Ok(Built {
         auth: Arc::new(StaticUsers { users }),
         factory,
-        policy,
+        policy: provider,
+        principals: policy,
     })
 }
 

@@ -420,6 +420,142 @@ fn a_configuration_it_cannot_apply_stops_it_before_it_listens() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A governance script as the Ranger migration writes it: analyst reads
+/// eng rows with salary hidden; auditor reads every table of the schema;
+/// bob's reader has no grant.
+const GOVERNANCE: &str = "
+CREATE ROLE IF NOT EXISTS analyst;
+CREATE ROLE IF NOT EXISTS auditor;
+CREATE ROLE IF NOT EXISTS reader;
+GRANT ROLE analyst TO USER alice;
+GRANT ROLE auditor TO USER alice;
+GRANT ROLE reader TO USER bob;
+GRANT USAGE ON DATABASE nova TO ROLE analyst;
+GRANT USAGE ON SCHEMA nova.PUBLIC TO ROLE analyst;
+GRANT USAGE ON DATABASE nova TO ROLE auditor;
+GRANT USAGE ON SCHEMA nova.PUBLIC TO ROLE auditor;
+GRANT SELECT ON TABLE nova.PUBLIC.emp TO ROLE analyst;
+GRANT SELECT ON ALL TABLES IN SCHEMA nova.PUBLIC TO ROLE auditor;
+CREATE ROW ACCESS POLICY nova.PUBLIC.rap_emp
+  ON (dept VARCHAR)
+  AS CASE
+       WHEN CURRENT_ROLE() IN (analyst) THEN dept = 'eng'
+       ELSE TRUE
+     END;
+ALTER TABLE nova.PUBLIC.emp ADD ROW ACCESS POLICY nova.PUBLIC.rap_emp ON (dept);
+CREATE MASKING POLICY nova.PUBLIC.mask_emp_salary
+  ON (val INT)
+  AS CASE
+       WHEN CURRENT_ROLE() IN (analyst) THEN NULL
+       ELSE val
+     END;
+ALTER TABLE nova.PUBLIC.emp ALTER COLUMN salary SET MASKING POLICY nova.PUBLIC.mask_emp_salary;
+";
+
+/// A configuration whose policy is `script`; `extra` replaces fields.
+fn governed(dir: &Path, script: &str, extra: serde_json::Value) -> PathBuf {
+    let emp = dir.join("emp.parquet");
+    write_emp(&emp);
+    let governance = dir.join("nova_grants.sql");
+    std::fs::write(&governance, script).unwrap();
+    let mut text = serde_json::json!({
+        "listen": "127.0.0.1:0",
+        "tables": [{"name": "nova.public.emp", "parquet": emp}],
+        "governance": governance,
+        "users": [
+            {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
+             "default_role": "analyst"},
+            {"name": "bob", "salt": "0c0d", "password_sha256": password_hash("0c0d", "bob-pw"),
+             "default_role": "reader"}
+        ]
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        text[k] = v.clone();
+    }
+    let path = dir.join("gateway.json");
+    std::fs::write(&path, text.to_string()).unwrap();
+    path
+}
+
+#[test]
+fn serves_the_tables_under_a_governance_script() {
+    let dir = dir();
+    let (mut child, address) = start(&governed(&dir, GOVERNANCE, serde_json::json!({})));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        assert_eq!(
+            query(&mut alice, "select name, salary from emp order by name").await,
+            Ok(vec!["ana|NULL".into(), "bo|NULL".into()])
+        );
+        alice
+            .execute_update("use role auditor".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            query(&mut alice, "select name, salary from emp order by name").await,
+            Ok(vec!["ana|300".into(), "bo|200".into(), "cy|100".into()])
+        );
+        let mut bob = FlightSqlServiceClient::new(channel.clone());
+        bob.handshake("bob", "bob-pw").await.unwrap();
+        assert_eq!(
+            query(&mut bob, "select count(*) from emp").await,
+            Err(Code::PermissionDenied)
+        );
+        assert!(
+            bob.execute_update("use role analyst".into(), None)
+                .await
+                .is_err(),
+            "the script does not grant analyst to bob"
+        );
+    });
+    drop(rt);
+    child.kill().ok();
+    child.wait().ok();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_governance_script_it_cannot_apply_stops_it_before_it_listens() {
+    let dir = dir();
+    for (script, extra, says) in [
+        (
+            GOVERNANCE,
+            serde_json::json!({"roles": [{"name": "analyst", "grants": []}]}),
+            "leave roles empty",
+        ),
+        (
+            "SELECT 1;",
+            serde_json::json!({}),
+            "the governance script does not load",
+        ),
+        (
+            &GOVERNANCE.replace("GRANT ROLE reader TO USER bob;", ""),
+            serde_json::json!({}),
+            "user bob's default role reader is not granted",
+        ),
+        (
+            &GOVERNANCE.replace("dept = 'eng'", "no_such_column = 1"),
+            serde_json::json!({}),
+            "do not compile",
+        ),
+    ] {
+        let (code, err) = refused(&governed(&dir, script, extra));
+        assert_eq!(code, Some(2), "{says}: {err}");
+        assert!(err.contains(says), "{says}: {err}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 mod asserted {
     use super::*;
     use arrow_flight::HandshakeRequest;

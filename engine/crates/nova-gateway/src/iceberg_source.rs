@@ -49,19 +49,35 @@ use nova_sql::types::NovaType;
 
 use crate::config::DatabaseConfig;
 
-/// The tables the static policy names, and the columns each
-/// policy-bearing one keeps, by full name.
-#[derive(Debug, Default)]
+/// Whether some role is granted a table, by full name.
+pub type Granted = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
+/// The tables the policy grants, and the columns each policy-bearing one
+/// keeps, by full name.
 pub struct Pins {
     /// Tables some role is granted.
-    granted: BTreeSet<String>,
+    granted: Granted,
     /// Tables some role reads through a row filter or masks.
     governed: BTreeSet<String>,
     pinned: Mutex<HashMap<String, SchemaRef>>,
 }
 
+impl std::fmt::Debug for Pins {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pins")
+            .field("governed", &self.governed)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Pins {
     pub fn new(granted: BTreeSet<String>, governed: BTreeSet<String>) -> Self {
+        Pins::granting(Arc::new(move |t: &str| granted.contains(t)), governed)
+    }
+
+    /// Pins whose granted tables are answered by `granted`, for a policy
+    /// that grants tables by schema as well as by name.
+    pub fn granting(granted: Granted, governed: BTreeSet<String>) -> Self {
         Pins {
             granted,
             governed,
@@ -72,7 +88,7 @@ impl Pins {
     /// Whether some role is granted `table`. Listings show only these, so
     /// a listing never opens a table no role may read.
     pub fn granted(&self, table: &str) -> bool {
-        self.granted.contains(table)
+        (self.granted)(table)
     }
 
     /// Whether `table`'s columns are pinned once seen.

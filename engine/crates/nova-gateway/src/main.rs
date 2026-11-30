@@ -62,7 +62,7 @@ async fn run() -> Result<(), String> {
         let verifier = AssertionVerifier::new(
             &config.assertion_keys,
             started_at,
-            built.policy.clone(),
+            built.principals.clone(),
             built.policy.clone(),
         )?;
         service = service.with_assertions(Arc::new(verifier));
