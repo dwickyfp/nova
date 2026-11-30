@@ -140,9 +140,9 @@ product behavior before the W5 cutover.
    The proxy signs the client in against the Nova user store (D3). It then
    opens the gateway session with Lane C's identity assertion (D3.4):
    principal, active role, security context version and session. It never
-   relays the client's password. Until the assertion verifier exists, the
-   gateway's `Authenticator` (Basic handshake) is the only sign-in, and it is
-   test-only.
+   relays the client's password. The handshake carries it as
+   `authorization: Nova-Assertion <jws>`; Basic sign-in through the
+   gateway's `Authenticator` is test-only.
 3. **Statements.** A query goes through `GetFlightInfo` (statement) and then
    `DoGet` with the returned ticket. A statement without rows (`USE`,
    `ALTER SESSION`, later `USE ROLE`, DML and DDL) goes through `DoPut`
@@ -253,11 +253,21 @@ to 1105.
   endpoint with Parquet tables, a static fail-closed policy (grants, row
   filters, masks) and TLS off loopback (`engine/README.md`, "Run the
   gateway"), for Lane C's integration tests. The Nova policy and user
-  stores (W3), identity assertions and the Iceberg/Polaris table source
-  replace or extend it; no Compose service runs it yet.
+  stores (W3) and the Iceberg/Polaris table source replace or extend it;
+  no Compose service runs it yet.
 - **Fixed roles**: a gateway session opened for an identity assertion
   ([IDENTITY_ASSERTION.md](IDENTITY_ASSERTION.md)) fixes its role. `USE ROLE`
   on it is `NOVA_PERMISSION_DENIED`, even for a granted role, because the
   role is bound to the caller's security context version; the app switches
   roles by opening a new session. Done in the gateway
-  (`Sessions::open_fixed_role`); the assertion verifier follows.
+  (`Sessions::open_fixed_role`).
+- **Assertion verifier**: the gateway verifies identity assertions in the
+  contract's order (`nova_gateway::assertion::AssertionVerifier`): Ed25519
+  key by `kid`, exact claims, lifetime, `iat` not before the gateway
+  started, `jti` spent until `exp`, enabled principal of the asserted kind
+  and purpose, then the role grant. Every refusal is the same
+  `Unauthenticated` "invalid identity assertion"; the reason goes to the
+  audit line with `kid`, and with `sub`, `jti` and `sid` only once the
+  signature holds, never the token. It passes the shared vectors
+  (`backend/tests/fixtures/identity_assertion/vectors.json`) and the
+  process accepts assertions when its configuration has `assertion_keys`.

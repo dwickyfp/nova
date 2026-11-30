@@ -40,6 +40,8 @@ tonic = "0.14"
 # Flight SQL server and client for the gateway; already in the tree through Ballista.
 arrow-flight = { version = "=60.2.0", features = ["flight-sql"] }
 base64 = "0.22"
+# Ed25519 for identity assertions, on the aws-lc stack rustls already uses.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 tokio-stream = { version = "0.1", features = ["net"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
