@@ -28,7 +28,6 @@ from typing import Any
 
 from app.common.audit import write_audit_log
 from app.common.sql_guard import redact_sql_credentials
-from app.core.database import db
 from app.core.metadata_db import MetadataConflict
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.access_control.service import AccessControlError, AccessControlService
@@ -50,6 +49,13 @@ from .schemas import (
 from .sync import reconcile_catalogs, sync_catalog
 
 log = logging.getLogger(__name__)
+
+
+def _admin():
+    """Engine administration for this module (catalog_metadata)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("catalog_metadata")
 
 
 class CatalogAccessDenied(CatalogError):
@@ -341,7 +347,7 @@ async def redacted_create_statement(name: str) -> str | None:
     """
     name = safe_catalog_name(name)
     try:
-        result = await db.execute_system(f"SHOW CREATE CATALOG `{name}`")
+        result = await _admin().execute(f"SHOW CREATE CATALOG `{name}`")
     except Exception as exc:  # noqa: BLE001 - e.g. the internal catalog
         log.debug("SHOW CREATE CATALOG %s failed: %s", name, exc)
         return None

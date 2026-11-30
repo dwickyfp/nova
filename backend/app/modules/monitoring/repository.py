@@ -1,6 +1,6 @@
 """Monitoring repository — system-level queries for monitoring dashboards.
 
-Engine views run through ``db.execute_system()`` (admin connection pool).
+Engine views run through the Engine Port administration surface (``engine_monitoring``).
 Audit history is read from the metadata audit log in the caller's own
 transaction, so row-level security applies to it.
 """
@@ -14,7 +14,6 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from app.common.metadata_audit import AuditReader, audit_filter
-from app.core.database import db
 from app.core.metadata_scope import metadata_transaction
 from app.modules.access_control.security_context import SecurityContext
 
@@ -27,6 +26,13 @@ logger = logging.getLogger(__name__)
 #: Databases whose loads are bookkeeping, not data people load: the engine's
 #: statistics collector and Nova's own control plane. They make up nearly all
 #: of the engine's load history.
+def _admin():
+    """Engine administration for this module (engine_monitoring)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("engine_monitoring")
+
+
 _INTERNAL_LOAD_DBS = ("_statistics_", "NOVA_SYSTEM")
 _LOADS_CACHE_KEY = "nova:monitoring:loads:recent"
 _LOADS_REFRESH_LOCK = "nova:monitoring:loads:refreshing"
@@ -245,7 +251,7 @@ class MonitoringRepository:
 
     async def get_active_queries(self) -> list[dict]:
         """Current running queries via SHOW PROCESSLIST."""
-        result = await db.execute_system("SHOW PROCESSLIST")
+        result = await _admin().execute("SHOW PROCESSLIST")
 
         items = []
         for row in result["rows"]:
@@ -286,7 +292,7 @@ class MonitoringRepository:
     async def kill_query(self, connection_id: int) -> bool:
         """Kill a running query by connection ID."""
         try:
-            await db.execute_system(f"KILL QUERY {int(connection_id)}")
+            await _admin().execute(f"KILL QUERY {int(connection_id)}")
             return True
         except Exception as exc:
             logger.warning("Failed to kill query %s: %s", connection_id, exc)
@@ -315,13 +321,13 @@ class MonitoringRepository:
 
         where = " AND ".join(conditions) if conditions else "1 = 1"
 
-        count_result = await db.execute_system(
+        count_result = await _admin().execute(
             f"SELECT COUNT(*) FROM information_schema.task_runs WHERE {where}",
             params,
         )
         total = count_result["rows"][0][0] if count_result["rows"] else 0
 
-        result = await db.execute_system(
+        result = await _admin().execute(
             f"""
             SELECT TASK_NAME, CREATE_TIME, FINISH_TIME, STATE,
                    ERROR_MESSAGE, `PROPERTIES`
@@ -350,7 +356,7 @@ class MonitoringRepository:
 
     async def get_tasks(self) -> list[dict]:
         """List defined async tasks from information_schema.tasks."""
-        result = await db.execute_system(
+        result = await _admin().execute(
             """
             SELECT TASK_NAME, CREATE_TIME, SCHEDULE, `DATABASE`,
                    DEFINITION, PROPERTIES
@@ -467,7 +473,7 @@ class MonitoringRepository:
         }
 
         try:
-            result = await db.execute_system(
+            result = await _admin().execute(
                 "SELECT * FROM information_schema.fe_metrics"
             )
         except Exception as exc:
@@ -520,12 +526,12 @@ class MonitoringRepository:
                 conditions.append("TYPE = %s")
                 params.append(load_type)
             where = " AND ".join(conditions)
-            count_result = await db.execute_system(
+            count_result = await _admin().execute(
                 f"SELECT COUNT(*) FROM information_schema.loads WHERE {where}",
                 params,
             )
             total = count_result["rows"][0][0] if count_result["rows"] else 0
-            result = await db.execute_system(
+            result = await _admin().execute(
                 f"SELECT {_LOAD_COLUMNS} FROM information_schema.loads WHERE {where} "
                 "ORDER BY CREATE_TIME DESC LIMIT %s OFFSET %s",
                 params + [limit, offset],
@@ -602,7 +608,7 @@ class MonitoringRepository:
 
     async def _scan_recent_loads(self) -> list[dict]:
         excluded = ", ".join(f"'{name}'" for name in _INTERNAL_LOAD_DBS)
-        result = await db.execute_system(
+        result = await _admin().execute(
             f"SELECT {_LOAD_COLUMNS} FROM information_schema.loads "
             f"WHERE DB_NAME NOT IN ({excluded}) "
             "ORDER BY CREATE_TIME DESC LIMIT %s",
@@ -622,7 +628,7 @@ class MonitoringRepository:
         return dict(stats)
 
     async def _scan_load_stats(self) -> dict:
-        result = await db.execute_system(
+        result = await _admin().execute(
             """
             SELECT
                 COUNT(*) AS total,
@@ -671,7 +677,7 @@ class MonitoringRepository:
 
         async def frontends() -> None:
             try:
-                result = await db.execute_system("SHOW FRONTENDS")
+                result = await _admin().execute("SHOW FRONTENDS")
                 rows = self._rows_to_maps(result)
                 reached.append(True)
                 metrics.fe_total = len(rows)
@@ -690,7 +696,7 @@ class MonitoringRepository:
 
         async def backends() -> None:
             try:
-                result = await db.execute_system("SHOW BACKENDS")
+                result = await _admin().execute("SHOW BACKENDS")
                 rows = self._rows_to_maps(result)
                 reached.append(True)
                 metrics.be_total = len(rows)
@@ -710,7 +716,7 @@ class MonitoringRepository:
 
         async def compaction_score() -> None:
             try:
-                result = await db.execute_system(
+                result = await _admin().execute(
                     "SELECT MAX(MAX_COMPACTION_SCORE) FROM information_schema.be_tablets"
                 )
                 if result["rows"]:
@@ -720,7 +726,7 @@ class MonitoringRepository:
 
         async def compaction_failures() -> None:
             try:
-                result = await db.execute_system(
+                result = await _admin().execute(
                     "SELECT SUM(C) FROM ("
                     " SELECT COUNT(*) AS C FROM information_schema.be_compactions"
                     " WHERE STATUS != 'SUCCESS'"
@@ -769,7 +775,7 @@ class MonitoringRepository:
         reachable = False
 
         try:
-            fe = self._rows_to_maps(await db.execute_system("SHOW FRONTENDS"))
+            fe = self._rows_to_maps(await _admin().execute("SHOW FRONTENDS"))
             data.fe_rows = fe
             reachable = True
             for r in fe:
@@ -786,14 +792,14 @@ class MonitoringRepository:
             logger.warning("Readiness probe SHOW FRONTENDS failed: %s", exc)
 
         try:
-            data.be_rows = self._rows_to_maps(await db.execute_system("SHOW BACKENDS"))
+            data.be_rows = self._rows_to_maps(await _admin().execute("SHOW BACKENDS"))
             reachable = True
         except Exception as exc:
             logger.warning("Readiness probe SHOW BACKENDS failed: %s", exc)
 
         try:
             data.repository_rows = self._rows_to_maps(
-                await db.execute_system("SHOW REPOSITORIES")
+                await _admin().execute("SHOW REPOSITORIES")
             )
         except Exception as exc:
             logger.debug("Readiness probe SHOW REPOSITORIES failed: %s", exc)
@@ -838,7 +844,7 @@ class MonitoringRepository:
         err_rate: float | None = None
         p95: float | None = None
         try:
-            result = await db.execute_system(
+            result = await _admin().execute(
                 """
                 SELECT NAME, VALUE
                 FROM information_schema.fe_metrics
@@ -867,7 +873,7 @@ class MonitoringRepository:
         used: float | None = None
         cap: float | None = None
         try:
-            result = await db.execute_system(
+            result = await _admin().execute(
                 """
                 SELECT NAME, LABELS, VALUE
                 FROM information_schema.fe_metrics

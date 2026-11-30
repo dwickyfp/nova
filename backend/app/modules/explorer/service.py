@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 
-from app.core.database import db
 from app.core.metadata_scope import actor_for
 from app.modules.catalog import visibility
 from app.modules.catalog.repository import catalog_repo
@@ -40,6 +39,13 @@ from .schemas import (
 )
 
 log = logging.getLogger(__name__)
+
+
+def _admin():
+    """Engine administration for this module (catalog_metadata)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("catalog_metadata")
 
 
 class ExplorerService:
@@ -440,7 +446,7 @@ async def _describe_live(catalog: str, database: str, table: str) -> list[Column
     database = check_identifier(database, field="database")
     table = check_identifier(table, field="table name")
     try:
-        result = await db.execute_system(f"DESC `{catalog}`.`{database}`.`{table}`")
+        result = await _admin().execute(f"DESC `{catalog}`.`{database}`.`{table}`")
     except Exception:  # noqa: BLE001 - an unreachable catalog shows no columns
         log.debug("Cannot describe %s.%s.%s", catalog, database, table, exc_info=True)
         return []
