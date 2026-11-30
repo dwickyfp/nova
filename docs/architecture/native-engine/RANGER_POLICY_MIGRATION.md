@@ -148,9 +148,20 @@ How the engine applies the plan:
   on the database and the schema and `SELECT` on the table or on all tables
   in the schema. `ACCOUNTADMIN` exists but has no privilege that is not
   granted to it.
-- **Policy branches.** The `CASE` branch is chosen by the active role alone
-  (`CURRENT_ROLE()`), never by inherited roles. A role no branch names reads
-  `ELSE`.
+- **Policy branches.** A query reads the branches that name the active role
+  or any role it inherits, directly or over several levels: the same role
+  set its grants come from, so a role never reads more through inheritance
+  than the role it inherits from. When several branches apply, the most
+  restrictive result wins:
+  - row access: a row is kept only when every applying branch keeps it;
+  - masks: the applying branch that reveals least, in this order: `NULL`; an
+    expression that does not read the value; `MASK_SHAPE`; `MASK_YEAR`;
+    `MASK_HASH` (a digest of a low-entropy value can be reversed by trying
+    every value); any other expression of the value; the value itself. Two
+    branches of the same rank: the earlier one.
+
+  A role set that no branch names reads `ELSE`. `USE ROLE` changes the
+  active role, and the next query reads the branches of the new role's set.
 - **Masks.** A masked value replaces the column wherever the query reads it,
   in filters as well as in output.
 

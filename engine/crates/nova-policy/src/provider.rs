@@ -4,15 +4,29 @@
 //! DataFusion expressions once, at load, through the Nova planner, so a
 //! policy uses exactly the functions and types a query does (`MASK_HASH`,
 //! `MASK_SHAPE`, `MASK_YEAR`, Nova's strict comparisons). Each `CASE` branch
-//! is compiled separately: Nova sessions have exactly one active role, so the
-//! branch a role reads is known before the query runs. The first branch
-//! naming the role applies; a role no branch names reads the `ELSE` branch.
+//! is compiled separately, and the branches a query reads are chosen when it
+//! is planned, from the active role.
+//!
+//! A role reads the branches that name it or any role it inherits, the same
+//! role set that gives it its grants: a role never reads more through
+//! inheritance than the role it inherits from. When several branches apply,
+//! the most restrictive result wins, deterministically:
+//!
+//! - a row access policy keeps a row only when every applying branch keeps
+//!   it (their conjunction);
+//! - a masking policy uses the applying branch that reveals least, in this
+//!   order: `NULL`; an expression that does not read the value; `MASK_SHAPE`;
+//!   `MASK_YEAR`; `MASK_HASH` (a digest of a low-entropy value can be
+//!   reversed by trying every value); any other expression of the value; the
+//!   value itself. Between two branches of the same rank, the earlier one.
+//!
+//! A role set that no branch names reads the `ELSE` branch.
 //!
 //! A policy that does not compile refuses the whole load. At query time the
 //! planner asks for a table's policy under the active role; a role without
 //! `USAGE` on the database and schema and `SELECT` on the table is refused.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use datafusion::common::tree_node::{Transformed, TreeNode};
@@ -29,20 +43,58 @@ use crate::store::{Binding, Governance, Policy, TableName};
 /// The subquery alias the compiled policy reads its parameters from.
 const PARAMS: &str = "nova$policy";
 
-/// One policy as bound to one table: the expression each role reads.
-/// `None` is the identity: no filter for a row policy, the column itself
-/// for a mask.
-#[derive(Clone, Default)]
+/// One `WHEN` branch of a compiled policy. `expr` is `None` for the
+/// identity: no filter for a row policy, the column itself for a mask.
+#[derive(Clone)]
+struct Branch {
+    roles: BTreeSet<String>,
+    expr: Option<Expr>,
+    /// How much a mask branch reveals; lower is more restrictive.
+    rank: Rank,
+}
+
+/// Mask branches from the most to the least restrictive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    Null,
+    Constant,
+    Shape,
+    Year,
+    Hash,
+    Expression,
+    Identity,
+}
+
+/// One policy as bound to one table: its branches in order, and `ELSE`.
+#[derive(Clone)]
 struct Compiled {
-    by_role: BTreeMap<String, Option<Expr>>,
+    branches: Vec<Branch>,
     otherwise: Option<Expr>,
 }
 
 impl Compiled {
-    fn for_role(&self, role: &str) -> Option<&Expr> {
-        match self.by_role.get(role) {
-            Some(branch) => branch.as_ref(),
-            None => self.otherwise.as_ref(),
+    fn applying<'a>(&'a self, roles: &'a BTreeSet<String>) -> impl Iterator<Item = &'a Branch> {
+        self.branches.iter().filter(|b| !b.roles.is_disjoint(roles))
+    }
+
+    /// The row filter for a role set: the conjunction of every branch that
+    /// names one of the roles, else `ELSE`. `None` keeps every row.
+    fn row_filter(&self, roles: &BTreeSet<String>) -> Option<Expr> {
+        let mut applying = self.applying(roles).peekable();
+        if applying.peek().is_none() {
+            return self.otherwise.clone();
+        }
+        applying
+            .filter_map(|b| b.expr.clone())
+            .reduce(|all, next| all.and(next))
+    }
+
+    /// The mask for a role set: the most restrictive branch that names one
+    /// of the roles, the earlier on a tie, else `ELSE`. `None` is the value.
+    fn mask(&self, roles: &BTreeSet<String>) -> Option<Expr> {
+        match self.applying(roles).min_by_key(|b| b.rank) {
+            Some(branch) => branch.expr.clone(),
+            None => self.otherwise.clone(),
         }
     }
 }
@@ -86,6 +138,36 @@ fn identity(result: &sqlparser::ast::Expr, mask_param: Option<&str>) -> bool {
         (Sql::Nested(inner), _) => identity(inner, mask_param),
         _ => false,
     }
+}
+
+/// The rank of a compiled mask branch; `expr` is its lifted expression.
+fn rank(result: &sqlparser::ast::Expr, param: &str, expr: Option<&Expr>) -> Rank {
+    use sqlparser::ast::{Expr as Sql, Value};
+    let Some(expr) = expr else {
+        return Rank::Identity;
+    };
+    match result {
+        Sql::Nested(inner) => return rank(inner, param, Some(expr)),
+        Sql::Value(v) if matches!(v.value, Value::Null) => return Rank::Null,
+        _ => {}
+    }
+    if expr.column_refs().is_empty() {
+        return Rank::Constant;
+    }
+    if let Sql::Function(f) = result
+        && let sqlparser::ast::FunctionArguments::List(list) = &f.args
+        && let [sqlparser::ast::FunctionArg::Unnamed(sqlparser::ast::FunctionArgExpr::Expr(arg))] =
+            list.args.as_slice()
+        && identity(arg, Some(param))
+    {
+        match f.name.to_string().to_uppercase().as_str() {
+            "MASK_SHAPE" => return Rank::Shape,
+            "MASK_YEAR" => return Rank::Year,
+            "MASK_HASH" => return Rank::Hash,
+            _ => {}
+        }
+    }
+    Rank::Expression
 }
 
 impl NovaPolicy {
@@ -182,19 +264,24 @@ async fn compile_policy(
         }
     };
     let mut compiled = Compiled {
+        branches: vec![],
         otherwise: compile(body.otherwise.clone()).await?,
-        ..Compiled::default()
     };
     for branch in &body.branches {
         let expr = compile(branch.result.clone()).await?;
-        for role in &branch.roles {
-            let role = match role.quote_style {
+        let roles = branch
+            .roles
+            .iter()
+            .map(|role| match role.quote_style {
                 None => role.value.to_lowercase(),
                 Some(_) => role.value.clone(),
-            };
-            // The first branch that names a role is the one it reads.
-            compiled.by_role.entry(role).or_insert_with(|| expr.clone());
-        }
+            })
+            .collect();
+        let rank = match mask_param {
+            Some(param) => rank(&branch.result, param, expr.as_ref()),
+            None => Rank::Expression,
+        };
+        compiled.branches.push(Branch { roles, expr, rank });
     }
     Ok(compiled)
 }
@@ -280,13 +367,15 @@ impl PolicyProvider for NovaPolicy {
         if !self.governance.may_read(role, &name) {
             return Err(denied());
         }
-        let row_filter = self.rows.get(&name).and_then(|c| c.for_role(role)).cloned();
+        // The role and every role it inherits: the set its grants come from.
+        let roles = self.governance.closure([role.to_owned()]);
+        let row_filter = self.rows.get(&name).and_then(|c| c.row_filter(&roles));
         let column_masks = self
             .masks
             .get(&name)
             .into_iter()
             .flatten()
-            .filter_map(|(column, c)| c.for_role(role).map(|e| (column.clone(), e.clone())))
+            .filter_map(|(column, c)| c.mask(&roles).map(|e| (column.clone(), e)))
             .collect();
         Ok(TablePolicy {
             row_filter,
