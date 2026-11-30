@@ -49,7 +49,7 @@ The owner decided on 2026-11-30:
 | Q10 | Team for R1/R2 | **A separate coding agent with weekly owner review.** R1/R2 are not part of Phase C1. |
 | Q12 | Language scope of "full Rust" | **The engine and the SQL layer are Rust. The app and AI layer (API, Studio, Neva, Dataviz backend) stays Python.** |
 | Q13 | Owner of the SQL language in the end state | **A Rust SQL frontend inside the engine replaces the Python `sql_frontend`.** The end state has one parser, not two. Until that replacement is approved and cut over, `backend/app/sql_frontend/` stays the only owner of SQL syntax, binding and policy. |
-| Q4 | Public SQL dialect | **Nova builds its own SQL dialect, modelled on Snowflake SQL** (clean, consistent, easy to understand). StarRocks compatibility is not the target. This decides the direction only: the syntax, semantics and migration design come from a separate dialect research proposal and need their own approval. |
+| Q4 | Public SQL dialect | **Nova builds its own SQL dialect, modelled on Snowflake SQL** (clean, consistent, easy to understand). StarRocks compatibility is not the target, and SQL saved in the old syntax needs no migration path (consequence 7). This decides the direction only: the syntax and semantics come from a separate dialect research proposal and need their own approval. |
 | Q14 | Iceberg table format | **Nova uses the latest Iceberg table format, version 3** (deletion vectors, row lineage, the v3 types). This applies to every Iceberg table Nova manages, on any engine. |
 | — | Engine Port (S4) | **`EngineSession` is the app-to-engine boundary that the Python app layer keeps using after the frontend moves to Rust:** connect as the caller, execute, catalog introspection, output schema, capability and transaction runner. It contains no parser or planner logic. StarRocks is the only implementation for now. |
 
@@ -76,18 +76,16 @@ Consequences of these decisions:
    (Phase C2) and the research track's Rust stack. Support is checked before
    either path is used (see V1 below); a path that cannot handle v3 is not
    used for managed tables.
-7. Because the public dialect becomes a Nova dialect modelled on Snowflake
-   (Q4), SQL saved in today's StarRocks dialect needs a migration path:
-   worksheets, tasks, pipes, Dataviz datasets and dashboards, semantic views,
-   notebooks, and the SQL that Studio, Neva and other generators emit. The
-   path is designed with the dialect proposal. It must convert stored SQL as
-   an explicit, reviewable step per object. It must not be a generic
-   dialect-rewrite proxy, which the root contract forbids, and must not keep
-   two dialects active in parallel without an approved transition decision
-   (see Q8). Until the new dialect is approved and cut over, today's dialect
-   stays the only product dialect and `sql_frontend` stays its owner. The S5
-   contract tests record today's value and error semantics: the migration
-   must either keep each one or change it as a recorded decision.
+7. Because Nova moves to its own dialect on the Rust engine (Q4), the owner
+   decided on 2026-11-30 that no migration or conversion path for SQL saved
+   in today's StarRocks dialect is required. Existing worksheets, tasks,
+   pipes, Dataviz datasets, dashboards, semantic views, notebooks and
+   generated SQL in the old syntax do not constrain the new dialect's design.
+   Until the new dialect and engine are approved and cut over, today's
+   dialect stays the only product dialect and `sql_frontend` stays its owner;
+   no rewrite proxy and no second dialect run in parallel. The S5 contract
+   tests document today's behavior only. They are not compatibility targets
+   for the new dialect or engine.
 8. Because the SQL layer moves to Rust (Q12, Q13), the Engine Port stays
    free of parsing and planning. Python callers hand it SQL that the current
    frontend already validated and authorized; a future Rust engine accepts
@@ -103,7 +101,7 @@ Consequences of these decisions:
 | S2 | `WORKLOAD_INVENTORY.md` and a redacted SQL corpus from Nova query history in PostgreSQL | Read-only extraction, literals redacted, no raw user data |
 | S3 | `backend/tests/benchmark/engine/` following [BENCHMARK_PROTOCOL](source/BENCHMARK_PROTOCOL.md) | p50/p95/p99 baseline against today's StarRocks through the product path as a non-root user |
 | S4 | `EngineSession` protocol in `backend/app/sql_frontend/` with exactly one StarRocks implementation; callers migrated one module group per pull request | Consumer tests unchanged and green; no behavior change |
-| S5 | Type and error contract tests in `backend/tests/integration/sql_contract/` | Decimal, timestamp/DST, NULL ordering and overflow behavior of the pinned StarRocks image recorded as tests |
+| S5 | Type and error contract tests in `backend/tests/integration/sql_contract/` | Decimal, timestamp/DST, NULL ordering and overflow behavior of the pinned StarRocks image recorded as tests (documentation of today's behavior, not a compatibility target; see consequence 7) |
 
 C1 exit gate: the StarRocks BI baseline is signed off (p50/p95/p99 per class,
 8/32/64 clients, cold and warm, result cache off); the inventory is complete;
