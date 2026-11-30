@@ -31,6 +31,9 @@ MIGRATED = (
     "core/deps.py",
     "modules/explorer/repository.py",
     "modules/objects/repository.py",
+    "modules/task_orchestration/access.py",
+    "modules/ml_engine/data/mysql_fallback.py",
+    "modules/query_autopilot/runtime.py",
 )
 
 

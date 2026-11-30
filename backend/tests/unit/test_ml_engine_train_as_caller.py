@@ -146,7 +146,7 @@ class _UserConnectionFactory:
 @pytest.mark.asyncio
 async def test_mysql_fallback_executes_as_caller_and_sets_role(monkeypatch):
     factory = _UserConnectionFactory()
-    monkeypatch.setattr("app.modules.ml_engine.data.mysql_fallback.db.user_conn", factory)
+    monkeypatch.setattr("app.core.database.db.user_conn", factory)
     source = MySQLBatchDataSource(batch_size=10)
     security = MLSecurityContext(
         username="analyst",
@@ -196,7 +196,7 @@ async def test_ranger_role_result_is_drained_before_streaming_caller_data(monkey
 
     factory = _UserConnectionFactory()
     factory.cursor = RoleCursor()
-    monkeypatch.setattr("app.modules.ml_engine.data.mysql_fallback.db.user_conn", factory)
+    monkeypatch.setattr("app.core.database.db.user_conn", factory)
     security = MLSecurityContext(
         username="analyst", password=CALLER_PASSWORD, database="analytics", role="analyst_role"
     )

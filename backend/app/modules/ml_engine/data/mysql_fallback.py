@@ -11,8 +11,8 @@ import pyarrow as pa
 
 from app.common.identifiers import check_identifier
 from app.core.config import settings
-from app.core.database import db
 from app.modules.ml_engine.spec import MLSecurityContext
+from app.sql_frontend.engine import current_engine
 
 
 class MySQLBatchDataSource:
@@ -26,12 +26,10 @@ class MySQLBatchDataSource:
         """A cursor on the caller's own session with exactly their active role."""
         security.validate()
         async with (
-            db.user_conn(
-                username=security.username,
-                password=security.password,
-                database=security.database,
-            ) as conn,
-            conn.cursor(asyncmy.cursors.SSCursor) as cursor,
+            current_engine().connect_as_caller(
+                security.username, security.password, database=security.database
+            ) as session,
+            session.handle.cursor(asyncmy.cursors.SSCursor) as cursor,
         ):
             if security.role:
                 await cursor.execute(f"SET ROLE {check_identifier(security.role, field='role')}")

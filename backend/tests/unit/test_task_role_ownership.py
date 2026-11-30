@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
+from app.core import database
 from app.modules.task_orchestration import access, router
 from app.modules.task_orchestration.credentials import CredentialUnavailable
 from app.modules.task_orchestration.dag import GraphState
@@ -118,11 +119,11 @@ def test_mixed_or_unowned_graph_cannot_run(role_api, role):
 
 async def test_live_role_check_does_not_trust_cached_assignment(monkeypatch):
     @asynccontextmanager
-    async def connection(*args):
+    async def connection(*args, **kwargs):
         yield object()
 
     monkeypatch.setattr(access, "decrypt_password", lambda value: "transient")
-    monkeypatch.setattr(access.db, "user_conn", connection)
+    monkeypatch.setattr(database.db, "user_conn", connection)
     activate = AsyncMock(side_effect=PermissionError("revoked secret-detail"))
     monkeypatch.setattr(access.role_activation_service, "activate", activate)
     with pytest.raises(HTTPException) as exc:

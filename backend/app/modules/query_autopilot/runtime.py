@@ -66,13 +66,13 @@ class AuthorizedSQL:
                 scope.security_context_version,
             ):
                 raise AuthorizationUnavailable("security_context_changed")
-            from app.core.database import db
             from app.core.security import decrypt_password
+            from app.sql_frontend.engine import current_engine
 
-            async with db.user_conn(
+            async with current_engine().connect_as_caller(
                 scope.principal, decrypt_password(session["encrypted_password"])
-            ) as conn:
-                yield conn
+            ) as engine_session:
+                yield engine_session.handle
         elif self.executor is not None:
             try:
                 async with self.executor.owner_connection(scope.principal) as conn:
