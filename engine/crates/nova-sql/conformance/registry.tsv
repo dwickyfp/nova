@@ -46,7 +46,7 @@ NSQL-SESS-001	v1	pass	tests/policy.rs	-
 NSQL-SESS-002	v1	pass	tests/frontend.rs	-
 NSQL-SESS-003	v1	pass	tests/session.rs	-
 NSQL-SESS-004	v1	pass	tests/frontend.rs	-
-NSQL-SESS-005	v1	pending	-	A-W2
+NSQL-SESS-005	v1	pass	tests/session.rs	-
 NSQL-SESS-006	v1	frontend	tests/frontend.rs	A-W2
 NSQL-QRY-001	v1	pass	tests/planner.rs	-
 NSQL-QRY-002	v1	pass	tests/planner.rs	-

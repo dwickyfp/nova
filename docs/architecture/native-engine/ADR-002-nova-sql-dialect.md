@@ -760,8 +760,12 @@ privilege store of ADR-003 D1. Re-checking an active role when the revision
 changes waits for that store and its security context version.
 
 `ALTER SESSION SET` checks every value before applying any, so a failed
-statement leaves the session unchanged, and `ALTER SESSION UNSET` restores
-the default. `TIMEZONE` takes an IANA zone name. It sets the zone that
+statement leaves the session unchanged. `ALTER SESSION UNSET` restores the
+value of the level below. A parameter resolves to the session's own value,
+else the user's default, else the account's (NSQL-SESS-005). The gateway
+reads both defaults from the control store at sign-in
+(`NovaSession::set_parameter_levels`, which checks them and fails without
+change). `DESCRIBE SESSION` shows the resolved value of each. `TIMEZONE` takes an IANA zone name. It sets the zone that
 `CURRENT_DATE` and `CURRENT_TIMESTAMP` read the clock in, and a final
 projection shows each `TIMESTAMPTZ` output column in that zone. Only the
 Arrow time zone of the column changes, never the stored instant
