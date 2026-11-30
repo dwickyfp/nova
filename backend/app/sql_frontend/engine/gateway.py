@@ -1,0 +1,375 @@
+"""Flight SQL client for the Nova gateway (ADR-003 D2.2 and its addendum).
+
+The Nova implementation of the Engine Port and the MySQL proxy reach the Rust
+gateway (``engine/crates/nova-gateway``) through this client. It opens one
+gateway session per identity with a signed identity assertion
+(docs/architecture/native-engine/IDENTITY_ASSERTION.md) and runs statements
+on that session:
+
+* ``query``: ``GetFlightInfo`` with a statement, then ``DoGet`` with the
+  returned ticket. Rows arrive as Arrow record batches, one at a time, and are
+  never collected into one result here.
+* ``update``: ``DoPut`` with a statement update, for statements without rows.
+* ``close``: the ``CloseSession`` action.
+
+A gateway error becomes ``GatewayFailure`` with the ``nova-*`` fields the
+gateway sends (code, SQLSTATE, position, query ID, retry class, hint). An
+expired session raises ``GatewaySessionExpired``: the caller signs a fresh
+assertion and opens a new session, and never replays a statement whose
+outcome is unknown.
+
+Nothing in the product path uses this yet: StarRocks is the only engine until
+the W5 cutover. The Flight SQL messages are a handful of short protobuf
+messages, encoded here by hand so no protobuf runtime is needed.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import re
+import threading
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+import pyarrow as pa
+import pyarrow.flight as flight
+
+from app.sql_frontend.engine.assertion import authorization_header
+
+_SQL = "type.googleapis.com/arrow.flight.protocol.sql."
+#: The ``nova-*`` metadata the gateway sets on an error status.
+NOVA_FIELDS = (
+    "code",
+    "sqlstate",
+    "line",
+    "column",
+    "statement-index",
+    "query-id",
+    "retryable",
+    "commit-outcome",
+    "hint",
+)
+
+
+# ── protobuf wire format (the few messages Flight SQL needs) ─────────────
+
+
+def _varint(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if value:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            return bytes(out)
+
+
+def _bytes_field(number: int, value: bytes) -> bytes:
+    return _varint(number << 3 | 2) + _varint(len(value)) + value
+
+
+def _any(type_name: str, message: bytes) -> bytes:
+    """``google.protobuf.Any`` wrapping a Flight SQL command."""
+    return _bytes_field(1, (_SQL + type_name).encode()) + _bytes_field(2, message)
+
+
+def _statement(type_name: str, sql: str) -> bytes:
+    # CommandStatementQuery and CommandStatementUpdate: field 1 is the query.
+    return _any(type_name, _bytes_field(1, sql.encode("utf-8")))
+
+
+def _read_varint(data: bytes, position: int) -> tuple[int, int]:
+    value = shift = 0
+    while True:
+        if position >= len(data) or shift > 63:
+            raise ValueError("truncated varint")
+        byte = data[position]
+        position += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, position
+        shift += 7
+
+
+def _update_count(data: bytes) -> int:
+    """``DoPutUpdateResult.record_count`` (field 1, int64); 0 when absent."""
+    position = 0
+    while position < len(data):
+        key, position = _read_varint(data, position)
+        number, wire = key >> 3, key & 7
+        if wire == 0:
+            value, position = _read_varint(data, position)
+            if number == 1:
+                return value - (1 << 64) if value >= 1 << 63 else value
+        elif wire == 2:
+            length, position = _read_varint(data, position)
+            position += length
+        elif wire == 1:
+            position += 8
+        elif wire == 5:
+            position += 4
+        else:
+            raise ValueError("unsupported protobuf wire type")
+    return 0
+
+
+# ── errors ─────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class GatewayFailure(Exception):
+    """A statement or sign-in the gateway refused or failed.
+
+    ``message`` is the Nova message; ``fields`` holds the ``nova-*`` metadata
+    by name without the prefix (``code``, ``sqlstate``, ``query-id``, …).
+    """
+
+    message: str
+    fields: Mapping[str, str] = field(default_factory=dict)
+
+    def __str__(self) -> str:
+        return self.message
+
+    @property
+    def code(self) -> str | None:
+        return self.fields.get("code")
+
+    @property
+    def sqlstate(self) -> str | None:
+        return self.fields.get("sqlstate")
+
+    @property
+    def query_id(self) -> str | None:
+        return self.fields.get("query-id")
+
+    @property
+    def retryable(self) -> str | None:
+        return self.fields.get("retryable")
+
+
+class GatewaySessionExpired(GatewayFailure):
+    """The gateway session is gone; sign a new assertion and open another."""
+
+
+class GatewaySignInRefused(GatewayFailure):
+    """The gateway refused the identity assertion. The reason is only in its audit."""
+
+
+class _Received(flight.ClientMiddleware):
+    def __init__(self, sink: dict[str, list]) -> None:
+        self._sink = sink
+
+    def received_headers(self, headers: Mapping[str, list]) -> None:
+        # Called with the response headers and, on an error, its trailers.
+        for key, values in headers.items():
+            self._sink.setdefault(key.lower(), []).extend(values)
+
+
+class _Recorder(flight.ClientMiddlewareFactory):
+    """Keeps each thread's latest call metadata so its error can read ``nova-*``.
+
+    Flight calls block their thread, so a thread's latest call is the one
+    whose error it is handling.
+    """
+
+    def __init__(self) -> None:
+        self._local = threading.local()
+
+    @property
+    def latest(self) -> dict[str, list]:
+        return getattr(self._local, "latest", {})
+
+    def start_call(self, info: Any) -> flight.ClientMiddleware:
+        self._local.latest = {}
+        return _Received(self._local.latest)
+
+
+def _text(value: Any) -> str:
+    return value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value)
+
+
+#: How the Flight client wraps a plain gRPC status message.
+_GRPC_MESSAGE = re.compile(r"with message: (.*?)(?:\. gRPC client debug context:|$)", re.S)
+
+
+def _message(error: flight.FlightError, metadata: Mapping[str, list]) -> str:
+    """The server's own message, without the client library's wrapping."""
+    arrow = metadata.get("x-arrow-status-message-bin")
+    if arrow:
+        return _text(arrow[0])
+    text = str(error)
+    found = _GRPC_MESSAGE.search(text)
+    if found:
+        return found.group(1).strip()
+    return text.split(". Detail:", 1)[0]
+
+
+def _failure(
+    error: flight.FlightError, metadata: Mapping[str, list], *, signing_in: bool
+) -> GatewayFailure:
+    fields = {
+        name: _text(metadata[f"nova-{name}"][0])
+        for name in NOVA_FIELDS
+        if metadata.get(f"nova-{name}")
+    }
+    message = _message(error, metadata)
+    if isinstance(error, flight.FlightUnauthenticatedError):
+        if signing_in:
+            return GatewaySignInRefused("The gateway refused the identity assertion", fields)
+        return GatewaySessionExpired(message, fields)
+    return GatewayFailure(message, fields)
+
+
+# ── client and sessions ───────────────────────────────────────────────
+
+
+class _HandshakeOnly(flight.ClientAuthHandler):
+    """Sends nothing in the handshake body; the assertion travels as a header."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.token = b""
+
+    def authenticate(self, outgoing: Any, incoming: Any) -> None:
+        outgoing.write(b"")
+        self.token = incoming.read() or b""
+
+    def get_token(self) -> bytes:
+        return b""
+
+
+@dataclass
+class GatewayResult:
+    """A query result: its schema, query ID, row count and a one-pass batch stream."""
+
+    schema: pa.Schema
+    query_id: str
+    total_records: int
+    batches: Iterator[pa.RecordBatch]
+
+
+class GatewaySession:
+    """One gateway session: one principal with exactly one active role.
+
+    Statements run one at a time, in order, like a MySQL connection. The
+    bearer token never appears in ``repr``, logs or errors.
+    """
+
+    def __init__(self, client: GatewayClient, token: str) -> None:
+        self._client = client
+        self._token = token
+        self._closed = False
+
+    def __repr__(self) -> str:
+        return f"GatewaySession(closed={self._closed})"
+
+    def _options(self) -> flight.FlightCallOptions:
+        return self._client._options([(b"authorization", f"Bearer {self._token}".encode())])
+
+    def query(self, sql: str) -> GatewayResult:
+        """Run a statement with rows and stream its batches."""
+        descriptor = flight.FlightDescriptor.for_command(_statement("CommandStatementQuery", sql))
+        info = self._client._call(
+            lambda: self._client._flight.get_flight_info(descriptor, self._options())
+        )
+        query_id = _text(info.app_metadata or b"")
+        if not info.endpoints:
+            return GatewayResult(info.schema, query_id, max(info.total_records, 0), iter(()))
+        ticket = info.endpoints[0].ticket
+        reader = self._client._call(lambda: self._client._flight.do_get(ticket, self._options()))
+        return GatewayResult(
+            reader.schema, query_id, max(info.total_records, 0), self._batches(reader)
+        )
+
+    def _batches(self, reader: flight.FlightStreamReader) -> Iterator[pa.RecordBatch]:
+        while True:
+            try:
+                chunk = self._client._call(reader.read_chunk)
+            except StopIteration:
+                return
+            if chunk.data is not None:
+                yield chunk.data
+
+    def update(self, sql: str) -> int:
+        """Run a statement without rows; returns its affected row count."""
+        descriptor = flight.FlightDescriptor.for_command(_statement("CommandStatementUpdate", sql))
+
+        def put() -> bytes:
+            writer, metadata = self._client._flight.do_put(
+                descriptor, pa.schema([]), self._options()
+            )
+            writer.done_writing()
+            answer = metadata.read()
+            writer.close()
+            return answer.to_pybytes() if answer is not None else b""
+
+        return _update_count(self._client._call(put))
+
+    def close(self) -> None:
+        """End the session on the gateway; an open transaction rolls back there."""
+        if self._closed:
+            return
+        self._closed = True
+        # Already gone is fine: the gateway expires idle sessions itself.
+        with contextlib.suppress(flight.FlightError):
+            list(
+                self._client._flight.do_action(
+                    flight.Action("CloseSession", b""), self._options()
+                )
+            )
+
+    def __enter__(self) -> GatewaySession:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+
+class GatewayClient:
+    """A Flight SQL connection to the gateway on the internal network.
+
+    ``location`` is ``grpc+tls://host:port`` in a deployment; plain ``grpc://``
+    is for tests on loopback only. Calls block their thread; async callers run
+    them with ``asyncio.to_thread``.
+    """
+
+    def __init__(
+        self,
+        location: str,
+        *,
+        tls_root_certs: bytes | None = None,
+        timeout_seconds: float = 30.0,
+    ) -> None:
+        self._recorder = _Recorder()
+        options: dict[str, Any] = {"middleware": [self._recorder]}
+        if tls_root_certs is not None:
+            options["tls_root_certs"] = tls_root_certs
+        self._flight = flight.FlightClient(location, **options)
+        self._timeout = timeout_seconds
+
+    def _options(self, headers: list[tuple[bytes, bytes]]) -> flight.FlightCallOptions:
+        return flight.FlightCallOptions(timeout=self._timeout, headers=headers)
+
+    def _call(self, call: Any, *, signing_in: bool = False) -> Any:
+        try:
+            return call()
+        except flight.FlightError as error:
+            raise _failure(error, self._recorder.latest, signing_in=signing_in) from None
+
+    def open_session(self, assertion: str) -> GatewaySession:
+        """Sign in with an identity assertion and open one session."""
+        name, value = authorization_header(assertion)
+        handler = _HandshakeOnly()
+        options = self._options([(name.encode(), value.encode())])
+        self._call(lambda: self._flight.authenticate(handler, options), signing_in=True)
+        bearer = self._recorder.latest.get("authorization") or []
+        token = _text(bearer[0]).removeprefix("Bearer ") if bearer else _text(handler.token)
+        if not token:
+            raise GatewaySignInRefused("The gateway opened no session")
+        return GatewaySession(self, token)
+
+    def close(self) -> None:
+        self._flight.close()
