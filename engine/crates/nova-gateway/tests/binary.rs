@@ -827,12 +827,13 @@ mod iceberg_stack {
         )
         .await
         .unwrap();
-        // Reads bind a snapshot with its own schema: still qty, masked.
+        // A current read uses the current schema at once, before any new
+        // commit: the masked table is refused, never read unmasked.
         assert_eq!(
-            query(&mut alice, totals).await,
-            Ok(vec!["50|0|north|north".into()])
+            nova_code(&mut alice, totals).await,
+            "NOVA_PERMISSION_DENIED"
         );
-        // A snapshot written under the new schema changes the columns.
+        // A snapshot written under the new schema keeps it refused.
         let renamed = Arc::new(Schema::new(vec![
             Field::new("id", DataType::Int64, false),
             Field::new("region", DataType::Utf8, true),
@@ -858,7 +859,10 @@ mod iceberg_stack {
         )
         .await
         .unwrap();
-        assert!(query(&mut alice, totals).await.is_err());
+        assert_eq!(
+            nova_code(&mut alice, totals).await,
+            "NOVA_PERMISSION_DENIED"
+        );
         // Snapshots from before the rename keep the columns the grants know.
         assert_eq!(
             query(

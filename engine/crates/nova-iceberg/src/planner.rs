@@ -107,9 +107,11 @@ pub enum ReadSchema {
     /// The schema the snapshot was written with: time travel.
     #[default]
     OfSnapshot,
-    /// The table's current schema. The snapshot must be the bound
-    /// metadata's current snapshot (as for a rewrite of the current state);
-    /// another one is refused, since its files may predate the schema.
+    /// The table's current schema, applied to that snapshot's files by
+    /// field ID: a column added since reads as NULL, a renamed one by its
+    /// new name. For internal rewrites (compaction) planned on a snapshot
+    /// that a later commit may have superseded; user reads are either
+    /// current (no snapshot ID) or time travel ([`ReadSchema::OfSnapshot`]).
     Current,
 }
 
@@ -145,27 +147,24 @@ pub fn bind(
     // A current read uses the table's current schema, so a column renamed,
     // added or dropped since the last commit reads by its new name; time
     // travel reads a snapshot with the schema it was written with.
-    let current_snapshot = metadata.current_snapshot().map_or(0, |s| s.snapshot_id());
-    let current = match (options.snapshot_id, options.schema) {
-        (None, _) => true,
-        (Some(id), ReadSchema::Current) if id == current_snapshot => true,
-        (Some(_), ReadSchema::Current) => {
-            return Err(DataFusionError::Plan(
-                "the snapshot is no longer the table's current snapshot; run the operation again"
-                    .into(),
-            ));
-        }
-        (Some(_), ReadSchema::OfSnapshot) => false,
-    };
-    let (snapshot_id, schema_id) = match options.snapshot_id.filter(|_| !current) {
+    let current = options.snapshot_id.is_none() || options.schema == ReadSchema::Current;
+    let (snapshot_id, schema_id) = match options.snapshot_id {
         Some(id) => {
             let snapshot = metadata
                 .snapshot_by_id(id)
                 .cloned()
                 .ok_or_else(|| DataFusionError::Plan("table has no such snapshot".into()))?;
-            (id, snapshot_schema_id(table, &snapshot)?)
+            let schema_id = if current {
+                metadata.current_schema_id()
+            } else {
+                snapshot_schema_id(table, &snapshot)?
+            };
+            (id, schema_id)
         }
-        None => (current_snapshot, metadata.current_schema_id()),
+        None => (
+            metadata.current_snapshot().map_or(0, |s| s.snapshot_id()),
+            metadata.current_schema_id(),
+        ),
     };
     Ok(TableBinding {
         table_ident: table.identifier().to_string(),
@@ -247,17 +246,18 @@ pub async fn plan_scan_filtered(
             "table UUID changed since the query was bound; refusing to read".into(),
         ));
     }
-    // Step 1: the bound state must still be the one read. A current read
-    // loads the same immutable metadata file, so its current snapshot and
-    // schema are the bound ones.
+    // Step 1: the bound state must still be the one read. A current-schema
+    // read loads the same immutable metadata file, so its current schema
+    // (and, without a snapshot, its lack of one) are the bound ones.
     if binding.current {
-        let current = metadata.current_snapshot().map_or(0, |s| s.snapshot_id());
-        if current != binding.snapshot_id || metadata.current_schema_id() != binding.schema_id {
+        let changed = metadata.current_schema_id() != binding.schema_id
+            || (binding.snapshot_id == 0 && metadata.current_snapshot().is_some());
+        if changed {
             return Err(DataFusionError::Plan(
                 "table metadata changed since bind; refusing to read".into(),
             ));
         }
-        if metadata.current_snapshot().is_none() {
+        if binding.snapshot_id == 0 {
             return empty_scan(table, binding, columns, started);
         }
     }
@@ -278,12 +278,22 @@ pub async fn plan_scan_filtered(
 
     // Steps 2-6: manifests, pruning and delete association are iceberg-rust's.
     // Without a snapshot ID iceberg-rust scans the current snapshot with the
-    // current schema; with one, the snapshot with its own schema.
-    let builder = if binding.current {
+    // current schema; with one, the snapshot with its own schema. A
+    // current-schema read of an older snapshot scans a view of the metadata
+    // whose main branch is that snapshot.
+    let view;
+    let older = binding.current && metadata.current_snapshot_id() != Some(binding.snapshot_id);
+    let builder = if older {
+        view = with_main_at(table, binding.snapshot_id)?;
+        view.scan()
+    } else if binding.current {
         table.scan()
     } else {
         table.scan().snapshot_id(binding.snapshot_id)
     };
+    // Pruning an older snapshot's files on columns they may predate is not
+    // attempted: such a rewrite reads its files whole.
+    let predicate = predicate.filter(|_| !older);
     let all_columns;
     let columns = match columns {
         Some(cols) => Some(cols),
@@ -411,6 +421,32 @@ pub async fn plan_scan_filtered(
         statistics,
         metrics,
     })
+}
+
+/// `table` as if `snapshot_id` were its current snapshot, keeping the
+/// current schema: an in-memory view of the same metadata file, never
+/// committed.
+fn with_main_at(table: &Table, snapshot_id: i64) -> Result<Table> {
+    use iceberg::spec::{MAIN_BRANCH, SnapshotReference, SnapshotRetention, TableMetadataBuilder};
+    let metadata = TableMetadataBuilder::new_from_metadata(table.metadata().clone(), None)
+        .set_ref(
+            MAIN_BRANCH,
+            SnapshotReference::new(snapshot_id, SnapshotRetention::branch(None, None, None)),
+        )
+        .map_err(ice)?
+        .build()
+        .map_err(ice)?
+        .metadata;
+    let mut view = Table::builder()
+        .metadata(metadata)
+        .identifier(table.identifier().clone())
+        .file_io(table.file_io().clone())
+        .runtime(iceberg::Runtime::try_current().map_err(ice)?)
+        .readonly(true);
+    if let Some(location) = table.metadata_location() {
+        view = view.metadata_location(location);
+    }
+    view.build().map_err(ice)
 }
 
 /// The scan of a table without a snapshot: no partitions, no rows.

@@ -11,9 +11,10 @@
 //! - concurrent ALTERs serialize on the commit gate and both apply;
 //! - a lost response is resent and applied exactly once;
 //! - a current read follows the current schema right after an ALTER, before
-//!   any new commit, time travel keeps the snapshot's schema, an explicit
-//!   current-schema read must name the current snapshot, and a table without
-//!   a snapshot reads empty.
+//!   any new commit, time travel keeps the snapshot's schema, a
+//!   current-schema read of a superseded snapshot reads its rows under the
+//!   current columns (an added column as NULL), and a table without a
+//!   snapshot reads empty.
 //!
 //! Run with `cargo test -p nova-iceberg-write --test alter -- --ignored`
 //! after setting up `engine/catalog-stack/`.
@@ -59,6 +60,22 @@ fn evolved(ids: std::ops::Range<i64>, quantity: impl Fn(i64) -> i64, note: &str)
         ],
     )
     .unwrap()
+}
+
+/// `orders` rows with the region and qty columns renamed, as the table
+/// names them now.
+fn named(batch: RecordBatch, region: &str, qty: &str) -> RecordBatch {
+    let fields: Vec<Field> = batch
+        .schema()
+        .fields()
+        .iter()
+        .map(|f| match f.name().as_str() {
+            "region" => f.as_ref().clone().with_name(region),
+            "qty" => f.as_ref().clone().with_name(qty),
+            _ => f.as_ref().clone(),
+        })
+        .collect();
+    RecordBatch::try_new(Arc::new(Schema::new(fields)), batch.columns().to_vec()).unwrap()
 }
 
 async fn append(c: &Coordinator, table: &str, batch: RecordBatch) -> i64 {
@@ -457,7 +474,7 @@ async fn current_reads_use_the_current_schema() {
 
         // A rename without a later commit: the current read uses the new
         // name; time travel to the snapshot keeps the name it was written with.
-        let s1 = append(&c, &table, orders(0..100)).await;
+        let s1 = append(&c, &table, named(orders(0..100), "area", "qty")).await;
         alter_schema(
             &c,
             &table,
@@ -514,22 +531,40 @@ async fn current_reads_use_the_current_schema() {
         .unwrap();
         assert_eq!(v, vec![Some(4950)]);
         assert_eq!(cols, ["id", "area", "quantity", "note"]);
-        // Once it is no longer current, it is refused rather than read with
-        // columns its files predate.
-        append(&c, &table, orders(100..110)).await;
-        let e = query_with(
+        // Once a later commit supersedes it, the same request still reads
+        // that snapshot's rows under the current columns (a rewrite planned
+        // before the commit): the column added since reads as NULL.
+        append(&c, &table, named(orders(100..110), "area", "quantity")).await;
+        let (v, cols) = query_with(
             &stack,
             &profiles,
             &table,
             &current(s1),
-            "SELECT count(*) FROM t",
+            "SELECT count(*), sum(quantity), count(note), count(area) FROM t",
         )
         .await
-        .unwrap_err();
-        assert!(
-            e.to_string()
-                .contains("no longer the table's current snapshot"),
-            "{e}"
-        );
+        .unwrap();
+        assert_eq!(v, vec![Some(100), Some(4950), Some(0), Some(100)]);
+        assert_eq!(cols, ["id", "area", "quantity", "note"]);
+        let (v, _) = query(
+            &stack,
+            &profiles,
+            &table,
+            None,
+            "SELECT count(*), count(area), sum(quantity) FROM t",
+        )
+        .await;
+        assert_eq!(v, vec![Some(110), Some(110), Some(4950 + 45)]);
+        // Time travel to the same snapshot keeps its own columns.
+        let (v, cols) = query(
+            &stack,
+            &profiles,
+            &table,
+            Some(s1),
+            "SELECT count(*), sum(qty) FROM t",
+        )
+        .await;
+        assert_eq!(v, vec![Some(100), Some(4950)]);
+        assert_eq!(cols, ["id", "area", "qty"]);
     }
 }
