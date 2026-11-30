@@ -54,7 +54,7 @@ parquet-variant = "=60.2.0"
 parquet-variant-compute = "=60.2.0"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 chrono-tz = { version = "0.10.4", default-features = false, features = ["std"] }
-uuid = { version = "1.29", default-features = false, features = ["v4", "std"] }
+uuid = { version = "1.29", default-features = false, features = ["v4", "v7", "std"] }
 # NFC for quoted identifiers; already in the tree through url/idna.
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 

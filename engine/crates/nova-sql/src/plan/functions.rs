@@ -102,7 +102,7 @@ fn provision(canonical: &str) -> Provision {
         "PARSE_JSON" | "TRY_PARSE_JSON" | "TO_JSON" | "VARIANT_TYPE" | "IS_ARRAY" | "IS_OBJECT"
         | "IS_VARIANT_NULL" | "CURRENT_ROLE" | "CURRENT_USER" | "CURRENT_DATABASE"
         | "CURRENT_SCHEMA" | "UUID_RANDOM" | "OBJECT_CONSTRUCT" | "OBJECT_KEYS"
-        | "OBJECT_INSERT" | "OBJECT_DELETE" => Nova,
+        | "OBJECT_INSERT" | "OBJECT_DELETE" | "CURRENT_QUERY_ID" => Nova,
         "CAST" | "TRY_CAST" | "SUBSTRING" | "TRIM" | "POSITION" => Syntax,
         "FLATTEN" => Table,
         _ => Pending,
@@ -786,9 +786,8 @@ fn lower(f: &mut Function, canonical: &str) -> Result<Expr, NovaError> {
 mod tests {
     use super::{Provision, path_keys, provision};
 
-    /// The §4 functions not planned yet; the canonical-function conformance
-    /// case stays pending until this list is empty. `CURRENT_QUERY_ID` needs
-    /// the gateway's query ID (A-W2).
+    /// Every §4 function is planned: none is pending (NSQL-FN-001 checks
+    /// that each resolves in a session).
     #[test]
     fn pending_canonical_functions() {
         let pending: Vec<_> = crate::functions::FUNCTIONS
@@ -796,7 +795,7 @@ mod tests {
             .map(|f| f.name)
             .filter(|n| matches!(provision(n), Provision::Pending))
             .collect();
-        assert_eq!(pending, ["CURRENT_QUERY_ID"]);
+        assert!(pending.is_empty(), "{pending:?}");
     }
 
     #[test]

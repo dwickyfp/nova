@@ -625,20 +625,15 @@ fn integer_average_and_grouping() {
     );
 }
 
-/// A name outside the registry is `NOVA_OBJECT_NOT_FOUND` with a hint; a
-/// canonical function not yet available is `NOVA_FEATURE_UNSUPPORTED`.
+/// A name outside the registry is `NOVA_OBJECT_NOT_FOUND` with a hint.
 #[test]
-fn unknown_and_unavailable_functions() {
+fn unknown_functions() {
     let e = error("select uper(name) from emp");
     assert_eq!(e.code, ErrorCode::ObjectNotFound);
     assert_eq!(e.hint.as_deref(), Some("did you mean upper?"));
     assert_eq!(
         fails("select frobnicate(name) from emp"),
         ErrorCode::ObjectNotFound
-    );
-    assert_eq!(
-        fails("select current_query_id()"),
-        ErrorCode::FeatureUnsupported
     );
 }
 
@@ -1158,6 +1153,39 @@ fn nsql_fn_007_no_overload_by_hidden_cast() {
     );
     assert_eq!(rows("select round('1.5'::decimal(2,1))::varchar"), ["2"]);
     assert_eq!(rows("select greatest(1, 2.5)::varchar"), ["2.5"]);
+}
+
+/// NSQL-FN-001: every canonical function of ADR-002 §4 resolves in a
+/// session: a call may fail on its arguments, never on its name.
+#[test]
+fn nsql_fn_001_every_canonical_function_resolves() {
+    use nova_sql::functions::{FUNCTIONS, Kind};
+    let unresolved_name = |e: &nova_sql::error::NovaError| {
+        e.code == ErrorCode::ObjectNotFound
+            || e.message.contains("does not exist")
+            || e.message.contains("not available")
+    };
+    // The check catches a name that does not resolve.
+    assert!(unresolved_name(
+        &execute("select frobnicate()").unwrap_err()
+    ));
+    let mut unresolved = Vec::new();
+    for f in FUNCTIONS {
+        let name = f.name.to_lowercase();
+        let sql = match f.kind {
+            Kind::Scalar => format!("select {name}()"),
+            Kind::Aggregate => format!("select {name}() from emp"),
+            Kind::Window => format!("select {name}() over (order by salary) from emp"),
+            // FLATTEN is planned in FROM (NSQL-QRY-010).
+            Kind::Table => continue,
+        };
+        if let Err(e) = execute(&sql)
+            && unresolved_name(&e)
+        {
+            unresolved.push(format!("{name}: {}", e.message));
+        }
+    }
+    assert!(unresolved.is_empty(), "{unresolved:#?}");
 }
 
 /// NSQL-EXPR-002: for every castable pair, a value that does not convert is
