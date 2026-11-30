@@ -67,7 +67,9 @@ pub async fn load_table(
     metadata_location: &str,
     table_ident: &str,
 ) -> Result<Table> {
-    let file_io = profiles.file_io_for(profile, metadata_location)?;
+    let file_io = profiles
+        .table_file_io(profile, table_ident, metadata_location)
+        .await?;
     let ident = TableIdent::from_strs(table_ident.split('.'))
         .map_err(|e| DataFusionError::Plan(format!("invalid table name '{table_ident}': {e}")))?;
     let table = StaticTable::from_metadata_file(metadata_location, ident, file_io)

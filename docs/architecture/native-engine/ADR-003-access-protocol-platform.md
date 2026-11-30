@@ -88,6 +88,21 @@ the Polaris side.
    static storage keys. A test asserts that no credential appears in a
    serialized plan or task.
 
+   Implemented by vended storage profiles in `nova-iceberg`
+   (`StorageProfile::vended`). A process names a profile and holds only the
+   catalog credential of its principal; the scan executor, the write task, the
+   planner and the write coordinator each load a table's credential when they
+   first touch that table and reuse it until five minutes before it expires.
+   A vended profile refuses a static storage key, and the keyed calls
+   (`file_io_for`, `list_prefix`) fail closed on it. Write tasks run as the
+   writer principal through the profile their write binding names; the binding
+   carries the table name, never a credential. The gate is
+   `nova-iceberg-write/tests/vended.rs` against the catalog stack: a
+   distributed `INSERT ... SELECT` and scan on three executors, a scan of every
+   plan and task payload for principal secrets, stack secrets, vended keys and
+   credential property names, a cross-table read and a write with an
+   executor's credential (both denied), and the refresh margin.
+
 ## Changes to existing contracts at cutover
 
 These root-contract statements change when the cutover lands (W5), and the root `AGENTS.md` and scoped guides are updated in that same change:

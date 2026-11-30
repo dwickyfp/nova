@@ -48,6 +48,12 @@ and to the operations its principal may perform, and returns a short-lived
 key. Each process, executors included, authenticates as its own principal
 and loads its own credentials. Plans and tasks carry no credentials.
 
+On the engine side this is a vended storage profile
+(`StorageProfile::vended` in `nova-iceberg`): the process holds only its
+principal's catalog credential, loads a table's storage credential the first
+time it touches the table, and reuses it until five minutes before it
+expires. `nova-iceberg-write/tests/vended.rs` is the gate against this stack.
+
 MinIO's STS rejects the AWS KMS statements Polaris adds to session policies,
 so the catalog sets `kmsUnavailable`. Lake objects are not KMS-encrypted.
 

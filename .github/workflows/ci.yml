@@ -339,9 +339,11 @@ jobs:
           if-no-files-found: warn
 
   engine-stack:
-    # The engine's #[ignore]d gates: Iceberg Java fixtures (reference reader)
-    # and the Polaris + MinIO test stack (engine/test-stack), its own Compose
-    # project on 127.0.0.1. Secrets are generated per run and never printed.
+    # The engine's #[ignore]d gates: Iceberg Java fixtures (reference reader),
+    # the Polaris + MinIO test stack (engine/test-stack) and, for vended
+    # credentials, the catalog stack (engine/catalog-stack); each its own
+    # Compose project on 127.0.0.1. Secrets are generated per run and never
+    # printed.
     name: Engine stack gates (Iceberg Java oracle, Polaris + MinIO)
     needs: [changes]
     if: needs.changes.outputs.engine == 'true'
@@ -381,12 +383,24 @@ jobs:
           docker compose up -d
           ./bootstrap.sh
 
-      - name: Ignored gates (fixtures and stack)
+      - name: Start the catalog stack (vended-credential gate)
+        working-directory: engine/catalog-stack
+        run: |
+          ./init-env.sh
+          docker compose up -d --wait
+          ./bootstrap.sh
+
+      - name: Ignored gates (fixtures and stacks)
         run: cargo test --workspace --locked -- --ignored --test-threads=1
 
       - name: Tear down the test stack
         if: always()
         working-directory: engine/test-stack
+        run: docker compose down -v
+
+      - name: Tear down the catalog stack
+        if: always()
+        working-directory: engine/catalog-stack
         run: docker compose down -v
 
   engine-catalog:
