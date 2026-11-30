@@ -24,13 +24,19 @@ mvn="$tools/apache-maven-$mvn_version/bin/mvn"
 if [ ! -x "$mvn" ]; then
   mkdir -p "$tools"
   url="https://repo1.maven.org/maven2/org/apache/maven/apache-maven/$mvn_version/apache-maven-$mvn_version-bin.tar.gz"
-  curl -sSfL -o "$tools/mvn.tgz" "$url"
-  expected="$(curl -sSfL "$url.sha512" | awk '{print $1}')"
+  # Maven Central rate-limits (HTTP 429): retry with backoff.
+  fetch() { curl -sSfL --retry 5 --retry-all-errors --retry-delay 5 "$@"; }
+  fetch -o "$tools/mvn.tgz" "$url"
+  expected="$(fetch "$url.sha512" | awk '{print $1}')"
   echo "$expected  $tools/mvn.tgz" | shasum -a 512 -c - >/dev/null
   tar -C "$tools" -xzf "$tools/mvn.tgz"
 fi
 proj="$engine/fixtures/iceberg-java"
-(cd "$proj" && "$mvn" -q -B -Dmaven.repo.local="$tools/m2" dependency:build-classpath -Dmdep.outputFile=cp.txt)
+# Retry transient repository errors, including 429 and 503, with backoff.
+(cd "$proj" && "$mvn" -q -B -Dmaven.repo.local="$tools/m2" \
+  -Daether.connector.http.retryHandler.count=5 \
+  -Daether.connector.http.retryHandler.serviceUnavailable=429,503 \
+  dependency:build-classpath -Dmdep.outputFile=cp.txt)
 classes="$engine/target/fixtures-classes"
 mkdir -p "$classes"
 javac -d "$classes" -cp "$(cat "$proj/cp.txt")" "$proj"/src/main/java/nova/fixtures/*.java
