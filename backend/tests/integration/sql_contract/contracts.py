@@ -86,9 +86,12 @@ DECIMAL: tuple[Contract, ...] = (
              "ROUND(CAST('-2.5' AS DECIMAL(3,1))) AS b",
              Predicate("2.5 rounds to 3 and -2.5 to -3",
                        lambda rows: rows[0][0] == 3 and rows[0][1] == -3)),
-    Contract("decimal.cast_overflow_is_null",
+    Contract("decimal.cast_widens_past_the_declared_precision",
              "SELECT CAST(12345 AS DECIMAL(4,2)) AS v",
-             [[None]], "a value that does not fit the precision becomes NULL"),
+             [[Decimal("12345.00")]],
+             "observed on the pinned image (L3, 2026-11-30): an integer that does not fit "
+             "DECIMAL(4,2) is not NULL and not an error; the result is DECIMAL(8,2) and keeps "
+             "the value"),
 )
 
 INTEGER: tuple[Contract, ...] = (

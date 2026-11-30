@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.core.database import configured_timezone
 from app.core.security import encrypt_password
 from app.modules.query.service import QueryService
 from tests.integration.sql_contract.contracts import (
@@ -88,11 +89,14 @@ async def test_error_contract(app, analyst_token) -> None:
     assert not deviations, "\n" + "\n".join(deviations)
 
 
-async def test_session_time_zone_is_recorded(app, analyst_token) -> None:
-    """Temporal contracts above assume the engine's default session time zone."""
+async def test_session_time_zone_is_novas_pinned_zone(app, analyst_token) -> None:
+    """Every caller session runs in the zone Nova pins, not the engine default.
+
+    The temporal contracts above read naive DATETIME values in that zone.
+    """
     del app, analyst_token
     result = await _run("SHOW VARIABLES LIKE 'time_zone'")
     assert not result.error, result.error
-    assert [list(row) for row in result.rows] == [["time_zone", "Asia/Shanghai"]], (
+    assert [list(row) for row in result.rows] == [["time_zone", configured_timezone()]], (
         describe([list(row) for row in result.rows])
     )
