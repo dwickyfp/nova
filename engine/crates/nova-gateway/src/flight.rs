@@ -3,21 +3,24 @@
 //! - `Handshake` takes `authorization: Basic <user:password>`, checks it with
 //!   the [`Authenticator`] and opens a session. The response carries
 //!   `authorization: Bearer <token>`, which every later call sends.
-//! - `GetFlightInfo` with a statement runs it in the caller's session and
-//!   returns its schema, row count, query ID (as `app_metadata`) and one
-//!   ticket. `DoGet` with that ticket streams the rows, once, and only to
-//!   the same session.
+//! - `GetFlightInfo` with a statement plans it in the caller's session and
+//!   returns its schema, query ID (as `app_metadata`) and one ticket; the
+//!   row count is unknown (-1). `DoGet` with that ticket runs the query and
+//!   streams the rows as they are produced, once, and only to the same
+//!   session. An error while the rows run ends the stream with a status
+//!   that carries the Nova fields.
 //! - `DoPut` with a statement update runs statements without rows (`USE`,
 //!   `ALTER SESSION`).
+//! - The `CloseSession` action (Flight's session action) closes the caller's
+//!   session and drops its unread results; the token stops working.
 //!
-//! Results wait in gateway memory between `GetFlightInfo` and `DoGet`; a
-//! streaming handoff is a later step. Prepared statements, catalog listings
-//! and transactions are not served yet and fail as unimplemented.
+//! Prepared statements, catalog listings and transactions are not served yet
+//! and fail as unimplemented.
 
 use std::pin::Pin;
 use std::sync::Arc;
 
-use arrow::datatypes::Schema;
+use arrow::datatypes::{Schema, SchemaRef};
 use arrow_flight::encode::FlightDataEncoderBuilder;
 use arrow_flight::error::FlightError;
 use arrow_flight::flight_service_server::FlightService;
@@ -26,11 +29,13 @@ use arrow_flight::sql::{
     CommandStatementQuery, CommandStatementUpdate, ProstMessageExt, SqlInfo, TicketStatementQuery,
 };
 use arrow_flight::{
-    FlightDescriptor, FlightEndpoint, FlightInfo, HandshakeRequest, HandshakeResponse, Ticket,
+    Action, ActionType, FlightDescriptor, FlightEndpoint, FlightInfo, HandshakeRequest,
+    HandshakeResponse, Ticket,
 };
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use futures::{Stream, TryStreamExt, stream};
+use nova_sql::plan::{Output, RowStream};
 use prost::Message;
 use tonic::metadata::MetadataMap;
 use tonic::{Request, Response, Status, Streaming};
@@ -60,14 +65,23 @@ impl FlightSqlGateway {
         }
     }
 
-    /// The session a request's bearer token names.
-    fn session(&self, metadata: &MetadataMap) -> Result<Arc<GatewaySession>, Status> {
+    /// The session a request's bearer token names, with the token.
+    fn session_token<'m>(
+        &self,
+        metadata: &'m MetadataMap,
+    ) -> Result<(Arc<GatewaySession>, &'m str), Status> {
         let token = metadata
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .ok_or_else(no_session)?;
-        self.sessions.find(token).ok_or_else(no_session)
+        let session = self.sessions.find(token).ok_or_else(no_session)?;
+        Ok((session, token))
+    }
+
+    /// The session a request's bearer token names.
+    fn session(&self, metadata: &MetadataMap) -> Result<Arc<GatewaySession>, Status> {
+        self.session_token(metadata).map(|(s, _)| s)
     }
 }
 
@@ -82,6 +96,13 @@ fn basic_credentials(metadata: &MetadataMap) -> Option<(String, String)> {
     let (user, password) = decoded.split_once(':')?;
     Some((user.to_owned(), password.to_owned()))
 }
+
+/// Flight's session action.
+pub const CLOSE_SESSION: &str = "CloseSession";
+
+/// Flight's `CloseSessionResult` with status `CLOSED` (field 1, value 1),
+/// encoded by hand: arrow-flight does not generate the session messages.
+const CLOSED: [u8; 2] = [0x08, 0x01];
 
 type BoxStream<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send + 'static>>;
 
@@ -122,18 +143,17 @@ impl FlightSqlService for FlightSqlGateway {
         request: Request<FlightDescriptor>,
     ) -> Result<Response<FlightInfo>, Status> {
         let session = self.session(request.metadata())?;
-        let (batches, query_id) = {
+        let (output, query_id) = {
             let mut nova = session.nova.lock().await;
-            let result = nova.execute(&query.query).await;
-            (result.map_err(|e| status(&e))?, nova.query_id())
+            let output = nova.execute_stream(&query.query).await;
+            (output.map_err(|e| status(&e))?, nova.query_id())
         };
         let query_id = query_id.unwrap_or_default();
-        let schema = batches
-            .first()
-            .map(|b| b.schema().as_ref().clone())
-            .unwrap_or_else(Schema::empty);
-        let rows: usize = batches.iter().map(|b| b.num_rows()).sum();
-        session.keep(query_id.clone(), batches);
+        let (schema, rows): (SchemaRef, RowStream) = match output {
+            Output::Rows { schema, stream } => (schema, stream),
+            Output::Done => (Arc::new(Schema::empty()), Box::pin(stream::empty())),
+        };
+        session.keep(query_id.clone(), schema.clone(), rows);
         let ticket = TicketStatementQuery {
             statement_handle: query_id.clone().into(),
         };
@@ -144,7 +164,7 @@ impl FlightSqlService for FlightSqlGateway {
                 FlightEndpoint::new().with_ticket(Ticket::new(ticket.as_any().encode_to_vec())),
             )
             .with_descriptor(request.into_inner())
-            .with_total_records(rows as i64)
+            .with_total_records(-1)
             .with_app_metadata(query_id);
         Ok(Response::new(info))
     }
@@ -157,16 +177,13 @@ impl FlightSqlService for FlightSqlGateway {
         let session = self.session(request.metadata())?;
         let handle = String::from_utf8(ticket.statement_handle.to_vec())
             .map_err(|_| Status::invalid_argument("the ticket is not a Nova statement"))?;
-        let batches = session.take(&handle).ok_or_else(|| {
+        let (schema, rows) = session.take(&handle).ok_or_else(|| {
             Status::not_found("the result was already read, or belongs to another session")
         })?;
-        let schema = batches
-            .first()
-            .map(|b| b.schema())
-            .unwrap_or_else(|| Arc::new(Schema::empty()));
+        let rows = rows.map_err(|e| FlightError::Tonic(Box::new(status(&e))));
         let stream = FlightDataEncoderBuilder::new()
             .with_schema(schema)
-            .build(stream::iter(batches.into_iter().map(Ok::<_, FlightError>)))
+            .build(rows)
             .map_err(Status::from);
         Ok(Response::new(Box::pin(stream)))
     }
@@ -192,6 +209,32 @@ impl FlightSqlService for FlightSqlGateway {
             "the gateway does not serve {} yet",
             message.type_url
         )))
+    }
+
+    async fn do_action_fallback(
+        &self,
+        request: Request<Action>,
+    ) -> Result<Response<<Self as FlightService>::DoActionStream>, Status> {
+        if request.get_ref().r#type != CLOSE_SESSION {
+            return Err(Status::unimplemented(format!(
+                "the gateway does not serve the {} action",
+                request.get_ref().r#type
+            )));
+        }
+        let (_, token) = self.session_token(request.metadata())?;
+        self.sessions.close(token);
+        let output: <Self as FlightService>::DoActionStream =
+            Box::pin(stream::iter([Ok(arrow_flight::Result {
+                body: CLOSED.to_vec().into(),
+            })]));
+        Ok(Response::new(output))
+    }
+
+    async fn list_custom_actions(&self) -> Option<Vec<Result<ActionType, Status>>> {
+        Some(vec![Ok(ActionType {
+            r#type: CLOSE_SESSION.into(),
+            description: "Close the caller's session".into(),
+        })])
     }
 
     async fn register_sql_info(&self, _id: i32, _result: &SqlInfo) {}

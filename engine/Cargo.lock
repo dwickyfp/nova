@@ -3598,6 +3598,7 @@ dependencies = [
  "chrono-tz",
  "datafusion",
  "datafusion-proto",
+ "futures",
  "icu_normalizer",
  "parquet-variant",
  "parquet-variant-compute",

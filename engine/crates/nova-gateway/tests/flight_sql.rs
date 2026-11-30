@@ -176,7 +176,8 @@ fn sign_in_and_query_as_the_principal() {
             )
             .await
             .unwrap();
-        assert_eq!(info.total_records, 1);
+        // Rows are produced as they are read, so the count is unknown.
+        assert_eq!(info.total_records, -1);
         // The query ID travels with the result.
         let query_id = String::from_utf8(info.app_metadata.to_vec()).unwrap();
         assert_eq!(query_id.len(), 36);
@@ -234,7 +235,6 @@ fn an_empty_result_has_its_schema() {
             .execute("select v from t where v > 10".into(), None)
             .await
             .unwrap();
-        assert_eq!(info.total_records, 0);
         let schema = info.clone().try_decode_schema().unwrap();
         assert_eq!(schema.field(0).name(), "v");
         assert!(rows(&read(&mut c, &info).await).is_empty());
@@ -296,5 +296,83 @@ fn errors_carry_nova_fields() {
             get("nova-line");
             get("nova-column");
         }
+    });
+}
+
+/// Rows run when they are read: planning succeeds, the division by zero in
+/// the rows ends the `DoGet` stream, and its status carries the Nova fields.
+#[test]
+fn an_error_while_rows_run_ends_the_stream_with_nova_fields() {
+    with_gateway(|channel| async move {
+        let mut c = signed_in(&channel, "alice", "alice-pw").await;
+        let info = c
+            .execute("select 1 / (v - v) from t".into(), None)
+            .await
+            .unwrap();
+        let query_id = String::from_utf8(info.app_metadata.to_vec()).unwrap();
+        let ticket = info.endpoint[0].ticket.clone().unwrap();
+        let result: Result<Vec<RecordBatch>, _> = match c.do_get(ticket).await {
+            Ok(stream) => stream.try_collect().await,
+            Err(e) => Err(e),
+        };
+        let e = result.unwrap_err();
+        let arrow_flight::error::FlightError::Tonic(status) = e else {
+            panic!("{e:?}");
+        };
+        let m = status.metadata();
+        assert_eq!(
+            m.get("nova-code").unwrap().to_str().unwrap(),
+            ErrorCode::DivisionByZero.as_str()
+        );
+        assert_eq!(m.get("nova-query-id").unwrap().to_str().unwrap(), query_id);
+        assert!(m.get("nova-line").is_some());
+    });
+}
+
+/// A result of many batches arrives as many batches, and in full.
+#[test]
+fn a_large_result_streams_in_batches() {
+    with_gateway(|channel| async move {
+        let mut c = signed_in(&channel, "alice", "alice-pw").await;
+        // 3^10 rows.
+        let sql = "select a.v from t a, t b, t c, t d, t e, t f, t g, t h, t i, t j";
+        let info = c.execute(sql.into(), None).await.unwrap();
+        let batches = read(&mut c, &info).await;
+        assert!(batches.len() > 1, "{}", batches.len());
+        let total: usize = batches.iter().map(|b| b.num_rows()).sum();
+        assert_eq!(total, 59049);
+    });
+}
+
+/// Closing a session ends its token and drops its unread results.
+#[test]
+fn close_session_ends_the_token() {
+    with_gateway(|channel| async move {
+        let mut c = signed_in(&channel, "alice", "alice-pw").await;
+        let token = c.token().unwrap().clone();
+        let info = c.execute("select v from t".into(), None).await.unwrap();
+        let mut request = Request::new(arrow_flight::Action::new(
+            nova_gateway::flight::CLOSE_SESSION,
+            "",
+        ));
+        request
+            .metadata_mut()
+            .insert("authorization", format!("Bearer {token}").parse().unwrap());
+        let results: Vec<arrow_flight::Result> = FlightServiceClient::new(channel.clone())
+            .do_action(request)
+            .await
+            .unwrap()
+            .into_inner()
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].body.as_ref(), [0x08, 0x01]);
+        let e = raw_info(&channel, Some(&token), "select 1")
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), Code::Unauthenticated);
+        let ticket = info.endpoint[0].ticket.clone().unwrap();
+        assert!(c.do_get(ticket).await.is_err());
     });
 }

@@ -29,8 +29,10 @@ pub mod types;
 mod variant;
 
 use std::collections::BTreeMap;
+use std::pin::Pin;
 use std::sync::Arc;
 
+use arrow::datatypes::SchemaRef;
 use arrow::error::ArrowError;
 use arrow::record_batch::RecordBatch;
 use datafusion::common::{DataFusionError, SchemaError};
@@ -40,6 +42,7 @@ use datafusion::logical_expr::planner::ExprPlanner;
 use datafusion::optimizer::{Analyzer, AnalyzerRule};
 use datafusion::prelude::{DataFrame, SessionConfig, SessionContext};
 use datafusion::sql::parser::Statement as DfStatement;
+use futures::{Stream, StreamExt, TryStreamExt};
 use sqlparser::ast::{Ident, ObjectName, ObjectNamePart, Query};
 
 use crate::ast::{ParsedStatement, PropertyChange, PropertyValue, Statement, Use};
@@ -56,6 +59,20 @@ pub(crate) const RESOLVED_TYPE: &str = "nova$resolved_type";
 /// trace, not to the message (ADR-002 §5).
 pub(crate) fn internal(trace: impl Into<String>) -> DataFusionError {
     DataFusionError::Internal(trace.into())
+}
+
+/// A query's rows as they are produced.
+pub type RowStream = Pin<Box<dyn Stream<Item = Result<RecordBatch>> + Send>>;
+
+/// What a statement returns.
+pub enum Output {
+    /// A statement without rows: `USE`, `ALTER SESSION`.
+    Done,
+    /// A query: its schema, and its rows as they are read.
+    Rows {
+        schema: SchemaRef,
+        stream: RowStream,
+    },
 }
 
 /// A DataFusion session with the Nova planner hooks.
@@ -302,11 +319,37 @@ impl NovaSession {
     /// so an empty result still has its schema. Every error carries the
     /// statement's query ID and a position.
     pub async fn execute(&mut self, sql: &str) -> Result<Vec<RecordBatch>> {
-        let id = self.begin_statement();
-        self.run_statement(sql).await.map_err(|e| tagged(e, &id))
+        match self.execute_stream(sql).await? {
+            Output::Done => Ok(vec![]),
+            Output::Rows { schema, stream } => {
+                let batches: Vec<RecordBatch> = stream.try_collect().await?;
+                if batches.is_empty() {
+                    Ok(vec![RecordBatch::new_empty(schema)])
+                } else {
+                    Ok(batches)
+                }
+            }
+        }
     }
 
-    async fn run_statement(&mut self, sql: &str) -> Result<Vec<RecordBatch>> {
+    /// Runs one statement like [`execute`](Self::execute), but a query's
+    /// rows are produced as the stream is read, so a client can read a large
+    /// result without the engine holding all of it. Planning errors return
+    /// here; execution errors arrive in the stream. Both carry the
+    /// statement's query ID and a position.
+    pub async fn execute_stream(&mut self, sql: &str) -> Result<Output> {
+        let id = self.begin_statement();
+        match self.run_statement(sql).await {
+            Ok(Output::Rows { schema, stream }) => Ok(Output::Rows {
+                schema,
+                stream: Box::pin(stream.map(move |r| r.map_err(|e| tagged(e, &id)))),
+            }),
+            Ok(Output::Done) => Ok(Output::Done),
+            Err(e) => Err(tagged(e, &id)),
+        }
+    }
+
+    async fn run_statement(&mut self, sql: &str) -> Result<Output> {
         let stmt = NovaParser::new().parse_one(sql)?;
         validate(
             &stmt,
@@ -322,7 +365,7 @@ impl NovaSession {
     }
 
     /// Runs a validated statement.
-    async fn run_parsed(&mut self, stmt: &ParsedStatement) -> Result<Vec<RecordBatch>> {
+    async fn run_parsed(&mut self, stmt: &ParsedStatement) -> Result<Output> {
         match &stmt.statement {
             Statement::Use(Use::Database(name)) => {
                 let parts = parts(name);
@@ -335,7 +378,7 @@ impl NovaSession {
                 };
                 self.use_schema(database, "public")
                     .map_err(|e| e.at(stmt.position))?;
-                Ok(vec![])
+                Ok(Output::Done)
             }
             Statement::Use(Use::Schema(name)) => {
                 let parts = parts(name);
@@ -352,12 +395,12 @@ impl NovaSession {
                 };
                 self.use_schema(&database, &schema)
                     .map_err(|e| e.at(stmt.position))?;
-                Ok(vec![])
+                Ok(Output::Done)
             }
             Statement::AlterSession(change) => {
                 self.alter_session(change)
                     .map_err(|e| e.at(stmt.position))?;
-                Ok(vec![])
+                Ok(Output::Done)
             }
             Statement::Query(_) => {
                 let plan = self.plan(stmt).await?;
@@ -366,17 +409,21 @@ impl NovaSession {
                     .execute_logical_plan(plan)
                     .await
                     .map_err(engine_error)?;
-                // A result always carries its schema, even with no rows.
-                let schema = Arc::new(df.schema().as_arrow().clone());
-                let batches = df
-                    .collect()
+                let position = stmt.position;
+                let stream = df
+                    .execute_stream()
                     .await
-                    .map_err(|e| engine_error(e).at_if_unset(Some(stmt.position)))?;
-                if batches.is_empty() {
-                    Ok(vec![RecordBatch::new_empty(schema)])
-                } else {
-                    Ok(batches)
-                }
+                    .map_err(|e| engine_error(e).at_if_unset(Some(position)))?;
+                // A result always carries its schema, even with no rows.
+                let schema = stream.schema();
+                Ok(Output::Rows {
+                    schema,
+                    stream: Box::pin(
+                        stream.map(move |r| {
+                            r.map_err(|e| engine_error(e).at_if_unset(Some(position)))
+                        }),
+                    ),
+                })
             }
             other => Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,
