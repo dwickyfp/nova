@@ -1,0 +1,379 @@
+//! ALTER TABLE schema and partition evolution (M3-003) against the catalog
+//! stack, for v2 and v3:
+//! - add, rename and widen columns; new rows use the new schema;
+//! - add a bucket partition field and remove the identity one; new files use
+//!   the new spec, old files keep theirs;
+//! - the Nova scan reads the current table and every older snapshot with
+//!   that snapshot's schema (time travel), with the right rows;
+//! - copy-on-write DML across files of both specs;
+//! - invalid changes are refused: dropping a partition source column,
+//!   narrowing a type, adding an existing name;
+//! - concurrent ALTERs serialize on the commit gate and both apply;
+//! - a lost response is resent and applied exactly once.
+//!
+//! Run with `cargo test -p nova-iceberg-write --test alter -- --ignored`
+//! after setting up `engine/catalog-stack/`.
+
+use std::sync::Arc;
+
+use datafusion::arrow::array::{AsArray, Int64Array, StringArray};
+use datafusion::arrow::datatypes::{DataType, Field, Int64Type, Schema};
+use datafusion::arrow::record_batch::RecordBatch;
+use datafusion::prelude::{SessionConfig, SessionContext};
+use iceberg::spec::{FormatVersion, PrimitiveType, Transform};
+use iceberg::{Catalog, NamespaceIdent};
+use nova_iceberg::{BindOptions, NovaIcebergTableProvider, StorageProfiles, catalog};
+use nova_iceberg_write::actions;
+use nova_iceberg_write::alter::{
+    INVALID_ALTER, SchemaChange, SpecChange, alter_partitioning, alter_schema,
+};
+use nova_iceberg_write::intent::{IntentStore, TxnState};
+use nova_iceberg_write::producer::Change;
+use nova_iceberg_write::rest::{Fault, FaultyPort, RestCommitPort};
+use nova_iceberg_write::txn::Coordinator;
+use nova_testkit::catalog_stack::{CatalogStack, WRITER};
+use nova_testkit::write_support::*;
+
+const LAKE_WRITE: &str = "lake_write";
+
+fn evolved(ids: std::ops::Range<i64>, quantity: impl Fn(i64) -> i64, note: &str) -> RecordBatch {
+    let regions = ["north", "south", "east", "west"];
+    RecordBatch::try_new(
+        Arc::new(Schema::new(vec![
+            Field::new("id", DataType::Int64, false),
+            Field::new("region", DataType::Utf8, true),
+            Field::new("quantity", DataType::Int64, true),
+            Field::new("note", DataType::Utf8, true),
+        ])),
+        vec![
+            Arc::new(Int64Array::from_iter_values(ids.clone())),
+            Arc::new(StringArray::from_iter_values(
+                ids.clone().map(|i| regions[(i % 4) as usize]),
+            )),
+            Arc::new(Int64Array::from_iter_values(ids.clone().map(quantity))),
+            Arc::new(StringArray::from_iter_values(ids.map(|_| note))),
+        ],
+    )
+    .unwrap()
+}
+
+async fn append(c: &Coordinator, table: &str, batch: RecordBatch) -> i64 {
+    let mut txn = c.begin(table, "append").await.unwrap();
+    let files = c.write_local(&txn, "a", false, vec![batch]).await.unwrap();
+    let r = c
+        .commit(
+            &mut txn,
+            Change {
+                added_data: files,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.state, TxnState::Done);
+    r.snapshot_id.unwrap()
+}
+
+/// One `SELECT` over `table` bound at `snapshot` through the Nova scan;
+/// returns the first row's Int64 columns and the bound column names.
+async fn query(
+    stack: &CatalogStack,
+    profiles: &StorageProfiles,
+    table: &str,
+    snapshot: Option<i64>,
+    sql: &str,
+) -> (Vec<Option<i64>>, Vec<String>) {
+    let cat = catalog::connect(&stack.catalog_config(WRITER))
+        .await
+        .unwrap();
+    let provider = NovaIcebergTableProvider::bind_from_catalog(
+        cat.as_ref(),
+        profiles,
+        LAKE_WRITE,
+        table,
+        &BindOptions {
+            snapshot_id: snapshot,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let ctx = SessionContext::new_with_config(
+        SessionConfig::new().with_extension(Arc::new(profiles.clone())),
+    );
+    let names: Vec<String> = {
+        use datafusion::catalog::TableProvider;
+        provider
+            .schema()
+            .fields()
+            .iter()
+            .map(|f| f.name().clone())
+            .collect()
+    };
+    ctx.register_table("t", Arc::new(provider)).unwrap();
+    let out = ctx.sql(sql).await.unwrap().collect().await.unwrap();
+    let b = &out[0];
+    let vals = (0..b.num_columns())
+        .map(|i| {
+            let c = datafusion::arrow::compute::cast(b.column(i), &DataType::Int64).unwrap();
+            let c = c.as_primitive::<Int64Type>();
+            (!datafusion::arrow::array::Array::is_null(c, 0)).then(|| c.value(0))
+        })
+        .collect();
+    (vals, names)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn schema_and_partition_evolution_with_time_travel() {
+    let stack = CatalogStack::load();
+    let writer = catalog::connect(&stack.catalog_config(WRITER))
+        .await
+        .unwrap();
+    let ns = NamespaceIdent::new(WRITE_NS.into());
+    if !writer.namespace_exists(&ns).await.unwrap() {
+        writer
+            .create_namespace(&ns, Default::default())
+            .await
+            .unwrap();
+    }
+    let profiles =
+        StorageProfiles::new().with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None));
+    let store = IntentStore::postgres(&stack.engine_db_config())
+        .await
+        .unwrap();
+    let faulty = Arc::new(FaultyPort::new(
+        RestCommitPort::connect(&stack.catalog_config(WRITER))
+            .await
+            .unwrap(),
+    ));
+    let c = Arc::new(Coordinator {
+        port: faulty.clone(),
+        store,
+        profiles: profiles.clone(),
+        profile: LAKE_WRITE.into(),
+    });
+    let mut evidence = Vec::new();
+
+    for fv in [FormatVersion::V2, FormatVersion::V3] {
+        let name = format!("alter_v{}_{}", fv as u8, uuid::Uuid::now_v7().simple());
+        let ident = fresh_partitioned_table(
+            &writer,
+            &name,
+            fv,
+            &[("region", "region", Transform::Identity)],
+        )
+        .await;
+        let table = format!("{WRITE_NS}.{name}");
+        let s1 = append(&c, &table, orders(0..100)).await;
+
+        // Schema evolution: add, rename, widen.
+        let r = alter_schema(
+            &c,
+            &table,
+            &[
+                SchemaChange::AddColumn {
+                    name: "note".into(),
+                    ty: PrimitiveType::String,
+                    doc: Some("free text".into()),
+                },
+                SchemaChange::RenameColumn {
+                    from: "qty".into(),
+                    to: "quantity".into(),
+                },
+                SchemaChange::WidenColumn {
+                    name: "quantity".into(),
+                    to: PrimitiveType::Long,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+        let s2 = append(&c, &table, evolved(100..140, |i| i * 10, "mid")).await;
+
+        // Invalid changes are refused and change nothing.
+        let schemas = c
+            .load(&ident)
+            .await
+            .unwrap()
+            .metadata()
+            .schemas_iter()
+            .count();
+        for bad in [
+            SchemaChange::DropColumn {
+                name: "region".into(),
+            },
+            SchemaChange::WidenColumn {
+                name: "quantity".into(),
+                to: PrimitiveType::Int,
+            },
+            SchemaChange::AddColumn {
+                name: "note".into(),
+                ty: PrimitiveType::Int,
+                doc: None,
+            },
+        ] {
+            let e = alter_schema(&c, &table, std::slice::from_ref(&bad))
+                .await
+                .unwrap_err();
+            assert!(e.to_string().contains(INVALID_ALTER), "{bad:?}: {e}");
+        }
+        assert_eq!(
+            c.load(&ident)
+                .await
+                .unwrap()
+                .metadata()
+                .schemas_iter()
+                .count(),
+            schemas
+        );
+
+        // Partition evolution: bucket(4, id) replaces identity(region).
+        let spec = alter_partitioning(
+            &c,
+            &table,
+            &[
+                SpecChange::AddField {
+                    source: "id".into(),
+                    name: "id_bucket".into(),
+                    transform: Transform::Bucket(4),
+                },
+                SpecChange::RemoveField {
+                    name: "region".into(),
+                },
+            ],
+        )
+        .await
+        .unwrap();
+        let s3 = append(&c, &table, evolved(300..340, |_| 1, "late")).await;
+        let t = c.load(&ident).await.unwrap();
+        let live = nova_iceberg_write::producer::live_files(&t).await.unwrap();
+        let new_spec_files = live
+            .data
+            .iter()
+            .filter(|e| e.spec_id == spec.new_id)
+            .count();
+        let old_spec_files = live
+            .data
+            .iter()
+            .filter(|e| e.spec_id != spec.new_id)
+            .count();
+        assert!(
+            new_spec_files > 0 && old_spec_files > 0,
+            "{new_spec_files} {old_spec_files}"
+        );
+
+        // Current snapshot: every row, the new names and types.
+        let all_qty: i64 = 4950 + (100..140).map(|i| i * 10).sum::<i64>() + 40;
+        let (v, cols) = query(
+            &stack,
+            &profiles,
+            &table,
+            None,
+            "SELECT count(*), sum(quantity), count(note) FROM t",
+        )
+        .await;
+        assert_eq!(v, vec![Some(180), Some(all_qty), Some(80)]);
+        assert_eq!(cols, ["id", "region", "quantity", "note"]);
+        // Time travel: each snapshot with its own schema.
+        let (v, cols) = query(
+            &stack,
+            &profiles,
+            &table,
+            Some(s1),
+            "SELECT count(*), sum(qty) FROM t",
+        )
+        .await;
+        assert_eq!(v, vec![Some(100), Some(4950)]);
+        assert_eq!(cols, ["id", "region", "qty"]);
+        let (v, cols) = query(
+            &stack,
+            &profiles,
+            &table,
+            Some(s2),
+            "SELECT count(*), sum(quantity), count(note) FROM t",
+        )
+        .await;
+        assert_eq!(
+            v,
+            vec![
+                Some(140),
+                Some(4950 + (100..140).map(|i| i * 10).sum::<i64>()),
+                Some(40)
+            ]
+        );
+        assert_eq!(cols, ["id", "region", "quantity", "note"]);
+        let _ = s3;
+
+        // DML across both specs.
+        let pred: actions::RowPredicate = Arc::new(|b: &RecordBatch| {
+            let id = b.column_by_name("id").unwrap().as_primitive::<Int64Type>();
+            Ok((0..b.num_rows())
+                .map(|i| Some(id.value(i) < 10 || id.value(i) >= 330))
+                .collect())
+        });
+        actions::delete_cow(&c, &table, pred).await.unwrap();
+        let (v, _) = query(&stack, &profiles, &table, None, "SELECT count(*) FROM t").await;
+        assert_eq!(v, vec![Some(160)]);
+
+        // Concurrent ALTERs serialize on the gate; both apply.
+        let pre_concurrent_schema = c.load(&ident).await.unwrap().metadata().current_schema_id();
+        let add = |name: &str| {
+            [SchemaChange::AddColumn {
+                name: name.into(),
+                ty: PrimitiveType::Int,
+                doc: None,
+            }]
+        };
+        let (add_a, add_b) = (add("a"), add("b"));
+        let (a, b) = tokio::join!(
+            alter_schema(&c, &table, &add_a),
+            alter_schema(&c, &table, &add_b),
+        );
+        a.unwrap();
+        b.unwrap();
+        let t = c.load(&ident).await.unwrap();
+        let s = t.metadata().current_schema();
+        assert!(s.field_by_name("a").is_some() && s.field_by_name("b").is_some());
+
+        // A lost response: resent, applied once.
+        let before = t.metadata().schemas_iter().count();
+        faulty.script([Some(Fault::LoseResponse)]);
+        let r2 = alter_schema(&c, &table, &[SchemaChange::DropColumn { name: "a".into() }])
+            .await
+            .unwrap();
+        assert_eq!(r2.sends, 2, "{r2:?}");
+        let t = c.load(&ident).await.unwrap();
+        assert!(t.metadata().schemas_iter().count() <= before + 1);
+        assert!(t.metadata().current_schema().field_by_name("a").is_none());
+
+        // Dropping the other new column returns to the schema before both
+        // adds: the catalog's existing schema is selected, none is added.
+        let before = t.metadata().schemas_iter().count();
+        let r3 = alter_schema(&c, &table, &[SchemaChange::DropColumn { name: "b".into() }])
+            .await
+            .unwrap();
+        let t = c.load(&ident).await.unwrap();
+        assert_eq!(t.metadata().schemas_iter().count(), before);
+        assert_eq!(r3.new_id, pre_concurrent_schema);
+        assert_eq!(t.metadata().current_schema_id(), pre_concurrent_schema);
+
+        evidence.push(serde_json::json!({
+            "version": fv as u8,
+            "schema_after_first_alter": r.new_id,
+            "spec_after_evolution": spec.new_id,
+            "files_new_spec": new_spec_files,
+            "files_old_spec": old_spec_files,
+            "lost_response_sends": r2.sends,
+        }));
+    }
+    std::fs::write(
+        nova_testkit::cluster::evidence_dir().join("alter.json"),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "gate": "M3-003: schema and partition evolution with time travel",
+            "cases": evidence,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+}
