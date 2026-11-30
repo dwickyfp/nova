@@ -213,6 +213,6 @@ async def test_manual_uses_exact_session_and_authenticated_account(monkeypatch):
         None, impersonation_user="worker", impersonation_password="worker-secret"
     )
     async with executor._owner_conn("bob", "exact-session") as conn:
-        assert conn == "user-connection"
+        assert conn.principal == "bob" and conn.handle == "user-connection"  # a port session
     lookup.assert_awaited_once_with("exact-session")
     assert calls == [("bob", "ephemeral")]

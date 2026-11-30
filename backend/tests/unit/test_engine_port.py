@@ -425,6 +425,7 @@ HANDLE_FREE = (
     "sql_frontend/execution/transactions.py",
     "modules/query/worksheet_session.py",
     "modules/viz/dataset_service.py",
+    "modules/task_orchestration/execution.py",
 )
 
 
@@ -521,3 +522,18 @@ async def test_executor_checks_identity_on_the_held_session_and_drives_its_handl
         await repo.execute_as_user("SELECT 1", "alice", "", role="analyst", connected=session)
     await repo.execute_as_user("SELECT 1", "alice", "", role="analyst", connected=session)
     assert seen == [(handle, False), (handle, True)]  # JSON for the worksheet, wire otherwise
+
+
+def test_task_dict_cursor_serves_owner_sessions_and_observer_connections() -> None:
+    import asyncmy.cursors
+
+    from app.modules.task_orchestration.execution import _dict_cursor
+    from app.sql_frontend.engine.starrocks import StarRocksSession
+
+    class Raw:
+        def cursor(self, *args):
+            return args
+
+    raw = Raw()
+    assert _dict_cursor(StarRocksSession("bob", raw)) == (asyncmy.cursors.DictCursor,)
+    assert _dict_cursor(raw) == (asyncmy.cursors.DictCursor,)  # an observer connection

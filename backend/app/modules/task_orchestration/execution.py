@@ -74,14 +74,16 @@ class NodeOutcomeUnknown(NodeExecutionError):
 
 
 class NodeConnection(Protocol):
-    """The slice of a StarRocks connection the executor uses.
+    """What the executor uses of a connection: cursors.
 
+    Owner connections are Engine Port sessions (``EngineSession``); the
+    read-only observers use the administration interface's connection.
     Injected rather than constructed so the delegate-first path can be tested
     without a real engine, and so the executor can never accidentally open a
     root connection itself.
     """
 
-    def cursor(self, cursor_class: Any = None) -> Any: ...
+    def cursor(self, *args: Any, **kwargs: Any) -> Any: ...
 
 
 @dataclass(frozen=True)
@@ -144,6 +146,9 @@ def _quote_identifier(database: str | None, name: str) -> str:
 
 
 def _dict_cursor(conn: NodeConnection) -> Any:
+    """A rows-as-mappings cursor on an owner session or an observer connection."""
+    if getattr(type(conn), "is_engine_session", False) is True:
+        return conn.cursor(dicts=True)
     dict_cursor = importlib.import_module("asyncmy.cursors").DictCursor
     return conn.cursor(dict_cursor)
 
@@ -378,7 +383,7 @@ class DelegateExecutor:
             try:
                 password = decrypt_password(session["encrypted_password"])
                 connection = current_engine().connect_as_caller(owner, password)
-                conn = (await connection.__aenter__()).handle
+                conn = await connection.__aenter__()
                 del password
             except Exception:
                 raise CredentialUnavailable(
@@ -403,7 +408,7 @@ class DelegateExecutor:
                 purpose="task_worker_impersonation",
             )
             try:
-                conn = (await connection.__aenter__()).handle
+                conn = await connection.__aenter__()
             except Exception:
                 # Connector errors can contain connection parameters. Neither
                 # the public failure nor its traceback may include the secret.
@@ -453,7 +458,7 @@ class DelegateExecutor:
         password = await self._credentials.password_for(owner)
         async with current_engine().connect_as_caller(owner, password) as owner_session:
             del password
-            yield owner_session.handle
+            yield owner_session
 
     async def _prepare_task_session(self, cur: Any, spec: TaskSpec) -> None:
         # USE itself checks database privileges, which may exist only on the stored role.
