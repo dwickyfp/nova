@@ -8,7 +8,7 @@ use datafusion::arrow::compute::{CastOptions, cast_with_options};
 use datafusion::arrow::datatypes::{Schema as ArrowSchema, SchemaRef as ArrowSchemaRef};
 use datafusion::arrow::record_batch::RecordBatch;
 use futures::{TryStreamExt, stream};
-use iceberg::arrow::{ArrowReaderBuilder, schema_to_arrow_schema};
+use iceberg::arrow::{ArrowReaderBuilder, RecordBatchPartitionSplitter, schema_to_arrow_schema};
 use iceberg::io::FileIO;
 use iceberg::metadata_columns::RESERVED_FIELD_ID_DELETE_FILE_PATH;
 use iceberg::metadata_columns::{
@@ -17,8 +17,9 @@ use iceberg::metadata_columns::{
 };
 use iceberg::scan::FileScanTask;
 use iceberg::spec::{
-    DataContentType, DataFile, DataFileFormat, FormatVersion, PrimitiveLiteral, Schema, SchemaRef,
-    TableMetadata, deserialize_data_file_from_json, serialize_data_file_to_json,
+    DataContentType, DataFile, DataFileFormat, FormatVersion, PartitionKey, PartitionSpecRef,
+    PrimitiveLiteral, Schema, SchemaRef, Struct, TableMetadata, deserialize_data_file_from_json,
+    serialize_data_file_to_json,
 };
 use iceberg::table::Table;
 use iceberg::writer::base_writer::data_file_writer::DataFileWriterBuilder;
@@ -147,8 +148,8 @@ type Inner = iceberg::writer::base_writer::data_file_writer::DataFileWriter<
     DefaultFileNameGenerator,
 >;
 
-/// A streaming Parquet data-file writer (rolling at the default target size).
-/// Only unpartitioned specs are supported so far.
+/// A streaming Parquet data-file writer for one partition (or an
+/// unpartitioned table), rolling at the target file size.
 pub struct DataWriter {
     inner: Inner,
     target: ArrowSchemaRef,
@@ -167,6 +168,19 @@ impl DataWriter {
         name: &str,
         opts: &WriteOptions,
     ) -> Result<Self> {
+        Self::for_partition(file_io, schema, dir, name, opts, None).await
+    }
+
+    /// A writer whose files all belong to `partition`. Files go under the
+    /// partition's path below `dir` and carry its partition values.
+    pub async fn for_partition(
+        file_io: &FileIO,
+        schema: SchemaRef,
+        dir: &str,
+        name: &str,
+        opts: &WriteOptions,
+        partition: Option<PartitionKey>,
+    ) -> Result<Self> {
         let target = arrow_schema(&schema)?;
         let rolling = RollingFileWriterBuilder::new(
             ParquetWriterBuilder::new(opts.parquet(), schema),
@@ -176,7 +190,7 @@ impl DataWriter {
             DefaultFileNameGenerator::new(name.to_string(), None, DataFileFormat::Parquet),
         );
         Ok(Self {
-            inner: DataFileWriterBuilder::new(rolling).build(None).await?,
+            inner: DataFileWriterBuilder::new(rolling).build(partition).await?,
             target,
             rows: 0,
         })
@@ -195,16 +209,146 @@ impl DataWriter {
     }
 }
 
-/// Writes `batches` as Parquet data files under `dir`, named `{name}-*.parquet`.
+/// Open partition writers a [`TableWriter`] keeps before it closes the
+/// oldest one. Each open writer buffers a Parquet row group, so this bounds
+/// the memory of a write that touches many partitions.
+pub const DEFAULT_MAX_OPEN_PARTITIONS: usize = 32;
+
+/// Writes rows into a table's partition spec: each batch is split by the
+/// spec's transforms (identity, bucket, truncate, year, month, day, hour) and
+/// every partition gets its own rolling writer. An unpartitioned spec uses
+/// one writer. When more than `max_open` partitions are open, the oldest is
+/// closed; a later row of that partition opens a new file.
+pub struct TableWriter {
+    file_io: FileIO,
+    schema: SchemaRef,
+    spec: PartitionSpecRef,
+    dir: String,
+    name: String,
+    opts: WriteOptions,
+    target: ArrowSchemaRef,
+    splitter: Option<RecordBatchPartitionSplitter>,
+    /// Open partition writers, oldest first.
+    open: Vec<(Struct, DataWriter)>,
+    max_open: usize,
+    /// Writers opened so far; numbers file names so a reopened partition
+    /// never reuses a name.
+    opened: usize,
+    written: Vec<DataFile>,
+    pub rows: u64,
+}
+
+impl TableWriter {
+    /// A writer for `spec`, with data files named `{name}-w<n>-*.parquet`
+    /// under `dir` (and the partition path for a partitioned spec).
+    pub fn new(
+        file_io: &FileIO,
+        schema: SchemaRef,
+        spec: PartitionSpecRef,
+        dir: &str,
+        name: &str,
+        opts: &WriteOptions,
+    ) -> Result<Self> {
+        let splitter = if spec.is_unpartitioned() {
+            None
+        } else {
+            Some(RecordBatchPartitionSplitter::try_new_with_computed_values(
+                schema.clone(),
+                spec.clone(),
+            )?)
+        };
+        Ok(Self {
+            file_io: file_io.clone(),
+            target: arrow_schema(&schema)?,
+            schema,
+            spec,
+            dir: dir.to_string(),
+            name: name.to_string(),
+            opts: opts.clone(),
+            splitter,
+            open: Vec::new(),
+            max_open: DEFAULT_MAX_OPEN_PARTITIONS,
+            opened: 0,
+            written: Vec::new(),
+            rows: 0,
+        })
+    }
+
+    /// Caps the open partition writers (at least one).
+    pub fn with_max_open(mut self, max_open: usize) -> Self {
+        self.max_open = max_open.max(1);
+        self
+    }
+
+    /// The spec id every written file belongs to.
+    pub fn spec_id(&self) -> i32 {
+        self.spec.spec_id()
+    }
+
+    pub async fn write(&mut self, batch: &RecordBatch) -> Result<()> {
+        if batch.num_rows() == 0 {
+            return Ok(());
+        }
+        let batch = conform(batch, &self.target)?;
+        self.rows += batch.num_rows() as u64;
+        let parts = match &self.splitter {
+            None => vec![(Struct::empty(), None, batch)],
+            Some(s) => s
+                .split(&batch)?
+                .into_iter()
+                .map(|(key, b)| (key.data().clone(), Some(key), b))
+                .collect(),
+        };
+        for (data, key, part) in parts {
+            let found = self.open.iter().position(|(d, _)| *d == data);
+            let i = match found {
+                Some(i) => i,
+                None => {
+                    if self.open.len() >= self.max_open {
+                        let (_, oldest) = self.open.remove(0);
+                        self.written.extend(oldest.close().await?);
+                    }
+                    let name = format!("{}-w{}", self.name, self.opened);
+                    self.opened += 1;
+                    let w = DataWriter::for_partition(
+                        &self.file_io,
+                        self.schema.clone(),
+                        &self.dir,
+                        &name,
+                        &self.opts,
+                        key,
+                    )
+                    .await?;
+                    self.open.push((data, w));
+                    self.open.len() - 1
+                }
+            };
+            self.open[i].1.write(&part).await?;
+        }
+        Ok(())
+    }
+
+    /// Closes every open writer and returns all files written.
+    pub async fn close(mut self) -> Result<Vec<DataFile>> {
+        for (_, w) in self.open.drain(..) {
+            self.written.extend(w.close().await?);
+        }
+        Ok(self.written)
+    }
+}
+
+/// Writes `batches` into `spec` as Parquet data files under `dir`, named
+/// `{name}-*.parquet`.
 pub async fn write_data_files(
     file_io: &FileIO,
     schema: SchemaRef,
+    spec: PartitionSpecRef,
     dir: &str,
     name: &str,
     opts: &WriteOptions,
     batches: impl IntoIterator<Item = RecordBatch>,
 ) -> Result<Vec<DataFile>> {
-    let mut w = DataWriter::with_options(file_io, schema, dir, name, opts).await?;
+    let mut w = TableWriter::new(file_io, schema, spec, dir, name, opts)?;
     for b in batches {
         w.write(&b).await?;
     }
@@ -214,11 +358,13 @@ pub async fn write_data_files(
 /// Writes a v2 position-delete file for `positions` of `data_file`. The file
 /// holds one data file's positions only, so its `file_path` bounds are equal
 /// and readers scope it to that file (see [`scoped_data_file`]).
+/// `partition` is the data file's partition: the delete file lives in it.
 pub async fn write_position_deletes(
     file_io: &FileIO,
     dir: &str,
     name: &str,
     data_file: &str,
+    partition: Option<PartitionKey>,
     positions: &RoaringTreemap,
     opts: &WriteOptions,
 ) -> Result<Vec<DataFile>> {
@@ -238,7 +384,7 @@ pub async fn write_position_deletes(
         DefaultFileNameGenerator::new(name.to_string(), None, DataFileFormat::Parquet),
     );
     let mut w = PositionDeleteFileWriterBuilder::new(rolling)
-        .build(None)
+        .build(partition)
         .await?;
     // Positions come sorted from the bitmap, as the spec requires.
     let all: Vec<i64> = positions.iter().map(|p| p as i64).collect();
@@ -433,4 +579,223 @@ pub fn project(schema: &ArrowSchema, names: &[&str]) -> Result<ArrowSchemaRef> {
         .map(|n| schema.index_of(n).map_err(err))
         .collect::<Result<Vec<_>>>()?;
     Ok(Arc::new(schema.project(&idx).map_err(err)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use datafusion::arrow::array::{Int64Array, StringArray, TimestampMicrosecondArray};
+    use iceberg::io::{FileIOBuilder, LocalFsStorageFactory};
+    use iceberg::spec::{NestedField, PartitionSpec, PrimitiveType, Transform, Type};
+    use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+
+    use super::*;
+
+    const DAY_US: i64 = 86_400_000_000;
+
+    fn table() -> (SchemaRef, PartitionSpecRef) {
+        let schema = Schema::builder()
+            .with_fields(vec![
+                NestedField::required(1, "id", Type::Primitive(PrimitiveType::Long)).into(),
+                NestedField::optional(2, "region", Type::Primitive(PrimitiveType::String)).into(),
+                NestedField::required(3, "ts", Type::Primitive(PrimitiveType::Timestamp)).into(),
+            ])
+            .build()
+            .unwrap();
+        let spec = PartitionSpec::builder(schema.clone())
+            .with_spec_id(0)
+            .add_partition_field("region", "region", Transform::Identity)
+            .unwrap()
+            .add_partition_field("ts", "ts_day", Transform::Day)
+            .unwrap()
+            .add_partition_field("id", "id_bucket", Transform::Bucket(4))
+            .unwrap()
+            .build()
+            .unwrap();
+        (Arc::new(schema), Arc::new(spec))
+    }
+
+    /// Rows `from..to`: three regions (one null), five days 40 days apart
+    /// (two years, five months), ids spread over the buckets.
+    fn rows(schema: &Schema, from: i64, to: i64) -> RecordBatch {
+        let ids: Vec<i64> = (from..to).collect();
+        let regions: Vec<Option<&str>> = ids
+            .iter()
+            .map(|i| [Some("eu"), Some("us"), None][(i % 3) as usize])
+            .collect();
+        let ts: Vec<i64> = ids
+            .iter()
+            .map(|i| 1_700_000_000_000_000 + (i % 5) * 40 * DAY_US)
+            .collect();
+        RecordBatch::try_new(
+            arrow_schema(schema).unwrap(),
+            vec![
+                Arc::new(Int64Array::from(ids)),
+                Arc::new(StringArray::from(regions)),
+                Arc::new(TimestampMicrosecondArray::from(ts)),
+            ],
+        )
+        .unwrap()
+    }
+
+    fn read(path: &str) -> Vec<RecordBatch> {
+        let f = std::fs::File::open(path).unwrap();
+        ParquetRecordBatchReaderBuilder::try_new(f)
+            .unwrap()
+            .build()
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn partitioned_writes_keep_each_file_in_one_partition() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        let io = FileIOBuilder::new(Arc::new(LocalFsStorageFactory)).build();
+        let (schema, spec) = table();
+        // Two open writers for 60 partitions: most partitions are closed and
+        // reopened, so a partition ends up in several files.
+        let mut w = TableWriter::new(
+            &io,
+            schema.clone(),
+            spec.clone(),
+            root,
+            "t",
+            &WriteOptions::default(),
+        )
+        .unwrap()
+        .with_max_open(2);
+        for k in 0..6 {
+            w.write(&rows(&schema, k * 100, (k + 1) * 100))
+                .await
+                .unwrap();
+        }
+        assert_eq!(w.rows, 600);
+        let files = w.close().await.unwrap();
+
+        let splitter = RecordBatchPartitionSplitter::try_new_with_computed_values(
+            schema.clone(),
+            spec.clone(),
+        )
+        .unwrap();
+        let mut paths = HashSet::new();
+        let mut partitions = HashSet::new();
+        let mut ids = Vec::new();
+        for f in &files {
+            assert!(
+                paths.insert(f.file_path().to_string()),
+                "duplicate {}",
+                f.file_path()
+            );
+            assert!(f.file_path().contains("/region="), "{}", f.file_path());
+            let batches = read(f.file_path());
+            let n: usize = batches.iter().map(|b| b.num_rows()).sum();
+            assert_eq!(n as u64, f.record_count());
+            for b in &batches {
+                // Every row of the file maps to the file's partition.
+                for (key, part) in splitter.split(b).unwrap() {
+                    assert_eq!(key.data(), f.partition(), "{}", f.file_path());
+                    let col = part
+                        .column(0)
+                        .as_any()
+                        .downcast_ref::<Int64Array>()
+                        .unwrap();
+                    ids.extend(col.values().iter().copied());
+                }
+            }
+            partitions.insert(f.partition().clone());
+        }
+        ids.sort_unstable();
+        assert_eq!(ids, (0..600).collect::<Vec<_>>());
+        assert!(partitions.len() > 2, "{} partitions", partitions.len());
+        assert!(
+            files.len() > partitions.len(),
+            "eviction reopened no partition"
+        );
+    }
+
+    /// Every transform, one at a time: each file's rows belong to its partition.
+    #[tokio::test]
+    async fn every_transform_writes_rows_into_their_partition() {
+        let (schema, _) = table();
+        let cases = [
+            ("region", Transform::Identity),
+            ("region", Transform::Truncate(1)),
+            ("id", Transform::Bucket(8)),
+            ("id", Transform::Truncate(100)),
+            ("ts", Transform::Year),
+            ("ts", Transform::Month),
+            ("ts", Transform::Day),
+            ("ts", Transform::Hour),
+        ];
+        for (column, transform) in cases {
+            let spec = Arc::new(
+                PartitionSpec::builder(schema.clone())
+                    .with_spec_id(0)
+                    .add_partition_field(column, "p", transform)
+                    .unwrap()
+                    .build()
+                    .unwrap(),
+            );
+            let dir = tempfile::tempdir().unwrap();
+            let io = FileIOBuilder::new(Arc::new(LocalFsStorageFactory)).build();
+            let files = write_data_files(
+                &io,
+                schema.clone(),
+                spec.clone(),
+                dir.path().to_str().unwrap(),
+                "t",
+                &WriteOptions::default(),
+                [rows(&schema, 0, 300)],
+            )
+            .await
+            .unwrap();
+            let splitter = RecordBatchPartitionSplitter::try_new_with_computed_values(
+                schema.clone(),
+                spec.clone(),
+            )
+            .unwrap();
+            let mut n = 0;
+            for f in &files {
+                assert!(
+                    f.file_path().contains("/p="),
+                    "{transform}: {}",
+                    f.file_path()
+                );
+                for b in read(f.file_path()) {
+                    n += b.num_rows();
+                    for (key, _) in splitter.split(&b).unwrap() {
+                        assert_eq!(key.data(), f.partition(), "{transform}: {}", f.file_path());
+                    }
+                }
+            }
+            assert_eq!(n, 300, "{transform}");
+            assert!(files.len() > 1, "{transform}: one partition only");
+        }
+    }
+
+    #[tokio::test]
+    async fn unpartitioned_writes_use_one_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        let io = FileIOBuilder::new(Arc::new(LocalFsStorageFactory)).build();
+        let (schema, _) = table();
+        let spec = Arc::new(PartitionSpec::unpartition_spec());
+        let files = write_data_files(
+            &io,
+            schema.clone(),
+            spec,
+            root,
+            "t",
+            &WriteOptions::default(),
+            (0..3).map(|k| rows(&schema, k * 10, (k + 1) * 10)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].record_count(), 30);
+        assert!(files[0].partition().fields().is_empty());
+    }
 }
