@@ -105,7 +105,7 @@ impl Intent {
 pub struct MaintenanceRun {
     pub run_id: String,
     pub table: String,
-    /// `EXPIRE_SNAPSHOTS` or `REMOVE_ORPHANS`.
+    /// `EXPIRE_SNAPSHOTS`, `REMOVE_ORPHANS` or `REWRITE_DATA_FILES`.
     pub kind: String,
     pub dry_run: bool,
     /// `DONE`, `DRY_RUN`, `ABORTED` or `FAILED`.
