@@ -135,12 +135,12 @@ async def table_write_access(principal: str, role: str, database: str, table: st
 
 async def holds_role(principal: str, role: str) -> bool:
     """Whether the engine still assigns ``role`` to ``principal``."""
-    from app.core.database import db
     from app.modules.access_control.role_activation import parse_assigned_roles
     from app.modules.users.service import UserService
+    from app.sql_frontend.engine import current_engine
 
     try:
-        result = await db.execute_system(
+        result = await current_engine().admin("access_administration").execute(
             f"SHOW GRANTS FOR {UserService._user_identity(principal)}"
         )
     except StarRocksError:
