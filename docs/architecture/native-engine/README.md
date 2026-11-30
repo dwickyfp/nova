@@ -8,6 +8,10 @@ product behavior unless it says so.
   open questions.
 - [ADR-002: Nova SQL dialect](ADR-002-nova-sql-dialect.md): the public SQL
   language of the planned Rust SQL frontend, a design target.
+- [ADR-003: Access, protocol and platform](ADR-003-access-protocol-platform.md):
+  the Nova policy engine and Polaris RBAC replacing Ranger, the PostgreSQL user
+  store, MySQL wire plus Flight SQL, migration of all tables to Iceberg v3, and
+  single-host Compose.
 - [Analysis](analysis/SUMMARY.md): summary, [plan](analysis/PLAN.md),
   [critique](analysis/CRITIQUE.md) and [gap against the codebase](analysis/GAP-VS-CURRENT.md).
 - [Spec source](source/README.md): the v2.0 draft spec, status proposal.

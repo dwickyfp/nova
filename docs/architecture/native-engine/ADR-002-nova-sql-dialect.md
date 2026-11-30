@@ -3,6 +3,11 @@
 - Status: accepted. The owner accepted all nine recommendations (Q1 to Q9) on
   2026-11-30. The dialect is a design target: no parser in the product path
   implements it, and nothing in this ADR changes product behavior.
+- Amended by [ADR-003](ADR-003-access-protocol-platform.md) (2026-11-30): Ranger is
+  replaced by the Nova policy engine. Q5 keeps its policy form (a `CASE` on
+  `CURRENT_ROLE()`), but policies are evaluated by the Nova policy engine in
+  the planner, not compiled to Ranger. Wherever this ADR says "compiled to
+  Ranger", read "enforced by the Nova policy engine".
 - Date: 2026-11-30.
 - Scope: the public SQL language of the Rust SQL frontend decided in
   [ADR-001](ADR-001-engine-strategy.md) (Q4, Q12, Q13): lexical rules,
