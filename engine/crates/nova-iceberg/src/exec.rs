@@ -1,0 +1,381 @@
+//! `NovaDistributedIcebergScanExec`: a DataFusion leaf with one output partition
+//! per planned group of row-group ranges (Master spec §6.3, steps 10-12).
+
+use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+use datafusion::arrow::compute::{CastOptions, cast_with_options};
+use datafusion::arrow::datatypes::SchemaRef;
+use datafusion::arrow::record_batch::{RecordBatch, RecordBatchOptions};
+use datafusion::common::tree_node::TreeNodeRecursion;
+use datafusion::error::{DataFusionError, Result};
+use datafusion::execution::TaskContext;
+use datafusion::physical_expr::{EquivalenceProperties, PhysicalExpr};
+use datafusion::physical_plan::execution_plan::{Boundedness, EmissionType};
+use datafusion::physical_plan::metrics::{
+    BaselineMetrics, ExecutionPlanMetricsSet, MetricBuilder, MetricsSet,
+};
+use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
+use datafusion::physical_plan::{
+    ChildrenPropertiesMode, DisplayAs, DisplayFormatType, ExecutionPlan, Partitioning,
+    PlanProperties, ReplaceChildrenOptions, SendableRecordBatchStream,
+};
+use futures::{StreamExt, TryStreamExt, stream};
+use iceberg::Runtime;
+use iceberg::arrow::{ArrowReaderBuilder, ArrowReaderOptions, ParquetReadOptions};
+
+use ballista_core::execution_plans::plan_algebra::{
+    PartitionSliceable, PartitionSliceableResolver,
+};
+
+use crate::descriptor::ScanDescriptor;
+use crate::evidence::{EvidenceSink, ExecutorIdentity, PartitionEvidence, WorkEvidence};
+use crate::planner::{decode_schema, ice};
+use crate::storage::StorageProfiles;
+use crate::task::TaskDecoder;
+
+/// Bytes read from the end of a data file to find its Parquet footer.
+pub const FOOTER_PREFETCH_BYTES: usize = 64 * 1024;
+
+/// The distributed Iceberg scan leaf.
+pub struct NovaDistributedIcebergScanExec {
+    descriptor: Arc<ScanDescriptor>,
+    schema: SchemaRef,
+    properties: Arc<PlanProperties>,
+    metrics: ExecutionPlanMetricsSet,
+}
+
+impl NovaDistributedIcebergScanExec {
+    /// Builds the exec from a descriptor, validating its shape.
+    pub fn try_new(descriptor: ScanDescriptor) -> Result<Self> {
+        if descriptor.table.is_none() {
+            return Err(DataFusionError::Internal(
+                "scan descriptor has no table".into(),
+            ));
+        }
+        for (i, p) in descriptor.partitions.iter().enumerate() {
+            if p.partition_id as usize != i {
+                return Err(DataFusionError::Internal(
+                    "scan descriptor partitions are not numbered 0..n".into(),
+                ));
+            }
+        }
+        if descriptor.partitions.len() > descriptor.total_partitions as usize
+            || descriptor
+                .partitions
+                .iter()
+                .any(|p| p.global_partition_id >= descriptor.total_partitions)
+        {
+            return Err(DataFusionError::Internal(
+                "scan descriptor partition ids are out of range".into(),
+            ));
+        }
+        let schema = decode_schema(&descriptor.arrow_schema)?;
+        let properties = PlanProperties::new(
+            EquivalenceProperties::new(schema.clone()),
+            Partitioning::UnknownPartitioning(descriptor.partitions.len()),
+            EmissionType::Incremental,
+            Boundedness::Bounded,
+        );
+        Ok(Self {
+            descriptor: Arc::new(descriptor),
+            schema,
+            properties: Arc::new(properties),
+            metrics: ExecutionPlanMetricsSet::new(),
+        })
+    }
+
+    pub fn descriptor(&self) -> &ScanDescriptor {
+        &self.descriptor
+    }
+}
+
+impl fmt::Debug for NovaDistributedIcebergScanExec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let t = self.descriptor.table.as_ref().expect("validated");
+        f.debug_struct("NovaDistributedIcebergScanExec")
+            .field("table", &t.table_ident)
+            .field("snapshot_id", &t.snapshot_id)
+            .field("partitions", &self.descriptor.partitions.len())
+            .finish()
+    }
+}
+
+impl DisplayAs for NovaDistributedIcebergScanExec {
+    fn fmt_as(&self, _t: DisplayFormatType, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let t = self.descriptor.table.as_ref().expect("validated");
+        let works: usize = self
+            .descriptor
+            .partitions
+            .iter()
+            .map(|p| p.work.len())
+            .sum();
+        write!(
+            f,
+            "NovaDistributedIcebergScanExec: table={}, snapshot={}, partitions={}, ranges={}",
+            t.table_ident,
+            t.snapshot_id,
+            self.descriptor.partitions.len(),
+            works
+        )
+    }
+}
+
+impl ExecutionPlan for NovaDistributedIcebergScanExec {
+    fn name(&self) -> &'static str {
+        "NovaDistributedIcebergScanExec"
+    }
+
+    /// Per partition: `output_rows`, `elapsed_compute` (time spent polling
+    /// the reader, including decode), `scan_wall_time` (first poll to end,
+    /// including waits on storage) and `bytes_scanned`.
+    fn metrics(&self) -> Option<MetricsSet> {
+        Some(self.metrics.clone_inner())
+    }
+
+    fn properties(&self) -> &Arc<PlanProperties> {
+        &self.properties
+    }
+
+    fn children(&self) -> Vec<&Arc<dyn ExecutionPlan>> {
+        vec![]
+    }
+
+    fn apply_expressions(
+        &self,
+        _f: &mut dyn FnMut(&Arc<dyn PhysicalExpr>) -> Result<TreeNodeRecursion>,
+    ) -> Result<TreeNodeRecursion> {
+        Ok(TreeNodeRecursion::Continue)
+    }
+
+    fn replace_children(
+        self: Arc<Self>,
+        _: Vec<Arc<dyn ExecutionPlan>>,
+        _: ReplaceChildrenOptions,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        Ok(self)
+    }
+
+    fn with_new_children(
+        self: Arc<Self>,
+        children: Vec<Arc<dyn ExecutionPlan>>,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        self.replace_children(
+            children,
+            ReplaceChildrenOptions::new(ChildrenPropertiesMode::Recompute),
+        )
+    }
+
+    fn execute(
+        &self,
+        partition: usize,
+        context: Arc<TaskContext>,
+    ) -> Result<SendableRecordBatchStream> {
+        let part = self.descriptor.partitions.get(partition).ok_or_else(|| {
+            DataFusionError::Internal(format!("scan partition {partition} does not exist"))
+        })?;
+        let table = self.descriptor.table.as_ref().expect("validated");
+
+        // Storage is resolved here, from this process's own profiles.
+        let profiles = StorageProfiles::from_config(context.session_config())?;
+        let file_io = profiles.file_io_for(&table.storage_profile, &table.metadata_location)?;
+
+        let decoder = TaskDecoder::new(&self.descriptor)?;
+        let mut tasks = Vec::with_capacity(part.work.len());
+        for work in &part.work {
+            profiles.check_location(&table.storage_profile, &work.data_file_path)?;
+            let task = decoder.task(work)?;
+            for d in task.deletes() {
+                profiles.check_location(&table.storage_profile, d.file_path())?;
+            }
+            tasks.push(task);
+        }
+
+        let runtime = Runtime::try_current().map_err(ice)?;
+        // One planned range opens its file once, so a large footer prefetch is
+        // paid per range. Footers here are tens of KiB; 64 KiB covers them and
+        // the parquet reader fetches more when a footer is larger.
+        let options = ArrowReaderOptions::builder()
+            .with_data_file_concurrency_limit(4)
+            .with_parquet_options(
+                ParquetReadOptions::builder()
+                    .with_metadata_size_hint(FOOTER_PREFETCH_BYTES)
+                    .build(),
+            )
+            .build();
+        let reader = ArrowReaderBuilder::new(file_io, runtime)
+            .with_options(options)
+            .build();
+        let result = reader
+            .read(Box::pin(stream::iter(tasks.into_iter().map(Ok))))
+            .map_err(ice)?;
+        let scan_metrics = result.metrics().clone();
+        let batches = result.stream();
+
+        let schema = self.schema.clone();
+        let rows = Arc::new(AtomicU64::new(0));
+        let batches_seen = Arc::new(AtomicU64::new(0));
+        let baseline = BaselineMetrics::new(&self.metrics, partition);
+        let wall = MetricBuilder::new(&self.metrics).subset_time("scan_wall_time", partition);
+        let bytes = MetricBuilder::new(&self.metrics).counter("bytes_scanned", partition);
+        let counted = {
+            let schema = schema.clone();
+            let rows = rows.clone();
+            let batches_seen = batches_seen.clone();
+            let baseline = baseline.clone();
+            let mut batches = batches;
+            // Times each poll of the reader (decode and planning work done on
+            // this task), not the time spent waiting between polls.
+            stream::poll_fn(move |cx| {
+                let _timer = baseline.elapsed_compute().timer();
+                batches.poll_next_unpin(cx)
+            })
+            .map_err(ice)
+            .and_then(move |batch| {
+                let out = conform(&schema, batch);
+                if let Ok(b) = &out {
+                    rows.fetch_add(b.num_rows() as u64, Ordering::Relaxed);
+                    batches_seen.fetch_add(1, Ordering::Relaxed);
+                }
+                futures::future::ready(out)
+            })
+        };
+
+        let started = Instant::now();
+        let sink = context.session_config().get_extension::<EvidenceSink>();
+        let identity = context.session_config().get_extension::<ExecutorIdentity>();
+        let evidence = PartitionEvidence {
+            executor: identity
+                .map(|i| i.label.clone())
+                .unwrap_or_else(|| "unlabelled".into()),
+            pid: std::process::id(),
+            task: context.task_id(),
+            table: table.table_ident.clone(),
+            snapshot_id: table.snapshot_id,
+            partition: part.global_partition_id as usize,
+            partitions: self.descriptor.total_partitions as usize,
+            works: part
+                .work
+                .iter()
+                .map(|w| WorkEvidence {
+                    file: w.data_file_path.clone(),
+                    start: w.start,
+                    length: w.length,
+                    first_row_group: w.first_row_group,
+                    row_group_count: w.row_group_count,
+                    delete_files: w.delete_file_count,
+                })
+                .collect(),
+            rows: 0,
+            batches: 0,
+            elapsed_micros: 0,
+            bytes_read: 0,
+        };
+        let scan_totals = scan_metrics.clone();
+        let finish = stream::once(async move {
+            baseline.record_output(rows.load(Ordering::Relaxed) as usize);
+            wall.add_duration(started.elapsed());
+            bytes.add(scan_totals.bytes_read() as usize);
+            baseline.done();
+            if let Some(sink) = sink {
+                let mut evidence = evidence;
+                evidence.rows = rows.load(Ordering::Relaxed);
+                evidence.batches = batches_seen.load(Ordering::Relaxed);
+                evidence.elapsed_micros = started.elapsed().as_micros();
+                evidence.bytes_read = scan_metrics.bytes_read();
+                sink.record(&evidence);
+            }
+        })
+        .filter_map(|_| futures::future::ready(None));
+
+        Ok(Box::pin(RecordBatchStreamAdapter::new(
+            schema,
+            counted.chain(finish),
+        )))
+    }
+}
+
+impl PartitionSliceable for NovaDistributedIcebergScanExec {
+    /// Keeps only the planned partitions a Ballista task runs, so each task
+    /// (and each executor) receives the ranges it reads and nothing else.
+    fn restrict_to_partitions(
+        &self,
+        children: Vec<Arc<dyn ExecutionPlan>>,
+        partitions: &[usize],
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        if !children.is_empty() {
+            return Err(DataFusionError::Internal(
+                "Nova scan has no children".into(),
+            ));
+        }
+        let mut descriptor = (*self.descriptor).clone();
+        let mut kept = Vec::with_capacity(partitions.len());
+        for (i, &p) in partitions.iter().enumerate() {
+            let mut part = self.descriptor.partitions.get(p).cloned().ok_or_else(|| {
+                DataFusionError::Internal(format!("scan has no partition {p} to restrict to"))
+            })?;
+            part.partition_id = i as u32;
+            kept.push(part);
+        }
+        descriptor.partitions = kept;
+        Ok(Arc::new(Self::try_new(descriptor)?))
+    }
+}
+
+/// Lets the Ballista scheduler restrict Nova scans; register it with
+/// `SessionConfig::with_ballista_partition_sliceable_resolver`.
+#[derive(Debug, Default)]
+pub struct NovaSliceableResolver;
+
+impl PartitionSliceableResolver for NovaSliceableResolver {
+    fn restrict_to_partitions(
+        &self,
+        plan: &Arc<dyn ExecutionPlan>,
+        children: Vec<Arc<dyn ExecutionPlan>>,
+        partitions: &[usize],
+    ) -> Option<Result<Arc<dyn ExecutionPlan>>> {
+        plan.downcast_ref::<NovaDistributedIcebergScanExec>()
+            .map(|scan| scan.restrict_to_partitions(children, partitions))
+    }
+}
+
+/// Rebuilds a reader batch with the exec's declared schema.
+fn conform(schema: &SchemaRef, batch: RecordBatch) -> Result<RecordBatch> {
+    if batch.num_columns() != schema.fields().len() {
+        return Err(DataFusionError::Internal(format!(
+            "reader returned {} columns where the scan declares {}",
+            batch.num_columns(),
+            schema.fields().len()
+        )));
+    }
+    // The reader may return a different physical encoding for a column (for
+    // example run-end encoding for constant metadata columns); cast it to the
+    // declared type. A cast that would change values fails instead.
+    let columns = batch
+        .columns()
+        .iter()
+        .zip(schema.fields())
+        .map(|(col, field)| {
+            if col.data_type() == field.data_type() {
+                Ok(col.clone())
+            } else {
+                Ok(cast_with_options(
+                    col,
+                    field.data_type(),
+                    &CastOptions {
+                        safe: false,
+                        ..Default::default()
+                    },
+                )?)
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let options = RecordBatchOptions::new().with_row_count(Some(batch.num_rows()));
+    Ok(RecordBatch::try_new_with_options(
+        schema.clone(),
+        columns,
+        &options,
+    )?)
+}
