@@ -26,6 +26,7 @@ MIGRATED = (
     "modules/query/repository.py",
     "modules/query/worksheet_session.py",
     "sql_frontend/execution/adapters.py",
+    "proxy/auth.py",
 )
 
 
@@ -167,3 +168,25 @@ def test_migrated_modules_open_caller_sessions_through_the_port(module: str) -> 
     source = (APP / module).read_text(encoding="utf-8")
     assert _calls_user_conn(source) == [], f"{module} opens a caller session past the port"
     assert "asyncmy.connect(" not in source
+    assert "asyncmy.Connection(" not in source
+
+
+async def test_adopted_session_reuses_the_relayed_socket_as_the_caller() -> None:
+    import asyncio
+
+    from app.sql_frontend.engine.starrocks import SERVER_STATUS_AUTOCOMMIT
+
+    reader = asyncio.StreamReader()
+
+    class _Writer:
+        def close(self) -> None:
+            pass
+
+    writer = _Writer()
+    session = current_engine().adopt_authenticated("analyst", reader, writer)  # type: ignore[arg-type]
+    conn = session.handle
+    assert session.principal == "analyst"
+    assert conn.connected and conn.autocommit_mode
+    assert conn._reader is reader and conn._writer is writer
+    assert conn.server_status == SERVER_STATUS_AUTOCOMMIT
+    assert conn._password in ("", b"")  # the proxy never holds the caller's password
