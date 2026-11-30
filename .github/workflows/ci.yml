@@ -4,14 +4,43 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
 
+# One run per pull request: a new push cancels the stale run. Pushes to main
+# and merge-queue runs each keep their own run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    # Decides which areas a pull request touches, so each heavy job runs only
+    # for its area. Pushes to main, merge-queue runs, a change to CI itself
+    # and any path not classified below run everything. Docs-only changes run
+    # none of the heavy jobs.
+    name: Changed areas
+    runs-on: ubuntu-24.04
+    outputs:
+      engine: ${{ steps.areas.outputs.engine }}
+      backend: ${{ steps.areas.outputs.backend }}
+      frontend: ${{ steps.areas.outputs.frontend }}
+      notebook: ${{ steps.areas.outputs.notebook }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Classify changed paths
+        id: areas
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/scripts/changed-areas.sh
+
   metadata-pg:
     name: PostgreSQL 17 metadata boundaries
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -130,6 +159,8 @@ jobs:
 
   backend-static:
     name: Backend static (ruff, mypy)
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -209,6 +240,8 @@ jobs:
     # Java is build-time only; the runtime stays pure Python. This job is a
     # hard gate: a fuzzy grammar edit or a stale artifact must fail the build.
     name: Grammar drift (ANTLR regenerate-and-diff)
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -253,6 +286,8 @@ jobs:
     # Rust engine workspace (engine/). Not in the product path; see
     # engine/README.md. Toolchain from engine/rust-toolchain.toml.
     name: Engine (Rust fmt, clippy, test, deny, SBOM)
+    needs: [changes]
+    if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -305,6 +340,8 @@ jobs:
 
   backend-unit:
     name: Backend unit (L1)
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -370,11 +407,12 @@ jobs:
 
   backend-integration:
     name: Backend integration (L3, real engine)
+    needs: [changes, backend-unit]
+    if: needs.changes.outputs.backend == 'true'
     # Pinned: on the ubuntu-latest 26.04 image the compose engine stopped
     # accepting connections on 127.0.0.1:29030 within a minute of the suite
     # starting (run 41998251723), while the same stack completes on 24.04.
     runs-on: ubuntu-24.04
-    needs: [backend-unit]
     env:
       NOVA_TEST_FE_HEAP_MB: "2048"
       COMPOSE_FILE: docker-compose.test.yml:docker-compose.test-ranger.yml
@@ -586,6 +624,8 @@ jobs:
 
   frontend:
     name: Frontend (lint, build, vitest)
+    needs: [changes]
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
     container:
       # Match the locked Playwright package; this image supplies browser OS deps.
@@ -663,6 +703,8 @@ jobs:
 
   notebook-runtime:
     name: Notebook runtime image (build, kernel tests)
+    needs: [changes]
+    if: needs.changes.outputs.notebook == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

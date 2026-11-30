@@ -1,0 +1,9 @@
+# cargo-gc (https://github.com/leostera/cargo-gc) settings, read by
+# `cargo gc <command>`; plain Cargo ignores this table. See README.md.
+[gc]
+# A fmt/clippy/test/deny cycle is about four builds; keep one cycle warm.
+keep = 4
+# Per profile directory (only target/debug is built here). One full build
+# of the workspace is about 4 GiB; 6G leaves room for a lockfile change and
+# keeps each workspace's target/ inside an 8-10 GiB budget.
+max-size = "6G"
