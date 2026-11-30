@@ -351,6 +351,10 @@ class QueryRepository:
         """
         if not role:
             raise StarRocksError("User-data execution requires exactly one explicit active role")
+        # Identity checks use the object the caller holds (a session or, until
+        # its producer moves, the live connection); the executor drives the
+        # connection behind it.
+        held = connected
         if connected is not None:
             from app.sql_frontend.engine.port import driver_handle
 
@@ -359,7 +363,7 @@ class QueryRepository:
         # SQL and bound values never run on it. The one exception is the task
         # worker's delegated session: opened for a single scheduled run, as
         # exactly this account and role, and shared with no client.
-        client_socket = connected is not None and not _worker_session(connected, username)
+        client_socket = held is not None and not _worker_session(held, username)
         if parameters is not None and client_socket:
             raise StarRocksError("Bound queries require a managed session")
         if current_dataset_query() is not None and client_socket:
@@ -382,7 +386,7 @@ class QueryRepository:
                 session_prepared=session_prepared,
                 # A MySQL client gets wire values; a worksheet run that holds
                 # its connection gets the same JSON values as a pooled run.
-                binary_results=not _worksheet_connection(connected),
+                binary_results=not _worksheet_connection(held),
                 row_sink=row_sink,
                 parameters=parameters,
             )

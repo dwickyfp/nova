@@ -423,6 +423,7 @@ HANDLE_FREE = (
     "modules/indexes/repository.py",
     "sql_frontend/execution/adapters.py",
     "sql_frontend/execution/transactions.py",
+    "modules/query/worksheet_session.py",
 )
 
 
@@ -496,3 +497,26 @@ async def test_sessions_select_a_database_discard_and_unwrap_for_the_executor() 
     assert driver_handle(raw) is raw  # producers not moved yet pass the live connection
     double = MagicMock()
     assert driver_handle(double) is double  # a test double is never unwrapped
+
+
+async def test_executor_checks_identity_on_the_held_session_and_drives_its_handle(
+    monkeypatch,
+) -> None:
+    from app.modules.query.repository import QueryRepository
+    from app.modules.query.worksheet_session import holding
+    from app.sql_frontend.engine.starrocks import StarRocksSession
+
+    seen: list[tuple] = []
+
+    async def execute_on(conn, sql, **options):
+        seen.append((conn, options["binary_results"]))
+        return "result"
+
+    monkeypatch.setattr(QueryRepository, "_execute_on", staticmethod(execute_on))
+    handle = object()
+    session = StarRocksSession("alice", handle)
+    repo = QueryRepository()
+    with holding(session):  # a worksheet run holds the session itself
+        await repo.execute_as_user("SELECT 1", "alice", "", role="analyst", connected=session)
+    await repo.execute_as_user("SELECT 1", "alice", "", role="analyst", connected=session)
+    assert seen == [(handle, False), (handle, True)]  # JSON for the worksheet, wire otherwise
