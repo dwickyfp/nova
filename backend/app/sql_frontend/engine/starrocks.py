@@ -11,10 +11,13 @@ timing behavior.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import TYPE_CHECKING, Any
+
+from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
 
 if TYPE_CHECKING:
     from app.modules.query.repository import QueryResult, RowSink
@@ -24,6 +27,11 @@ if TYPE_CHECKING:
     from app.sql_frontend.context import ExecutionContext
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters
+
+
+#: SERVER_STATUS_AUTOCOMMIT. An adopted session must report the server's
+#: autocommit status or ``Cursor`` sends spurious COMMITs.
+SERVER_STATUS_AUTOCOMMIT = 1 << 1
 
 
 class StarRocksSession:
@@ -93,6 +101,38 @@ class StarRocksEngine:
     ) -> AbstractAsyncContextManager[StarRocksSession]:
         """Open a session with the caller's own login; the role is set per statement."""
         return self._connect(username, password, database)
+
+    def adopt_authenticated(
+        self, principal: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> StarRocksSession:
+        """Adopt a socket the caller authenticated through the engine's own handshake.
+
+        The MySQL proxy relays StarRocks' challenge to the client and the
+        client's response back, so it holds a live session authenticated as the
+        client and never a password. ``asyncmy.Cursor`` parses StarRocks'
+        responses, so the socket is adopted by an ``asyncmy.Connection`` whose
+        connect step is skipped: every attribute ``Cursor`` touches is set to
+        the state a successful ``connect()`` leaves behind, and ``autocommit``
+        matches the server, since a StarRocks session is autocommit.
+        """
+        import asyncmy  # type: ignore[import-untyped]
+
+        from app.core.config import settings
+
+        conn = asyncmy.Connection(
+            host=settings.STARROCKS_HOST,
+            port=settings.STARROCKS_FE_MYSQL_PORT,
+            user="",
+            password="",
+            autocommit=True,
+        )
+        conn._reader = reader
+        conn._writer = writer
+        conn._connected = True
+        conn._next_seq_id = 0
+        conn.server_status = SERVER_STATUS_AUTOCOMMIT
+        conn.autocommit_mode = True
+        return StarRocksSession(principal, conn)
 
     async def capabilities(self) -> EngineCapabilities:
         from app.sql_frontend.capabilities.starrocks import resolve_engine_capabilities

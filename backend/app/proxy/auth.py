@@ -61,10 +61,6 @@ logger = logging.getLogger(__name__)
 
 NATIVE_PLUGIN_NAME = b"mysql_native_password"
 
-#: SERVER_STATUS_AUTOCOMMIT. A StarRocks session is autocommit, and the adopted
-#: connection must report the same status or ``Cursor`` sends spurious COMMITs.
-SERVER_STATUS_AUTOCOMMIT = 1 << 1
-
 #: StarRocks' own ER_ACCESS_DENIED_ERROR.
 ER_ACCESS_DENIED_ERROR = 1045
 
@@ -111,6 +107,8 @@ class StarRocksLogin:
     reader: asyncio.StreamReader
     writer: asyncio.StreamWriter
     _session: asyncmy.Connection | None = field(default=None, repr=False)
+    #: The engine login this socket authenticated as, set once ``finish`` succeeds.
+    _principal: str = field(default="", repr=False)
     #: The engine's id for this connection. The proxy announces it as its own
     #: thread id, so ``CONNECTION_ID()`` and a client's ``KILL QUERY <id>``
     #: (the mysql CLI sends one on Ctrl+C) name the engine session that runs
@@ -154,6 +152,7 @@ class StarRocksLogin:
 
         if not reply or reply[0] != 0x00:
             raise AuthenticationError(f"Access denied for user '{username}'")
+        self._principal = username
 
     async def open_session(self) -> asyncmy.Connection:
         """Wrap this authenticated socket in an ``asyncmy`` connection.
@@ -170,20 +169,12 @@ class StarRocksLogin:
         user's own RBAC: it holds no password to hand
         ``StarRocksConnectionFactory.user_conn``, so it hands the authenticated
         connection instead (``QueryRepository.execute_as_user(connected=...)``).
+        The Engine Port owns the adoption (``StarRocksEngine.adopt_authenticated``).
         """
-        conn = asyncmy.Connection(
-            host=settings.STARROCKS_HOST,
-            port=settings.STARROCKS_FE_MYSQL_PORT,
-            user="",
-            password="",
-            autocommit=True,
-        )
-        conn._reader = self.reader
-        conn._writer = self.writer
-        conn._connected = True
-        conn._next_seq_id = 0
-        conn.server_status = SERVER_STATUS_AUTOCOMMIT
-        conn.autocommit_mode = True
+        from app.sql_frontend.engine import current_engine
+
+        session = current_engine().adopt_authenticated(self._principal, self.reader, self.writer)
+        conn = session.handle
         self._session = conn
         return conn
 

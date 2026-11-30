@@ -21,6 +21,7 @@ StarRocks (``app.sql_frontend.engine.starrocks``) is the only implementation.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -71,6 +72,10 @@ class Engine(Protocol):
     def connect_as_caller(
         self, username: str, password: str, *, database: str | None = None
     ) -> AbstractAsyncContextManager[EngineSession]: ...
+
+    def adopt_authenticated(
+        self, principal: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> EngineSession: ...
 
     async def capabilities(self) -> EngineCapabilities: ...
 
