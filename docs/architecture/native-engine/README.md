@@ -52,6 +52,7 @@ the proven research crates (Iceberg v3 scan, codecs and writes) and the
 | `nova-sql` DataFusion planner hooks (queries, types, variant paths) | In review |
 | `nova-sql` expression semantics (strict typing, checked overflow, exact decimals) | In review |
 | `nova-sql` policy-injection hook for the Nova policy engine | In review |
+| `nova-sql` canonical functions on DataFusion (part of NSQL-FN-001) | In review |
 
-Conformance status per ID is machine-readable in
-`engine/crates/nova-sql/conformance/registry.tsv`.
+Conformance status per ID, and the lane and wave that closes each unfinished
+ID, is machine-readable in `engine/crates/nova-sql/conformance/registry.tsv`.

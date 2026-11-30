@@ -15,13 +15,9 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 
-use arrow::datatypes::DataType;
 use datafusion::common::tree_node::Transformed;
-use datafusion::common::{Column, Result as DfResult, ScalarValue, TableReference, exec_err};
-use datafusion::logical_expr::{
-    Cast, ColumnarValue, Expr, Filter, LogicalPlan, Projection, ScalarFunctionArgs, ScalarUDF,
-    ScalarUDFImpl, Signature, Volatility,
-};
+use datafusion::common::{Column, Result as DfResult, TableReference, exec_err};
+use datafusion::logical_expr::{Cast, Expr, Filter, LogicalPlan, Projection};
 
 use crate::error::{ErrorCode, NovaError, Result};
 
@@ -123,43 +119,4 @@ fn wrap(scan: LogicalPlan, policy: TablePolicy) -> DfResult<LogicalPlan> {
         plan = LogicalPlan::Projection(Projection::try_new(exprs, Arc::new(plan))?);
     }
     Ok(plan)
-}
-
-/// `CURRENT_ROLE()`: the session's active role, fixed for the statement.
-#[derive(Debug, PartialEq, Eq, Hash)]
-struct CurrentRole {
-    role: Option<String>,
-    signature: Signature,
-}
-
-pub(crate) fn current_role(role: Option<String>) -> ScalarUDF {
-    ScalarUDF::new_from_impl(CurrentRole {
-        role,
-        signature: Signature::nullary(Volatility::Stable),
-    })
-}
-
-impl ScalarUDFImpl for CurrentRole {
-    fn name(&self) -> &str {
-        "current_role"
-    }
-
-    fn signature(&self) -> &Signature {
-        &self.signature
-    }
-
-    fn return_type(&self, _arg_types: &[DataType]) -> DfResult<DataType> {
-        Ok(DataType::Utf8)
-    }
-
-    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> DfResult<ColumnarValue> {
-        let Some(role) = &self.role else {
-            return Err(nova(NovaError::new(
-                ErrorCode::PermissionDenied,
-                "the session has no active role",
-            )));
-        };
-        let _ = args;
-        Ok(ColumnarValue::Scalar(ScalarValue::Utf8(Some(role.clone()))))
-    }
 }
