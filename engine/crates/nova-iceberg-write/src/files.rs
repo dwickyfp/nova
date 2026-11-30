@@ -117,17 +117,88 @@ pub fn write_schema(table: &Schema, with_lineage: bool) -> Result<SchemaRef> {
     ))
 }
 
-/// Projects and casts `batch` to `target` by column name. Missing nullable
-/// columns (for example lineage of new rows) become nulls.
+/// Error code of a write whose input has columns the table does not have.
+pub const UNKNOWN_COLUMN: &str = "NOVA_UNKNOWN_COLUMN";
+
+fn field_id(f: &datafusion::arrow::datatypes::Field) -> Option<i32> {
+    f.metadata()
+        .get(parquet::arrow::PARQUET_FIELD_ID_META_KEY)
+        .and_then(|v| v.parse().ok())
+}
+
+/// Iceberg's reserved metadata columns (`_pos`, `_file`, `_row_id`, ...):
+/// readers add them, and a write drops those its target does not hold.
+fn metadata_column(f: &datafusion::arrow::datatypes::Field) -> bool {
+    // Reserved field ids count down from i32::MAX.
+    field_id(f).is_some_and(|id| id > i32::MAX - 1000)
+        || iceberg::metadata_columns::is_metadata_column_name(f.name())
+}
+
+/// Projects and casts `batch` to `target`.
+///
+/// Each input column resolves to a target column by name, or else by the
+/// Iceberg field id it carries (so a column renamed since the batch was
+/// read still lands in its column). An input column that resolves to nothing fails with
+/// [`UNKNOWN_COLUMN`] naming it, never written as nulls; so do two input
+/// columns for one target column. Iceberg metadata columns the target does
+/// not hold are dropped. Target columns the input lacks become nulls when
+/// nullable (for example lineage of new rows), else fail.
 pub fn conform(batch: &RecordBatch, target: &ArrowSchemaRef) -> Result<RecordBatch> {
     let opts = CastOptions {
         safe: false,
         ..Default::default()
     };
+    let by_id: HashMap<i32, usize> = target
+        .fields()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| field_id(f).map(|id| (id, i)))
+        .collect();
+    let mut source: Vec<Option<usize>> = vec![None; target.fields().len()];
+    let mut unknown = Vec::new();
+    for (j, f) in batch.schema().fields().iter().enumerate() {
+        // By name first: batches of a SQL plan can carry another table's
+        // field ids. The id resolves a column the target names differently
+        // (a rename since the batch was read).
+        let resolved = target
+            .index_of(f.name())
+            .ok()
+            .or_else(|| field_id(f).and_then(|id| by_id.get(&id).copied()));
+        match resolved {
+            Some(i) if source[i].is_some() => {
+                return Err(Error::new(
+                    ErrorKind::DataInvalid,
+                    format!(
+                        "{UNKNOWN_COLUMN}: input columns '{}' and '{}' both resolve to column '{}'",
+                        batch.schema().field(source[i].unwrap()).name(),
+                        f.name(),
+                        target.field(i).name()
+                    ),
+                ));
+            }
+            Some(i) => source[i] = Some(j),
+            None if metadata_column(f) => {}
+            None => unknown.push(f.name().clone()),
+        }
+    }
+    if !unknown.is_empty() {
+        return Err(Error::new(
+            ErrorKind::DataInvalid,
+            format!(
+                "{UNKNOWN_COLUMN}: the table has no column {}",
+                unknown
+                    .iter()
+                    .map(|n| format!("'{n}'"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ));
+    }
     let cols = target
         .fields()
         .iter()
-        .map(|f| match batch.column_by_name(f.name()) {
+        .zip(&source)
+        .map(|(f, j)| match j.map(|j| batch.column(j)) {
             Some(c) if c.data_type() == f.data_type() => Ok(c.clone()),
             Some(c) => cast_with_options(c, f.data_type(), &opts).map_err(err),
             None if f.is_nullable() => Ok(new_null_array(f.data_type(), batch.num_rows())),
@@ -838,5 +909,106 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].record_count(), 30);
         assert!(files[0].partition().fields().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod conform_tests {
+    use std::collections::HashMap;
+
+    use datafusion::arrow::array::{Array, AsArray, Int64Array, StringArray};
+    use datafusion::arrow::datatypes::{DataType, Field, Int64Type};
+    use iceberg::spec::{NestedField, PrimitiveType, Type};
+    use parquet::arrow::PARQUET_FIELD_ID_META_KEY;
+
+    use super::*;
+
+    /// `(id long, area string)`: `region` (field 2) renamed to `area`.
+    fn target() -> ArrowSchemaRef {
+        let schema = Schema::builder()
+            .with_fields(vec![
+                NestedField::required(1, "id", Type::Primitive(PrimitiveType::Long)).into(),
+                NestedField::optional(2, "area", Type::Primitive(PrimitiveType::String)).into(),
+            ])
+            .build()
+            .unwrap();
+        arrow_schema(&schema).unwrap()
+    }
+
+    fn field(name: &str, t: DataType, id: Option<i32>) -> Field {
+        let f = Field::new(name, t, true);
+        match id {
+            Some(id) => f.with_metadata(HashMap::from([(
+                PARQUET_FIELD_ID_META_KEY.to_string(),
+                id.to_string(),
+            )])),
+            None => f,
+        }
+    }
+
+    fn batch(fields: Vec<Field>) -> RecordBatch {
+        let cols: Vec<ArrayRef> = fields
+            .iter()
+            .map(|f| -> ArrayRef {
+                match f.data_type() {
+                    DataType::Int64 => Arc::new(Int64Array::from(vec![1, 2])),
+                    _ => Arc::new(StringArray::from(vec!["n", "s"])),
+                }
+            })
+            .collect();
+        RecordBatch::try_new(Arc::new(ArrowSchema::new(fields)), cols).unwrap()
+    }
+
+    #[test]
+    fn an_unknown_name_fails_instead_of_writing_nulls() {
+        let b = batch(vec![
+            field("id", DataType::Int64, None),
+            field("region", DataType::Utf8, None),
+            field("pos", DataType::Int64, None),
+        ]);
+        let e = conform(&b, &target()).unwrap_err().to_string();
+        assert!(e.contains(UNKNOWN_COLUMN), "{e}");
+        assert!(e.contains("'region', 'pos'"), "{e}");
+    }
+
+    #[test]
+    fn a_field_id_resolves_a_renamed_column() {
+        let b = batch(vec![
+            field("id", DataType::Int64, Some(1)),
+            field("region", DataType::Utf8, Some(2)),
+        ]);
+        let out = conform(&b, &target()).unwrap();
+        assert_eq!(out.column(1).as_string::<i32>().value(1), "s");
+    }
+
+    #[test]
+    fn two_inputs_for_one_column_fail() {
+        let b = batch(vec![
+            field("id", DataType::Int64, None),
+            field("area", DataType::Utf8, None),
+            field("region", DataType::Utf8, Some(2)),
+        ]);
+        let e = conform(&b, &target()).unwrap_err().to_string();
+        assert!(e.contains("both resolve to column 'area'"), "{e}");
+    }
+
+    #[test]
+    fn metadata_columns_drop_and_missing_nullable_columns_are_null() {
+        let b = batch(vec![
+            field("id", DataType::Int64, None),
+            field("_pos", DataType::Int64, Some(i32::MAX - 2)),
+            field("_row_id", DataType::Int64, None),
+        ]);
+        let out = conform(&b, &target()).unwrap();
+        assert_eq!(out.num_columns(), 2);
+        assert_eq!(out.column(0).as_primitive::<Int64Type>().value(0), 1);
+        assert_eq!(out.column(1).null_count(), 2);
+    }
+
+    #[test]
+    fn a_missing_required_column_fails() {
+        let b = batch(vec![field("area", DataType::Utf8, None)]);
+        let e = conform(&b, &target()).unwrap_err().to_string();
+        assert!(e.contains("input has no column 'id'"), "{e}");
     }
 }
