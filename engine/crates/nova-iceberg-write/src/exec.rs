@@ -18,6 +18,7 @@ use ballista_core::execution_plans::plan_algebra::{
     PartitionSliceable, PartitionSliceableResolver,
 };
 use datafusion::arrow::array::UInt64Array;
+use datafusion::arrow::compute::SortOptions;
 use datafusion::arrow::datatypes::{DataType, Field, Schema as ArrowSchema, SchemaRef};
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::catalog::{Session, TableProvider};
@@ -29,6 +30,7 @@ use datafusion::execution::TaskContext;
 use datafusion::logical_expr::dml::InsertOp;
 use datafusion::logical_expr::{Expr, Extension, LogicalPlan};
 use datafusion::physical_expr::{EquivalenceProperties, PhysicalExpr};
+use datafusion::physical_expr::{LexRequirement, OrderingRequirements, PhysicalSortRequirement};
 use datafusion::physical_plan::execution_plan::{Boundedness, EmissionType};
 use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
 use datafusion::physical_plan::{
@@ -94,6 +96,11 @@ pub struct WriteBinding {
     /// job, so each job's partitions are collected on their own. Empty: one job.
     #[prost(string, tag = "13")]
     pub job: String,
+    /// Clustering: each write task's input must be ordered by these
+    /// columns, as `<A|D><F|L>:<column>` (ascending or descending, nulls
+    /// first or last). Empty: any order.
+    #[prost(string, repeated, tag = "14")]
+    pub sort: Vec<String>,
 }
 
 /// Table properties a write task reads (see [`files::WriteOptions`]).
@@ -117,6 +124,22 @@ impl WriteBinding {
     pub fn for_rewrite(txn: &Txn, storage_profile: &str) -> Result<Self> {
         let lineage = txn.base.metadata().format_version() >= FormatVersion::V3;
         Self::build(txn, storage_profile, lineage)
+    }
+
+    /// This binding with each task's input ordered by `keys`
+    /// (column, descending, nulls first).
+    pub fn with_sort(mut self, keys: &[(String, bool, bool)]) -> Self {
+        self.sort = keys
+            .iter()
+            .map(|(c, desc, nulls_first)| {
+                format!(
+                    "{}{}:{c}",
+                    if *desc { 'D' } else { 'A' },
+                    if *nulls_first { 'F' } else { 'L' }
+                )
+            })
+            .collect();
+        self
     }
 
     /// This binding for job `job` of its transaction (see [`Self::job`]).
@@ -162,6 +185,7 @@ impl WriteBinding {
             write_properties,
             table_ident: txn.ident.to_string(),
             job: String::new(),
+            sort: vec![],
         })
     }
 }
@@ -278,6 +302,37 @@ impl ExecutionPlan for NovaIcebergWriteExec {
 
     fn children(&self) -> Vec<&Arc<dyn ExecutionPlan>> {
         vec![&self.input]
+    }
+
+    fn required_input_ordering(&self) -> Vec<Option<OrderingRequirements>> {
+        if self.binding.sort.is_empty() {
+            return vec![None];
+        }
+        let schema = self.input.schema();
+        let reqs: Option<Vec<PhysicalSortRequirement>> = self
+            .binding
+            .sort
+            .iter()
+            .map(|k| {
+                let (flags, column) = k.split_once(':')?;
+                let expr = datafusion::physical_expr::expressions::col(column, &schema).ok()?;
+                Some(PhysicalSortRequirement::new(
+                    expr,
+                    Some(SortOptions {
+                        descending: flags.starts_with('D'),
+                        nulls_first: flags.ends_with('F'),
+                    }),
+                ))
+            })
+            .collect();
+        vec![
+            reqs.and_then(LexRequirement::new)
+                .map(OrderingRequirements::new),
+        ]
+    }
+
+    fn maintains_input_order(&self) -> Vec<bool> {
+        vec![false]
     }
 
     fn apply_expressions(

@@ -23,6 +23,15 @@
 //!    therefore wins, and the compaction of that group fails with
 //!    `NOVA_WRITE_CONFLICT` instead of bringing deleted rows back.
 //!
+//! **Clustering.** With [`Sort::TableOrder`] or [`Sort::Keys`] each group's
+//! rows are sorted before they are written, so the new files hold
+//! contiguous ranges of the sort columns and their column bounds prune
+//! well. In the coordinator the whole group is sorted; on executors the
+//! write target requires each write task's input in that order (a group
+//! has one task per target file size, so a group below the target is one
+//! sorted file; larger groups give sorted files whose ranges may overlap).
+//! `rewrite_all` selects every file, whatever its size.
+//!
 //! By default all groups commit together, atomically. With
 //! `partial_progress`, each group commits on its own, and one group's
 //! conflict leaves the others committed. Every run is recorded in the
@@ -74,6 +83,91 @@ pub struct CompactionOptions {
     pub partial_progress: bool,
     /// Plan and report only.
     pub dry_run: bool,
+    /// Clustering: sort each group's rows before writing them.
+    pub sort: Sort,
+    /// Select every live data file, whatever its size (for clustering).
+    pub rewrite_all: bool,
+}
+
+/// How a rewrite orders each group's rows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Sort {
+    /// Binpack: keep the order the rows are read in.
+    #[default]
+    None,
+    /// The table's default sort order (identity transforms only).
+    TableOrder,
+    /// These columns.
+    Keys(Vec<SortKey>),
+}
+
+/// One sort column.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SortKey {
+    pub column: String,
+    pub descending: bool,
+    pub nulls_first: bool,
+}
+
+impl SortKey {
+    pub fn asc(column: &str) -> Self {
+        Self {
+            column: column.to_string(),
+            descending: false,
+            nulls_first: true,
+        }
+    }
+}
+
+/// The keys `sort` names for `t`; empty for binpack.
+pub fn sort_keys(t: &iceberg::table::Table, sort: &Sort) -> Result<Vec<SortKey>> {
+    let md = t.metadata();
+    let schema = md.current_schema();
+    let keys = match sort {
+        Sort::None => return Ok(vec![]),
+        Sort::Keys(keys) => keys.clone(),
+        Sort::TableOrder => {
+            let order = md.default_sort_order();
+            if order.fields.is_empty() {
+                return Err(Error::new(
+                    ErrorKind::DataInvalid,
+                    "the table has no sort order to cluster by",
+                ));
+            }
+            order
+                .fields
+                .iter()
+                .map(|f| {
+                    if f.transform != iceberg::spec::Transform::Identity {
+                        return Err(Error::new(
+                            ErrorKind::FeatureUnsupported,
+                            format!("sorting by a {} transform", f.transform),
+                        ));
+                    }
+                    let name = schema.name_by_field_id(f.source_id).ok_or_else(|| {
+                        Error::new(
+                            ErrorKind::DataInvalid,
+                            format!("sort field {} is not in the schema", f.source_id),
+                        )
+                    })?;
+                    Ok(SortKey {
+                        column: name.to_string(),
+                        descending: f.direction == iceberg::spec::SortDirection::Descending,
+                        nulls_first: f.null_order == iceberg::spec::NullOrder::First,
+                    })
+                })
+                .collect::<Result<_>>()?
+        }
+    };
+    for k in &keys {
+        if schema.field_by_name(&k.column).is_none() {
+            return Err(Error::new(
+                ErrorKind::DataInvalid,
+                format!("no column '{}' to sort by", k.column),
+            ));
+        }
+    }
+    Ok(keys)
 }
 
 impl Default for CompactionOptions {
@@ -87,6 +181,8 @@ impl Default for CompactionOptions {
             max_group_bytes: 100 << 30,
             partial_progress: false,
             dry_run: false,
+            sort: Sort::None,
+            rewrite_all: false,
         }
     }
 }
@@ -184,6 +280,7 @@ pub async fn plan(c: &Coordinator, table: &str, o: &CompactionOptions) -> Result
 
 async fn plan_for(t: &iceberg::table::Table, o: &CompactionOptions) -> Result<Vec<Group>> {
     let th = thresholds(t, o)?;
+    sort_keys(t, &o.sort)?;
     let live = live_files(t).await?;
     let scoped = scoped_deletes(&live.deletes);
     let mut by_partition: BTreeMap<(i32, String), Vec<(&LiveEntry, bool)>> = BTreeMap::new();
@@ -196,7 +293,7 @@ async fn plan_for(t: &iceberg::table::Table, o: &CompactionOptions) -> Result<Ve
             .unwrap_or(0);
         let rows = e.file.record_count().max(1);
         let has_deletes = deleted > 0 && deleted as f64 / rows as f64 >= o.delete_ratio;
-        if size < th.min || size > th.max || has_deletes {
+        if o.rewrite_all || size < th.min || size > th.max || has_deletes {
             by_partition
                 .entry((e.spec_id, format!("{:?}", e.file.partition())))
                 .or_default()
@@ -221,7 +318,12 @@ async fn plan_for(t: &iceberg::table::Table, o: &CompactionOptions) -> Result<Ve
             let bytes: u64 = chunk.iter().map(|f| f.0.file.file_size_in_bytes()).sum();
             let any_deletes = chunk.iter().any(|f| f.1);
             let oversized = chunk.iter().any(|f| f.0.file.file_size_in_bytes() > th.max);
-            if chunk.len() < o.min_input_files && bytes < th.target && !any_deletes && !oversized {
+            if !o.rewrite_all
+                && chunk.len() < o.min_input_files
+                && bytes < th.target
+                && !any_deletes
+                && !oversized
+            {
                 continue;
             }
             let data_files: Vec<String> = chunk
@@ -307,6 +409,12 @@ pub async fn rewrite_data_files_with(
                 "bytes_added": report.bytes_added,
                 "deletes_removed": report.deletes_removed,
                 "partial_progress": o.partial_progress,
+                "sort": match &o.sort {
+                    Sort::None => json!(null),
+                    Sort::TableOrder => json!("table order"),
+                    Sort::Keys(k) => json!(k.iter().map(|k| k.column.clone()).collect::<Vec<_>>()),
+                },
+                "rewrite_all": o.rewrite_all,
                 "distributed": matches!(rewriter, Rewriter::Distributed(_)),
             }),
             started_at_ms,
@@ -411,17 +519,18 @@ async fn rewrite(
                 removed_deletes.insert(delete_key(&d.file));
             }
         }
+        let keys = sort_keys(&txn.base, &o.sort)?;
         let added = match rewriter {
             Rewriter::Local => {
                 let paths: Vec<String> = removed_data.iter().cloned().collect();
-                rewrite_local(c, &txn, &paths, lineage).await?
+                rewrite_local(c, &txn, &paths, lineage, &keys).await?
             }
             Rewriter::Distributed(d) => {
                 let target = thresholds(&txn.base, o)?.target;
                 let jobs = groups
                     .iter()
                     .enumerate()
-                    .map(|(i, g)| rewrite_distributed(c, d, &txn, i, g, target, lineage));
+                    .map(|(i, g)| rewrite_distributed(c, d, &txn, i, g, target, &keys));
                 futures::future::try_join_all(jobs)
                     .await?
                     .into_iter()
@@ -465,6 +574,7 @@ async fn rewrite_local(
     txn: &Txn,
     paths: &[String],
     lineage: bool,
+    keys: &[SortKey],
 ) -> Result<Vec<SpecFile>> {
     let mut rows = Vec::new();
     for path in paths {
@@ -474,7 +584,48 @@ async fn rewrite_local(
     if rows.is_empty() {
         return Ok(vec![]);
     }
+    let rows = if keys.is_empty() {
+        rows
+    } else {
+        vec![sorted(txn, lineage, rows, keys)?]
+    };
     c.write_local(txn, "compact", lineage, rows).await
+}
+
+/// `rows` as one batch of the write schema, ordered by `keys`.
+fn sorted(
+    txn: &Txn,
+    lineage: bool,
+    rows: Vec<datafusion::arrow::record_batch::RecordBatch>,
+    keys: &[SortKey],
+) -> Result<datafusion::arrow::record_batch::RecordBatch> {
+    use datafusion::arrow::compute::{
+        SortColumn, SortOptions, concat_batches, lexsort_to_indices, take_record_batch,
+    };
+    let schema = files::write_schema(txn.base.metadata().current_schema(), lineage)?;
+    let target = files::arrow_schema(&schema)?;
+    let rows = rows
+        .iter()
+        .map(|b| files::conform(b, &target))
+        .collect::<Result<Vec<_>>>()?;
+    let all = concat_batches(&target, &rows).map_err(files::err)?;
+    let columns = keys
+        .iter()
+        .map(|k| {
+            Ok(SortColumn {
+                values: all
+                    .column_by_name(&k.column)
+                    .ok_or_else(|| files::err(format!("no column '{}' to sort by", k.column)))?
+                    .clone(),
+                options: Some(SortOptions {
+                    descending: k.descending,
+                    nulls_first: k.nulls_first,
+                }),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let indices = lexsort_to_indices(&columns, None).map_err(files::err)?;
+    take_record_batch(&all, &indices).map_err(files::err)
 }
 
 fn df(e: impl std::fmt::Display) -> Error {
@@ -493,8 +644,9 @@ async fn rewrite_distributed(
     index: usize,
     g: &Group,
     target: u64,
-    lineage: bool,
+    keys: &[SortKey],
 ) -> Result<Vec<SpecFile>> {
+    let lineage = txn.base.metadata().format_version() >= FormatVersion::V3;
     let job = format!("g{index}");
     let tasks = g
         .bytes
@@ -519,16 +671,40 @@ async fn rewrite_distributed(
     let target = NovaIcebergWriteTarget::new(
         WriteBinding::for_rewrite(txn, &d.write_profile)
             .map_err(df)?
-            .with_job(&job),
+            .with_job(&job)
+            .with_sort(
+                &keys
+                    .iter()
+                    .map(|k| (k.column.clone(), k.descending, k.nulls_first))
+                    .collect::<Vec<_>>(),
+            ),
     )
     .map_err(df)?;
     let id = uuid::Uuid::now_v7().simple().to_string();
     let (src, dst) = (format!("compact_src_{id}"), format!("compact_dst_{id}"));
     d.ctx.register_table(&src, Arc::new(source)).map_err(df)?;
     d.ctx.register_table(&dst, Arc::new(target)).map_err(df)?;
+    // The ORDER BY orders the query; the write target requires the same
+    // ordering of each task's input, so the optimizer keeps the sort.
+    let order = if keys.is_empty() {
+        String::new()
+    } else {
+        let cols: Vec<String> = keys
+            .iter()
+            .map(|k| {
+                format!(
+                    "\"{}\" {} NULLS {}",
+                    k.column.replace('"', "\"\""),
+                    if k.descending { "DESC" } else { "ASC" },
+                    if k.nulls_first { "FIRST" } else { "LAST" }
+                )
+            })
+            .collect();
+        format!(" ORDER BY {}", cols.join(", "))
+    };
     let result = async {
         d.ctx
-            .sql(&format!("INSERT INTO {dst} SELECT * FROM {src}"))
+            .sql(&format!("INSERT INTO {dst} SELECT * FROM {src}{order}"))
             .await
             .map_err(df)?
             .collect()
