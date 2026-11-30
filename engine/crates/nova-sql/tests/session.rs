@@ -579,3 +579,102 @@ fn nsql_type_007_timestamptz_is_a_utc_instant() {
         Ok("2024-03-31T03:30:00+02:00".into())
     );
 }
+
+/// Runs every statement on one session; returns each one's outcome.
+fn outcomes(statements: &[&str]) -> Vec<Result<(), ErrorCode>> {
+    let statements: Vec<String> = statements.iter().map(|s| s.to_string()).collect();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let mut s = session();
+            statements
+                .iter()
+                .map(|sql| rt.block_on(s.execute(sql)).map(|_| ()).map_err(|e| e.code))
+                .collect()
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// NSQL-TXN-003 (session half): DDL in an open transaction is
+/// `NOVA_DDL_IN_TRANSACTION` and aborts the transaction.
+#[test]
+fn nsql_txn_003_ddl_aborts_the_transaction() {
+    use ErrorCode::{DdlInTransaction, TransactionAborted};
+    for ddl in [
+        "use schema sales.q1",
+        "alter session set timezone = 'UTC'",
+        "begin",
+    ] {
+        assert_eq!(
+            outcomes(&[
+                "begin",
+                "select * from t",
+                ddl,
+                "select * from t",
+                "rollback",
+                ddl
+            ]),
+            [
+                Ok(()),
+                Ok(()),
+                Err(DdlInTransaction),
+                Err(TransactionAborted),
+                Ok(()),
+                // Outside the transaction it runs (BEGIN opens a new one).
+                Ok(()),
+            ],
+            "{ddl}"
+        );
+    }
+}
+
+/// NSQL-TXN-004: after a failed statement only `ROLLBACK` is accepted;
+/// `COMMIT` rolls back and reports it. An error while rows stream counts.
+#[test]
+fn nsql_txn_004_only_rollback_after_a_failure() {
+    use ErrorCode::TransactionAborted;
+    let failed = outcomes(&["begin", "select * from no_such_table"]);
+    assert!(failed[1].is_err());
+    assert_eq!(
+        outcomes(&[
+            "begin",
+            "select * from no_such_table",
+            "select 1",
+            "commit",
+            // COMMIT ended the transaction: statements run again.
+            "select 1",
+        ])[2..],
+        [Err(TransactionAborted), Err(TransactionAborted), Ok(())]
+    );
+    assert_eq!(
+        outcomes(&[
+            "begin",
+            "select * from no_such_table",
+            "rollback",
+            "select 1"
+        ])[2..],
+        [Ok(()), Ok(())]
+    );
+    // A failure at run time, after planning, aborts it too.
+    let runtime = outcomes(&[
+        "begin",
+        "select 10 / (a - a) from t",
+        "select 1",
+        "rollback",
+    ]);
+    assert!(runtime[1].is_err(), "{runtime:?}");
+    assert_eq!(runtime[2..], [Err(TransactionAborted), Ok(())]);
+    // A healthy transaction commits; COMMIT and ROLLBACK outside one do
+    // nothing.
+    assert_eq!(
+        outcomes(&[
+            "begin", "select 1", "commit", "commit", "rollback", "select 1"
+        ]),
+        [Ok(()), Ok(()), Ok(()), Ok(()), Ok(()), Ok(())]
+    );
+}

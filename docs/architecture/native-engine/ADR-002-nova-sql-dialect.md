@@ -283,6 +283,24 @@ Rules:
   code (`NOVA_PERMISSION_DENIED`, `NOVA_STORAGE_UNAVAILABLE`), locally and on
   executors (NSQL-EXPR-003). A storage error never quotes a path or store
   detail.
+- **`EXPLAIN`** of a query (NSQL-SESS-006) is authorized like the query:
+  with the active role's policies, so it fails where the query would. It
+  shows the query's own optimized logical plan, without row filters or
+  masks, and one `nova_policy` row naming each table a policy applies to.
+  A policy expression never reaches the output, including after the
+  optimizer pushes a filter into a scan. `EXPLAIN PHYSICAL`/`DISTRIBUTED`
+  (their plans name storage locations) and `EXPLAIN ANALYZE` of a query
+  (its metrics come from the governed plan) are `NOVA_FEATURE_UNSUPPORTED`
+  until they redact both.
+- **Transaction state** (NSQL-TXN-003, NSQL-TXN-004): the session tracks
+  `BEGIN`/`COMMIT`/`ROLLBACK` by the rules of grammar/dml.md §5. A statement
+  that fails inside a transaction aborts it: a refused DDL, a planning error,
+  or an error while its rows stream. After that every statement except
+  `ROLLBACK` is `NOVA_TRANSACTION_ABORTED`, and `COMMIT` ends the
+  transaction and reports the rollback with the same code. `COMMIT` and
+  `ROLLBACK` outside a transaction do nothing. Writes, and what `COMMIT`
+  publishes, come with DML and the transaction coordinator (NSQL-TXN-001,
+  NSQL-TXN-002).
 - **Unsigned integers** are not Nova types. External unsigned columns read as
   the next wider signed type, or `DECIMAL(20,0)` for 64-bit.
 

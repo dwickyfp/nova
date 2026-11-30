@@ -47,7 +47,7 @@ NSQL-SESS-002	v1	pass	tests/frontend.rs	-
 NSQL-SESS-003	v1	pass	tests/session.rs	-
 NSQL-SESS-004	v1	pass	tests/frontend.rs	-
 NSQL-SESS-005	v1	pass	tests/session.rs	-
-NSQL-SESS-006	v1	frontend	tests/frontend.rs	A-W2
+NSQL-SESS-006	v1	pass	tests/policy.rs	-
 NSQL-QRY-001	v1	pass	tests/planner.rs	-
 NSQL-QRY-002	v1	pass	tests/planner.rs	-
 NSQL-QRY-003	v1	pass	tests/planner.rs	-
@@ -122,8 +122,8 @@ NSQL-DML-013	v1	pending	-	A-W4
 NSQL-DML-014	v1	pending	-	B-W2
 NSQL-TXN-001	v1	pending	-	B-W2
 NSQL-TXN-002	v1	pending	-	B-W2
-NSQL-TXN-003	v1	frontend	tests/frontend.rs	A-W2
-NSQL-TXN-004	v1	pending	-	A-W2
+NSQL-TXN-003	v1	pass	tests/session.rs	-
+NSQL-TXN-004	v1	pass	tests/session.rs	-
 NSQL-TXN-005	v1	pending	-	B-W2
 NSQL-TXN-006	v1	pending	-	B-W2
 NSQL-TXN-007	v1	pending	-	B-W2

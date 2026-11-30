@@ -251,3 +251,8 @@ explain_stmt ::= EXPLAIN [ LOGICAL | PHYSICAL | DISTRIBUTED ] [ ANALYZE ] statem
 statement and needs the privileges of that statement. On DML, DDL and other
 statements with side effects it is `NOVA_FEATURE_UNSUPPORTED` in v1, so an
 `EXPLAIN` never writes.
+
+`EXPLAIN` returns `plan_type` and `plan` rows: the query's own logical plan
+(`logical_plan`), then a `nova_policy` row for each table whose row access or
+masking policy applies to the active role. Policy expressions are left out,
+not shown in a redacted form.

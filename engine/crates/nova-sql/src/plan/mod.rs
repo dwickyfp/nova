@@ -18,6 +18,7 @@
 mod context;
 mod datetime;
 pub mod distributed;
+mod explain;
 mod flatten;
 mod functions;
 mod listing;
@@ -98,6 +99,9 @@ pub struct NovaSession {
     user_parameters: BTreeMap<String, PropertyValue>,
     /// The ID of the latest statement.
     query_id: std::sync::Mutex<Option<String>>,
+    /// The open transaction, if any: whether a statement in it failed,
+    /// which aborts it (dml.md §5). Its rows streams set it too.
+    transaction: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Default for NovaSession {
@@ -166,6 +170,7 @@ impl NovaSession {
             account_parameters: BTreeMap::new(),
             user_parameters: BTreeMap::new(),
             query_id: std::sync::Mutex::new(None),
+            transaction: None,
         }
     }
 
@@ -284,6 +289,18 @@ impl NovaSession {
         stmt: &ParsedStatement,
         params: &Parameters,
     ) -> Result<LogicalPlan> {
+        let plan = self.plan_ungoverned(stmt, params).await?;
+        let (plan, _) = self.govern(plan)?;
+        self.in_session_zone(plan)
+    }
+
+    /// The query's plan before the role's policies apply. Never run: only
+    /// `EXPLAIN` shows it, after [`Self::govern`] has authorized it.
+    async fn plan_ungoverned(
+        &self,
+        stmt: &ParsedStatement,
+        params: &Parameters,
+    ) -> Result<LogicalPlan> {
         let Statement::Query(query) = &stmt.statement else {
             return Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,
@@ -308,21 +325,35 @@ impl NovaSession {
         }
         let plan = self.plan_query(query).await?;
         let plan = sample::apply(plan, &samples).map_err(engine_error)?;
-        let plan = flatten::apply(plan, flattens).map_err(engine_error)?;
-        let plan = match &self.policy {
-            None => plan,
-            Some(provider) => {
-                let Some(role) = &self.role else {
-                    return Err(NovaError::new(
-                        ErrorCode::PermissionDenied,
-                        "the session has no active role",
-                    )
-                    .with_hint("USE ROLE <role> first"));
-                };
-                let (database, schema) = self.current();
-                policy::apply(plan, provider.as_ref(), role, (&database, &schema))?
-            }
+        flatten::apply(plan, flattens).map_err(engine_error)
+    }
+
+    /// Applies the active role's policies; returns the plan and the tables
+    /// whose policy is not empty. Without an active role it fails closed.
+    fn govern(&self, plan: LogicalPlan) -> Result<(LogicalPlan, Vec<String>)> {
+        let Some(provider) = &self.policy else {
+            return Ok((plan, vec![]));
         };
+        let Some(role) = &self.role else {
+            return Err(NovaError::new(
+                ErrorCode::PermissionDenied,
+                "the session has no active role",
+            )
+            .with_hint("USE ROLE <role> first"));
+        };
+        let (database, schema) = self.current();
+        let mut governed = vec![];
+        let plan = policy::apply_noting(
+            plan,
+            provider.as_ref(),
+            role,
+            (&database, &schema),
+            &mut governed,
+        )?;
+        Ok((plan, governed))
+    }
+
+    fn in_session_zone(&self, plan: LogicalPlan) -> Result<LogicalPlan> {
         match self.time_zone() {
             None => Ok(plan),
             Some(zone) => in_zone(plan, &zone).map_err(engine_error),
@@ -428,7 +459,7 @@ impl NovaSession {
     /// `IDENTIFIER(:name)` parameters.
     pub async fn execute_stream_with(&mut self, sql: &str, params: &Parameters) -> Result<Output> {
         let id = self.begin_statement();
-        match self.run_statement(sql, params).await {
+        match self.run_in_transaction(sql, params).await {
             Ok(Output::Rows { schema, stream }) => Ok(Output::Rows {
                 schema,
                 stream: Box::pin(stream.map(move |r| r.map_err(|e| tagged(e, &id)))),
@@ -438,13 +469,69 @@ impl NovaSession {
         }
     }
 
+    /// Runs a statement under the transaction rules of dml.md §5: in an
+    /// aborted transaction only `ROLLBACK` runs, and `COMMIT` rolls back
+    /// and says so; any failure inside a transaction aborts it.
+    async fn run_in_transaction(&mut self, sql: &str, params: &Parameters) -> Result<Output> {
+        use std::sync::atomic::Ordering;
+        if let Some(aborted) = &self.transaction
+            && aborted.load(Ordering::SeqCst)
+        {
+            let stmt = NovaParser::new().parse_one(sql)?;
+            return match stmt.statement {
+                Statement::Rollback => {
+                    self.transaction = None;
+                    Ok(Output::Done)
+                }
+                Statement::Commit => {
+                    self.transaction = None;
+                    Err(NovaError::new(
+                        ErrorCode::TransactionAborted,
+                        "the transaction was aborted, so COMMIT rolled it back",
+                    )
+                    .with_hint("run the transaction again"))
+                }
+                _ => Err(NovaError::new(
+                    ErrorCode::TransactionAborted,
+                    "the transaction is aborted; only ROLLBACK is accepted",
+                )
+                .with_hint("ROLLBACK, then run the transaction again")),
+            };
+        }
+        let out = self.run_statement(sql, params).await;
+        let Some(aborted) = self.transaction.clone() else {
+            return out;
+        };
+        match out {
+            Err(e) => {
+                aborted.store(true, Ordering::SeqCst);
+                Err(e)
+            }
+            Ok(Output::Rows { schema, stream }) => Ok(Output::Rows {
+                schema,
+                stream: Box::pin(stream.map(move |r| {
+                    if r.is_err() {
+                        aborted.store(true, Ordering::SeqCst);
+                    }
+                    r
+                })),
+            }),
+            Ok(Output::Done) => Ok(Output::Done),
+        }
+    }
+
+    /// Whether a transaction is open on the session.
+    pub fn in_transaction(&self) -> bool {
+        self.transaction.is_some()
+    }
+
     async fn run_statement(&mut self, sql: &str, params: &Parameters) -> Result<Output> {
         let stmt = NovaParser::new().parse_one(sql)?;
         validate(
             &stmt,
             &ValidationContext {
                 release: Phase::V1,
-                in_transaction: false,
+                in_transaction: self.transaction.is_some(),
             },
         )?;
         let position = stmt.position;
@@ -523,6 +610,26 @@ impl NovaSession {
                             r.map_err(|e| engine_error(e).at_if_unset(Some(position)))
                         }),
                     ),
+                })
+            }
+            // Nothing is written yet, so ending a transaction only ends it;
+            // outside one, COMMIT and ROLLBACK do nothing (autocommit).
+            Statement::Begin => {
+                self.transaction = Some(Arc::new(std::sync::atomic::AtomicBool::new(false)));
+                Ok(Output::Done)
+            }
+            Statement::Commit | Statement::Rollback => {
+                self.transaction = None;
+                Ok(Output::Done)
+            }
+            Statement::Explain(explain) => {
+                let batch = self
+                    .explain(stmt, explain, params)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Rows {
+                    schema: batch.schema(),
+                    stream: Box::pin(futures::stream::iter([Ok(batch)])),
                 })
             }
             other => Err(NovaError::new(
