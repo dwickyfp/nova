@@ -1015,3 +1015,51 @@ fn nsql_expr_002_try_cast_matrix() {
         }
     }
 }
+
+/// NSQL-QRY-012: `SAMPLE (n ROWS)` returns `n` rows (all, when there are
+/// fewer); with `SEED` the sample repeats on the same data.
+#[test]
+fn nsql_qry_012_sample() {
+    for (n, want) in [(0, "0"), (3, "3"), (5, "5"), (10, "5")] {
+        assert_eq!(
+            rows(&format!("select count(*) as c from emp sample ({n} rows)")),
+            [want],
+            "{n} rows"
+        );
+    }
+    assert_eq!(
+        rows("select count(*) as c from emp sample (100 percent)"),
+        ["5"]
+    );
+    assert_eq!(
+        rows("select count(*) as c from emp sample (0 percent)"),
+        ["0"]
+    );
+    let seeded = |seed: i64| {
+        sorted(&format!(
+            "select e.name from emp sample (2 rows) seed ({seed}) as e"
+        ))
+    };
+    for seed in [1, 7, 42] {
+        let first = seeded(seed);
+        assert_eq!(first.len(), 2);
+        assert_eq!(seeded(seed), first, "seed {seed}");
+    }
+    let distinct: std::collections::BTreeSet<_> = (0..20).map(seeded).collect();
+    assert!(distinct.len() > 1, "every seed chose the same rows");
+    let percent = |seed: i64| {
+        sorted(&format!(
+            "select name from emp sample (50 percent) seed ({seed})"
+        ))
+    };
+    assert_eq!(percent(3), percent(3));
+    // The sample applies to its own table only.
+    assert_eq!(
+        rows(
+            "select count(*) as c from emp sample (1 rows) seed (5) \
+             join emp as all_emp on emp.dept = all_emp.dept"
+        )
+        .len(),
+        1
+    );
+}

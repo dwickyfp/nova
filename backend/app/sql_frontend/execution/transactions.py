@@ -132,7 +132,7 @@ class TransactionRunner:
                         await cursor.execute(
                             f"SET ROLE {check_identifier(context.role, field='role')}"
                         )
-                    await connection.select_db(database)
+                    await connection.select_database(database)
                     await cursor.execute("BEGIN")
                 outcome = "active"
                 for index, step in enumerate(plan.steps):
@@ -172,7 +172,7 @@ class TransactionRunner:
                     rollback_attempted=rollback_attempted,
                 )
                 if outcome == "unknown":
-                    connection.close()
+                    connection.discard()
                 if isinstance(exc, _StepFailure):
                     exc.result.execution_failure = metadata
                     return exc.result

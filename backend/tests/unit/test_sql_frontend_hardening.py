@@ -389,10 +389,10 @@ class Connection:
         if sql == self.fail:
             raise RuntimeError("lost response")
 
-    async def select_db(self, db):
+    async def select_database(self, db):
         self.commands.append("USE " + db)
 
-    def close(self):
+    def discard(self):
         self.closed = True
 
 

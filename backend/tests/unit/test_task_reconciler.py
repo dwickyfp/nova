@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from app.core import database as core_database
 from app.modules.task_orchestration.native import (
     NativeConfig,
     NativeRun,
@@ -919,12 +920,11 @@ class TestConnectionAcquireTolerance:
     """NOVA-44: acquiring a connection must not raise out of the reconciler."""
 
     async def test_fetch_native_runs_returns_unknown_when_acquire_fails(self, monkeypatch):
-        import app.modules.task_orchestration.native as native_module
 
         def _boom():
             raise RuntimeError("can't connect to MySQL server")
 
-        monkeypatch.setattr(native_module.db, "system_conn", _boom)
+        monkeypatch.setattr(core_database.db, "system_conn", _boom)
 
         result = await fetch_native_runs(["A", "B"])
 
@@ -934,10 +934,9 @@ class TestConnectionAcquireTolerance:
         }
 
     async def test_reconcile_native_degrades_without_raising(self, audit, monkeypatch):
-        import app.modules.task_orchestration.native as native_module
 
         monkeypatch.setattr(
-            native_module.db,
+            core_database.db,
             "system_conn",
             lambda: (_ for _ in ()).throw(RuntimeError("can't connect")),
         )

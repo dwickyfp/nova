@@ -21,6 +21,7 @@ mod functions;
 mod lower;
 mod object;
 pub mod policy;
+mod sample;
 mod semantics;
 pub mod types;
 mod variant;
@@ -163,6 +164,7 @@ impl NovaSession {
             .at(stmt.position));
         };
         let mut query = query.as_ref().clone();
+        let samples = sample::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         lower::lower_expressions(&mut query, &stmt.type_refs)
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         while let Some(probe) = lower::find_expansion(&query) {
@@ -171,6 +173,7 @@ impl NovaSession {
                 .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         }
         let plan = self.plan_query(query).await?;
+        let plan = sample::apply(plan, &samples).map_err(engine_error)?;
         match &self.policy {
             None => Ok(plan),
             Some(provider) => {

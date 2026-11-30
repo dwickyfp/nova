@@ -34,7 +34,6 @@ from asyncmy.errors import MySQLError
 
 from app.common.identifiers import check_identifier
 from app.core.config import settings
-from app.core.database import db
 from app.core.redis import session_store
 from app.core.security import decrypt_password
 from app.modules.task_orchestration.credentials import (
@@ -42,6 +41,14 @@ from app.modules.task_orchestration.credentials import (
     OwnerCredentialProvider,
 )
 from app.sql_frontend.engine import current_engine
+
+
+def _admin(purpose: str = "engine_monitoring"):
+    """Engine administration for this module (default purpose: engine_monitoring)."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin(purpose)
+
 
 logger = logging.getLogger(__name__)
 
@@ -278,7 +285,7 @@ class DelegateExecutor:
         native_name = spec.native_name or spec.name
         watermark: RunWatermark | None = None
         try:
-            async with db.system_conn() as observer:
+            async with _admin().connection() as observer:
                 watermark = await self._latest_create_time(observer, native_name)
         except Exception as exc:
             logger.warning(
@@ -560,7 +567,7 @@ class DelegateExecutor:
         while True:
             try:
                 if conn is None:
-                    async with db.system_conn() as observer:
+                    async with _admin().connection() as observer:
                         result = await self._newest_run_after(observer, task_name, watermark)
                 else:
                     result = await self._newest_run_after(conn, task_name, watermark)

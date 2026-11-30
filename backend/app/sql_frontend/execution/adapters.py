@@ -570,7 +570,7 @@ class FeatureAdapters:
         async with current_engine().connect_as_caller(
             context.username, self._decrypt(context.encrypted_password)
         ) as session:
-            yield session.handle
+            yield session
 
     async def _transaction_audit(self, context, outcome, completed, failed):
         await self._audit(
