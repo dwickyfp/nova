@@ -63,6 +63,29 @@ class EngineSession(Protocol):
     ) -> QueryResult: ...
 
 
+class EngineAdmin(Protocol):
+    """Privileged engine administration for one stated purpose.
+
+    Separate from caller and service-principal sessions; never used for a
+    caller's data access. See ``app.sql_frontend.engine.admin``.
+    """
+
+    @property
+    def purpose(self) -> str: ...
+
+    def connection(self) -> AbstractAsyncContextManager[Any]: ...
+
+    async def execute(self, sql: str, params: list | tuple | None = None) -> dict: ...
+
+    async def open_root_connection(self, **options: Any) -> Any: ...
+
+    async def start(self) -> None: ...
+
+    async def apply_global_time_zone(self) -> None: ...
+
+    async def stop(self) -> None: ...
+
+
 class Engine(Protocol):
     """The SQL engine Nova runs governed user SQL on."""
 
@@ -80,6 +103,8 @@ class Engine(Protocol):
     def adopt_authenticated(
         self, principal: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> EngineSession: ...
+
+    def admin(self, purpose: str) -> EngineAdmin: ...
 
     async def capabilities(self) -> EngineCapabilities: ...
 

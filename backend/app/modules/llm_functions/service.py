@@ -28,7 +28,6 @@ import asyncmy.cursors
 
 from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
 from app.common.metadata_actors import metadata_scope
-from app.core.config import settings
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.ai_ml.metadata_service import AIConfigurationService
 from app.modules.ai_ml.repository import AIRegistryRepository
@@ -285,13 +284,10 @@ class LLMFunctionService:
     @staticmethod
     async def _connect() -> asyncmy.Connection:
         """Engine connection used only to observe or apply ``AI_*`` functions."""
-        return await asyncmy.connect(
-            host=settings.STARROCKS_HOST,
-            port=settings.STARROCKS_FE_MYSQL_PORT,
-            user=settings.STARROCKS_ROOT_USER,
-            password=settings.STARROCKS_ROOT_PASSWORD,
-            autocommit=True,
-            connect_timeout=10,
+        from app.sql_frontend.engine import current_engine
+
+        return await current_engine().admin("ai_functions").open_root_connection(
+            autocommit=True, connect_timeout=10
         )
 
     # ── Alias reads ─────────────────────────────────────────────

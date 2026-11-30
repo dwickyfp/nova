@@ -12,7 +12,6 @@ import asyncmy
 import asyncmy.cursors
 
 from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
-from app.core.config import settings
 
 CONFIG_MIGRATION_SOURCES_DDL = """
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_MIGRATION_SOURCES (
@@ -58,12 +57,10 @@ class MigrationRepository:
 
     @staticmethod
     async def _connect() -> asyncmy.Connection:
-        return await asyncmy.connect(
-            host=settings.STARROCKS_HOST,
-            port=settings.STARROCKS_FE_MYSQL_PORT,
-            user=settings.STARROCKS_ROOT_USER,
-            password=settings.STARROCKS_ROOT_PASSWORD,
-            autocommit=True,
+        from app.sql_frontend.engine import current_engine
+
+        return await current_engine().admin("migration_target").open_root_connection(
+            autocommit=True
         )
 
     async def ensure_schema(self) -> None:

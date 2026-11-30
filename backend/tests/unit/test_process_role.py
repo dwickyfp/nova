@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app import main
+from app.core import database
 from app.core.config import Settings, settings
 
 CONTROL = {"bootstrap"}
@@ -65,9 +66,9 @@ def duties(monkeypatch):
 
     monkeypatch.setattr(main, "open_process_metadata", open_metadata)
     monkeypatch.setattr(main, "close_process_metadata", record("close_metadata"))
-    monkeypatch.setattr(main.db, "init_system_pool", record("system_pool"))
-    monkeypatch.setattr(main.db, "close_system_pool", record("close_pool"))
-    monkeypatch.setattr(main.db, "apply_global_time_zone", record("time_zone"))
+    monkeypatch.setattr(database.db, "init_system_pool", record("system_pool"))
+    monkeypatch.setattr(database.db, "close_system_pool", record("close_pool"))
+    monkeypatch.setattr(database.db, "apply_global_time_zone", record("time_zone"))
     monkeypatch.setattr(starrocks, "resolve_engine_capabilities", record("capabilities"))
     monkeypatch.setattr(main.session_store, "init", record("session_store"))
     monkeypatch.setattr(main.session_store, "close", record("close_sessions"))
@@ -190,7 +191,7 @@ def probe(monkeypatch):
                 raise state["redis"]
             return True
 
-    monkeypatch.setattr(main.db, "execute_system", execute_system)
+    monkeypatch.setattr(database.db, "execute_system", execute_system)
     monkeypatch.setattr(main.session_store, "_redis", Redis())
     monkeypatch.setattr(main.app.state, "started", True, raising=False)
     monkeypatch.setattr(main.app.state, "metadata", Metadata(), raising=False)

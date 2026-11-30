@@ -237,3 +237,105 @@ async def test_service_principal_sessions_are_named_and_limited(monkeypatch) -> 
         async with engine.connect_as_service_principal("root", "pw", purpose="admin"):
             pass
     assert len(logins) == 1  # an unknown purpose never logs in
+
+
+#: Modules whose engine administration goes through ``current_engine().admin``.
+#: Later administration groups add their modules here.
+ADMIN_MIGRATED = (
+    "main.py",
+    "sql_frontend/capabilities/starrocks.py",
+    "modules/users/service.py",
+    "modules/llm_functions/service.py",
+    "modules/migration/repository.py",
+    "core/metadata_export.py",
+)
+
+
+@pytest.mark.parametrize("module", ADMIN_MIGRATED)
+def test_migrated_modules_administer_the_engine_through_the_port(module: str) -> None:
+    source = (APP / module).read_text(encoding="utf-8")
+    for bypass in (
+        "db.system_conn(", "db.execute_system(", "execute_as_system(", "asyncmy.connect(",
+        "init_system_pool(", "close_system_pool(", "STARROCKS_ROOT_PASSWORD",
+    ):
+        assert bypass not in source, f"{module} administers the engine past the port: {bypass}"
+
+
+def test_admin_purposes_are_a_closed_set() -> None:
+    from app.sql_frontend.engine.admin import ADMIN_PURPOSES, StarRocksAdmin
+
+    with pytest.raises(ValueError, match="Unknown engine administration purpose"):
+        current_engine().admin("caller_data")
+    for purpose in ADMIN_PURPOSES:
+        admin = current_engine().admin(purpose)
+        assert isinstance(admin, StarRocksAdmin) and admin.purpose == purpose
+        assert repr(admin) == f"StarRocksAdmin(purpose={purpose!r})"
+
+
+def _admin_uses(purpose: str, operation: str) -> float:
+    from app.sql_frontend.engine.admin import ENGINE_ADMIN_USES
+
+    return ENGINE_ADMIN_USES.labels(purpose, operation)._value.get()
+
+
+async def test_admin_delegates_to_the_existing_owners_and_counts_each_use(monkeypatch) -> None:
+    from app.core.database import db
+
+    calls: list = []
+
+    async def execute_system(sql, params=None):
+        calls.append(("execute", sql, params))
+        return {"columns": [], "rows": [], "affected": 0}
+
+    @asynccontextmanager
+    async def system_conn():
+        calls.append(("connection",))
+        yield _Connection()
+
+    async def init_system_pool():
+        calls.append(("start",))
+
+    async def close_system_pool():
+        calls.append(("stop",))
+
+    for name, value in {
+        "execute_system": execute_system, "system_conn": system_conn,
+        "init_system_pool": init_system_pool, "close_system_pool": close_system_pool,
+    }.items():
+        monkeypatch.setattr(db, name, value)
+
+    admin = current_engine().admin("engine_monitoring")
+    before = _admin_uses("engine_monitoring", "execute")
+    assert await admin.execute("SHOW FRONTENDS", None) == {
+        "columns": [], "rows": [], "affected": 0}
+    async with admin.connection() as conn:
+        assert isinstance(conn, _Connection)
+    lifecycle = current_engine().admin("engine_lifecycle")
+    await lifecycle.start()
+    await lifecycle.stop()
+    assert await admin.execute("SELECT ?", [1]) == {"columns": [], "rows": [], "affected": 0}
+    assert calls == [
+        ("execute", "SHOW FRONTENDS", None), ("connection",), ("start",), ("stop",),
+        ("execute", "SELECT ?", [1]),
+    ]
+    assert _admin_uses("engine_monitoring", "execute") == before + 2
+
+
+async def test_dedicated_admin_connection_keeps_the_owners_options(monkeypatch) -> None:
+    import asyncmy
+
+    from app.core.config import settings
+
+    seen: dict = {}
+
+    async def connect(**options):
+        seen.update(options)
+        return _Connection()
+
+    monkeypatch.setattr(asyncmy, "connect", connect)
+    conn = await current_engine().admin("ai_functions").open_root_connection(
+        autocommit=True, connect_timeout=10
+    )
+    assert isinstance(conn, _Connection)
+    assert seen["user"] == settings.STARROCKS_ROOT_USER
+    assert seen["autocommit"] is True and seen["connect_timeout"] == 10

@@ -289,23 +289,16 @@ async def export_snapshot(
 
 
 async def _run(args: argparse.Namespace) -> dict[str, Any]:
-    import asyncmy
 
     from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
-    from app.core.config import settings
     from app.core.database import _timezone_init_command
+    from app.sql_frontend.engine import current_engine
 
     contract = load_contract()
     provenance = load_provenance()
     binding = parse_clock_binding(args.clock_binding)
-    connection = await asyncmy.connect(
-        host=settings.STARROCKS_HOST,
-        port=settings.STARROCKS_FE_MYSQL_PORT,
-        user=settings.STARROCKS_ROOT_USER,
-        password=settings.STARROCKS_ROOT_PASSWORD,
-        autocommit=True,
-        connect_timeout=10,
-        init_command=_timezone_init_command(),
+    connection = await current_engine().admin("metadata_export").open_root_connection(
+        autocommit=True, connect_timeout=10, init_command=_timezone_init_command(),
     )
     try:
         reader = SourceReader(connection)
