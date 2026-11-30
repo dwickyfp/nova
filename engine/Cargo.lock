@@ -3594,6 +3594,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-policy"
+version = "0.0.0"
+dependencies = [
+ "arrow",
+ "datafusion",
+ "nova-sql",
+ "sha2 0.10.9",
+ "sqlparser",
+ "tokio",
+]
+
+[[package]]
 name = "nova-sql"
 version = "0.0.0"
 dependencies = [
