@@ -91,3 +91,38 @@ benchmark needs them. If a name is itself sensitive, delete that line.
 
 After a clean check, share the two files. They go under
 `docs/architecture/native-engine/corpus/`.
+
+## Run the StarRocks baseline (S3)
+
+The baseline runs the BI cases in [`cases.py`](cases.py) through the normal
+product path: the user signs in through `/auth/login` and every statement goes
+through `POST /query/execute`, so the Nova SQL frontend, Ranger and audit
+apply. It needs a running Nova backend, StarRocks and Ranger. It never starts,
+stops or recreates containers. Check `docker compose ls` and `docker ps` first.
+
+Prerequisites:
+
+- The TPC-H lab database exists (`python -m tests.benchmark.tpch_lab.seed`
+  prints its SQL; an administrator loads it once).
+- A non-root Nova user whose active role can `SELECT` from it. `root` is
+  refused.
+
+```sh
+cd backend
+NOVA_BENCH_USER=<user> NOVA_BENCH_PASSWORD=<password> \
+uv run python -m tests.benchmark.engine.run_baseline \
+    --role <active role> --concurrency 1,8,32,64 --duration-seconds 120 \
+    --open-loop-rates 5,20 --out <output directory>
+```
+
+Without `NOVA_BENCH_USER`, the `docker/.env` test principals are used
+(`--principal steward`, the default, or `admin`). The password is never
+printed or written. `NOVA_API` (or `--api`) sets the API base URL.
+
+The run has four phases: a serial reference pass, which is also the
+best-effort cold sample; a warm-up pass; closed-loop runs at each concurrency;
+and open-loop runs at each arrival rate. It refuses to start when the engine
+query cache is on. The output directory gets `environment.json`,
+`raw_results.jsonl`, `summary.json` and `report.md`. The report states
+correctness first and is "not signed off" until the owner signs it in
+[BASELINE.md](../../../../docs/architecture/native-engine/BASELINE.md).

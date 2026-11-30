@@ -10,6 +10,7 @@ product behavior unless it says so.
   [critique](analysis/CRITIQUE.md) and [gap against the codebase](analysis/GAP-VS-CURRENT.md).
 - [Spec source](source/README.md): the v2.0 draft spec, status proposal.
 - [Workload inventory](WORKLOAD_INVENTORY.md) and the [redacted corpus](corpus/README.md).
+- [StarRocks BI baseline](BASELINE.md).
 
 ## Phase C1 status
 
@@ -17,7 +18,7 @@ product behavior unless it says so.
 |---|---|---|
 | S1 ADR and analysis | In review | This folder |
 | S2 Workload inventory | Code-derived inventory and extractor in review; query-history corpus and live table inventory pending | [WORKLOAD_INVENTORY](WORKLOAD_INVENTORY.md) |
-| S3 Benchmark harness and baseline | Not started | — |
+| S3 Benchmark harness and baseline | Harness in review; baseline not run (stack down), not signed off | [BASELINE](BASELINE.md) |
 | S4 Engine Port | Not started | — |
 | S5 Type and error contract tests | Not started | — |
 
