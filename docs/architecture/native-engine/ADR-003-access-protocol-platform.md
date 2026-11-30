@@ -191,9 +191,11 @@ follows:
   SQLSTATE on every protocol (NSQL-ERR-004).
 - The **errno** comes from the table below: the closest MySQL server error, or
   1105 (`ER_UNKNOWN_ERROR`) where MySQL has none.
-- The **message** is the Nova message followed by
-  `[<nova-code>, query <query id>]`. Names stay quoted as written, and no data
-  values, secrets or policy bodies appear (NSQL-ERR-002).
+- The **message** is the Nova message, then the hint as `Hint: <hint>` when
+  there is one (a MySQL `ERR` packet has no hint field), then
+  `[<nova-code>, query <query id>]` last. The hint comes from `nova-hint` or
+  `nova-hint-bin`. Names stay quoted as written, and no data values, secrets
+  or policy bodies appear (NSQL-ERR-002).
 - A failed sign-in is errno 1045 (`ER_ACCESS_DENIED_ERROR`) with SQLSTATE
   `28000`. It never says whether the user exists.
 
