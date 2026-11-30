@@ -17,6 +17,7 @@
 
 mod context;
 mod datetime;
+pub mod discovery;
 pub mod distributed;
 mod explain;
 mod flatten;
@@ -105,6 +106,8 @@ pub struct NovaSession {
     transaction: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Reads tables at a point in their history (`AT`, `BEFORE`).
     time_travel: Option<Arc<dyn travel::TimeTravel>>,
+    /// The most rows `SHOW` returns.
+    show_limit: usize,
 }
 
 impl Default for NovaSession {
@@ -175,6 +178,7 @@ impl NovaSession {
             query_id: std::sync::Mutex::new(None),
             transaction: None,
             time_travel: None,
+            show_limit: discovery::SERVER_LIMIT,
         }
     }
 
@@ -207,6 +211,12 @@ impl NovaSession {
     /// `NOVA_FEATURE_UNSUPPORTED`.
     pub fn set_time_travel(&mut self, time_travel: Arc<dyn travel::TimeTravel>) {
         self.time_travel = Some(time_travel);
+    }
+
+    /// Sets the most rows `SHOW` returns (the server limit); a result it
+    /// cuts carries a [`discovery::WARNING`].
+    pub fn set_show_limit(&mut self, rows: usize) {
+        self.show_limit = rows;
     }
 
     /// The active role, if one is set.
@@ -323,6 +333,32 @@ impl NovaSession {
         };
         let mut query = query.as_ref().clone();
         params::bind_text(&mut query, params).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        let infos = discovery::lower(&mut query, &self.current().0)
+            .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        if infos.is_empty() {
+            return self.plan_traveling(stmt, query, params).await;
+        }
+        let registered = match self.readable_tables().await {
+            Ok(tables) => discovery::register(&self.ctx, &infos, &tables),
+            Err(e) => Err(e),
+        };
+        let planned = match registered {
+            Ok(()) => self.plan_traveling(stmt, query, params).await,
+            Err(e) => Err(e.at_if_unset(Some(stmt.position))),
+        };
+        // The statement's views never outlive its planning.
+        discovery::clear(&self.ctx);
+        let names: Vec<_> = infos.into_iter().map(|i| i.name).collect();
+        travel::rename_scans(planned?, discovery::CATALOG, 'i', &names)
+    }
+
+    /// Plans a query whose `information_schema` views are registered.
+    async fn plan_traveling(
+        &self,
+        stmt: &ParsedStatement,
+        mut query: Query,
+        params: &Parameters,
+    ) -> Result<LogicalPlan> {
         let travels = travel::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         if travels.is_empty() {
             return self.plan_lowered(stmt, query).await;
@@ -354,54 +390,14 @@ impl NovaSession {
         params: &Parameters,
     ) -> Result<Vec<datafusion::common::TableReference>> {
         let schema = travel::schema(&self.ctx);
-        let (database, current) = self.current();
         let started = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
         let mut names = vec![];
         for (n, t) in travels.iter().enumerate() {
-            let parts: Vec<String> = t
-                .name
-                .0
-                .iter()
-                .map(|p| match p {
-                    sqlparser::ast::ObjectNamePart::Identifier(id) => {
-                        if id.quote_style.is_some() {
-                            id.value.clone()
-                        } else {
-                            id.value.to_lowercase()
-                        }
-                    }
-                    other => other.to_string(),
-                })
-                .collect();
-            let reference = match parts.as_slice() {
-                [t] => datafusion::common::TableReference::full(
-                    database.as_str(),
-                    current.as_str(),
-                    t.as_str(),
-                ),
-                [s, t] => datafusion::common::TableReference::full(
-                    database.as_str(),
-                    s.as_str(),
-                    t.as_str(),
-                ),
-                [d, s, t] => {
-                    datafusion::common::TableReference::full(d.as_str(), s.as_str(), t.as_str())
-                }
-                _ => {
-                    return Err(NovaError::new(
-                        ErrorCode::SyntaxError,
-                        "a table name has at most three parts",
-                    ));
-                }
-            };
-            let provider = self
-                .ctx
-                .table_provider(reference.clone())
-                .await
-                .map_err(engine_error)?;
+            let reference = self.full_name(&t.name)?;
+            let provider = self.table_of(&reference).await?;
             // A role that cannot read the table learns nothing of its
             // history: the grant is checked before the history is read.
             if let Some(provider) = &self.policy {
@@ -781,6 +777,20 @@ impl NovaSession {
                     stream: Box::pin(futures::stream::iter([Ok(batch)])),
                 })
             }
+            Statement::Show(show) => {
+                let tables = self.readable_tables().await?;
+                let (database, schema) = self.current();
+                let batch = discovery::show(show, (&database, &schema), &tables, self.show_limit)
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
+            Statement::Describe(Describe::Object(kind, name)) => {
+                let batch = self
+                    .describe_object(*kind, name)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
             Statement::AlterSession(change) => {
                 self.alter_session(change)
                     .map_err(|e| e.at(stmt.position))?;
@@ -1007,6 +1017,90 @@ impl NovaSession {
         .map_err(|e| engine_error(e.into()))
     }
 
+    /// The full name of a table name as written: unqualified parts resolve
+    /// in the current database and schema.
+    fn full_name(&self, name: &ObjectName) -> Result<datafusion::common::TableReference> {
+        use datafusion::common::TableReference;
+        let (database, current) = self.current();
+        Ok(match parts(name).as_slice() {
+            [t] => TableReference::full(database.as_str(), current.as_str(), t.as_str()),
+            [s, t] => TableReference::full(database.as_str(), s.as_str(), t.as_str()),
+            [d, s, t] => TableReference::full(d.as_str(), s.as_str(), t.as_str()),
+            _ => {
+                return Err(NovaError::new(
+                    ErrorCode::SyntaxError,
+                    "a table name has at most three parts",
+                ));
+            }
+        })
+    }
+
+    /// The table a full name names; `NOVA_OBJECT_NOT_FOUND` when its
+    /// database, schema or table does not exist.
+    async fn table_of(
+        &self,
+        reference: &datafusion::common::TableReference,
+    ) -> Result<Arc<dyn datafusion::catalog::TableProvider>> {
+        let found = match (reference.catalog(), reference.schema()) {
+            (Some(d), Some(s)) => match self.ctx.catalog(d).and_then(|c| c.schema(s)) {
+                Some(schema) => schema
+                    .table(reference.table())
+                    .await
+                    .map_err(engine_error)?,
+                None => None,
+            },
+            _ => None,
+        };
+        found.ok_or_else(|| {
+            NovaError::new(
+                ErrorCode::ObjectNotFound,
+                format!("table {reference} does not exist"),
+            )
+        })
+    }
+
+    /// `DESCRIBE TABLE | VIEW`: one row per column a read of the object
+    /// returns under the role's policy. The grant is checked before the
+    /// kind, so a role without one learns nothing of the object.
+    async fn describe_object(
+        &self,
+        kind: crate::ast::ObjectKind,
+        name: &ObjectName,
+    ) -> Result<RecordBatch> {
+        use crate::ast::ObjectKind;
+        use datafusion::logical_expr::TableType;
+        if !matches!(kind, ObjectKind::Table | ObjectKind::View) {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("DESCRIBE {} is not served yet", kind.keywords().join(" ")),
+            ));
+        }
+        let reference = self.full_name(name)?;
+        let provider = self.table_of(&reference).await?;
+        let is_view = provider.table_type() == TableType::View;
+        let plan = datafusion::logical_expr::LogicalPlanBuilder::scan(
+            reference.clone(),
+            datafusion::datasource::provider_as_source(provider),
+            None,
+        )
+        .and_then(|b| b.build())
+        .map_err(engine_error)?;
+        let (plan, _) = self.govern(plan)?;
+        let written = if is_view { "a view" } else { "a table" };
+        match (kind, is_view) {
+            (ObjectKind::Table, true) | (ObjectKind::View, false) => Err(NovaError::new(
+                ErrorCode::ObjectNotFound,
+                format!("{reference} is {written}"),
+            )
+            .with_hint(if is_view {
+                "use DESCRIBE VIEW"
+            } else {
+                "use DESCRIBE TABLE"
+            })),
+            _ => discovery::describe(plan.schema().as_arrow()),
+        }
+    }
+
     /// The database and schema unqualified names resolve in.
     pub fn current(&self) -> (String, String) {
         let state = self.ctx.state();
@@ -1110,6 +1204,14 @@ fn parts(name: &ObjectName) -> Vec<String> {
             other => other.to_string(),
         })
         .collect()
+}
+
+/// A one-batch result.
+fn rows_of(batch: RecordBatch) -> Output {
+    Output::Rows {
+        schema: batch.schema(),
+        stream: Box::pin(futures::stream::iter([Ok(batch)])),
+    }
 }
 
 /// Maps an engine error to the Nova catalog. Messages name the failing

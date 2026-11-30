@@ -207,6 +207,8 @@ describe_stmt ::= DESCRIBE kind object_name
   (`name`, `database_name`, `schema_name`, `owner_role`, `created_at`,
   `comment`, then kind-specific columns). Anything more complex is a normal
   `SELECT` on `information_schema`.
+- Without `IN`, `SHOW DATABASES` lists the account, `SHOW SCHEMAS` the
+  current database and every other kind the current schema.
 - `LIKE` is case-insensitive. There is no `STARTS WITH`, `TERSE` or `FROM`.
 - Without `LIMIT`, the server limit applies. A truncated result carries a
   warning in the result metadata; it is never cut silently.

@@ -1,0 +1,567 @@
+//! Discovery: the `information_schema` views, `SHOW <kinds>` and `DESCRIBE
+//! TABLE | VIEW` (grammar/ddl.md §7, NSQL-SHOW-001..005).
+//!
+//! Every row comes from [`NovaSession::readable_tables`], so discovery shows
+//! what the active role may read and nothing more: a table the role has no
+//! grant on is absent, and a column shows the type and nullability a read
+//! returns under the role's policy. A database or schema appears only when
+//! it holds such a table.
+//!
+//! - `<db>.information_schema.<view>` (or `information_schema.<view>` in the
+//!   current database) is lowered to a per-statement table
+//!   `"nova$info"."s"."i<N>"` holding the view's rows for that database.
+//!   After planning, the scan gets the written name back. The role's policy
+//!   does not apply to it, because its rows are already the role's.
+//! - `SHOW <kinds>` returns the rows and columns of the matching view, cut
+//!   by `IN`, `LIKE` (case-insensitive) and `LIMIT`. The server limit caps
+//!   every result; a result it cuts carries [`WARNING`] in its schema
+//!   metadata.
+//! - `DESCRIBE TABLE | VIEW t` returns one row per column, as the `columns`
+//!   view does for `t`; a table the role may not read is
+//!   `NOVA_PERMISSION_DENIED`, as a `SELECT` of it is.
+//!
+//! `owner_role`, `created_at` and `comment` are `NULL` until the Nova object
+//! store records them.
+
+use std::ops::ControlFlow;
+use std::sync::Arc;
+
+use arrow::array::{
+    Array, ArrayRef, BooleanArray, Int64Array, RecordBatch, StringArray, TimestampMicrosecondArray,
+};
+use arrow::datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit};
+use async_trait::async_trait;
+use datafusion::catalog::{Session, TableProvider};
+use datafusion::common::TableReference;
+use datafusion::datasource::MemTable;
+use datafusion::logical_expr::{Expr, TableType};
+use datafusion::physical_plan::ExecutionPlan;
+use sqlparser::ast::{
+    Ident, ObjectName, ObjectNamePart, Query, TableAlias, TableFactor, VisitMut, VisitorMut,
+};
+
+use crate::ast::{Scope, Show};
+use crate::error::{ErrorCode, NovaError, Result};
+
+use super::ListedTable;
+
+/// The catalog and schema per-statement `information_schema` tables live in.
+pub(crate) const CATALOG: &str = "nova$info";
+const SCHEMA: &str = "s";
+/// The schema name a query writes.
+const INFORMATION_SCHEMA: &str = "information_schema";
+
+/// Schema metadata key of a result's warning, for example a truncation.
+pub const WARNING: &str = "nova.warning";
+
+/// The rows `SHOW` returns when it has no `LIMIT`, and at most otherwise.
+pub const SERVER_LIMIT: usize = 10_000;
+
+/// The views of `information_schema`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum View {
+    Databases,
+    Schemata,
+    Tables,
+    Views,
+    Columns,
+}
+
+impl View {
+    const ALL: [View; 5] = [
+        View::Databases,
+        View::Schemata,
+        View::Tables,
+        View::Views,
+        View::Columns,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            View::Databases => "databases",
+            View::Schemata => "schemata",
+            View::Tables => "tables",
+            View::Views => "views",
+            View::Columns => "columns",
+        }
+    }
+
+    fn named(name: &str) -> Option<View> {
+        View::ALL.into_iter().find(|v| v.name() == name)
+    }
+
+    /// The view `SHOW <kind>` returns.
+    fn of_show(kind: &[&str]) -> Option<View> {
+        Some(match kind {
+            ["DATABASES"] => View::Databases,
+            ["SCHEMAS"] => View::Schemata,
+            ["TABLES"] => View::Tables,
+            ["VIEWS"] => View::Views,
+            ["COLUMNS"] => View::Columns,
+            _ => return None,
+        })
+    }
+
+    /// The view's columns: `name`, the names of its container, the common
+    /// columns, then its own.
+    fn schema(self) -> SchemaRef {
+        let text = |n: &str, null: bool| Field::new(n, DataType::Utf8, null);
+        let mut fields = vec![text("name", false)];
+        match self {
+            View::Databases => {}
+            View::Schemata => fields.push(text("database_name", false)),
+            View::Tables | View::Views | View::Columns => {
+                fields.push(text("database_name", false));
+                fields.push(text("schema_name", false));
+            }
+        }
+        if self == View::Columns {
+            fields.extend([
+                text("table_name", false),
+                Field::new("ordinal_position", DataType::Int64, false),
+                text("data_type", false),
+                Field::new("is_nullable", DataType::Boolean, false),
+                text("comment", true),
+            ]);
+        } else {
+            fields.extend([
+                text("owner_role", true),
+                Field::new(
+                    "created_at",
+                    DataType::Timestamp(TimeUnit::Microsecond, Some("UTC".into())),
+                    true,
+                ),
+                text("comment", true),
+            ]);
+        }
+        Arc::new(Schema::new(fields))
+    }
+}
+
+/// One row of a view, before it is cut by scope.
+struct Row {
+    database: String,
+    schema: Option<String>,
+    table: Option<String>,
+    /// `name`, then the view's own text columns after the container names.
+    name: String,
+    column: Option<ColumnRow>,
+}
+
+struct ColumnRow {
+    ordinal: i64,
+    data_type: String,
+    nullable: bool,
+}
+
+/// The rows of `view` over the role's readable tables, in name order.
+fn rows(view: View, tables: &[ListedTable]) -> Vec<Row> {
+    let mut out: Vec<Row> = vec![];
+    for t in tables {
+        let row = |name: String, schema: Option<&str>, table: Option<&str>| Row {
+            database: t.database.clone(),
+            schema: schema.map(str::to_owned),
+            table: table.map(str::to_owned),
+            name,
+            column: None,
+        };
+        match view {
+            View::Databases => {
+                if out.last().map(|r| &r.name) != Some(&t.database) {
+                    out.push(row(t.database.clone(), None, None));
+                }
+            }
+            View::Schemata => {
+                let last = out.last().map(|r| (&r.database, &r.name));
+                if last != Some((&t.database, &t.schema)) {
+                    out.push(row(t.schema.clone(), None, None));
+                }
+            }
+            View::Tables if t.table_type == "TABLE" => {
+                out.push(row(t.name.clone(), Some(&t.schema), None));
+            }
+            View::Views if t.table_type == "VIEW" => {
+                out.push(row(t.name.clone(), Some(&t.schema), None));
+            }
+            View::Columns => {
+                for (i, f) in t.columns.fields().iter().enumerate() {
+                    let mut r = row(f.name().clone(), Some(&t.schema), Some(&t.name));
+                    r.column = Some(ColumnRow {
+                        ordinal: i as i64 + 1,
+                        data_type: super::types::type_name(f),
+                        nullable: f.is_nullable(),
+                    });
+                    out.push(r);
+                }
+            }
+            View::Tables | View::Views => {}
+        }
+    }
+    // The schemata of a database are listed once each, whatever their order
+    // among the database's tables.
+    if view == View::Schemata {
+        out.sort_by(|a, b| (&a.database, &a.name).cmp(&(&b.database, &b.name)));
+        out.dedup_by(|a, b| a.database == b.database && a.name == b.name);
+    }
+    out
+}
+
+/// The rows as a batch of `view`.
+fn batch(view: View, rows: &[Row]) -> Result<RecordBatch> {
+    let schema = view.schema();
+    let text = |f: &dyn Fn(&Row) -> Option<String>| -> ArrayRef {
+        Arc::new(StringArray::from(rows.iter().map(f).collect::<Vec<_>>()))
+    };
+    let mut columns: Vec<ArrayRef> = vec![text(&|r| Some(r.name.clone()))];
+    match view {
+        View::Databases => {}
+        View::Schemata => columns.push(text(&|r| Some(r.database.clone()))),
+        View::Tables | View::Views => {
+            columns.push(text(&|r| Some(r.database.clone())));
+            columns.push(text(&|r| r.schema.clone()));
+        }
+        View::Columns => {
+            columns.push(text(&|r| Some(r.database.clone())));
+            columns.push(text(&|r| r.schema.clone()));
+            columns.push(text(&|r| r.table.clone()));
+            let col = |r: &Row| r.column.as_ref().map(|c| (c.ordinal, c.nullable));
+            columns.push(Arc::new(Int64Array::from(
+                rows.iter()
+                    .map(|r| col(r).map_or(0, |c| c.0))
+                    .collect::<Vec<_>>(),
+            )));
+            columns.push(text(&|r| r.column.as_ref().map(|c| c.data_type.clone())));
+            columns.push(Arc::new(BooleanArray::from(
+                rows.iter()
+                    .map(|r| col(r).is_some_and(|c| c.1))
+                    .collect::<Vec<_>>(),
+            )));
+        }
+    }
+    if view != View::Columns {
+        columns.push(Arc::new(StringArray::new_null(rows.len())));
+        columns.push(Arc::new(
+            TimestampMicrosecondArray::new_null(rows.len()).with_timezone("UTC"),
+        ));
+    }
+    columns.push(Arc::new(StringArray::new_null(rows.len())));
+    RecordBatch::try_new(schema, columns).map_err(|e| super::engine_error(e.into()))
+}
+
+/// The rows of a view inside one scope, as `SHOW ... IN` cuts them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Within {
+    Account,
+    Database(String),
+    Schema(String, String),
+    Table(String, String, String),
+}
+
+impl Within {
+    fn holds(&self, r: &Row) -> bool {
+        match self {
+            Within::Account => true,
+            Within::Database(d) => &r.database == d,
+            Within::Schema(d, s) => &r.database == d && r.schema.as_ref() == Some(s),
+            Within::Table(d, s, t) => {
+                &r.database == d && r.schema.as_ref() == Some(s) && r.table.as_ref() == Some(t)
+            }
+        }
+    }
+}
+
+/// An `information_schema` view, read by one statement. Its rows are
+/// already the active role's, so no table policy applies to it.
+#[derive(Debug)]
+pub(crate) struct Information(MemTable);
+
+impl Information {
+    /// Whether a provider is one of these.
+    pub(crate) fn is(provider: &dyn TableProvider) -> bool {
+        (provider as &dyn std::any::Any).is::<Information>()
+    }
+}
+
+#[async_trait]
+impl TableProvider for Information {
+    fn schema(&self) -> SchemaRef {
+        self.0.schema()
+    }
+
+    fn table_type(&self) -> TableType {
+        TableType::View
+    }
+
+    async fn scan(
+        &self,
+        state: &dyn Session,
+        projection: Option<&[usize]>,
+        filters: &[Expr],
+        limit: Option<usize>,
+    ) -> datafusion::error::Result<Arc<dyn ExecutionPlan>> {
+        self.0.scan(state, projection, filters, limit).await
+    }
+}
+
+/// One `information_schema` view a statement reads.
+pub(crate) struct InfoRef {
+    /// The name the query wrote, resolved: `<db>.information_schema.<view>`.
+    pub name: TableReference,
+    database: String,
+    view: View,
+}
+
+struct Lower<'a> {
+    database: &'a str,
+    found: Vec<InfoRef>,
+    error: Option<NovaError>,
+}
+
+fn word(p: &ObjectNamePart) -> Option<String> {
+    match p {
+        ObjectNamePart::Identifier(Ident {
+            value,
+            quote_style: None,
+            ..
+        }) => Some(value.to_lowercase()),
+        ObjectNamePart::Identifier(id) => Some(id.value.clone()),
+        _ => None,
+    }
+}
+
+impl VisitorMut for Lower<'_> {
+    type Break = ();
+
+    fn post_visit_table_factor(&mut self, t: &mut TableFactor) -> ControlFlow<()> {
+        let TableFactor::Table {
+            name, alias, args, ..
+        } = t
+        else {
+            return ControlFlow::Continue(());
+        };
+        if args.is_some() {
+            return ControlFlow::Continue(());
+        }
+        let parts: Option<Vec<String>> = name.0.iter().map(word).collect();
+        let (database, view) = match parts.as_deref() {
+            Some([s, v]) if s == INFORMATION_SCHEMA => (self.database.to_owned(), v.clone()),
+            Some([d, s, v]) if s == INFORMATION_SCHEMA => (d.clone(), v.clone()),
+            _ => return ControlFlow::Continue(()),
+        };
+        let Some(known) = View::named(&view) else {
+            self.error = Some(
+                NovaError::new(
+                    ErrorCode::ObjectNotFound,
+                    format!("information_schema has no view {view}"),
+                )
+                .with_hint("its views are databases, schemata, tables, views and columns"),
+            );
+            return ControlFlow::Break(());
+        };
+        if alias.is_none() {
+            *alias = Some(TableAlias {
+                explicit: true,
+                at: None,
+                name: Ident::new(view.clone()),
+                columns: vec![],
+            });
+        }
+        let n = self.found.len();
+        *name = ObjectName(
+            [CATALOG, SCHEMA, &format!("i{n}")]
+                .into_iter()
+                .map(|p| ObjectNamePart::Identifier(Ident::with_quote('"', p)))
+                .collect(),
+        );
+        self.found.push(InfoRef {
+            name: TableReference::full(database.as_str(), INFORMATION_SCHEMA, view.as_str()),
+            database,
+            view: known,
+        });
+        ControlFlow::Continue(())
+    }
+}
+
+/// Replaces each `information_schema` view `query` reads; returns them in
+/// order. `database` is the current database.
+pub(crate) fn lower(query: &mut Query, database: &str) -> Result<Vec<InfoRef>> {
+    let mut l = Lower {
+        database,
+        found: vec![],
+        error: None,
+    };
+    let _ = query.visit(&mut l);
+    match l.error {
+        Some(e) => Err(e),
+        None => Ok(l.found),
+    }
+}
+
+/// Registers the statement's views as `i<N>` of the per-statement schema.
+pub(crate) fn register(
+    ctx: &datafusion::prelude::SessionContext,
+    found: &[InfoRef],
+    tables: &[ListedTable],
+) -> Result<()> {
+    let schema = super::travel::scratch_schema(ctx, CATALOG, SCHEMA);
+    for (n, info) in found.iter().enumerate() {
+        let within = Within::Database(info.database.clone());
+        let rows: Vec<Row> = rows(info.view, tables)
+            .into_iter()
+            .filter(|r| info.view == View::Databases || within.holds(r))
+            .collect();
+        let batch = batch(info.view, &rows)?;
+        let table =
+            MemTable::try_new(batch.schema(), vec![vec![batch]]).map_err(super::engine_error)?;
+        schema
+            .register_table(format!("i{n}"), Arc::new(Information(table)))
+            .map_err(super::engine_error)?;
+    }
+    Ok(())
+}
+
+/// Drops the statement's views.
+pub(crate) fn clear(ctx: &datafusion::prelude::SessionContext) {
+    let schema = super::travel::scratch_schema(ctx, CATALOG, SCHEMA);
+    for name in schema.table_names() {
+        let _ = schema.deregister_table(&name);
+    }
+}
+
+/// The rows of `SHOW`, and whether the server limit cut them. `current` is
+/// the current database and schema; `tables` the role's readable tables.
+pub(crate) fn show(
+    show: &Show,
+    current: (&str, &str),
+    tables: &[ListedTable],
+    server_limit: usize,
+) -> Result<RecordBatch> {
+    let kind = show.kind.join(" ");
+    let Some(view) = View::of_show(&show.kind) else {
+        return Err(NovaError::new(
+            ErrorCode::FeatureUnsupported,
+            format!("SHOW {kind} is not served yet"),
+        ));
+    };
+    let within = within(view, &kind, show.scope.as_ref(), current)?;
+    let mut rows: Vec<Row> = rows(view, tables)
+        .into_iter()
+        .filter(|r| view == View::Databases || within.holds(r))
+        .collect();
+    if let Some(pattern) = &show.like {
+        let names = StringArray::from(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>());
+        let matched = arrow::compute::kernels::comparison::ilike(
+            &names,
+            &StringArray::new_scalar(pattern.as_str()),
+        )
+        .map_err(|e| super::engine_error(e.into()))?;
+        let mut i = 0;
+        rows.retain(|_| {
+            let keep = matched.is_valid(i) && matched.value(i);
+            i += 1;
+            keep
+        });
+    }
+    let limit = show.limit.map_or(server_limit, |l| {
+        usize::try_from(l).map_or(server_limit, |l| l.min(server_limit))
+    });
+    let cut_by_server =
+        rows.len() > server_limit && show.limit.is_none_or(|l| l as usize > server_limit);
+    rows.truncate(limit);
+    let batch = batch(view, &rows)?;
+    if !cut_by_server {
+        return Ok(batch);
+    }
+    let warning = format!(
+        "the result was cut at the server limit of {server_limit} rows; narrow it with LIKE or IN"
+    );
+    let schema = Schema::new(batch.schema().fields().clone()).with_metadata(
+        std::collections::HashMap::from([(WARNING.to_owned(), warning)]),
+    );
+    batch
+        .with_schema(Arc::new(schema))
+        .map_err(|e| super::engine_error(e.into()))
+}
+
+/// The scope `SHOW <kind>` reads. Without `IN`, `SHOW DATABASES` reads the
+/// account, `SHOW SCHEMAS` the current database and the other kinds the
+/// current schema.
+fn within(
+    view: View,
+    kind: &str,
+    scope: Option<&Scope>,
+    (database, schema): (&str, &str),
+) -> Result<Within> {
+    let names = |n: &ObjectName| -> Vec<String> { n.0.iter().filter_map(word).collect() };
+    let refused = || {
+        NovaError::new(
+            ErrorCode::SyntaxError,
+            format!(
+                "SHOW {kind} takes IN {}",
+                match view {
+                    View::Databases => "ACCOUNT",
+                    View::Schemata => "ACCOUNT or IN DATABASE",
+                    View::Tables | View::Views => "ACCOUNT, IN DATABASE or IN SCHEMA",
+                    View::Columns => "ACCOUNT, IN DATABASE, IN SCHEMA or IN TABLE",
+                }
+            ),
+        )
+    };
+    let too_long = |what: &str| {
+        NovaError::new(
+            ErrorCode::SyntaxError,
+            format!("the {what} name has too many parts"),
+        )
+    };
+    Ok(match (view, scope) {
+        (View::Databases, None) | (_, Some(Scope::Account)) => Within::Account,
+        (View::Schemata, None) => Within::Database(database.to_owned()),
+        (_, None) => Within::Schema(database.to_owned(), schema.to_owned()),
+        (View::Databases, Some(_)) => return Err(refused()),
+        (_, Some(Scope::Database(n))) => match names(n).as_slice() {
+            [d] => Within::Database(d.clone()),
+            _ => return Err(too_long("database")),
+        },
+        (View::Schemata, Some(_)) => return Err(refused()),
+        (_, Some(Scope::Schema(n))) => match names(n).as_slice() {
+            [s] => Within::Schema(database.to_owned(), s.clone()),
+            [d, s] => Within::Schema(d.clone(), s.clone()),
+            _ => return Err(too_long("schema")),
+        },
+        (View::Columns, Some(Scope::Table(n))) => match names(n).as_slice() {
+            [t] => Within::Table(database.to_owned(), schema.to_owned(), t.clone()),
+            [s, t] => Within::Table(database.to_owned(), s.clone(), t.clone()),
+            [d, s, t] => Within::Table(d.clone(), s.clone(), t.clone()),
+            _ => return Err(too_long("table")),
+        },
+        (_, Some(_)) => return Err(refused()),
+    })
+}
+
+/// The rows of `DESCRIBE TABLE | VIEW`: one per column of `columns`, the
+/// schema a read of the table returns under the role's policy.
+pub(crate) fn describe(columns: &Schema) -> Result<RecordBatch> {
+    let fields = columns.fields();
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("name", DataType::Utf8, false),
+        Field::new("data_type", DataType::Utf8, false),
+        Field::new("is_nullable", DataType::Boolean, false),
+        Field::new("comment", DataType::Utf8, true),
+    ]));
+    RecordBatch::try_new(
+        schema,
+        vec![
+            Arc::new(StringArray::from_iter_values(
+                fields.iter().map(|f| f.name().as_str()),
+            )),
+            Arc::new(StringArray::from_iter_values(
+                fields.iter().map(|f| super::types::type_name(f)),
+            )),
+            Arc::new(BooleanArray::from(
+                fields.iter().map(|f| f.is_nullable()).collect::<Vec<_>>(),
+            )),
+            Arc::new(StringArray::new_null(fields.len())),
+        ],
+    )
+    .map_err(|e| super::engine_error(e.into()))
+}
