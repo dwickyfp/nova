@@ -39,10 +39,19 @@ impl TablePolicy {
     }
 }
 
-/// Resolves the policies for a table under the active role. Implemented by
-/// the Nova policy engine; errors fail the query.
+/// The Nova privilege and policy store as the planner sees it.
+/// Implemented by the Nova policy engine; errors fail the statement.
 pub trait PolicyProvider: Send + Sync + Debug {
+    /// The policies for a table under the active role.
     fn table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy>;
+
+    /// Whether `user` may activate `role`: granted directly or through the
+    /// role hierarchy. `false` for a role that does not exist.
+    fn may_activate(&self, user: &str, role: &str) -> Result<bool>;
+
+    /// The revision of the store the answers come from; it changes with
+    /// every grant, revoke and policy change.
+    fn revision(&self) -> Result<String>;
 }
 
 fn refused(table: &TableReference) -> NovaError {

@@ -746,8 +746,18 @@ unqualified names in `d.public`, and `USE SCHEMA s` or `USE SCHEMA d.s` in
 that schema. Both fail with `NOVA_OBJECT_NOT_FOUND` and leave the session
 unchanged when the target does not exist. `CURRENT_DATABASE()` and
 `CURRENT_SCHEMA()` follow them, and an unresolved name is never looked up in
-another schema. `USE ROLE` waits for the Nova policy store, since it must
-check the role's grants.
+another schema. `USE ROLE r` activates `r` when the policy store
+(`PolicyProvider::may_activate`) grants it to the signed-in user, directly or
+through the role hierarchy. An unquoted name folds to lower case. A role that
+is not granted, or does not exist, is the same `NOVA_PERMISSION_DENIED`. A
+session without a store or a user refuses every `USE ROLE`. A store error
+fails the statement. Each refusal leaves the active role unchanged
+(NSQL-SESS-001). `DESCRIBE SESSION` returns one `(property, value)` row each
+for the user, the one active role (`NULL` when none), the database, the
+schema, the time zone, the policy store revision and every other session
+parameter set (NSQL-SHOW-007). The production store is the PostgreSQL
+privilege store of ADR-003 D1. Re-checking an active role when the revision
+changes waits for that store and its security context version.
 
 `ALTER SESSION SET` checks every value before applying any, so a failed
 statement leaves the session unchanged, and `ALTER SESSION UNSET` restores

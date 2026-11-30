@@ -50,6 +50,21 @@ impl PolicyProvider for Rules {
             }),
         }
     }
+
+    /// alice holds analyst and auditor; "Mixed" is a quoted role name.
+    fn may_activate(&self, user: &str, role: &str) -> nova_sql::error::Result<bool> {
+        if role == "unreachable" {
+            return Err(NovaError::new(
+                ErrorCode::StorageUnavailable,
+                "the policy store cannot be reached",
+            ));
+        }
+        Ok(user == "alice" && matches!(role, "analyst" | "auditor" | "Mixed"))
+    }
+
+    fn revision(&self) -> nova_sql::error::Result<String> {
+        Ok("r42".into())
+    }
 }
 
 fn session(role: Option<&str>) -> NovaSession {
@@ -166,4 +181,147 @@ fn current_role_is_the_active_role() {
     let mut s = NovaSession::new();
     s.set_role("admin");
     assert_eq!(s.role(), Some("admin"));
+}
+
+/// Runs statements in order on one session for `user` with `role` active;
+/// returns each statement's rows or error code.
+fn script(
+    user: Option<&str>,
+    role: Option<&str>,
+    statements: &[&str],
+) -> Vec<Result<Vec<String>, ErrorCode>> {
+    let user = user.map(str::to_owned);
+    let role = role.map(str::to_owned);
+    let statements: Vec<String> = statements.iter().map(|s| s.to_string()).collect();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let mut s = session(role.as_deref());
+            if let Some(u) = user {
+                s.set_user(u);
+            }
+            statements
+                .iter()
+                .map(|sql| {
+                    rt.block_on(s.execute(sql))
+                        .map(|b| show(&b))
+                        .map_err(|e| e.code)
+                })
+                .collect()
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// NSQL-SESS-001: `USE ROLE` switches the active role when it is granted;
+/// a role not granted, or one that does not exist, fails closed and leaves
+/// the session as it was.
+#[test]
+fn nsql_sess_001_use_role_switches_only_to_granted_roles() {
+    let out = script(
+        Some("alice"),
+        Some("analyst"),
+        &[
+            "select name from emp order by name",
+            "use role auditor",
+            "select current_role(), name from emp order by salary",
+            "use role admin",
+            "use role no_such_role",
+            "select current_role()",
+            "use role \"Mixed\"",
+            "select current_role()",
+            "use role unreachable",
+            "select current_role()",
+        ],
+    );
+    assert_eq!(out[0], Ok(vec!["ana".into(), "bo".into()]));
+    assert_eq!(out[1], Ok(vec![]));
+    assert_eq!(
+        out[2],
+        Ok(vec![
+            "auditor|***".into(),
+            "auditor|***".into(),
+            "auditor|***".into()
+        ])
+    );
+    // Not granted and not existing are the same refusal.
+    assert_eq!(out[3], Err(ErrorCode::PermissionDenied));
+    assert_eq!(out[4], Err(ErrorCode::PermissionDenied));
+    assert_eq!(out[5], Ok(vec!["auditor".into()]));
+    // A quoted role keeps its case.
+    assert_eq!(out[6], Ok(vec![]));
+    assert_eq!(out[7], Ok(vec!["Mixed".into()]));
+    // A store that cannot answer fails the statement, not open.
+    assert_eq!(out[8], Err(ErrorCode::StorageUnavailable));
+    assert_eq!(out[9], Ok(vec!["Mixed".into()]));
+
+    // Without a signed-in user there is nobody to check grants for.
+    let out = script(
+        None,
+        Some("analyst"),
+        &["use role auditor", "select current_role()"],
+    );
+    assert_eq!(out[0], Err(ErrorCode::PermissionDenied));
+    assert_eq!(out[1], Ok(vec!["analyst".into()]));
+}
+
+/// NSQL-SHOW-007: `DESCRIBE SESSION` shows exactly one active role and the
+/// policy revision.
+#[test]
+fn nsql_show_007_describe_session() {
+    let out = script(
+        Some("alice"),
+        Some("analyst"),
+        &[
+            "describe session",
+            "use role auditor",
+            "alter session set timezone = 'Asia/Jakarta'",
+            "describe session",
+        ],
+    );
+    let before = out[0].clone().unwrap();
+    assert!(before.contains(&"USER|alice".to_string()), "{before:?}");
+    assert!(before.contains(&"ROLE|analyst".to_string()), "{before:?}");
+    assert!(
+        before.contains(&"POLICY_REVISION|r42".to_string()),
+        "{before:?}"
+    );
+    let after = out[3].clone().unwrap();
+    let roles: Vec<_> = after.iter().filter(|r| r.starts_with("ROLE|")).collect();
+    assert_eq!(roles, ["ROLE|auditor"]);
+    assert!(
+        after.contains(&"TIMEZONE|Asia/Jakarta".to_string()),
+        "{after:?}"
+    );
+    assert!(after.contains(&"DATABASE|nova".to_string()), "{after:?}");
+    assert!(after.contains(&"SCHEMA|public".to_string()), "{after:?}");
+
+    // No active role is shown as NULL, never as another role.
+    let out = script(Some("alice"), None, &["describe session"]);
+    assert!(out[0].clone().unwrap().contains(&"ROLE|NULL".to_string()));
+}
+
+fn show(batches: &[RecordBatch]) -> Vec<String> {
+    let options = FormatOptions::default().with_null("NULL");
+    let mut rows = Vec::new();
+    for b in batches {
+        let fmts: Vec<_> = b
+            .columns()
+            .iter()
+            .map(|c| ArrayFormatter::try_new(c.as_ref(), &options).unwrap())
+            .collect();
+        for r in 0..b.num_rows() {
+            rows.push(
+                fmts.iter()
+                    .map(|f| f.value(r).to_string())
+                    .collect::<Vec<_>>()
+                    .join("|"),
+            );
+        }
+    }
+    rows
 }

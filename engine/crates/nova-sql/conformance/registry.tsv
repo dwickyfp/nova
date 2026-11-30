@@ -41,8 +41,8 @@ NSQL-SHOW-003	v1	pending	-	A-W3
 NSQL-SHOW-004	v1	pending	-	C-W2
 NSQL-SHOW-005	v1	pending	-	A-W3
 NSQL-SHOW-006	v1	pass	tests/frontend.rs	-
-NSQL-SHOW-007	v1	pending	-	A-W2
-NSQL-SESS-001	v1	pending	-	A-W2
+NSQL-SHOW-007	v1	pass	tests/policy.rs	-
+NSQL-SESS-001	v1	pass	tests/policy.rs	-
 NSQL-SESS-002	v1	pass	tests/frontend.rs	-
 NSQL-SESS-003	v1	pass	tests/session.rs	-
 NSQL-SESS-004	v1	pass	tests/frontend.rs	-
