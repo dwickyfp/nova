@@ -2,8 +2,8 @@
 //! per planned group of row-group ranges (Master spec §6.3, steps 10-12).
 
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use datafusion::arrow::compute::{CastOptions, cast_with_options};
@@ -24,7 +24,7 @@ use datafusion::physical_plan::{
 };
 use futures::{StreamExt, TryStreamExt, stream};
 use iceberg::Runtime;
-use iceberg::arrow::{ArrowReaderBuilder, ArrowReaderOptions, ParquetReadOptions};
+use iceberg::arrow::{ArrowReaderBuilder, ArrowReaderOptions, ParquetReadOptions, ScanMetrics};
 
 use ballista_core::execution_plans::plan_algebra::{
     PartitionSliceable, PartitionSliceableResolver,
@@ -178,9 +178,10 @@ impl ExecutionPlan for NovaDistributedIcebergScanExec {
         })?;
         let table = self.descriptor.table.as_ref().expect("validated");
 
-        // Storage is resolved here, from this process's own profiles.
+        // Storage is resolved here, from this process's own profiles. A vended
+        // profile loads the table's credentials when the stream first polls.
         let profiles = StorageProfiles::from_config(context.session_config())?;
-        let file_io = profiles.file_io_for(&table.storage_profile, &table.metadata_location)?;
+        profiles.check_location(&table.storage_profile, &table.metadata_location)?;
 
         let decoder = TaskDecoder::new(&self.descriptor)?;
         let mut tasks = Vec::with_capacity(part.work.len());
@@ -205,14 +206,27 @@ impl ExecutionPlan for NovaDistributedIcebergScanExec {
                     .build(),
             )
             .build();
-        let reader = ArrowReaderBuilder::new(file_io, runtime)
-            .with_options(options)
-            .build();
-        let result = reader
-            .read(Box::pin(stream::iter(tasks.into_iter().map(Ok))))
-            .map_err(ice)?;
-        let scan_metrics = result.metrics().clone();
-        let batches = result.stream();
+        let scan_metrics: Arc<OnceLock<ScanMetrics>> = Arc::new(OnceLock::new());
+        let opened = {
+            let scan_metrics = scan_metrics.clone();
+            let (profile, ident, location) = (
+                table.storage_profile.clone(),
+                table.table_ident.clone(),
+                table.metadata_location.clone(),
+            );
+            async move {
+                let file_io = profiles.table_file_io(&profile, &ident, &location).await?;
+                let reader = ArrowReaderBuilder::new(file_io, runtime)
+                    .with_options(options)
+                    .build();
+                let result = reader
+                    .read(Box::pin(stream::iter(tasks.into_iter().map(Ok))))
+                    .map_err(ice)?;
+                let _ = scan_metrics.set(result.metrics().clone());
+                Ok::<_, DataFusionError>(result.stream().map_err(ice))
+            }
+        };
+        let batches = Box::pin(stream::once(opened).try_flatten());
 
         let schema = self.schema.clone();
         let rows = Arc::new(AtomicU64::new(0));
@@ -232,7 +246,6 @@ impl ExecutionPlan for NovaDistributedIcebergScanExec {
                 let _timer = baseline.elapsed_compute().timer();
                 batches.poll_next_unpin(cx)
             })
-            .map_err(ice)
             .and_then(move |batch| {
                 let out = conform(&schema, batch);
                 if let Ok(b) = &out {
@@ -273,18 +286,18 @@ impl ExecutionPlan for NovaDistributedIcebergScanExec {
             elapsed_micros: 0,
             bytes_read: 0,
         };
-        let scan_totals = scan_metrics.clone();
         let finish = stream::once(async move {
+            let bytes_read = scan_metrics.get().map_or(0, ScanMetrics::bytes_read);
             baseline.record_output(rows.load(Ordering::Relaxed) as usize);
             wall.add_duration(started.elapsed());
-            bytes.add(scan_totals.bytes_read() as usize);
+            bytes.add(bytes_read as usize);
             baseline.done();
             if let Some(sink) = sink {
                 let mut evidence = evidence;
                 evidence.rows = rows.load(Ordering::Relaxed);
                 evidence.batches = batches_seen.load(Ordering::Relaxed);
                 evidence.elapsed_micros = started.elapsed().as_micros();
-                evidence.bytes_read = scan_metrics.bytes_read();
+                evidence.bytes_read = bytes_read;
                 sink.record(&evidence);
             }
         })

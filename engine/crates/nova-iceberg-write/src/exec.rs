@@ -85,6 +85,10 @@ pub struct WriteBinding {
     /// target file size). No credentials: storage comes from the profile.
     #[prost(btree_map = "string, string", tag = "11")]
     pub write_properties: BTreeMap<String, String>,
+    /// The target table (`namespace.name`). A vended storage profile loads this
+    /// table's credentials in the write task; the binding never carries them.
+    #[prost(string, tag = "12")]
+    pub table_ident: String,
 }
 
 /// Table properties a write task reads (see [`files::WriteOptions`]).
@@ -133,6 +137,7 @@ impl WriteBinding {
             global_partitions: vec![],
             total_partitions: 0,
             write_properties,
+            table_ident: txn.ident.to_string(),
         })
     }
 }
@@ -298,9 +303,10 @@ impl ExecutionPlan for NovaIcebergWriteExec {
                 )));
             }
         };
-        // Storage keys come from this executor's own profiles.
+        // Storage access comes from this executor's own profiles: a keyed
+        // profile, or credentials the catalog vends to this process for the table.
         let profiles = StorageProfiles::from_config(context.session_config())?;
-        let io = profiles.file_io_for(&b.storage_profile, &b.write_prefix)?;
+        profiles.check_location(&b.storage_profile, &b.write_prefix)?;
         let executor = context
             .session_config()
             .get_extension::<ExecutorIdentity>()
@@ -308,6 +314,9 @@ impl ExecutionPlan for NovaIcebergWriteExec {
         let mut input = self.input.execute(partition, context)?;
         let partition = global;
         let fut = async move {
+            let io = profiles
+                .table_file_io(&b.storage_profile, &b.table_ident, &b.write_prefix)
+                .await?;
             let schema: Schema = serde_json::from_str(&b.iceberg_schema_json).map_err(dfe)?;
             let schema = Arc::new(schema);
             let spec: PartitionSpec = serde_json::from_str(&b.partition_spec_json).map_err(dfe)?;
