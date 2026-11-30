@@ -6,6 +6,8 @@ product behavior unless it says so.
 
 - [ADR-001: Engine strategy](ADR-001-engine-strategy.md): owner decisions and
   open questions.
+- [ADR-002: Nova SQL dialect](ADR-002-nova-sql-dialect.md): the public SQL
+  language of the planned Rust SQL frontend, a design target.
 - [Analysis](analysis/SUMMARY.md): summary, [plan](analysis/PLAN.md),
   [critique](analysis/CRITIQUE.md) and [gap against the codebase](analysis/GAP-VS-CURRENT.md).
 - [Spec source](source/README.md): the v2.0 draft spec, status proposal.
@@ -16,10 +18,10 @@ product behavior unless it says so.
 
 | Step | State | Evidence |
 |---|---|---|
-| S1 ADR and analysis | In review | This folder |
-| S2 Workload inventory | Code-derived inventory and extractor in review; query-history corpus and live table inventory pending | [WORKLOAD_INVENTORY](WORKLOAD_INVENTORY.md) |
+| S1 ADR and analysis | Merged (#272) | [ADR-001](ADR-001-engine-strategy.md) |
+| S2 Workload inventory | Code-derived inventory and extractor merged (#273); query-history corpus and live table inventory pending | [WORKLOAD_INVENTORY](WORKLOAD_INVENTORY.md) |
 | S3 Benchmark harness and baseline | Harness in review; baseline not run (stack down), not signed off | [BASELINE](BASELINE.md) |
-| S4 Engine Port | Not started | — |
-| S5 Type and error contract tests | Not started | — |
+| S4 Engine Port | QueryService group merged (#276); MySQL proxy (#278), Dataviz dataset service (#279) and catalog browsing (#281) groups in review | `backend/app/sql_frontend/engine/` |
+| S5 Type and error contract tests | Merged (#275); documents today's behavior only | `backend/tests/integration/sql_contract/` |
 
 The C1 exit gate is not met.

@@ -383,13 +383,11 @@ class QueryRepository:
                 parameters=parameters,
             )
         try:
-            async with db.user_conn(
-                username=username,
-                password=password,
-                database=None,
-            ) as conn:
+            from app.sql_frontend.engine import current_engine
+
+            async with current_engine().connect_as_caller(username, password) as session:
                 return await self._execute_on(
-                    conn,
+                    session.handle,
                     sql,
                     role=role,
                     database=database,

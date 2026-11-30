@@ -1,0 +1,285 @@
+# Query and expression grammar
+
+Target grammar from [ADR-002](../ADR-002-nova-sql-dialect.md). Notation and
+lexical rules are in [README.md](README.md).
+
+## 1. Query structure `[v1]`
+
+```ebnf
+query        ::= [ with_clause ] set_expr [ order_by ] [ limit_clause ]
+with_clause  ::= WITH [ RECURSIVE ] list(cte)
+cte          ::= identifier [ '(' list(column_name) ')' ] AS '(' query ')'
+
+set_expr     ::= select_core
+               | '(' query ')'
+               | set_expr set_op set_expr
+set_op       ::= UNION [ ALL ] [ BY NAME ]
+               | INTERSECT
+               | EXCEPT
+-- INTERSECT binds tighter than UNION and EXCEPT, which associate left.
+-- UNION BY NAME matches columns by name; a column missing on one side is NULL.
+
+select_core  ::= SELECT [ DISTINCT ] list(select_item)
+                 [ FROM list(from_item) ]
+                 [ WHERE expr ]
+                 [ group_by ]
+                 [ HAVING expr ]
+                 [ WINDOW list(identifier AS '(' window_spec ')') ]
+                 [ QUALIFY expr ]
+
+select_item  ::= expr [ [ AS ] identifier ]
+               | [ identifier '.' ] '*' star_modifiers
+star_modifiers ::= [ ILIKE string_literal | EXCLUDE '(' list(column_name) ')' ]
+                   [ REPLACE '(' list(expr AS column_name) ')' ]
+                   [ RENAME '(' list(column_name AS identifier) ')' ]
+-- ILIKE and EXCLUDE are mutually exclusive. The modifiers appear in this order.
+
+group_by     ::= GROUP BY ALL
+               | GROUP BY list(group_element)
+group_element ::= expr
+                | ROLLUP '(' list(expr) ')'
+                | CUBE '(' list(expr) ')'
+                | GROUPING SETS '(' list('(' [ list(expr) ] ')') ')'
+
+order_by     ::= ORDER BY list(expr [ ASC | DESC ] [ NULLS ( FIRST | LAST ) ])
+limit_clause ::= LIMIT expr [ OFFSET expr ]
+```
+
+Rules:
+
+- `GROUP BY ALL` groups by every select item that contains no aggregate or
+  window function.
+- `QUALIFY` filters on window function results after `WINDOW` is evaluated,
+  the same way `HAVING` filters after aggregation.
+- A CTE that refers to itself without `RECURSIVE` is an error with the hint
+  `add RECURSIVE`.
+- Default null ordering: `ASC NULLS LAST`, `DESC NULLS FIRST`.
+- `ORDER BY` and `GROUP BY` positions (`ORDER BY 1`) are accepted.
+- Without `ORDER BY`, row order is not defined, and `LIMIT` returns an
+  arbitrary subset.
+- Not part of the dialect: `TOP` (use `LIMIT`), `MINUS` (use `EXCEPT`),
+  `FETCH FIRST` (use `LIMIT`), `CONNECT BY` (use `WITH RECURSIVE`), pipe
+  operators, `SELECT INTO`.
+
+## 2. FROM items
+
+```ebnf
+from_item    ::= table_ref
+               | from_item join_type JOIN from_item join_condition
+               | from_item CROSS JOIN from_item
+               | from_item NATURAL join_type JOIN from_item          -- rejected, see below
+               | from_item ASOF JOIN from_item
+                   MATCH_CONDITION '(' expr asof_op expr ')'
+                   ( ON expr | USING '(' list(column_name) ')' )          -- [P2]
+               | from_item ',' LATERAL flatten_call [ alias ]            -- [v1]
+               | from_item ',' LATERAL '(' query ')' alias              -- [v1]
+               | from_item pivot_clause                                  -- [P2]
+               | from_item unpivot_clause                                -- [P2]
+join_type    ::= [ INNER ] | LEFT [ OUTER ] | RIGHT [ OUTER ] | FULL [ OUTER ]
+join_condition ::= ON expr | USING '(' list(column_name) ')'
+asof_op      ::= '>=' | '>' | '<=' | '<'
+
+table_ref    ::= object_name [ time_travel | changes_clause ] [ sample_clause ] [ alias ]
+               | dynamic_name [ alias ]
+               | '(' query ')' alias
+               | TABLE '(' table_function_call ')' [ alias ]
+               | stage_ref [ '(' FORMAT '=>' format_spec ')' ] [ alias ]  -- pipelines.md
+               | SEMANTIC_VIEW '(' semantic_view_query ')' [ alias ]       -- [P2]
+alias        ::= [ AS ] identifier [ '(' list(identifier) ')' ]
+
+table_function_call ::= identifier '(' [ list(named_arg) ] ')'
+named_arg    ::= identifier '=>' expr
+```
+
+- `NATURAL JOIN` is rejected (`NOVA_FEATURE_UNSUPPORTED`, hint: use `USING`):
+  it changes meaning silently when a column is added.
+- `INNER` is the default join type; writing `INNER JOIN` or `JOIN` is the same
+  join, because the keyword is optional, not a second spelling.
+- Table functions use named arguments only. Positional arguments to a table
+  function are an error.
+
+### 2.1 Time travel and change queries
+
+```ebnf
+time_travel    ::= ( AT | BEFORE ) '(' point ')'                  -- [v1]
+point          ::= SNAPSHOT '=>' integer_literal
+                 | TIMESTAMP '=>' expr                             -- must be TIMESTAMPTZ
+                 | OFFSET '=>' signed_duration
+                 | QUERY '=>' string_literal                       -- a Nova query ID
+
+changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
+                   AT '(' point ')' [ END '(' point ')' ]          -- [v1.x]
+```
+
+- `AT` reads the table as of the snapshot current at that point. `BEFORE`
+  reads the snapshot immediately before it. `QUERY` resolves to the snapshot
+  a past Nova query read or wrote.
+- A `TIMESTAMP` point must be a `TIMESTAMPTZ` value. A wall-clock
+  `TIMESTAMP` is `NOVA_TYPE_MISMATCH` with the hint
+  `write TIMESTAMPTZ '... +07:00'`. A point outside retention is
+  `NOVA_SNAPSHOT_EXPIRED`; Nova never substitutes the nearest newer snapshot.
+- `CHANGES` returns the row-level changes between two snapshots, with the
+  same metadata columns as a stream ([pipelines.md](pipelines.md)). `END`
+  defaults to the current snapshot.
+- These clauses are enforced by the admission validator before planning
+  ([ADR-002 §6](../ADR-002-nova-sql-dialect.md#6-implementation-design)):
+  DataFusion 55.3 plans them as a full scan of the current data.
+
+### 2.2 Sampling `[v1]`
+
+```ebnf
+sample_clause ::= SAMPLE '(' ( integer_literal ROWS | decimal_or_integer PERCENT ) ')'
+                  [ SEED '(' integer_literal ')' ]
+```
+
+`PERCENT` is row-level (each row independently). `SEED` makes the sample
+repeatable on the same snapshot. `TABLESAMPLE` and method keywords
+(`BERNOULLI`, `SYSTEM`, `BLOCK`) are not part of the dialect.
+
+### 2.3 Flatten `[v1]`
+
+```ebnf
+flatten_call ::= FLATTEN '(' INPUT '=>' expr
+                 [ ',' PATH '=>' string_literal ]
+                 [ ',' OUTER '=>' boolean_literal ]
+                 [ ',' RECURSIVE '=>' boolean_literal ]
+                 [ ',' MODE '=>' ( OBJECT | ARRAY | BOTH ) ] ')'
+```
+
+`FLATTEN` is a table function over a `VARIANT`, `ARRAY` or `MAP` value. Its
+output columns are `seq BIGINT`, `key VARCHAR`, `path VARCHAR`,
+`index BIGINT`, `value VARIANT` and `this VARIANT`. With `OUTER => TRUE` an
+empty or NULL input produces one row of NULLs. It is used as
+`, LATERAL FLATTEN(...)` or `TABLE(FLATTEN(...))`.
+
+### 2.4 Pivot and unpivot `[P2]`
+
+```ebnf
+pivot_clause   ::= PIVOT '(' aggregate_call FOR column_name IN '(' pivot_values ')' ')'
+                   [ alias ]
+pivot_values   ::= list(expr [ AS identifier ])
+                 | ANY [ ORDER BY list(expr [ ASC | DESC ]) ]
+                 | query
+unpivot_clause ::= UNPIVOT [ INCLUDE NULLS ]
+                   '(' identifier FOR identifier IN '(' list(column_name [ AS identifier ]) ')' ')'
+                   [ alias ]
+```
+
+`ANY` and subquery value lists fix the output columns at bind time on the
+snapshot being read. If the values change later, a stored view over the pivot
+is invalidated instead of changing shape.
+
+### 2.5 Window specification `[v1]`
+
+```ebnf
+window_call ::= function_call [ ( IGNORE | RESPECT ) NULLS ] OVER ( identifier | '(' window_spec ')' )
+window_spec ::= [ identifier ]
+                [ PARTITION BY list(expr) ]
+                [ order_by ]
+                [ frame ]
+frame       ::= ( ROWS | RANGE | GROUPS ) ( frame_bound | BETWEEN frame_bound AND frame_bound )
+frame_bound ::= UNBOUNDED PRECEDING | UNBOUNDED FOLLOWING | CURRENT ROW
+              | expr PRECEDING | expr FOLLOWING
+```
+
+`IGNORE NULLS` applies to `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE` and
+`NTH_VALUE`. The implicit frame with `ORDER BY` is
+`RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`; Studio suggests writing
+the frame explicitly.
+
+## 3. Expressions `[v1]`
+
+```ebnf
+expr ::= literal | parameter | column_ref | '(' expr ')' | '(' query ')'
+       | unary_op expr | expr binary_op expr
+       | expr '::' data_type
+       | CAST '(' expr AS data_type ')'
+       | TRY_CAST '(' expr AS data_type ')'
+       | expr variant_path
+       | expr [ NOT ] ( LIKE | ILIKE ) expr
+       | expr [ NOT ] ( LIKE | ILIKE ) ( ANY | ALL ) '(' list(expr) ')'
+       | expr [ NOT ] BETWEEN expr AND expr
+       | expr [ NOT ] IN '(' ( list(expr) | query ) ')'
+       | expr IS [ NOT ] NULL
+       | expr IS [ NOT ] DISTINCT FROM expr
+       | expr IS [ NOT ] ( TRUE | FALSE )
+       | [ NOT ] EXISTS '(' query ')'
+       | case_expr
+       | function_call | aggregate_call | window_call
+       | array_constructor | struct_constructor
+       | interval_expr
+column_ref     ::= identifier [ '.' identifier [ '.' identifier [ '.' identifier ] ] ]
+                 -- column | rel.column | schema.rel.column | db.schema.rel.column
+case_expr      ::= CASE [ expr ] ( WHEN expr THEN expr )+ [ ELSE expr ] END
+function_call  ::= object_name '(' [ list(expr) | list(named_arg) ] ')'
+aggregate_call ::= identifier '(' [ DISTINCT ] [ list(expr) | '*' ] ')'
+                   [ WITHIN GROUP '(' order_by ')' ]
+                   [ FILTER '(' WHERE expr ')' ]
+array_constructor  ::= ARRAY_CONSTRUCT '(' [ list(expr) ] ')'
+struct_constructor ::= STRUCT_CONSTRUCT '(' [ list(identifier '=>' expr) ] ')'
+interval_expr  ::= INTERVAL signed_duration
+                 | INTERVAL integer_literal ( MONTH | MONTHS | YEAR | YEARS )
+```
+
+### 3.1 Operator precedence
+
+From highest to lowest:
+
+| Level | Operators | Associativity |
+|---|---|---|
+| 1 | `::`, variant path `:` `.` `[ ]` | left |
+| 2 | unary `+` `-` | right |
+| 3 | `*` `/` `%` | left |
+| 4 | `+` `-` | left |
+| 5 | `\|\|` | left |
+| 6 | `=` `<>` `<` `<=` `>` `>=`, `IS`, `LIKE`, `ILIKE`, `BETWEEN`, `IN` | none |
+| 7 | `NOT` | right |
+| 8 | `AND` | left |
+| 9 | `OR` | left |
+
+- `!=` is not accepted; the one spelling is `<>`.
+- `-x::INT` casts `x` first, then negates.
+- Integer `/` integer returns `DECIMAL`, never a truncated integer; the result
+  scale follows the arithmetic table in the type contract. Division by zero
+  is `NOVA_DIVISION_BY_ZERO`.
+- Comparison chains (`a < b < c`) are a syntax error.
+
+### 3.2 Variant paths `[v1]`
+
+```ebnf
+variant_path ::= ':' path_key path_step*
+               | '[' expr ']' path_step*
+path_step    ::= '.' path_key | '[' expr ']'
+path_key     ::= unquoted_identifier | quoted_identifier
+```
+
+- `v:customer.address[0].city` and `v['customer']['address'][0]['city']` are
+  the same access. The result type is `VARIANT`; cast it to use it as another
+  type (`v:amount::DECIMAL(18,2)`).
+- Path keys are case-sensitive, unlike column names. `v:Customer` and
+  `v:customer` read different keys. A key that is not a valid identifier uses
+  double quotes: `v:"first name"`.
+- A missing key or out-of-range index returns SQL `NULL`. A JSON `null` stored
+  in the variant stays a variant null; `IS_VARIANT_NULL(v:x)` tells them apart.
+- Bracket access with an integer on an `ARRAY(T)` column returns `T`, with a
+  string on a `MAP(VARCHAR, T)` returns `T`, and on a `STRUCT` the dot form
+  `s.field` is used instead.
+
+### 3.3 Casts
+
+- `CAST(x AS T)` and `x::T` are one operation; `::` is the operator form.
+- `TRY_CAST` accepts every source and target pair that `CAST` accepts. It
+  returns `NULL` only when the value cannot be converted. Authorization,
+  storage and other errors still fail.
+- There is no implicit cast from strings to numbers, dates or timestamps.
+  Typed literals (`DATE '2026-11-30'`) or explicit casts are required.
+  Implicit widening between numeric types follows the type contract.
+
+### 3.4 Semantic view query `[P2]`
+
+```ebnf
+semantic_view_query ::= object_name
+                        [ DIMENSIONS list(identifier) ]
+                        [ METRICS list(identifier) ]
+                        [ WHERE expr ]
+```
