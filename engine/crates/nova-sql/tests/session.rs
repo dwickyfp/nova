@@ -128,10 +128,7 @@ fn nsql_name_002_no_search_path() {
         Err(ErrorCode::ObjectNotFound)
     );
     // A session without a policy store cannot check grants: refused.
-    assert_eq!(
-        run(&["use role analyst"]),
-        Err(ErrorCode::PermissionDenied)
-    );
+    assert_eq!(run(&["use role analyst"]), Err(ErrorCode::PermissionDenied));
 }
 
 /// Runs `statements` on one session; returns the last result's batches. A
