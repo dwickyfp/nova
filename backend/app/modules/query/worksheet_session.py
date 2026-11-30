@@ -320,7 +320,7 @@ async def _rollback(connection: Any) -> str:
         await asyncio.wait_for(rollback(), timeout=5)
         return "rolled_back"
     except Exception:
-        connection.close()
+        connection.discard()
         return "unknown"
 
 
@@ -368,7 +368,7 @@ class HeldRun:
             async with current_engine().connect_as_caller(
                 self.username, password
             ) as session:
-                connection = session.handle
+                connection = session
                 with holding(connection):
                     self.notices += await _apply_state(connection, self.state, self.role)
                     await self._statements(connection)

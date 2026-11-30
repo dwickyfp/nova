@@ -251,8 +251,10 @@ class RecordingRepo:
         self.engine = engine
 
     async def execute_as_user(self, sql, **kwargs):
+        from app.sql_frontend.engine.port import driver_handle
+
         connected = kwargs.get("connected")
-        number = connected.number if connected is not None else None
+        number = driver_handle(connected).number if connected is not None else None
         self.engine.log.append(("statement", number, sql))
         if connected is not None and number != 99:
             assert is_worksheet_connection(connected)
