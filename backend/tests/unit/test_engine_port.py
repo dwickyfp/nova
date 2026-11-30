@@ -339,3 +339,61 @@ async def test_dedicated_admin_connection_keeps_the_owners_options(monkeypatch) 
     assert isinstance(conn, _Connection)
     assert seen["user"] == settings.STARROCKS_ROOT_USER
     assert seen["autocommit"] is True and seen["connect_timeout"] == 10
+
+
+async def test_access_administration_changes_write_an_audit_row_without_sql(monkeypatch) -> None:
+    from app.common import audit
+    from app.core.database import db
+
+    rows: list[dict] = []
+
+    async def write_audit_log(**event):
+        rows.append(event)
+        return "qid"
+
+    async def execute_system(sql, params=None):
+        if "FAIL" in sql:
+            raise RuntimeError("engine said no to 'secret'")
+        return {"columns": [], "rows": [], "affected": 0}
+
+    monkeypatch.setattr(audit, "write_audit_log", write_audit_log)
+    monkeypatch.setattr(db, "execute_system", execute_system)
+    admin = current_engine().admin("access_administration")
+    await admin.change(
+        "CREATE USER 'bob'@'%' IDENTIFIED BY 'secret'",
+        action="create_user", object_type="user", object_name="'bob'@'%'",
+    )
+    with pytest.raises(RuntimeError):
+        await admin.change(
+            "DROP USER FAIL", action="drop_user", object_type="user", object_name="'x'@'%'"
+        )
+    assert [(r["event_type"], r["action"], r["status"], r["error_message"]) for r in rows] == [
+        ("security_admin", "create_user", "SUCCESS", None),
+        ("security_admin", "drop_user", "ERROR", "RuntimeError"),
+    ]
+    assert all("secret" not in repr(row) for row in rows)  # no SQL text, no engine message
+
+    rows.clear()
+    await current_engine().admin("engine_monitoring").change(
+        "ADMIN SET FRONTEND CONFIG ('x'='1')", action="set_config", object_type="engine",
+        object_name="fe",
+    )
+    assert rows == []  # only access administration and migration target are audited
+
+
+async def test_a_failed_audit_write_does_not_fail_a_completed_change(monkeypatch) -> None:
+    from app.common import audit
+    from app.core.database import db
+
+    async def write_audit_log(**_event):
+        raise ConnectionError("metadata down")
+
+    async def execute_system(sql, params=None):
+        return {"columns": [], "rows": [], "affected": 1}
+
+    monkeypatch.setattr(audit, "write_audit_log", write_audit_log)
+    monkeypatch.setattr(db, "execute_system", execute_system)
+    result = await current_engine().admin("migration_target").change(
+        "CREATE DATABASE d", action="create_database", object_type="database", object_name="d"
+    )
+    assert result["affected"] == 1

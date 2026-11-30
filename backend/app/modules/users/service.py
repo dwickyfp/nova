@@ -214,7 +214,10 @@ class UserService:
         generated_password = "".join(secrets.choice(alphabet) for _ in range(12))
         identity = self._user_identity(username, host)
         safe_password = self._escape(generated_password)
-        await _admin().execute(f"ALTER USER {identity} IDENTIFIED BY '{safe_password}'")
+        await _admin().change(
+            f"ALTER USER {identity} IDENTIFIED BY '{safe_password}'",
+            action="reset_password", object_type="user", object_name=identity,
+        )
         return generated_password
 
     async def get_user_grants(self, username: str, host: str = "%") -> list[str]:
@@ -351,7 +354,10 @@ class UserService:
 
         identity = self._user_identity(username, host)
         safe_pass = self._escape(password)
-        await _admin().execute(f"CREATE USER {identity} IDENTIFIED BY '{safe_pass}'")
+        await _admin().change(
+            f"CREATE USER {identity} IDENTIFIED BY '{safe_pass}'",
+            action="create_user", object_type="user", object_name=identity,
+        )
 
         await self._apply_user_properties(
             username=username,
@@ -386,7 +392,10 @@ class UserService:
 
         if password is not None:
             safe_pass = self._escape(password)
-            await _admin().execute(f"ALTER USER {identity} IDENTIFIED BY '{safe_pass}'")
+            await _admin().change(
+                f"ALTER USER {identity} IDENTIFIED BY '{safe_pass}'",
+                action="set_password", object_type="user", object_name=identity,
+            )
             executed.append("ALTER USER IDENTIFIED BY")
 
         if default_role_mode is not None:
@@ -415,7 +424,10 @@ class UserService:
             logger.info("Skip DROP USER because %s@%s does not exist", username, host)
             return
         identity = self._user_identity(username, host)
-        await _admin().execute(f"DROP USER {identity}")
+        await _admin().change(
+            f"DROP USER {identity}", action="drop_user", object_type="user",
+            object_name=identity,
+        )
 
     async def list_roles(self) -> list[dict]:
         result = await _admin().execute("SHOW ROLES")
@@ -489,7 +501,10 @@ class UserService:
         validate_ranger_default(mode, roles)
         identity = self._user_identity(username, host)
         joined_roles = ", ".join(self._quote_ident(role) for role in roles)
-        await _admin().execute(f"SET DEFAULT ROLE {joined_roles} TO {identity}")
+        await _admin().change(
+            f"SET DEFAULT ROLE {joined_roles} TO {identity}",
+            action="set_default_roles", object_type="user", object_name=identity,
+        )
 
     async def set_default_roles(
         self, username: str, host: str, mode: str, roles: list[str]
@@ -511,9 +526,10 @@ class UserService:
         executed: list[str] = []
 
         if max_user_connections is not None:
-            await _admin().execute(
+            await _admin().change(
                 f"SET PROPERTY FOR '{self._escape(username)}' "
-                f"'max_user_connections'='{int(max_user_connections)}'"
+                f"'max_user_connections'='{int(max_user_connections)}'",
+                action="set_user_property", object_type="user", object_name=identity,
             )
             executed.append("SET PROPERTY max_user_connections")
 
@@ -533,7 +549,10 @@ class UserService:
                 f"\"{self._escape(key)}\" = \"{self._escape(value)}\""
                 for key, value in property_pairs
             )
-            await _admin().execute(f"ALTER USER {identity} SET PROPERTIES ({rendered})")
+            await _admin().change(
+                f"ALTER USER {identity} SET PROPERTIES ({rendered})",
+                action="set_user_properties", object_type="user", object_name=identity,
+            )
             executed.append("ALTER USER SET PROPERTIES")
 
         return executed

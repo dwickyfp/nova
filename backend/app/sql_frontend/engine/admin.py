@@ -6,8 +6,9 @@ engine administration and Nova system metadata, never for a caller's data
 access. Every use names a purpose from ``ADMIN_PURPOSES``; an unknown purpose
 is refused before any connection is opened. Every use is counted per purpose
 and operation (``nova_engine_admin_uses_total``) and logged at debug level
-without SQL text, which can carry credentials. Governed administrative actions
-keep the audit events their owners already write.
+without SQL text, which can carry credentials. State-changing access
+administration and migration-target statements also write a persistent
+``audit_log`` row through ``change``; reads do not.
 
 StarRocks is the only implementation. Each method delegates to the code that
 already owned the behavior, so routing a caller through this interface changes
@@ -40,6 +41,14 @@ ADMIN_PURPOSES = frozenset({
     "migration_target",        # schema migration into this engine
     "metadata_export",         # the metadata export command-line tool
 })
+
+#: Purposes whose state-changing statements write a persistent audit row, and
+#: the event type each row uses (owner decision, 2026-11-30). Reads are counted
+#: only.
+AUDITED_PURPOSES = {
+    "access_administration": "security_admin",
+    "migration_target": "migration",
+}
 
 ENGINE_ADMIN_USES = Counter(
     "nova_engine_admin_uses_total",
@@ -74,13 +83,73 @@ class StarRocksAdmin:
         return db.system_conn()
 
     async def execute(self, sql: str, params: list | tuple | None = None) -> dict:
-        """One administrative statement (``StarRocksConnectionFactory.execute_system``)."""
+        """One administrative statement (``StarRocksConnectionFactory.execute_system``).
+
+        For reads and lifecycle statements. A state-changing statement whose
+        purpose is audited goes through ``change``.
+        """
+        self._record("execute")
+        return await self._execute(sql, params)
+
+    async def change(
+        self, sql: str, *, action: str, object_type: str, object_name: str,
+        params: list | tuple | None = None,
+    ) -> dict:
+        """One state-changing administrative statement, audited when its purpose is.
+
+        ``access_administration`` and ``migration_target`` changes write one
+        ``audit_log`` row each, under the request's bound actor, with the
+        declared action and object but never the SQL text (it can carry a
+        password). The row records ERROR, with only the error type, when the
+        statement fails. An audit write that fails after the change is logged
+        and does not turn a completed change into a reported failure.
+        """
+        self._record("change")
+        try:
+            result = await self._execute(sql, params)
+        except Exception as error:
+            await self._audit(action, object_type, object_name, "ERROR", type(error).__name__)
+            raise
+        await self._audit(action, object_type, object_name, "SUCCESS", None)
+        return result
+
+    async def _execute(self, sql: str, params: list | tuple | None) -> dict:
         from app.core.database import db
 
-        self._record("execute")
         if params is None:  # the call shape the owners used before
             return await db.execute_system(sql)
         return await db.execute_system(sql, params)
+
+    async def _audit(
+        self, action: str, object_type: str, object_name: str, status: str, error: str | None
+    ) -> None:
+        event_type = AUDITED_PURPOSES.get(self._purpose)
+        if event_type is None:
+            return
+        from app.common.audit import write_audit_log
+        from app.core.metadata_actor import bound_actor
+
+        actor = bound_actor()
+        try:
+            await write_audit_log(
+                event_type=event_type,
+                user_name=actor.principal if actor is not None else "root",
+                action=action,
+                object_type=object_type,
+                object_name=object_name,
+                status=status,
+                error_message=error,
+                active_role=actor.active_role if actor is not None else None,
+                session_id=actor.session_id if actor is not None else None,
+                security_context_version=(
+                    actor.security_context_version if actor is not None else None
+                ),
+            )
+        except Exception as audit_error:  # the change already happened
+            logger.error(
+                "engine administration audit failed: %s %s (%s)",
+                self._purpose, action, type(audit_error).__name__,
+            )
 
     async def open_root_connection(self, **options: Any) -> Any:
         """A dedicated administrative connection with the owner's own options.
