@@ -51,11 +51,13 @@ import contextlib
 import logging
 import struct
 from dataclasses import dataclass, field
-
-import asyncmy
+from typing import TYPE_CHECKING
 
 from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
 from app.core.config import settings
+
+if TYPE_CHECKING:
+    from app.sql_frontend.engine.port import EngineSession
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +108,7 @@ class StarRocksLogin:
     capabilities: int
     reader: asyncio.StreamReader
     writer: asyncio.StreamWriter
-    _session: asyncmy.Connection | None = field(default=None, repr=False)
+    _session: EngineSession | None = field(default=None, repr=False)
     #: The engine login this socket authenticated as, set once ``finish`` succeeds.
     _principal: str = field(default="", repr=False)
     #: The engine's id for this connection. The proxy announces it as its own
@@ -154,35 +156,27 @@ class StarRocksLogin:
             raise AuthenticationError(f"Access denied for user '{username}'")
         self._principal = username
 
-    async def open_session(self) -> asyncmy.Connection:
-        """Wrap this authenticated socket in an ``asyncmy`` connection.
+    async def open_session(self) -> EngineSession:
+        """Adopt this authenticated socket as the client's engine session.
 
         The relay leaves a socket that is already authenticated as the client's
-        user, and ``asyncmy.Cursor`` is what parses StarRocks' responses into
-        rows. Rather than re-implementing that parsing, the socket is adopted by
-        an ``asyncmy.Connection`` whose normal connect step is skipped — every
-        attribute ``Cursor`` touches is set to the state a successful
-        ``connect()`` would have left behind, and ``autocommit`` matches the
-        server's since a StarRocks session is autocommit by default.
-
-        This is the only way the proxy can run the user's statements under the
-        user's own RBAC: it holds no password to hand
-        ``StarRocksConnectionFactory.user_conn``, so it hands the authenticated
-        connection instead (``QueryRepository.execute_as_user(connected=...)``).
-        The Engine Port owns the adoption (``StarRocksEngine.adopt_authenticated``).
+        user. The Engine Port adopts it (``StarRocksEngine.adopt_authenticated``)
+        without a second handshake, and the session it returns is the only way
+        the proxy can run the user's statements under the user's own RBAC: it
+        holds no password, so it hands the session to the query pipeline
+        (``QueryRepository.execute_as_user(connected=...)``).
         """
         from app.sql_frontend.engine import current_engine
 
         session = current_engine().adopt_authenticated(self._principal, self.reader, self.writer)
-        conn = session.handle
-        self._session = conn
-        return conn
+        self._session = session
+        return session
 
     async def close(self) -> None:
         # If a query session was opened, closing it closes the socket too.
         if self._session is not None:
             with contextlib.suppress(Exception):
-                self._session.close()
+                self._session.discard()
             return
         self.writer.close()
         with contextlib.suppress(Exception):

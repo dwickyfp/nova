@@ -456,6 +456,9 @@ HANDLE_FREE = (
     "modules/query/worksheet_session.py",
     "modules/viz/dataset_service.py",
     "modules/task_orchestration/execution.py",
+    "modules/task_orchestration/delegation.py",
+    "proxy/auth.py",
+    "proxy/connection.py",
 )
 
 
@@ -567,3 +570,19 @@ def test_task_dict_cursor_serves_owner_sessions_and_observer_connections() -> No
     raw = Raw()
     assert _dict_cursor(StarRocksSession("bob", raw)) == (asyncmy.cursors.DictCursor,)
     assert _dict_cursor(raw) == (asyncmy.cursors.DictCursor,)  # an observer connection
+
+
+async def test_proxy_login_closes_its_adopted_session_through_the_port() -> None:
+    from unittest.mock import MagicMock
+
+    from app.proxy.auth import StarRocksLogin
+
+    session = MagicMock()
+    writer = MagicMock()
+    login = StarRocksLogin(
+        scramble=b"x" * 20, plugin=b"", capabilities=0, reader=MagicMock(), writer=writer
+    )
+    login._session = session
+    await login.close()
+    session.discard.assert_called_once_with()  # the socket closes with the session
+    writer.close.assert_not_called()

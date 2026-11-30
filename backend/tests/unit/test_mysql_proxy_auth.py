@@ -274,8 +274,9 @@ class TestRelayAgainstAFakeEngine:
             # Accept the login, then script a one-column result for the query.
             await login.finish(username="nova_admin", auth_response=b"z" * 20)
 
-            conn = await login.open_session()
-            assert conn.connected
+            session = await login.open_session()
+            assert session.principal == "nova_admin"
+            assert session.handle.connected
             assert engine.connections == 1  # no second handshake
             await login.close()
         finally:

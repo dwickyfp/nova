@@ -23,8 +23,7 @@ import logging
 import struct
 import uuid
 from dataclasses import dataclass
-
-import asyncmy
+from typing import TYPE_CHECKING
 
 from app.common.audit import write_audit_log
 from app.core.security import decrypt_password
@@ -95,6 +94,9 @@ from app.proxy.session import (
     sql_literal,
 )
 
+if TYPE_CHECKING:
+    from app.sql_frontend.engine.port import EngineSession
+
 logger = logging.getLogger(__name__)
 
 #: Commands that touch the engine. On a data-token connection each one first
@@ -132,7 +134,7 @@ class ConnectionContext:
     capabilities: int = SERVER_CAPABILITIES
     user: AuthenticatedUser | None = None
     session_id: str | None = None
-    connection: asyncmy.Connection | None = None
+    connection: EngineSession | None = None
     upstream: StarRocksLogin | None = None
     #: Set when a sandbox client logged in with a data token: the Nova
     #: session, role and context version the connection is bound to.
@@ -392,7 +394,7 @@ class ProxyConnection:
                 return False
         else:
             # The relay leaves a live, authenticated StarRocks session. Adopting
-            # it as an asyncmy connection is what lets the query pipeline run
+            # it as an engine session is what lets the query pipeline run
             # under the client's own RBAC without a password the proxy lacks.
             self._ctx.connection = await upstream.open_session()
             self._ctx.upstream = upstream
