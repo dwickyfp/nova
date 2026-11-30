@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from app.sql_frontend.binding.starrocks import StarRocksCatalogProvider
     from app.sql_frontend.capabilities.starrocks import EngineCapabilities
     from app.sql_frontend.context import ExecutionContext
+    from app.sql_frontend.engine.admin import StarRocksAdmin
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters
 
@@ -162,6 +163,12 @@ class StarRocksEngine:
         conn.server_status = SERVER_STATUS_AUTOCOMMIT
         conn.autocommit_mode = True
         return StarRocksSession(principal, conn)
+
+    def admin(self, purpose: str) -> StarRocksAdmin:
+        """The privileged administration interface, for one stated purpose."""
+        from app.sql_frontend.engine.admin import StarRocksAdmin
+
+        return StarRocksAdmin(purpose)
 
     async def capabilities(self) -> EngineCapabilities:
         from app.sql_frontend.capabilities.starrocks import resolve_engine_capabilities

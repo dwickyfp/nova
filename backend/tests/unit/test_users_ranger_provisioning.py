@@ -24,7 +24,7 @@ def provisioning(monkeypatch):
     revoke = AsyncMock()
     drop = AsyncMock()
     monkeypatch.setattr(router, "user_service", service)
-    monkeypatch.setattr("app.modules.users.service.db.execute_system", execute)
+    monkeypatch.setattr("app.core.database.db.execute_system", execute)
     monkeypatch.setattr(service, "list_users", AsyncMock(return_value=[{
         "username": "alice", "host": "%", "identity": "'alice'@'%'",
         "is_protected": False, "roles": ["analyst"],
@@ -99,7 +99,7 @@ async def test_user_grants_report_role_markers_not_native_privileges(monkeypatch
         ),
     ]
     monkeypatch.setattr(
-        "app.modules.users.service.db.execute_system",
+        "app.core.database.db.execute_system",
         AsyncMock(return_value={"rows": rows, "columns": []}),
     )
     monkeypatch.setattr(service, "list_users", AsyncMock(return_value=[{

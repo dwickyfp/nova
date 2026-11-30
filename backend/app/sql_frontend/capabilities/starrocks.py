@@ -212,16 +212,17 @@ capability_provider = StarRocksCapabilityProvider()
 
 async def resolve_engine_capabilities() -> EngineCapabilities:
     from app.core.config import load_nova_app_config, settings
-    from app.core.database import db
+    from app.sql_frontend.engine.admin import StarRocksAdmin
 
+    admin = StarRocksAdmin("capability_detection")
     config = load_nova_app_config().engine
 
     async def read_version() -> str:
-        result = await db.execute_system("SELECT CURRENT_VERSION()")
+        result = await admin.execute("SELECT CURRENT_VERSION()")
         return str(result["rows"][0][0])
 
     async def read_mode() -> str | None:
-        result = await db.execute_system("ADMIN SHOW FRONTEND CONFIG LIKE 'run_mode'")
+        result = await admin.execute("ADMIN SHOW FRONTEND CONFIG LIKE 'run_mode'")
         names = [str(name).casefold() for name in result.get("columns", [])]
         if result["rows"] and "value" in names:
             return str(result["rows"][0][names.index("value")])

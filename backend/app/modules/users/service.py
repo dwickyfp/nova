@@ -11,10 +11,9 @@ import asyncmy.cursors
 from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
 from app.common.metadata_audit import AuditReader, audit_filter
 from app.common.sql_guard import normalize_role_name
-from app.core.config import settings
-from app.core.database import db
 from app.core.metadata_scope import scoped_transaction
 from app.modules.access_control.role_activation import parse_assigned_roles
+from app.sql_frontend.engine import current_engine
 
 logger = logging.getLogger(__name__)
 
@@ -29,18 +28,17 @@ BUILT_IN_ROLES = {
     "root",
     "ACCOUNTADMIN",
 }
+def _admin():
+    return current_engine().admin("access_administration")
+
+
 class UserService:
     """Manage StarRocks users, roles, memberships, and privileges."""
 
     @staticmethod
     async def _root_connect() -> asyncmy.Connection:
-        return await asyncmy.connect(
-            host=settings.STARROCKS_HOST,
-            port=settings.STARROCKS_FE_MYSQL_PORT,
-            user=settings.STARROCKS_ROOT_USER,
-            password=settings.STARROCKS_ROOT_PASSWORD,
-            autocommit=True,
-            connect_timeout=10,
+        return await current_engine().admin("access_administration").open_root_connection(
+            autocommit=True, connect_timeout=10
         )
 
     @staticmethod
@@ -216,7 +214,10 @@ class UserService:
         generated_password = "".join(secrets.choice(alphabet) for _ in range(12))
         identity = self._user_identity(username, host)
         safe_password = self._escape(generated_password)
-        await db.execute_system(f"ALTER USER {identity} IDENTIFIED BY '{safe_password}'")
+        await _admin().change(
+            f"ALTER USER {identity} IDENTIFIED BY '{safe_password}'",
+            action="reset_password", object_type="user", object_name=identity,
+        )
         return generated_password
 
     async def get_user_grants(self, username: str, host: str = "%") -> list[str]:
@@ -226,7 +227,7 @@ class UserService:
         they are not reported as the user's grants; role access lives in Ranger.
         """
         identity = self._user_identity(username, host)
-        result = await db.execute_system(f"SHOW GRANTS FOR {identity}")
+        result = await _admin().execute(f"SHOW GRANTS FOR {identity}")
         return [
             str(row[2]) if len(row) >= 3 else str(row[-1])
             for row in result["rows"]
@@ -270,12 +271,12 @@ class UserService:
 
     async def get_user_properties(self, username: str) -> dict[str, str]:
         safe_user = self._escape(username)
-        result = await db.execute_system(f"SHOW PROPERTY FOR '{safe_user}'")
+        result = await _admin().execute(f"SHOW PROPERTY FOR '{safe_user}'")
         return self._normalize_properties(result["rows"])
 
     async def get_user_authentication(self, username: str, host: str = "%") -> dict:
         safe_user = self._escape(username)
-        result = await db.execute_system(f"SHOW AUTHENTICATION FOR {safe_user}")
+        result = await _admin().execute(f"SHOW AUTHENTICATION FOR {safe_user}")
 
         row = result["rows"][0] if result["rows"] else []
         password_enabled = bool(row and str(row[1]).upper() == "YES")
@@ -298,7 +299,7 @@ class UserService:
         safe_host = self._escape(host)
 
         try:
-            result = await db.execute_system(
+            result = await _admin().execute(
                 "SELECT ROLE_NAME, IS_DEFAULT, IS_MANDATORY "
                 "FROM information_schema.applicable_roles "
                 f"WHERE USER = '{safe_user}' AND HOST = '{safe_host}'"
@@ -353,7 +354,10 @@ class UserService:
 
         identity = self._user_identity(username, host)
         safe_pass = self._escape(password)
-        await db.execute_system(f"CREATE USER {identity} IDENTIFIED BY '{safe_pass}'")
+        await _admin().change(
+            f"CREATE USER {identity} IDENTIFIED BY '{safe_pass}'",
+            action="create_user", object_type="user", object_name=identity,
+        )
 
         await self._apply_user_properties(
             username=username,
@@ -388,7 +392,10 @@ class UserService:
 
         if password is not None:
             safe_pass = self._escape(password)
-            await db.execute_system(f"ALTER USER {identity} IDENTIFIED BY '{safe_pass}'")
+            await _admin().change(
+                f"ALTER USER {identity} IDENTIFIED BY '{safe_pass}'",
+                action="set_password", object_type="user", object_name=identity,
+            )
             executed.append("ALTER USER IDENTIFIED BY")
 
         if default_role_mode is not None:
@@ -417,10 +424,13 @@ class UserService:
             logger.info("Skip DROP USER because %s@%s does not exist", username, host)
             return
         identity = self._user_identity(username, host)
-        await db.execute_system(f"DROP USER {identity}")
+        await _admin().change(
+            f"DROP USER {identity}", action="drop_user", object_type="user",
+            object_name=identity,
+        )
 
     async def list_roles(self) -> list[dict]:
-        result = await db.execute_system("SHOW ROLES")
+        result = await _admin().execute("SHOW ROLES")
         roles: list[dict] = []
         for row in result["rows"]:
             if not row:
@@ -432,15 +442,15 @@ class UserService:
 
     async def get_role_members(self, name: str) -> dict:
         safe_name = self._escape(name)
-        granted_to_users_result = await db.execute_system(
+        granted_to_users_result = await _admin().execute(
             "SELECT TO_USER FROM sys.role_edges "
             f"WHERE FROM_ROLE = '{safe_name}' AND TO_USER IS NOT NULL"
         )
-        nested_roles_result = await db.execute_system(
+        nested_roles_result = await _admin().execute(
             "SELECT FROM_ROLE FROM sys.role_edges "
             f"WHERE TO_ROLE = '{safe_name}'"
         )
-        parent_roles_result = await db.execute_system(
+        parent_roles_result = await _admin().execute(
             "SELECT TO_ROLE FROM sys.role_edges "
             f"WHERE FROM_ROLE = '{safe_name}' AND TO_ROLE IS NOT NULL"
         )
@@ -472,11 +482,11 @@ class UserService:
         }
 
     async def list_databases(self) -> list[str]:
-        result = await db.execute_system("SHOW DATABASES")
+        result = await _admin().execute("SHOW DATABASES")
         return [str(row[0]) for row in result["rows"]]
 
     async def list_tables(self, database: str) -> list[str]:
-        result = await db.execute_system(f"SHOW TABLES FROM {self._quote_ident(database)}")
+        result = await _admin().execute(f"SHOW TABLES FROM {self._quote_ident(database)}")
         return [str(row[0]) for row in result["rows"]]
 
     async def _apply_default_roles(
@@ -491,7 +501,10 @@ class UserService:
         validate_ranger_default(mode, roles)
         identity = self._user_identity(username, host)
         joined_roles = ", ".join(self._quote_ident(role) for role in roles)
-        await db.execute_system(f"SET DEFAULT ROLE {joined_roles} TO {identity}")
+        await _admin().change(
+            f"SET DEFAULT ROLE {joined_roles} TO {identity}",
+            action="set_default_roles", object_type="user", object_name=identity,
+        )
 
     async def set_default_roles(
         self, username: str, host: str, mode: str, roles: list[str]
@@ -513,9 +526,10 @@ class UserService:
         executed: list[str] = []
 
         if max_user_connections is not None:
-            await db.execute_system(
+            await _admin().change(
                 f"SET PROPERTY FOR '{self._escape(username)}' "
-                f"'max_user_connections'='{int(max_user_connections)}'"
+                f"'max_user_connections'='{int(max_user_connections)}'",
+                action="set_user_property", object_type="user", object_name=identity,
             )
             executed.append("SET PROPERTY max_user_connections")
 
@@ -535,7 +549,10 @@ class UserService:
                 f"\"{self._escape(key)}\" = \"{self._escape(value)}\""
                 for key, value in property_pairs
             )
-            await db.execute_system(f"ALTER USER {identity} SET PROPERTIES ({rendered})")
+            await _admin().change(
+                f"ALTER USER {identity} SET PROPERTIES ({rendered})",
+                action="set_user_properties", object_type="user", object_name=identity,
+            )
             executed.append("ALTER USER SET PROPERTIES")
 
         return executed

@@ -18,7 +18,6 @@ from fastapi.staticfiles import StaticFiles
 from app.common.nova_system import init_nova_system
 from app.common.secret_keys import require_configured_secrets
 from app.core.config import settings
-from app.core.database import db
 from app.core.exceptions import register_exception_handlers
 from app.core.metadata_process import (
     check_metadata,
@@ -80,6 +79,7 @@ from app.modules.viz.studio_publish_router import router as dataviz_router
 from app.modules.workspaces.router import router as workspaces_router
 from app.observability.http import HTTPMetricsMiddleware, metrics_response
 from app.observability.metrics import PROXY_EXPECTED, SERVICE_UP
+from app.sql_frontend.engine import current_engine
 
 logger = logging.getLogger(__name__)
 # from app.modules.query.router import router as query_router
@@ -178,13 +178,13 @@ async def lifespan(app: FastAPI):
 @asynccontextmanager
 async def _serve(app: FastAPI, role: str, service: str):
     """Everything the API process runs once its metadata pool is installed."""
-    await db.init_system_pool()
+    await current_engine().admin("engine_lifecycle").start()
     from app.sql_frontend.capabilities.starrocks import resolve_engine_capabilities
 
     await resolve_engine_capabilities()
     # Align the engine's global time_zone with Nova's session pin (advisory; the
     # per-session init_command is the guarantee). Best-effort inside the method.
-    await db.apply_global_time_zone()
+    await current_engine().admin("engine_lifecycle").apply_global_time_zone()
     await session_store.init()
     # Train the SQL parser's prediction caches before the first request, on
     # this thread and on every parse worker thread (bounded; logged).
@@ -241,7 +241,7 @@ async def _serve(app: FastAPI, role: str, service: str):
     await autopilot_flush
     await llm_usage_flush
     await session_store.close()
-    await db.close_system_pool()
+    await current_engine().admin("engine_lifecycle").stop()
 
 
 def create_app() -> FastAPI:
@@ -423,7 +423,7 @@ def create_app() -> FastAPI:
                 # ``read_only`` while the deployment is frozen: reads still
                 # serve, metadata writes are refused with 503.
                 metadata_state = await check_metadata(metadata, _service_label(role))
-                await db.execute_system("SELECT 1")
+                await current_engine().admin("engine_lifecycle").execute("SELECT 1")
                 await session_store._redis.ping()
         except Exception as exc:
             logger.warning("Readiness check failed: %s", type(exc).__name__)
