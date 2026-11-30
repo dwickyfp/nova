@@ -2,7 +2,8 @@
 
 Every method delegates to the code that already owned the behavior: caller
 sessions to ``StarRocksConnectionFactory.user_conn``, statement execution to
-``QueryRepository._execute_on``, catalog reads to ``StarRocksCatalogProvider``,
+``QueryRepository._execute_on`` (which drives the session through its port
+methods), catalog reads to ``StarRocksCatalogProvider``,
 output schemas to ``query_output_schema``, capabilities to
 ``resolve_engine_capabilities`` and transactions to ``TransactionRunner``.
 Routing callers through this module changes no SQL, session setup, error or
@@ -13,8 +14,9 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
@@ -40,12 +42,17 @@ SERVER_STATUS_AUTOCOMMIT = 1 << 1
 SERVICE_PURPOSES = frozenset({"task_worker_impersonation", "stream_writer"})
 
 
+def _convert_ascii(converter: Any, value: Any) -> Any:
+    return converter(value.decode("ascii") if isinstance(value, bytes) else value)
+
+
 class StarRocksSession:
     """A caller's own StarRocks connection (MySQL protocol, autocommit)."""
 
     __slots__ = ("_handle", "_principal")
 
-    #: Marks a port session for ``driver_handle`` (see ``port.py``).
+    #: Tells a port session from a raw driver connection without ``isinstance``
+    #: on the protocol, which every ``MagicMock`` would satisfy.
     is_engine_session = True
 
     def __init__(self, principal: str, handle: Any) -> None:
@@ -75,7 +82,7 @@ class StarRocksSession:
         if not role:
             raise StarRocksError("User-data execution requires exactly one explicit active role")
         return await QueryRepository._execute_on(
-            self._handle,
+            self,
             sql,
             role=role,
             database=database,
@@ -98,6 +105,35 @@ class StarRocksSession:
 
     async def select_database(self, name: str) -> None:
         await self._handle.select_db(name)
+
+    @contextmanager
+    def wire_values(self, enabled: bool) -> Iterator[bool]:
+        """Keep text values as the engine sent them, for a MySQL-wire client.
+
+        StarRocks carries geometry as opaque binary in a VARCHAR column, so
+        decoding it as UTF-8 would corrupt it. Converters for numbers, dates
+        and binary types still run on the ASCII text. Yields whether the mode
+        applies; it never does on anything but a live driver connection.
+        """
+        import asyncmy  # type: ignore[import-untyped]
+        from asyncmy.converters import through  # type: ignore[import-untyped]
+
+        conn = self._handle
+        if not enabled or not isinstance(conn, asyncmy.Connection):
+            yield False
+            return
+        unicode_mode, decoders = conn._use_unicode, conn._decoders
+        try:
+            conn._use_unicode = False
+            conn._decoders = {
+                code: partial(_convert_ascii, converter)
+                if converter is not None and converter is not through
+                else converter
+                for code, converter in decoders.items()
+            }
+            yield True
+        finally:
+            conn._use_unicode, conn._decoders = unicode_mode, decoders
 
     def discard(self) -> None:
         self._handle.close()

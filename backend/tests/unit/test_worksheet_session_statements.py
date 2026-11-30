@@ -251,10 +251,8 @@ class RecordingRepo:
         self.engine = engine
 
     async def execute_as_user(self, sql, **kwargs):
-        from app.sql_frontend.engine.port import driver_handle
-
         connected = kwargs.get("connected")
-        number = driver_handle(connected).number if connected is not None else None
+        number = connected.handle.number if connected is not None else None
         self.engine.log.append(("statement", number, sql))
         if connected is not None and number != 99:
             assert is_worksheet_connection(connected)
@@ -574,7 +572,9 @@ async def test_held_callers_keep_their_own_session(service, engine):
     class Held:
         number = 99
 
-    with delegated_connection("alice", Held()):
+    from app.sql_frontend.engine.starrocks import StarRocksSession
+
+    with delegated_connection("alice", StarRocksSession("alice", Held())):
         results = await service.execute_statements(
             sql="SET query_timeout = 5; SELECT 1",
             username="alice", encrypted_password="", role="analyst", database="db",

@@ -10,6 +10,7 @@ from app.modules.query.service import QueryService
 from app.sql_frontend.ast.builder import ast_builders
 from app.sql_frontend.ast.statements import NativeStatement, ParameterizedQueryStatement
 from app.sql_frontend.context import ExecutionContext, PlanningContext
+from app.sql_frontend.engine.starrocks import StarRocksSession
 from app.sql_frontend.errors import SemanticError
 from app.sql_frontend.fingerprint import fingerprint
 from app.sql_frontend.parameters import (
@@ -444,7 +445,8 @@ async def test_authenticated_driver_binding_failure_redaction_and_cancellation(f
 
     conn = Connection()
     pending = QueryRepository._execute_on(
-        conn, "SELECT :value AS n", role="analyst", database="sales", max_rows=1,
+        StarRocksSession("alice", conn),
+        "SELECT :value AS n", role="analyst", database="sales", max_rows=1,
         parameters=bound(secret), start=0,
     )
     if failure in {"database", "profile_setup"}:

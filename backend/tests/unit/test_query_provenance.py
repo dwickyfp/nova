@@ -8,6 +8,7 @@ from app.modules.query.provenance import DatasetQuery, current_dataset_query, da
 from app.modules.query.repository import QueryRepository, QueryResult
 from app.modules.query.service import _observe_sql_execution
 from app.modules.query_autopilot.telemetry import EXECUTION, ExecutionIdentity, collector
+from app.sql_frontend.engine.starrocks import StarRocksSession
 
 
 async def test_provenance_is_task_local_and_restored_after_cancellation():
@@ -106,7 +107,8 @@ async def test_private_query_disables_global_profile_before_sql():
     try:
         with dataset_query(DatasetQuery(uuid4(), "inspect")):
             await QueryRepository._execute_on(
-                conn, "SELECT private_formula", role="ANALYST", max_rows=None, start=0,
+                StarRocksSession("alice", conn),
+                "SELECT private_formula", role="ANALYST", max_rows=None, start=0,
             )
     finally:
         EXECUTION.reset(token)
@@ -144,7 +146,8 @@ async def test_private_query_overload_stays_private_and_reads_as_unavailable():
     conn.select_db = AsyncMock()
     with dataset_query(DatasetQuery(uuid4(), "inspect")), pytest.raises(StarRocksError) as raised:
         await QueryRepository._execute_on(
-            conn, "SELECT private_formula", role="ANALYST", max_rows=None, start=0,
+            StarRocksSession("alice", conn),
+            "SELECT private_formula", role="ANALYST", max_rows=None, start=0,
         )
     assert raised.value.message == "Dataset query execution failed"
     assert "planner" not in raised.value.message

@@ -5,6 +5,7 @@ import pytest
 
 from app.modules.query.repository import QueryRepository
 from app.modules.query_autopilot.telemetry import EXECUTION, Collector, ExecutionIdentity, purpose
+from app.sql_frontend.engine.starrocks import StarRocksSession
 from app.sql_frontend.session_functions import QueryCorrelationSession, preserve_last_query_id
 
 
@@ -87,7 +88,8 @@ async def test_correlation_is_after_unbuffered_drain_and_is_not_invented(running
     token = EXECUTION.set(ExecutionIdentity())
     try:
         result = await QueryRepository._execute_on(
-            Connection(), "select id from t", role=None, max_rows=1, start=0
+            StarRocksSession("alice", Connection()),
+            "select id from t", role=None, max_rows=1, start=0
         )
         assert result.engine_query_ids == [qid]
         assert events.index("drain") < events.index(
@@ -168,7 +170,10 @@ async def test_cancelled_cursor_is_closed_without_resubmitting_workload():
 
     connection = Connection()
     with pytest.raises(asyncio.CancelledError):
-        await QueryRepository._execute_on(connection, "SELECT 1", role=None, max_rows=1, start=0)
+        await QueryRepository._execute_on(
+            StarRocksSession("alice", connection),
+            "SELECT 1", role=None, max_rows=1, start=0
+        )
     assert calls == ["SELECT 1"]
     assert connection.closed
 
@@ -310,7 +315,7 @@ async def _run_once(events, qid, *, identity=None, session=None):
     session_token = CORRELATION_SESSION.set(session)
     try:
         return await QueryRepository._execute_on(
-            _recording_connection(events, qid), "select id from t",
+            StarRocksSession("alice", _recording_connection(events, qid)), "select id from t",
             role=None, max_rows=None, start=0,
         )
     finally:

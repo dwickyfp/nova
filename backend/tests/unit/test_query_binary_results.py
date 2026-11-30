@@ -8,17 +8,17 @@ from asyncmy.constants import FIELD_TYPE
 
 from app.modules.query.repository import (
     QueryRepository,
-    _binary_result_mode,
     _decode_result_rows,
     _text_rows,
 )
+from app.sql_frontend.engine.starrocks import StarRocksSession
 
 
 async def test_binary_result_mode_preserves_numeric_temporal_and_binary_converters():
     conn = asyncmy.Connection()
     decoders = conn._decoders
     try:
-        with _binary_result_mode(conn, True) as enabled:
+        with StarRocksSession("alice", conn).wire_values(True) as enabled:
             assert enabled and conn._use_unicode is False
             for code, raw, expected in [
                 (FIELD_TYPE.LONG, b"42", 42),
@@ -31,7 +31,7 @@ async def test_binary_result_mode_preserves_numeric_temporal_and_binary_converte
             ]:
                 assert conn._decoders[code](raw) == expected
         assert conn._use_unicode is True and conn._decoders is decoders
-        with pytest.raises(RuntimeError), _binary_result_mode(conn, True):
+        with pytest.raises(RuntimeError), StarRocksSession("alice", conn).wire_values(True):
             raise RuntimeError("query failure")
         assert conn._use_unicode is True and conn._decoders is decoders
     finally:
@@ -85,7 +85,7 @@ async def test_relay_result_mode_restores_connection_after_unbuffered_cursor_dra
     conn.cursor = lambda _: Cursor()
     try:
         result = await QueryRepository._execute_on(
-            conn,
+            StarRocksSession("alice", conn),
             "SELECT geometry FROM locations",
             role=None,
             max_rows=1,
@@ -129,6 +129,6 @@ async def test_web_execution_returns_text_for_binary_cells():
             return Cursor()
 
     result = await QueryRepository._execute_on(
-        Conn(), "SELECT raw FROM t", role=None, max_rows=None, start=0.0
+        StarRocksSession("alice", Conn()), "SELECT raw FROM t", role=None, max_rows=None, start=0.0
     )
     assert result.rows == [["0xCAFE"]]

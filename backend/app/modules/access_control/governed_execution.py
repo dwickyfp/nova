@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-import asyncmy
+from typing import TYPE_CHECKING
 
 from app.modules.query.repository import QueryRepository, QueryResult
 
 from .security_context import SecurityContext
+
+if TYPE_CHECKING:
+    from app.sql_frontend.engine.port import EngineSession
 
 
 class GovernedExecutionService:
@@ -19,7 +22,7 @@ class GovernedExecutionService:
         sql: str,
         *,
         password: str = "",
-        connection: asyncmy.Connection | None = None,
+        connection: EngineSession | None = None,
         max_rows: int | None = None,
     ) -> QueryResult:
         return await self._repository.execute_as_user(
