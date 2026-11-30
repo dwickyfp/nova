@@ -424,6 +424,7 @@ HANDLE_FREE = (
     "sql_frontend/execution/adapters.py",
     "sql_frontend/execution/transactions.py",
     "modules/query/worksheet_session.py",
+    "modules/viz/dataset_service.py",
 )
 
 

@@ -132,7 +132,7 @@ async def held_engine_session(user: Mapping[str, Any]) -> AsyncIterator[None]:
         return
     try:
         opened = current_engine().connect_as_caller(username, decrypt_password(encrypted))
-        connection = (await opened.__aenter__()).handle
+        connection = await opened.__aenter__()
     except asyncmy.errors.OperationalError as error:
         code = error.args[0] if error.args and isinstance(error.args[0], int) else None
         if code == 1045:  # The password changed since sign-in: the session is over.
