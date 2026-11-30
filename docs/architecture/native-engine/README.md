@@ -48,7 +48,7 @@ the proven research crates (Iceberg v3 scan, codecs and writes) and the
 | `nova-sql` error catalog (ADR-002 §5) and conformance registry | In review |
 | Port of `nova-iceberg`, `nova-iceberg-write` and their tests | Not started |
 | `nova-sql` parser and admission validator | In review |
-| `nova-sql` canonical type and function names | Not started |
+| `nova-sql` canonical type and function names | In review |
 | `nova-sql` DataFusion planner hooks | Not started |
 
 Conformance status per ID is machine-readable in

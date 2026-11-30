@@ -749,8 +749,31 @@ fn nsql_pol_006_forbidden_branch_expressions() {
         "create masking policy m on (v varchar) as case when current_role() = a then current_user() else null end",
         "create row access policy p on (r varchar) as case when current_role() = a then is_role_in_session('b') else false end",
     ] {
-        rejects(sql, ErrorCode::FeatureUnsupported);
+        let e = err(sql);
+        assert!(
+            matches!(
+                e.code,
+                ErrorCode::FeatureUnsupported | ErrorCode::SynonymNotAllowed
+            ),
+            "{sql}: {e}"
+        );
     }
+    // Only functions marked for policies in ADR-002 §4: no aggregates, window
+    // or volatile functions.
+    for body in [
+        "count(v)",
+        "random()",
+        "row_number() over (order by v)",
+        "current_timestamp()",
+    ] {
+        let sql = format!(
+            "create masking policy m on (v varchar) as case when current_role() = a then {body} else null end"
+        );
+        rejects(&sql, ErrorCode::FeatureUnsupported);
+    }
+    ok(
+        "create masking policy m on (v varchar) as case when current_role() = a then v else mask_hash(sha2(v, 256)) end",
+    );
 }
 
 /// NSQL-POL-011: tags are reserved for P2.
@@ -1040,4 +1063,111 @@ fn nsql_err_005_statement_index() {
     assert_eq!(e.statement_index, Some(2), "{e}");
     assert_eq!(e.position.map(|p| p.line), Some(3), "{e}");
     assert!(e.to_string().contains("in statement 3"), "{e}");
+}
+
+// ---------------------------------------------------------------------------
+// FN
+
+/// NSQL-FN-002: every rejected spelling in ADR-002 §4 returns
+/// `NOVA_SYNONYM_NOT_ALLOWED` and names a canonical call of its row.
+#[test]
+fn nsql_fn_002_rejected_function_spellings() {
+    let adr = support::read_doc("ADR-002-nova-sql-dialect.md");
+    let start = adr
+        .find("The v1 canonical list.")
+        .expect("ADR-002 §4 table");
+    let end = start + adr[start..].find("\n## ").expect("end of §4");
+    let rows = support::table_rows(&adr[start..end], |c| {
+        c.starts_with('`') || c.is_empty() || c.chars().next().is_some_and(char::is_alphabetic)
+    });
+    let ticks = |cell: &str| -> Vec<String> {
+        cell.split('`')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut checked = 0;
+    for row in rows.iter().filter(|r| r.len() == 4) {
+        let canonical: Vec<String> = ticks(row[1])
+            .into_iter()
+            .chain(ticks(row[3]).into_iter().filter(|_| row[3].contains('→')))
+            .map(|c| c.split(['(', ' ']).next().unwrap_or_default().to_owned())
+            .collect();
+        for written in ticks(row[3]) {
+            let name = written.trim_end_matches("()");
+            let is_name = name
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+                && !name.is_empty();
+            // Contextual (`TRUNC` on a date) and arrow targets are canonical.
+            if !is_name || nova_sql::functions::lookup(name).is_some() {
+                continue;
+            }
+            let probes = [
+                format!("select {name}(a, b) from t"),
+                format!("select * from t, lateral {name}(input => t.v)"),
+            ];
+            let hit = probes
+                .iter()
+                .find_map(|sql| match run(sql, Phase::V1x, false) {
+                    Err(e) if e.code == ErrorCode::SynonymNotAllowed => Some(e),
+                    _ => None,
+                });
+            let e = hit.unwrap_or_else(|| panic!("{name} is not rejected as a synonym"));
+            let hint = e.hint.clone().unwrap_or_default();
+            assert!(
+                canonical
+                    .iter()
+                    .any(|c| !c.is_empty() && hint.contains(c.as_str())),
+                "{name}: hint {hint:?} names none of {canonical:?}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked >= 100, "only {checked} spellings checked");
+    // Forms that are not function calls.
+    for (sql, hint) in [
+        ("select a <=> b from t", "EQUAL_NULL"),
+        ("select a regexp 'x' from t", "REGEXP_LIKE"),
+        ("select a at time zone 'UTC' from t", "CONVERT_TIMEZONE"),
+        ("select extract(year from a) from t", "DATE_PART"),
+        ("select convert(a, int) from t", "CAST"),
+        ("select [1, 2]", "ARRAY_CONSTRUCT"),
+        ("select array[1, 2]", "ARRAY_CONSTRUCT"),
+        ("select substr(a, 1) from t", "SUBSTRING"),
+        ("select * from unnest(a)", "FLATTEN"),
+    ] {
+        rejects_with_hint(sql, ErrorCode::SynonymNotAllowed, hint);
+    }
+}
+
+/// NSQL-FN-003: date units are keywords.
+#[test]
+fn nsql_fn_003_date_units_are_keywords() {
+    let e = rejects_with_hint(
+        "select date_trunc('month', ts) from t",
+        ErrorCode::SyntaxError,
+        "MONTH",
+    );
+    at(&e, 1, 19);
+    rejects_with_hint(
+        "select date_add('fortnight', 1, ts) from t",
+        ErrorCode::SyntaxError,
+        "DATE_ADD(MONTH",
+    );
+    rejects_with_hint(
+        "select date_trunc(months, ts) from t",
+        ErrorCode::SynonymNotAllowed,
+        "MONTH",
+    );
+    rejects_with_hint(
+        "select date_diff(mm, a, b) from t",
+        ErrorCode::SyntaxError,
+        "MONTH",
+    );
+    rejects("select date_part(1, ts) from t", ErrorCode::SyntaxError);
+    ok(
+        "select date_trunc(month, ts), date_add(day, 7, ts), date_diff(hour, a, b), date_part(year, ts), last_day(ts, quarter) from t",
+    );
 }
