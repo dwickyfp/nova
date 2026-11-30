@@ -153,8 +153,12 @@ The Engine Port is where the app builds assertions: a Nova implementation of
 `connect_as_caller` and `connect_as_service_principal` signs one and opens the
 gateway session. No other code signs assertions. The signer is
 `backend/app/sql_frontend/engine/assertion.py`; it refuses to sign anything the
-gateway would refuse. Until that Nova implementation exists it has no caller
-in the product path.
+gateway would refuse. The Flight SQL client that sends the assertion and runs
+statements on the session is `backend/app/sql_frontend/engine/gateway.py`: it
+streams results batch by batch, reports gateway errors with their `nova-*`
+fields, and raises a separate error for an expired session so the caller can
+sign a new assertion. Until that Nova implementation exists, neither has a
+caller in the product path.
 
 ## Tests both sides run
 
