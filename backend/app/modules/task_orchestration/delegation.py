@@ -20,7 +20,6 @@ from typing import Any
 from app.core.config import settings
 from app.modules.access_control.role_activation import RoleActivationError, role_activation_service
 from app.modules.task_orchestration.credentials import CredentialUnavailable
-from app.sql_frontend.engine.port import driver_handle
 
 _PRINCIPAL = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,127}$")
 _PRIVILEGED = frozenset({"root", "nova_admin"})
@@ -81,5 +80,4 @@ async def owner_session(username: str, role: str) -> AsyncIterator[Any]:
             raise DelegationError(str(exc)) from None
         if active != role:
             raise DelegationError("The owner's default role could not be activated")
-        # The proxy adopts sessions as driver connections until it moves to the port.
-        yield driver_handle(connection)
+        yield connection
