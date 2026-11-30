@@ -389,6 +389,37 @@ jobs:
         working-directory: engine/test-stack
         run: docker compose down -v
 
+  engine-catalog:
+    # The production-shaped catalog (engine/catalog-stack): Polaris on
+    # PostgreSQL 17, engine principals and credential vending through MinIO
+    # STS, checked by its acceptance script. Its own Compose project on
+    # 127.0.0.1; secrets are generated per run and never printed.
+    name: Engine catalog acceptance (Polaris + PostgreSQL + STS)
+    needs: [changes]
+    if: needs.changes.outputs.engine == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: engine/catalog-stack
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the catalog stack
+        run: |
+          ./init-env.sh
+          docker compose up -d --wait
+
+      - name: Bootstrap the catalog and the engine principals
+        run: ./bootstrap.sh
+
+      - name: Acceptance
+        run: ./acceptance.sh
+
+      - name: Tear down the catalog stack
+        if: always()
+        run: docker compose down -v
+
   backend-unit:
     name: Backend unit (L1)
     needs: [changes]

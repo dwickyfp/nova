@@ -62,7 +62,12 @@ Tests read the env file named by `NOVA_ENGINE_TEST_STACK_ENV` (default
 `engine/test-stack/.env`). It holds secrets: keep it out of Git and never
 print it. CI runs these gates in the `engine-stack` job. The stack is
 test-only: Polaris keeps metadata in memory and runs as its bootstrap
-principal; production Polaris is M1. `NOVA_ENGINE_FIXTURES` and
+principal.
+
+`engine/catalog-stack/` is the production-shaped catalog (M1): Polaris with
+PostgreSQL 17 persistence, one Polaris principal per engine function and
+credential vending through MinIO STS, with its own acceptance script. See
+its [README](catalog-stack/README.md). `NOVA_ENGINE_FIXTURES` and
 `NOVA_ENGINE_POLARIS_FIXTURES` point at fixtures in another directory.
 
 CI runs the same commands in the `engine` job of `.github/workflows/ci.yml`
