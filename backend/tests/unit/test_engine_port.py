@@ -418,6 +418,9 @@ HANDLE_FREE = (
     "modules/ml_engine/data/mysql_fallback.py",
     "modules/auth/service.py",
     "modules/task_orchestration/access.py",
+    "core/deps.py",
+    "modules/tasks/service.py",
+    "modules/indexes/repository.py",
 )
 
 
@@ -450,11 +453,15 @@ async def test_session_cursor_and_role_activation_stay_on_the_session(monkeypatc
 
     assert session.cursor() == "cursor"
     assert session.cursor(streaming=True) == "cursor"
+    assert session.cursor(dicts=True) == "cursor"
+    assert session.cursor(streaming=True, dicts=True) == "cursor"
     assert await session.activate_role(None) == ("DEFAULT", "assignments")
     assert await session.activate_role("ANALYST") == ("ANALYST", "assignments")
     assert calls == [
         ("cursor", ()),
         ("cursor", (asyncmy.cursors.SSCursor,)),
+        ("cursor", (asyncmy.cursors.DictCursor,)),
+        ("cursor", (asyncmy.cursors.SSDictCursor,)),
         ("activate", True, "alice", None),
         ("activate", True, "alice", "ANALYST"),
     ]

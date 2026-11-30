@@ -8,9 +8,10 @@ connection so StarRocks RBAC decides visibility — never the root pool.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import asyncmy
+if TYPE_CHECKING:
+    from app.sql_frontend.engine.port import EngineSession
 
 
 class IndexRepository:
@@ -18,7 +19,7 @@ class IndexRepository:
 
     async def list_indexes(
         self,
-        conn: asyncmy.Connection,
+        conn: EngineSession,
         database: str,
         table: str,
     ) -> list[dict[str, Any]]:
@@ -29,7 +30,7 @@ class IndexRepository:
         API surface matches the index, not its columns, and the column list is
         preserved. Column positions come from the engine's ``Seq_in_index``.
         """
-        async with conn.cursor(asyncmy.cursors.DictCursor) as cur:
+        async with conn.cursor(dicts=True) as cur:
             await cur.execute(f"SHOW INDEX FROM `{database}`.`{table}`")
             rows = await cur.fetchall()
 

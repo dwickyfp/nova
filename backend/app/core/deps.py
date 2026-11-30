@@ -88,14 +88,14 @@ def require_role(*allowed_roles: str):
 
 
 async def get_user_connection(user: Annotated[dict, Depends(get_current_user)]):
-    """Create a StarRocks connection as the authenticated user.
+    """The authenticated user's own engine session, through the Engine Port.
 
     Usage:
         @router.get("/tables")
-        async def list_tables(conn=Depends(get_user_connection)):
-            async with conn.cursor() as cur:
+        async def list_tables(session=Depends(get_user_connection)):
+            async with session.cursor() as cur:
                 await cur.execute("SHOW TABLES")
     """
     password = decrypt_password(user["encrypted_password"])
     async with current_engine().connect_as_caller(user["username"], password) as session:
-        yield session.handle
+        yield session

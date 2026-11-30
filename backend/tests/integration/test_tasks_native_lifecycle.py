@@ -95,6 +95,13 @@ async def _user_conn(database: str | None = None):
     )
 
 
+def _session(conn):
+    """The raw test connection as the caller's Engine Port session."""
+    from app.sql_frontend.engine.starrocks import StarRocksSession
+
+    return StarRocksSession(SR_USER, conn)
+
+
 async def _task_exists(database: str, name: str) -> bool:
     conn = await _user_conn(database)
     try:
@@ -121,7 +128,7 @@ class TestNativeTaskLifecycle:
         conn = await _user_conn()  # no default database
         try:
             created = await task_service.create_task(
-                conn,
+                _session(conn),
                 {
                     "name": name,
                     "database": database,
@@ -133,13 +140,13 @@ class TestNativeTaskLifecycle:
             assert created["sql"].startswith("SUBMIT TASK")
             assert await _task_exists(database, name)
 
-            suspended = await task_service.suspend_task(conn, name, database=database)
+            suspended = await task_service.suspend_task(_session(conn), name, database=database)
             assert suspended["action"] == "suspended"
 
-            resumed = await task_service.resume_task(conn, name, database=database)
+            resumed = await task_service.resume_task(_session(conn), name, database=database)
             assert resumed["action"] == "resumed"
 
-            dropped = await task_service.drop_task(conn, name, database=database)
+            dropped = await task_service.drop_task(_session(conn), name, database=database)
             assert dropped["action"] == "dropped"
             assert not await _task_exists(database, name)
         finally:
@@ -172,7 +179,7 @@ class TestNativeTaskLifecycle:
         conn = await _user_conn()
         try:
             created = await task_service.create_task(
-                conn,
+                _session(conn),
                 {
                     "name": name,
                     "database": database,
@@ -184,9 +191,9 @@ class TestNativeTaskLifecycle:
             assert "EVERY(INTERVAL 1 HOUR)" in created["sql"]
             assert await _task_exists(database, name)
 
-            tasks = await task_service.list_tasks(conn)
+            tasks = await task_service.list_tasks(_session(conn))
             assert any(t.name == name for t in tasks)
 
-            await task_service.drop_task(conn, name, database=database)
+            await task_service.drop_task(_session(conn), name, database=database)
         finally:
             conn.close()

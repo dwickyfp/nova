@@ -85,8 +85,14 @@ class EngineSession(Protocol):
         parameters: BoundParameters | None = None,
     ) -> QueryResult: ...
 
-    def cursor(self, *, streaming: bool = False) -> AbstractAsyncContextManager[EngineCursor]:
-        """A cursor on this session; ``streaming`` reads rows without buffering them."""
+    def cursor(
+        self, *, streaming: bool = False, dicts: bool = False
+    ) -> AbstractAsyncContextManager[EngineCursor]:
+        """A cursor on this session.
+
+        ``streaming`` reads rows without buffering them; ``dicts`` returns each
+        row as a mapping of column name to value.
+        """
         ...
 
     async def activate_role(
