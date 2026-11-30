@@ -608,7 +608,7 @@ mod iceberg_stack {
     use nova_iceberg_write::producer::Change;
     use nova_iceberg_write::rest::RestCommitPort;
     use nova_iceberg_write::txn::Coordinator;
-    use nova_testkit::catalog_stack::{CatalogStack, EXECUTOR, WRITER};
+    use nova_testkit::catalog_stack::{CatalogStack, PLANNER, WRITER};
     use nova_testkit::write_support::{WRITE_NS, fresh_table, orders};
 
     const LAKE_WRITE: &str = "lake_write";
@@ -651,6 +651,248 @@ mod iceberg_stack {
         format!("timestamptz '{}'", t.format("%Y-%m-%d %H:%M:%S%.3f +00:00"))
     }
 
+    /// The warning of a statement without rows, from its result metadata.
+    async fn warning(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> Option<String> {
+        let info = c.execute(sql.into(), None).await.unwrap();
+        info.try_decode_schema()
+            .unwrap()
+            .metadata()
+            .get("nova.warning")
+            .cloned()
+    }
+
+    /// Table DDL through the gateway as `cy` (role builder), on the table
+    /// `m` and the partitioned table `p` (NSQL-DDL-001, NSQL-DDL-003,
+    /// NSQL-DDL-011, NSQL-DDL-012, NSQL-DDL-014).
+    async fn ddl(
+        cy: &mut FlightSqlServiceClient<Channel>,
+        bob: &mut FlightSqlServiceClient<Channel>,
+        c: &Coordinator,
+        writer: &iceberg_catalog_rest::RestCatalog,
+        m: &str,
+        p: &str,
+    ) {
+        use ::iceberg::spec::{PrimitiveType, Transform, Type};
+        cy.handshake("cy", "cy-pw").await.unwrap();
+        let ident = |full: &str| ::iceberg::TableIdent::from_strs(full.split('.').skip(1)).unwrap();
+        let create = format!(
+            "create table {m} (id BIGINT NOT NULL, qty INT COMMENT = 'units', note VARCHAR)"
+        );
+        // A role without CREATE learns nothing and changes nothing.
+        assert_eq!(nova_code(bob, &create).await, "NOVA_PERMISSION_DENIED");
+        assert!(!writer.table_exists(&ident(m)).await.unwrap());
+        assert_eq!(warning(cy, &create).await, None);
+
+        // DDL-001: a v3 table with the declared types and field ids.
+        let made = writer.load_table(&ident(m)).await.unwrap();
+        assert_eq!(made.metadata().format_version(), FormatVersion::V3);
+        let fields: Vec<(i32, String, bool, String)> = made
+            .metadata()
+            .current_schema()
+            .as_struct()
+            .fields()
+            .iter()
+            .map(|f| (f.id, f.name.clone(), f.required, f.field_type.to_string()))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                (1, "id".into(), true, "long".into()),
+                (2, "qty".into(), false, "int".into()),
+                (3, "note".into(), false, "string".into())
+            ]
+        );
+        assert_eq!(
+            made.metadata()
+                .current_schema()
+                .field_by_id(2)
+                .unwrap()
+                .doc
+                .as_deref(),
+            Some("units")
+        );
+        // DDL-003: IF NOT EXISTS on an existing table is a notice.
+        let again = format!("create table if not exists {m} (id BIGINT)");
+        assert!(
+            warning(cy, &again)
+                .await
+                .unwrap()
+                .contains("already exists")
+        );
+        assert_eq!(nova_code(cy, &create).await, "NOVA_OBJECT_EXISTS");
+
+        // Rows written by the engine read back through the new table.
+        let batch = RecordBatch::try_new(
+            Arc::new(Schema::new(vec![
+                Field::new("id", DataType::Int64, false),
+                Field::new("qty", DataType::Int32, true),
+                Field::new("note", DataType::Utf8, true),
+            ])),
+            vec![
+                Arc::new(arrow::array::Int64Array::from(vec![1_i64, 2])),
+                Arc::new(Int32Array::from(vec![5, 7])),
+                Arc::new(StringArray::from(vec![Some("a"), None])),
+            ],
+        )
+        .unwrap();
+        let table = m.split_once('.').unwrap().1;
+        let mut txn = c.begin(table, "append").await.unwrap();
+        let files = c.write_local(&txn, "a", false, vec![batch]).await.unwrap();
+        c.commit(
+            &mut txn,
+            Change {
+                added_data: files,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            query(cy, &format!("select id, qty from {m} order by id")).await,
+            Ok(vec!["1|5".into(), "2|7".into()])
+        );
+
+        // DDL-014: a renamed column keeps its field id and its data.
+        let rename = format!("alter table {m} rename column qty to units");
+        assert_eq!(nova_code(bob, &rename).await, "NOVA_PERMISSION_DENIED");
+        query(cy, &rename).await.unwrap();
+        let renamed = writer.load_table(&ident(m)).await.unwrap();
+        assert_eq!(
+            renamed
+                .metadata()
+                .current_schema()
+                .field_by_name("units")
+                .unwrap()
+                .id,
+            2
+        );
+        assert_eq!(
+            query(cy, &format!("select sum(units) from {m}")).await,
+            Ok(vec!["12".into()])
+        );
+        // DDL-012: an allowed promotion changes the type in place; another
+        // is refused with a hint.
+        query(
+            cy,
+            &format!("alter table {m} alter column units set data type BIGINT"),
+        )
+        .await
+        .unwrap();
+        let widened = writer.load_table(&ident(m)).await.unwrap();
+        assert_eq!(
+            *widened
+                .metadata()
+                .current_schema()
+                .field_by_id(2)
+                .unwrap()
+                .field_type,
+            Type::Primitive(PrimitiveType::Long)
+        );
+        assert_eq!(
+            query(cy, &format!("select sum(units) from {m}")).await,
+            Ok(vec!["12".into()])
+        );
+        assert_eq!(
+            nova_code(
+                cy,
+                &format!("alter table {m} alter column note set data type INT")
+            )
+            .await,
+            "NOVA_TYPE_MISMATCH"
+        );
+        // An added column reads as NULL for existing rows; a dropped one is gone.
+        query(cy, &format!("alter table {m} add column extra DOUBLE"))
+            .await
+            .unwrap();
+        assert_eq!(
+            query(cy, &format!("select count(extra) from {m}")).await,
+            Ok(vec!["0".into()])
+        );
+        query(cy, &format!("alter table {m} drop column note"))
+            .await
+            .unwrap();
+        assert_eq!(
+            nova_code(cy, &format!("select note from {m}")).await,
+            "NOVA_COLUMN_NOT_FOUND"
+        );
+        assert_eq!(
+            nova_code(cy, &format!("alter table {m} drop column nothing")).await,
+            "NOVA_COLUMN_NOT_FOUND"
+        );
+        // The table is listed for the builder, which reads it.
+        assert_eq!(
+            query(
+                cy,
+                &format!(
+                    "show tables like '{}' in schema lake.{WRITE_NS}",
+                    m.rsplit('.').next().unwrap()
+                )
+            )
+            .await
+            .map(|r| r.len()),
+            Ok(1)
+        );
+
+        // DDL-011: each partition transform writes the matching spec field.
+        query(
+            cy,
+            &format!(
+                "create table {p} (kind VARCHAR, y DATE, mo DATE, d TIMESTAMPTZ, \
+                 h TIMESTAMP, id BIGINT, code VARCHAR) partition by (kind, year(y), \
+                 month(mo), day(d), hour(h), bucket(16, id), truncate(4, code))"
+            ),
+        )
+        .await
+        .unwrap();
+        let parted = writer.load_table(&ident(p)).await.unwrap();
+        let md = parted.metadata();
+        let schema = md.current_schema();
+        let spec: Vec<(String, String, Transform)> = md
+            .default_partition_spec()
+            .fields()
+            .iter()
+            .map(|f| {
+                (
+                    schema.field_by_id(f.source_id).unwrap().name.clone(),
+                    f.name.clone(),
+                    f.transform,
+                )
+            })
+            .collect();
+        assert_eq!(
+            spec,
+            [
+                ("kind".into(), "kind".into(), Transform::Identity),
+                ("y".into(), "y_year".into(), Transform::Year),
+                ("mo".into(), "mo_month".into(), Transform::Month),
+                ("d".into(), "d_day".into(), Transform::Day),
+                ("h".into(), "h_hour".into(), Transform::Hour),
+                ("id".into(), "id_bucket".into(), Transform::Bucket(16)),
+                ("code".into(), "code_trunc".into(), Transform::Truncate(4))
+            ]
+        );
+
+        // DROP: refused without the privilege, then gone; IF EXISTS notes it.
+        for t in [m, p] {
+            assert_eq!(
+                nova_code(bob, &format!("drop table {t}")).await,
+                "NOVA_PERMISSION_DENIED"
+            );
+            assert_eq!(warning(cy, &format!("drop table {t}")).await, None);
+            assert!(!writer.table_exists(&ident(t)).await.unwrap());
+            assert!(
+                warning(cy, &format!("drop table if exists {t}"))
+                    .await
+                    .unwrap()
+                    .contains("does not exist")
+            );
+        }
+        assert_eq!(
+            nova_code(cy, &format!("select * from {m}")).await,
+            "NOVA_OBJECT_NOT_FOUND"
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore = "needs the catalog stack (engine/catalog-stack)"]
     async fn the_gateway_reads_iceberg_tables_with_vended_credentials() {
@@ -684,27 +926,44 @@ mod iceberg_stack {
         let table = format!("{WRITE_NS}.{name}");
         let s1 = append(&c, &table, 0..100).await;
 
-        // The gateway reads as the executor principal: no storage key in
-        // its file, only the catalog credential.
+        // The gateway reads as the planner principal (read and list): no
+        // storage key in its file, only the catalog credential.
         let dir = dir();
-        let read = stack.catalog_config(EXECUTOR);
+        let read = stack.catalog_config(PLANNER);
+        let t = format!("lake.{WRITE_NS}.{name}");
+        // A table the builder creates through DDL, and one it partitions.
+        let made = format!("ddl_{}", uuid::Uuid::now_v7().simple());
+        let parted = format!("{made}_p");
+        let (m, p) = (
+            format!("lake.{WRITE_NS}.{made}"),
+            format!("lake.{WRITE_NS}.{parted}"),
+        );
+        let write = stack.catalog_config(WRITER);
         let text = serde_json::json!({
             "listen": "127.0.0.1:0",
-            "iceberg": {"uri": read.uri, "warehouse": read.warehouse,
-                        "credential": read.credential, "scope": read.scope,
-                        "lake_root": stack.lake_root(),
-                        "storage": {"s3.region": "us-east-1", "s3.path-style-access": "true"}},
-            "tables": [{"name": "nova.sales.orders", "iceberg": table}],
+            "databases": [{"name": "lake", "iceberg": {
+                "uri": read.uri, "warehouse": read.warehouse,
+                "credential": read.credential, "scope": read.scope,
+                "lake_root": stack.lake_root(),
+                "storage": {"s3.region": "us-east-1", "s3.path-style-access": "true"},
+                "ddl_credential": write.credential,
+                "engine_db": stack.engine_db_config()}}],
             "users": [
                 {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
                  "default_role": "analyst", "roles": ["analyst"]},
                 {"name": "bob", "salt": "0c0d", "password_sha256": password_hash("0c0d", "bob-pw"),
-                 "default_role": "reader", "roles": ["reader"]}
+                 "default_role": "reader", "roles": ["reader"]},
+                {"name": "cy", "salt": "0e0f", "password_sha256": password_hash("0e0f", "cy-pw"),
+                 "default_role": "builder", "roles": ["builder"]}
             ],
             "roles": [
-                {"name": "analyst", "grants": [{"table": "nova.sales.orders",
+                {"name": "analyst", "grants": [{"table": t,
                   "row_filter": "region = 'north'", "masks": {"qty": "NULL"}}]},
-                {"name": "reader", "grants": []}
+                {"name": "reader", "grants": []},
+                {"name": "builder", "grants": [{"table": m}],
+                 "privileges": [{"privilege": "create", "on": format!("lake.{WRITE_NS}")},
+                                {"privilege": "ownership", "on": m},
+                                {"privilege": "ownership", "on": p}]}
             ]
         });
         let path = dir.join("gateway.json");
@@ -718,7 +977,8 @@ mod iceberg_stack {
 
         let mut alice = FlightSqlServiceClient::new(channel.clone());
         alice.handshake("alice", "alice-pw").await.unwrap();
-        let totals = "select count(*), count(qty), min(region), max(region) from nova.sales.orders";
+        let totals = format!("select count(*), count(qty), min(region), max(region) from {t}");
+        let totals = totals.as_str();
         assert_eq!(
             query(&mut alice, totals).await,
             Ok(vec!["25|0|north|north".into()])
@@ -732,13 +992,13 @@ mod iceberg_stack {
         );
         assert_eq!(
             tables(&mut alice, false).await,
-            Ok(vec!["nova.sales.orders TABLE".into()])
+            Ok(vec![format!("{t} TABLE")])
         );
 
         let mut bob = FlightSqlServiceClient::new(channel.clone());
         bob.handshake("bob", "bob-pw").await.unwrap();
         assert_eq!(
-            query(&mut bob, "select count(*) from nova.sales.orders").await,
+            query(&mut bob, &format!("select count(*) from {t}")).await,
             Err(Code::PermissionDenied)
         );
 
@@ -746,7 +1006,7 @@ mod iceberg_stack {
         let at = |point: String| {
             format!(
                 "select count(*), count(qty), min(region), max(region) \
-                 from nova.sales.orders at ({point})"
+                 from {t} at ({point})"
             )
         };
         let first = Ok(vec!["25|0|north|north".to_owned()]);
@@ -815,8 +1075,8 @@ mod iceberg_stack {
         );
 
         // Renaming the masked column must not unmask it under its new name:
-        // once a snapshot has other columns than at start, the gateway
-        // refuses the table until it restarts.
+        // once a snapshot has other columns than the analyst's policy was
+        // compiled against, the gateway refuses the table until it restarts.
         alter_schema(
             &c,
             &table,
@@ -867,18 +1127,26 @@ mod iceberg_stack {
         assert_eq!(
             query(
                 &mut alice,
-                &format!(
-                    "select count(*), count(qty) from nova.sales.orders at (snapshot => {s2})"
-                )
+                &format!("select count(*), count(qty) from {t} at (snapshot => {s2})")
             )
             .await,
             Ok(vec!["50|0".into()])
         );
         assert!(
-            query(&mut alice, "select quantity from nova.sales.orders")
+            query(&mut alice, &format!("select quantity from {t}"))
                 .await
                 .is_err()
         );
+
+        ddl(
+            &mut FlightSqlServiceClient::new(channel.clone()),
+            &mut bob,
+            &c,
+            &writer,
+            &m,
+            &p,
+        )
+        .await;
 
         child.kill().ok();
         child.wait().ok();

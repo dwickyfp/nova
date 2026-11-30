@@ -52,6 +52,54 @@ pub trait PolicyProvider: Send + Sync + Debug {
     /// The revision of the store the answers come from; it changes with
     /// every grant, revoke and policy change.
     fn revision(&self) -> Result<String>;
+
+    /// Whether `role` holds `privilege` on `object`, for DDL
+    /// (grammar/governance.md). `CREATE` is asked on a schema; `ALTER`,
+    /// `DROP` and `OWNERSHIP` on the object itself, and `OWNERSHIP` also
+    /// allows `ALTER` and `DROP`. Unlike reads, it has no answer for every
+    /// table: a provider that does not implement it denies all DDL.
+    fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
+        let _ = (role, privilege, object);
+        Ok(false)
+    }
+}
+
+/// A privilege DDL needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Privilege {
+    Create,
+    Alter,
+    Drop,
+    Ownership,
+}
+
+impl Privilege {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Privilege::Create => "CREATE",
+            Privilege::Alter => "ALTER",
+            Privilege::Drop => "DROP",
+            Privilege::Ownership => "OWNERSHIP",
+        }
+    }
+}
+
+/// What a privilege is held on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Securable {
+    /// `database.schema`.
+    Schema { database: String, schema: String },
+    /// A table by its full name.
+    Table(TableReference),
+}
+
+impl std::fmt::Display for Securable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Securable::Schema { database, schema } => write!(f, "schema {database}.{schema}"),
+            Securable::Table(t) => write!(f, "table {t}"),
+        }
+    }
 }
 
 fn refused(table: &TableReference) -> NovaError {

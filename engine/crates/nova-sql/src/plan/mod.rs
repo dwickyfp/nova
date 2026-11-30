@@ -17,6 +17,7 @@
 
 mod context;
 mod datetime;
+pub mod ddl;
 pub mod discovery;
 pub mod distributed;
 mod explain;
@@ -108,6 +109,10 @@ pub struct NovaSession {
     time_travel: Option<Arc<dyn travel::TimeTravel>>,
     /// The most rows `SHOW` returns.
     show_limit: usize,
+    /// Carries out table DDL.
+    table_ddl: Option<Arc<dyn ddl::TableDdl>>,
+    /// The latest statement's notice, if it left one.
+    notice: std::sync::Mutex<Option<String>>,
 }
 
 impl Default for NovaSession {
@@ -179,6 +184,8 @@ impl NovaSession {
             transaction: None,
             time_travel: None,
             show_limit: discovery::SERVER_LIMIT,
+            table_ddl: None,
+            notice: std::sync::Mutex::new(None),
         }
     }
 
@@ -211,6 +218,19 @@ impl NovaSession {
     /// `NOVA_FEATURE_UNSUPPORTED`.
     pub fn set_time_travel(&mut self, time_travel: Arc<dyn travel::TimeTravel>) {
         self.time_travel = Some(time_travel);
+    }
+
+    /// Serves `CREATE`, `ALTER` and `DROP TABLE`. Without it, table DDL is
+    /// `NOVA_FEATURE_UNSUPPORTED`.
+    pub fn set_table_ddl(&mut self, ddl: Arc<dyn ddl::TableDdl>) {
+        self.table_ddl = Some(ddl);
+    }
+
+    /// The notice the latest statement left, for example that `CREATE
+    /// TABLE IF NOT EXISTS` found the table and did nothing. Clients get it
+    /// in the result metadata, as a warning.
+    pub fn notice(&self) -> Option<String> {
+        self.notice.lock().ok().and_then(|n| n.clone())
     }
 
     /// Sets the most rows `SHOW` returns (the server limit); a result it
@@ -607,6 +627,9 @@ impl NovaSession {
         if let Ok(mut q) = self.query_id.lock() {
             *q = Some(id.clone());
         }
+        if let Ok(mut n) = self.notice.lock() {
+            *n = None;
+        }
         id
     }
 
@@ -790,6 +813,26 @@ impl NovaSession {
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
+            }
+            Statement::Create(c) => {
+                let planned = ddl::plan_create(c).map_err(|e| e.at(stmt.position))?;
+                self.run_table_ddl(&c.name, planned)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Alter(a) if a.kind == crate::ast::ObjectKind::Table => {
+                self.alter_table(a)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Drop(d) => {
+                let planned = ddl::plan_drop(d).map_err(|e| e.at(stmt.position))?;
+                self.run_table_ddl(&d.name, planned)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
             }
             Statement::AlterSession(change) => {
                 self.alter_session(change)
@@ -1033,6 +1076,136 @@ impl NovaSession {
                 ));
             }
         })
+    }
+
+    /// Whether the active role holds `privilege` (or `OWNERSHIP`) on
+    /// `object`; `NOVA_PERMISSION_DENIED` otherwise. A session without a
+    /// policy provider is not governed.
+    fn authorize(&self, privilege: policy::Privilege, object: &policy::Securable) -> Result<()> {
+        let Some(provider) = &self.policy else {
+            return Ok(());
+        };
+        let role = self.role.as_deref().ok_or_else(|| {
+            NovaError::new(
+                ErrorCode::PermissionDenied,
+                "the session has no active role",
+            )
+            .with_hint("USE ROLE <role> first")
+        })?;
+        if provider.may(role, privilege, object)?
+            || (privilege != policy::Privilege::Create
+                && provider.may(role, policy::Privilege::Ownership, object)?)
+        {
+            return Ok(());
+        }
+        Err(NovaError::new(
+            ErrorCode::PermissionDenied,
+            format!(
+                "role {role} does not hold {} on {object}",
+                privilege.as_str()
+            ),
+        )
+        .with_hint("use a role that is granted the privilege"))
+    }
+
+    /// `ALTER TABLE`: authorized first, then checked against the table's
+    /// current column types.
+    async fn alter_table(&self, a: &crate::ast::Alter) -> Result<()> {
+        let reference = self.full_name(&a.name)?;
+        self.authorize(
+            policy::Privilege::Alter,
+            &policy::Securable::Table(reference.clone()),
+        )?;
+        let current = match &a.action {
+            crate::ast::AlterAction::Table(crate::ast::TableAction::AlterColumn {
+                name,
+                change: crate::ast::ColumnChange::SetDataType(_),
+            }) => match self.table_of(&reference).await {
+                Ok(table) => {
+                    let column = ddl::column_name(name);
+                    let schema = table.schema();
+                    let field = schema.field_with_name(&column).map_err(|_| {
+                        NovaError::new(
+                            ErrorCode::ColumnNotFound,
+                            format!("table {reference} has no column {column}"),
+                        )
+                    })?;
+                    types::nova_type(field)
+                }
+                Err(e) if e.code == ErrorCode::ObjectNotFound && a.if_exists => {
+                    self.leave_notice(format!(
+                        "table {reference} does not exist; nothing was altered"
+                    ));
+                    return Ok(());
+                }
+                Err(e) => return Err(e),
+            },
+            _ => None,
+        };
+        let planned = ddl::plan_alter(a, current.as_ref())?;
+        self.run_table_ddl(&a.name, planned).await
+    }
+
+    /// Runs a checked table DDL statement through the hook, after the
+    /// privilege check.
+    async fn run_table_ddl(&self, name: &ObjectName, planned: ddl::Planned) -> Result<()> {
+        let reference = self.full_name(name)?;
+        match &planned {
+            ddl::Planned::Create { .. } => self.authorize(
+                policy::Privilege::Create,
+                &policy::Securable::Schema {
+                    database: reference.catalog().unwrap_or_default().to_owned(),
+                    schema: reference.schema().unwrap_or_default().to_owned(),
+                },
+            )?,
+            ddl::Planned::Alter { .. } => self.authorize(
+                policy::Privilege::Alter,
+                &policy::Securable::Table(reference.clone()),
+            )?,
+            ddl::Planned::Drop { .. } => self.authorize(
+                policy::Privilege::Drop,
+                &policy::Securable::Table(reference.clone()),
+            )?,
+        }
+        let Some(hook) = &self.table_ddl else {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("the database of table {reference} does not take DDL"),
+            ));
+        };
+        let (result, tolerated, notice) = match &planned {
+            ddl::Planned::Create {
+                if_not_exists,
+                definition,
+            } => (
+                hook.create_table(&reference, definition).await,
+                if_not_exists.then_some(ErrorCode::ObjectExists),
+                format!("table {reference} already exists; nothing was created"),
+            ),
+            ddl::Planned::Alter { if_exists, change } => (
+                hook.alter_table(&reference, change).await,
+                if_exists.then_some(ErrorCode::ObjectNotFound),
+                format!("table {reference} does not exist; nothing was altered"),
+            ),
+            ddl::Planned::Drop { if_exists } => (
+                hook.drop_table(&reference).await,
+                if_exists.then_some(ErrorCode::ObjectNotFound),
+                format!("table {reference} does not exist; nothing was dropped"),
+            ),
+        };
+        match result {
+            Err(e) if Some(e.code) == tolerated => {
+                self.leave_notice(notice);
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
+    fn leave_notice(&self, notice: String) {
+        if let Ok(mut n) = self.notice.lock() {
+            *n = Some(notice);
+        }
     }
 
     /// The table a full name names; `NOVA_OBJECT_NOT_FOUND` when its

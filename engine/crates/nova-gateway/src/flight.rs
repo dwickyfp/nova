@@ -178,15 +178,30 @@ async fn run(
     parameters: &Parameters,
     descriptor: FlightDescriptor,
 ) -> Result<FlightInfo, Status> {
-    let (output, query_id) = {
+    let (output, query_id, notice) = {
         let mut nova = session.nova.lock().await;
         let output = nova.execute_stream_with(sql, parameters).await;
-        (output.map_err(|e| status(&e))?, nova.query_id())
+        (
+            output.map_err(|e| status(&e))?,
+            nova.query_id(),
+            nova.notice(),
+        )
     };
     let query_id = query_id.unwrap_or_default();
     let (schema, rows): (SchemaRef, RowStream) = match output {
         Output::Rows { schema, stream } => (schema, stream),
-        Output::Done => (Arc::new(Schema::empty()), Box::pin(stream::empty())),
+        // A statement without rows carries its notice, if any, as a
+        // warning in the result metadata.
+        Output::Done => {
+            let metadata: std::collections::HashMap<String, String> = notice
+                .map(|n| (nova_sql::plan::discovery::WARNING.to_owned(), n))
+                .into_iter()
+                .collect();
+            (
+                Arc::new(Schema::empty().with_metadata(metadata)),
+                Box::pin(stream::empty()),
+            )
+        }
     };
     session.keep(query_id.clone(), schema.clone(), rows);
     let ticket = TicketStatementQuery {

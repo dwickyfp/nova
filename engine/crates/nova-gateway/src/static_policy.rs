@@ -1,15 +1,21 @@
 //! The static policy and sign-in of a configured gateway (see [`config`]).
 //!
-//! [`build`] opens the configured tables once, compiles each grant's row
-//! filter and masks against its table's schema, and returns the
-//! [`Authenticator`] and the [`SessionFactory`] the Flight SQL service runs
-//! with. Every session reads the same tables under the same policy.
+//! [`build`] opens the configured Parquet tables and connects to each
+//! catalog database, and returns the [`Authenticator`] and the
+//! [`SessionFactory`] the Flight SQL service runs with. Every session reads
+//! the same databases under the same policy.
+//!
+//! A grant's row filter and masks are SQL over the table's columns. They are
+//! compiled when the table is first seen: at start for Parquet tables and
+//! catalog tables that exist then (a policy that does not compile stops the
+//! start), otherwise on the first read, where one that does not compile
+//! refuses the table. The table then keeps those columns ([`Pins`]).
 //!
 //! [`config`]: crate::config
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use datafusion::catalog::{CatalogProvider, SchemaProvider, TableProvider};
@@ -21,23 +27,44 @@ use datafusion::datasource::listing::{
 };
 use datafusion::execution::SessionStateBuilder;
 use datafusion::prelude::SessionContext;
+use nova_iceberg::StorageProfiles;
 use nova_sql::error::{ErrorCode, NovaError, Result as NovaResult};
 use nova_sql::plan::NovaSession;
-use nova_sql::plan::policy::{PolicyProvider, TablePolicy};
+use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 use sha2::{Digest, Sha256};
 
 use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
 use crate::auth::{Authenticator, Principal};
 use crate::config::{GatewayConfig, hex};
-use crate::iceberg_source::{IcebergHistory, IcebergSource, IcebergTable};
+use crate::iceberg_source::{
+    IcebergDatabase, IcebergDdl, IcebergHistory, IcebergSource, Pins, profile_name, read_profile,
+};
 use crate::sessions::SessionFactory;
 
-/// Role name to full table name to the compiled policy.
-type Grants = BTreeMap<String, BTreeMap<String, TablePolicy>>;
+/// A grant as configured: SQL over the table's columns.
+#[derive(Clone, Default)]
+struct Grant {
+    row_filter: Option<String>,
+    masks: Vec<(String, String)>,
+}
 
-/// The configured grants. A table a role has no grant on is refused.
+impl Grant {
+    fn is_plain(&self) -> bool {
+        self.row_filter.is_none() && self.masks.is_empty()
+    }
+}
+
+/// The configured grants and privileges. A table a role has no grant on is
+/// refused, and so is every DDL privilege the role is not given.
 pub struct StaticPolicy {
-    grants: Grants,
+    /// Role name to full table name to the grant.
+    grants: BTreeMap<String, BTreeMap<String, Grant>>,
+    /// Compiled policies, by role and table.
+    compiled: Mutex<HashMap<(String, String), TablePolicy>>,
+    pins: Arc<Pins>,
+    probe: SessionContext,
+    /// Role name to (privilege, `database.schema` or full table name).
+    privileges: BTreeMap<String, BTreeSet<(Privilege, String)>>,
     principals: BTreeMap<String, PrincipalRecord>,
     activations: BTreeMap<String, BTreeSet<String>>,
     revision: String,
@@ -51,19 +78,77 @@ impl fmt::Debug for StaticPolicy {
     }
 }
 
+fn cannot_apply(table: &str) -> NovaError {
+    NovaError::new(
+        ErrorCode::PermissionDenied,
+        format!("the access policy for table {table} cannot be applied"),
+    )
+}
+
+impl StaticPolicy {
+    /// Compiles `role`'s grant on `table` against the table's pinned
+    /// columns. The error names the role, the table and what failed.
+    fn compile(&self, role: &str, table: &str, grant: &Grant) -> Result<TablePolicy, String> {
+        let columns = self
+            .pins
+            .get(table)
+            .ok_or_else(|| format!("table {table} has not been seen"))?;
+        let schema = DFSchema::try_from(columns.as_ref().clone())
+            .map_err(|_| format!("table {table} has no usable schema"))?;
+        let compile = |what: &str, sql: &str| {
+            self.probe
+                .parse_sql_expr(sql, &schema)
+                .map_err(|_| format!("the {what} of role {role} on table {table} does not compile"))
+        };
+        let row_filter = match &grant.row_filter {
+            Some(sql) => Some(compile("row filter", sql)?),
+            None => None,
+        };
+        let mut column_masks = vec![];
+        for (column, sql) in &grant.masks {
+            if schema.field_with_unqualified_name(column).is_err() {
+                return Err(format!(
+                    "role {role} masks column {column}, which table {table} does not have"
+                ));
+            }
+            column_masks.push((column.clone(), compile("mask", sql)?));
+        }
+        Ok(TablePolicy {
+            row_filter,
+            column_masks,
+        })
+    }
+}
+
 impl PolicyProvider for StaticPolicy {
     fn table_policy(&self, table: &TableReference, role: &str) -> NovaResult<TablePolicy> {
-        self.grants
+        let name = table.to_string();
+        let grant = self
+            .grants
             .get(role)
-            .and_then(|tables| tables.get(&table.to_string()))
-            .cloned()
+            .and_then(|tables| tables.get(&name))
             .ok_or_else(|| {
                 NovaError::new(
                     ErrorCode::PermissionDenied,
                     format!("role {role} cannot read table {table}"),
                 )
                 .with_hint("use a role that is granted the table")
-            })
+            })?;
+        if grant.is_plain() {
+            return Ok(TablePolicy::default());
+        }
+        let key = (role.to_owned(), name.clone());
+        if let Some(p) = self.compiled.lock().ok().and_then(|c| c.get(&key).cloned()) {
+            return Ok(p);
+        }
+        // Fail closed: a policy that does not fit the table refuses it.
+        let compiled = self
+            .compile(role, &name, grant)
+            .map_err(|_| cannot_apply(&name))?;
+        if let Ok(mut c) = self.compiled.lock() {
+            c.insert(key, compiled.clone());
+        }
+        Ok(compiled)
     }
 
     fn may_activate(&self, user: &str, role: &str) -> NovaResult<bool> {
@@ -75,6 +160,17 @@ impl PolicyProvider for StaticPolicy {
 
     fn revision(&self) -> NovaResult<String> {
         Ok(self.revision.clone())
+    }
+
+    fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> NovaResult<bool> {
+        let on = match object {
+            Securable::Schema { database, schema } => format!("{database}.{schema}"),
+            Securable::Table(t) => t.to_string(),
+        };
+        Ok(self
+            .privileges
+            .get(role)
+            .is_some_and(|p| p.contains(&(privilege, on))))
     }
 }
 
@@ -124,67 +220,84 @@ pub struct Built {
     pub policy: Arc<StaticPolicy>,
 }
 
-/// Opens the tables and compiles the policy. Any table that cannot be read
-/// and any policy expression that does not compile fails the start.
+/// Opens the Parquet tables, connects to the catalog databases and
+/// compiles every policy whose table exists. A table that cannot be read,
+/// a catalog that cannot be reached and a policy expression that does not
+/// compile fail the start.
 pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> {
     let probe = SessionContext::new();
-    let iceberg = match &config.iceberg {
-        Some(c) => Some(Arc::new(IcebergSource::connect(c).await?)),
-        None => None,
-    };
-    let mut tables: BTreeMap<String, Arc<dyn TableProvider>> = BTreeMap::new();
-    for t in &config.tables {
-        let opened: datafusion::error::Result<Arc<dyn TableProvider>> =
-            match (&t.parquet, &t.iceberg, &iceberg) {
-                (Some(path), _, _) => parquet_table(&probe, &path.to_string_lossy()).await,
-                (None, Some(ident), Some(source)) => IcebergTable::open(source.clone(), ident)
-                    .await
-                    .map(|t| Arc::new(t) as Arc<dyn TableProvider>),
-                _ => Err(datafusion::error::DataFusionError::Plan("no source".into())),
-            };
-        // The error is not quoted: it may name storage locations.
-        let table = opened.map_err(|_| format!("table {} cannot be opened", t.name))?;
-        tables.insert(t.name.clone(), table);
-    }
-    let profiles = iceberg.as_ref().map(|s| s.profiles.clone());
-
-    let mut grants: Grants = BTreeMap::new();
+    let mut grants: BTreeMap<String, BTreeMap<String, Grant>> = BTreeMap::new();
+    let mut granted = BTreeSet::new();
+    let mut governed = BTreeSet::new();
+    let mut privileges: BTreeMap<String, BTreeSet<(Privilege, String)>> = BTreeMap::new();
     for r in &config.roles {
         let mut by_table = BTreeMap::new();
         for g in &r.grants {
-            let schema = DFSchema::try_from(tables[&g.table].schema().as_ref().clone())
-                .map_err(|_| format!("table {} has no usable schema", g.table))?;
-            let compile = |what: &str, sql: &str| {
-                probe.parse_sql_expr(sql, &schema).map_err(|_| {
-                    format!(
-                        "the {what} of role {} on table {} does not compile",
-                        r.name, g.table
-                    )
-                })
+            let grant = Grant {
+                row_filter: g.row_filter.clone(),
+                masks: g
+                    .masks
+                    .iter()
+                    .map(|(c, e)| (c.clone(), e.clone()))
+                    .collect(),
             };
-            let row_filter = match &g.row_filter {
-                Some(sql) => Some(compile("row filter", sql)?),
-                None => None,
-            };
-            let mut column_masks = vec![];
-            for (column, sql) in &g.masks {
-                if schema.field_with_unqualified_name(column).is_err() {
-                    return Err(format!(
-                        "role {} masks column {column}, which table {} does not have",
-                        r.name, g.table
-                    ));
-                }
-                column_masks.push((column.clone(), compile("mask", sql)?));
+            granted.insert(g.table.clone());
+            if !grant.is_plain() {
+                governed.insert(g.table.clone());
             }
-            by_table.insert(
-                g.table.clone(),
-                TablePolicy {
-                    row_filter,
-                    column_masks,
-                },
-            );
+            by_table.insert(g.table.clone(), grant);
         }
         grants.insert(r.name.clone(), by_table);
+        let held = r
+            .privileges
+            .iter()
+            .map(|p| {
+                let privilege = match p.privilege.as_str() {
+                    "create" => Privilege::Create,
+                    "alter" => Privilege::Alter,
+                    "drop" => Privilege::Drop,
+                    _ => Privilege::Ownership,
+                };
+                (privilege, p.on.clone())
+            })
+            .collect();
+        privileges.insert(r.name.clone(), held);
+    }
+    let pins = Arc::new(Pins::new(granted, governed));
+
+    let mut tables: BTreeMap<String, Arc<dyn TableProvider>> = BTreeMap::new();
+    for t in &config.tables {
+        // The error is not quoted: it may name storage locations.
+        let table = parquet_table(&probe, &t.parquet.to_string_lossy())
+            .await
+            .map_err(|_| format!("table {} cannot be opened", t.name))?;
+        pins.check(&t.name, &table.schema());
+        tables.insert(t.name.clone(), table);
+    }
+
+    let mut profiles = StorageProfiles::new();
+    for d in &config.databases {
+        profiles = profiles.with_profile(profile_name(&d.name), read_profile(d));
+    }
+    let profiles = Arc::new(profiles);
+    let mut sources: BTreeMap<String, Arc<IcebergSource>> = BTreeMap::new();
+    for d in &config.databases {
+        let source = Arc::new(IcebergSource::connect(d, profiles.clone(), pins.clone()).await?);
+        sources.insert(d.name.clone(), source);
+    }
+    // Catalog tables with a policy that exist now are seen now, so a policy
+    // that does not compile stops the start.
+    for table in grants.values().flat_map(|g| g.keys()) {
+        let parts: Vec<&str> = table.split('.').collect();
+        if let (true, Some(source)) = (pins.governs(table), sources.get(parts[0])) {
+            let catalog = IcebergDatabase(source.clone());
+            if let Some(schema) = catalog.schema(parts[1]) {
+                schema
+                    .table(parts[2])
+                    .await
+                    .map_err(|_| format!("table {table} cannot be opened"))?;
+            }
+        }
     }
 
     // A disabled principal activates nothing.
@@ -216,10 +329,21 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
     let revision = format!("{:x}", Sha256::digest(text.as_bytes()))[..16].to_owned();
     let policy = Arc::new(StaticPolicy {
         grants,
+        compiled: Mutex::new(HashMap::new()),
+        pins: pins.clone(),
+        probe,
+        privileges,
         principals,
         activations,
         revision,
     });
+    for (role, by_table) in &policy.grants {
+        for (table, grant) in by_table {
+            if !grant.is_plain() && pins.get(table).is_some() {
+                policy.compile(role, table, grant)?;
+            }
+        }
+    }
 
     // Password sign-in only for enabled users that have a password.
     let users = config
@@ -238,6 +362,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         })
         .collect();
 
+    let ddl = (!sources.is_empty()).then(|| Arc::new(IcebergDdl::new(sources.clone())));
     let session_policy = policy.clone();
     let factory: Arc<SessionFactory> = Arc::new(move |_: &Principal| {
         let mut session = NovaSession::new();
@@ -257,7 +382,10 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
             });
             let _ = schema.register_table(parts[2].to_owned(), table.clone());
         }
-        if let Some(profiles) = &profiles {
+        for (name, source) in &sources {
+            ctx.register_catalog(name, Arc::new(IcebergDatabase(source.clone())));
+        }
+        if !sources.is_empty() {
             // Iceberg scans find their storage profile in the session config.
             let profiles = profiles.clone();
             let installed = session.with_state(|state| {
@@ -272,6 +400,9 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
             }
         }
         session.set_time_travel(Arc::new(IcebergHistory));
+        if let Some(ddl) = &ddl {
+            session.set_table_ddl(ddl.clone());
+        }
         session.set_policy_provider(session_policy.clone());
         session
     });
