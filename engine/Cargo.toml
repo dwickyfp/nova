@@ -8,6 +8,7 @@ members = [
   "crates/nova-iceberg",
   "crates/nova-iceberg-write",
   "crates/nova-testkit",
+  "crates/nova-gateway",
 ]
 
 [workspace.package]
@@ -36,6 +37,10 @@ iceberg-storage-opendal = { git = "https://github.com/apache/iceberg-rust", rev 
 opendal = { version = "0.59", default-features = false, features = ["services-fs", "services-s3"] }
 prost = "0.14"
 tonic = "0.14"
+# Flight SQL server and client for the gateway; already in the tree through Ballista.
+arrow-flight = { version = "=60.2.0", features = ["flight-sql"] }
+base64 = "0.22"
+tokio-stream = { version = "0.1", features = ["net"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
