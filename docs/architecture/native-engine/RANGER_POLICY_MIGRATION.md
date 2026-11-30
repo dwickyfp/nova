@@ -93,7 +93,32 @@ uv run python -m app.integrations.ranger.migrate --out ../tmp/ranger-migration \
 It reads Ranger with the deployment's existing Ranger client settings and
 writes:
 - `nova_grants.sql`: the statements in apply order;
-- `report.json`: the summary, notes and reported policies.
+- `report.json`: the summary, notes and reported policies, and under
+  `source` the Ranger service and when it was read.
+
+## Snapshots
+
+`--snapshot FILE` also writes what was read from Ranger to `FILE`: the roles
+and policies exactly as Ranger returned them, the service name and the time
+of the read, in a JSON file with `"format": "nova-ranger-snapshot"` and
+`"version": 1`. `--from-snapshot FILE` makes the plan from such a file
+instead of reading Ranger, so the plan can be made again offline, reviewed
+against the same input, and the equivalence run (ADR-003 D1.7) can compare
+Nova with Ranger on the roles and policies the plan came from. Either way
+`report.json` names the snapshot's SHA-256 under `source`.
+
+```bash
+uv run python -m app.integrations.ranger.migrate --out ../tmp/ranger-migration \
+    --snapshot ../tmp/ranger-snapshot.json
+uv run python -m app.integrations.ranger.migrate --out ../tmp/ranger-replan \
+    --from-snapshot ../tmp/ranger-snapshot.json --column-types column_types.json
+```
+
+A snapshot holds role memberships, resources and policy expressions, not
+Ranger's service configuration or any credential. It is still governance
+data: the file is written readable by its owner only, and it stays outside
+Git. A file of another format or version, or one whose roles or policies are
+not lists of objects, is refused before anything is written.
 
 The exit status is 0 for an empty report and 3 otherwise. A non-empty report
 needs an owner decision before cutover. Nothing is applied: the plan is

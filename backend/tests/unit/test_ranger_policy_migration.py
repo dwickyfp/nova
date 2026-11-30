@@ -329,3 +329,90 @@ def test_command_succeeds_when_everything_translates(tmp_path, monkeypatch):
 
     monkeypatch.setattr(migrate, "_read_ranger", read)
     assert migrate.main(["--out", str(tmp_path)]) == 0
+
+
+# ── Snapshots ────────────────────────────────────────────────────────────────
+
+
+def _ranger(monkeypatch, roles, policies) -> list[int]:
+    reads: list[int] = []
+
+    async def read():
+        reads.append(1)
+        return roles, policies
+
+    monkeypatch.setattr(migrate, "_read_ranger", read)
+    return reads
+
+
+def test_a_snapshot_records_what_was_read_and_replans_identically(tmp_path, monkeypatch):
+    import hashlib
+    import stat
+
+    roles = [{"name": "ANALYST", "users": [{"name": "alice"}]}]
+    policies = [access(1, table(), [item(["ANALYST"])]),
+                access(2, table(), [item(["ANALYST"])], denyPolicyItems=[item(["X"])])]
+    reads = _ranger(monkeypatch, roles, policies)
+    snapshot = tmp_path / "snap" / "ranger.json"
+    assert migrate.main(["--out", str(tmp_path / "live"), "--snapshot", str(snapshot)]) == 3
+    assert stat.S_IMODE(snapshot.stat().st_mode) == 0o600  # governance data, owner only
+    saved = json.loads(snapshot.read_text(encoding="utf-8"))
+    assert (saved["format"], saved["version"]) == ("nova-ranger-snapshot", 1)
+    assert (saved["roles"], saved["policies"]) == (roles, policies)
+    digest = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+
+    # Offline: the same plan and report from the file, without reading Ranger.
+    assert migrate.main(["--out", str(tmp_path / "offline"), "--from-snapshot",
+                         str(snapshot)]) == 3
+    assert len(reads) == 1
+    for name in ("nova_grants.sql",):
+        assert (tmp_path / "live" / name).read_text() == (tmp_path / "offline" / name).read_text()
+    live = json.loads((tmp_path / "live" / "report.json").read_text())
+    offline = json.loads((tmp_path / "offline" / "report.json").read_text())
+    assert live["reported"] == offline["reported"] and live["summary"] == offline["summary"]
+    assert live["source"]["snapshot_sha256"] == offline["source"]["snapshot_sha256"] == digest
+    assert offline["source"]["service"] == saved["service"]
+    assert offline["source"]["taken_at"] == saved["taken_at"]
+
+
+def test_an_existing_snapshot_file_is_replaced_owner_only(tmp_path, monkeypatch):
+    import stat
+
+    _ranger(monkeypatch, [{"name": "ANALYST"}], [access(1, table(), [item(["ANALYST"])])])
+    snapshot = tmp_path / "ranger.json"
+    snapshot.write_text("old", encoding="utf-8")
+    snapshot.chmod(0o644)
+    assert migrate.main(["--out", str(tmp_path / "out"), "--snapshot", str(snapshot)]) == 0
+    assert stat.S_IMODE(snapshot.stat().st_mode) == 0o600
+    assert json.loads(snapshot.read_text(encoding="utf-8"))["format"] == "nova-ranger-snapshot"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        json.dumps([]),
+        json.dumps({"format": "other", "version": 1}),
+        json.dumps({"format": "nova-ranger-snapshot", "version": 2, "service": "s",
+                    "roles": [], "policies": []}),
+        json.dumps({"format": "nova-ranger-snapshot", "version": 1, "service": "s",
+                    "roles": {}, "policies": []}),
+        json.dumps({"format": "nova-ranger-snapshot", "version": 1, "service": "s",
+                    "roles": [], "policies": ["p"]}),
+        json.dumps({"format": "nova-ranger-snapshot", "version": 1,
+                    "roles": [], "policies": []}),
+    ],
+)
+def test_a_file_that_is_not_a_snapshot_is_refused(tmp_path, monkeypatch, content):
+    reads = _ranger(monkeypatch, [], [])
+    snapshot = tmp_path / "ranger.json"
+    snapshot.write_text(content, encoding="utf-8")
+    with pytest.raises(SystemExit) as refused:
+        migrate.main(["--out", str(tmp_path / "out"), "--from-snapshot", str(snapshot)])
+    assert refused.value.code == 2
+    assert not reads and not (tmp_path / "out").exists()
+
+
+def test_snapshot_and_from_snapshot_are_exclusive(tmp_path):
+    with pytest.raises(SystemExit):
+        migrate.main(["--out", str(tmp_path), "--snapshot", "a", "--from-snapshot", "b"])
