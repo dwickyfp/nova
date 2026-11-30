@@ -4,8 +4,9 @@ Each ``Contract`` is one statement and the exact result a caller receives
 through ``QueryService`` (the path behind the worksheet, the MySQL proxy,
 Studio and Dataviz), with Python values as the client decodes them. The
 values pin the behavior of the pinned StarRocks image and Nova's frontend, so
-any later engine or frontend must reproduce them or change this contract on
-purpose.
+a change to that behavior is caught and recorded. They document today's
+behavior only (ADR-001, consequence 7): they are not compatibility targets for
+the planned Nova dialect or engine.
 
 Expected values are typed: ``Decimal("1.10")`` is not ``Decimal("1.1")``,
 ``1`` is not ``1.0``. ``Predicate`` contracts state a property instead of one
