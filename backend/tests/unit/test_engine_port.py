@@ -429,6 +429,8 @@ HANDLE_FREE = (
     "modules/task_orchestration/delegation.py",
     "proxy/auth.py",
     "proxy/connection.py",
+    "modules/streams/sources.py",
+    "modules/query_autopilot/runtime.py",
 )
 
 

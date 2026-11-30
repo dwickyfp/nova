@@ -182,7 +182,7 @@ def writer_configured() -> bool:
 
 @asynccontextmanager
 async def writer_conn() -> AsyncIterator[Any]:
-    """A connection as the stream writer account, with its role active.
+    """An engine session as the stream writer account, with its role active.
 
     The writer is the only account that commits captured writes; Ranger grants
     it each registered source and its journal, nothing else.
@@ -199,7 +199,7 @@ async def writer_conn() -> AsyncIterator[Any]:
         connection = current_engine().connect_as_service_principal(
             settings.STREAM_WRITER_USER, settings.STREAM_WRITER_PASSWORD, purpose="stream_writer"
         )
-        conn = (await connection.__aenter__()).handle
+        conn = await connection.__aenter__()
     except Exception:
         raise StreamError(
             "STREAM_CHANGE_TRACKING_UNAVAILABLE", "The stream writer account could not connect"
