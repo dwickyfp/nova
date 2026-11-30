@@ -7,8 +7,9 @@ This folder holds the output of
   history durations;
 - `summary.json`: class shares, drop counts by reason and the time window.
 
-Status: **pending.** No extraction has run yet; see
-[WORKLOAD_INVENTORY](../WORKLOAD_INVENTORY.md#pending).
+Status: **optional tooling.** The query-history corpus was dropped from the
+inventory on 2026-11-30; no extraction has run. See
+[WORKLOAD_INVENTORY](../WORKLOAD_INVENTORY.md#not-required).
 
 Before committing an extraction, confirm that it contains no literal values and
 no identity columns. The extractor's tests check this, and a reviewer should
