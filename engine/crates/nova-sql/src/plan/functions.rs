@@ -711,24 +711,10 @@ fn lower(f: &mut Function, canonical: &str) -> Result<Expr, NovaError> {
             arity(&a, canonical, &[1, 2])?;
             call(datetime::parse_function(canonical).unwrap_or_default(), a)
         }
-        // Ranger mask semantics: upper-case letters to X, lower-case to x,
-        // digits to n; other characters stay.
         "MASK_SHAPE" => {
             let a = positional(f, canonical)?;
             arity(&a, canonical, &[1])?;
-            let mut e = Expr::Cast {
-                kind: sqlparser::ast::CastKind::Cast,
-                expr: Box::new(a.into_iter().next().unwrap_or(Expr::value(Value::Null))),
-                data_type: sqlparser::ast::DataType::Varchar(None),
-                format: None,
-            };
-            for (class, to) in [(r"\p{Lu}", "X"), (r"\p{Ll}", "x"), (r"\p{Nd}", "n")] {
-                e = call(
-                    "regexp_replace",
-                    vec![e, string(class), string(to), string("g")],
-                );
-            }
-            e
+            call(datetime::MASK_SHAPE, a)
         }
         "MASK_HASH" => {
             let a = positional(f, canonical)?;

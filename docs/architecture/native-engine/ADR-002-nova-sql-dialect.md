@@ -717,11 +717,17 @@ of an existing key without `TRUE` as the fourth argument, is
 `NOVA_CONSTRAINT_VIOLATION`. `OBJECT_KEYS` returns `ARRAY(VARCHAR)` in the
 variant's key order, and `NULL` for a variant that is not an object.
 `OBJECT_INSERT` and `OBJECT_DELETE` on such a variant are
-`NOVA_TYPE_MISMATCH`. The masks follow Ranger's semantics:
+`NOVA_TYPE_MISMATCH`. The masks follow Ranger's semantics, as the pinned
+StarRocks service definition writes them:
 
-- `MASK_SHAPE` replaces upper-case letters with `X`, lower-case letters with
-  `x` and digits with `n`, for any script.
-- `MASK_HASH` is the hex SHA-256 of the value's text.
+- `MASK_SHAPE` keeps its argument's type. In the value's text, ASCII
+  upper-case letters become `X`, lower-case letters `x` and digits `0`;
+  other characters stay. The text is cast back to the argument's type, and
+  text the type cannot read is `NULL`. A number masks to zero, and a date to
+  `NULL`.
+- `MASK_HASH` is the hex SHA-256 of the value's text: 64 lower-case hex
+  characters. This differs on purpose from StarRocks' Ranger `MASK_HASH`,
+  which returns the upper-case hex of that hex text (128 characters).
 - `MASK_YEAR` keeps only the year: the first instant of that year, in the
   argument's type.
 
