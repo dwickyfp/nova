@@ -3556,6 +3556,8 @@ version = "0.0.0"
 dependencies = [
  "arrow",
  "arrow-schema",
+ "chrono",
+ "chrono-tz",
  "datafusion",
  "parquet-variant",
  "parquet-variant-compute",
