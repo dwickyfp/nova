@@ -186,36 +186,48 @@ async fn safe_001_readers_race_a_snapshot_expiry() {
     let guard = p.keep_alive(held);
 
     // Readers pin snapshots 2..=5 (never the first) while the expiry runs.
+    // A reader holds its pin until the expiry finished, so a pin admitted
+    // before the expiry began is still active when the expiry reads the pins.
+    // (A pin released before the expiry began protects nothing, and its
+    // snapshot may be expired: that is correct, not a race.)
+    let (expiry_done, done) = tokio::sync::watch::channel(false);
+    let (pinned_tx, mut pinned_rx) = tokio::sync::mpsc::unbounded_channel();
     let readers: Vec<_> = (0..32_usize)
         .map(|i| {
-            let (p, writer, b, ident) = (
+            let (p, writer, b, ident, mut done, pinned) = (
                 p.clone(),
                 writer.clone(),
                 bindings[1 + i % 4].clone(),
                 ident.clone(),
+                done.clone(),
+                pinned_tx.clone(),
             );
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis((i as u64 * 7) % 60)).await;
                 match p.pin_binding(writer.as_ref(), &b, &format!("q{i}")).await {
                     Ok(pin) => {
+                        let _ = pinned.send(());
                         // While pinned, the snapshot must stay in the table.
-                        tokio::time::sleep(Duration::from_millis(40)).await;
+                        done.wait_for(|d| *d).await.unwrap();
                         let t = writer.load_table(&ident).await.unwrap();
                         let present = t.metadata().snapshot_by_id(b.snapshot_id).is_some();
                         p.release(&pin).await.unwrap();
-                        (b.snapshot_id, true, present)
+                        (b.snapshot_id, Some(pin.generation), present)
                     }
                     Err(e) => {
                         assert!(has(&e, SNAPSHOT_EXPIRED), "{e}");
-                        (b.snapshot_id, false, false)
+                        (b.snapshot_id, None, false)
                     }
                 }
             })
         })
         .collect();
 
-    // The expiry: candidates are every snapshot but the current one.
-    tokio::time::sleep(Duration::from_millis(25)).await;
+    // The expiry starts once a few readers hold pins; the others race it.
+    // Candidates are every snapshot but the current one.
+    for _ in 0..4 {
+        pinned_rx.recv().await.unwrap();
+    }
     let candidates = &snapshots[..5];
     let plan = p.begin_expiry(&table, candidates).await.unwrap();
     assert!(plan.protected.contains(&snapshots[1]), "{plan:?}");
@@ -237,17 +249,25 @@ async fn safe_001_readers_race_a_snapshot_expiry() {
         .unwrap();
     assert!(matches!(outcome, CommitOutcome::Committed), "{outcome:?}");
     p.finish_expiry(&plan).await.unwrap();
+    expiry_done.send(true).unwrap();
 
-    let mut refused = 0;
+    // Every admitted pin kept its snapshot; a pin admitted before the expiry
+    // began (an older gate generation) made its snapshot protected.
+    let (mut refused, mut before) = (0, 0);
     for r in readers {
-        let (snapshot, pinned, present) = r.await.unwrap();
-        if pinned {
-            assert!(present, "pinned snapshot {snapshot} was expired");
-            assert!(!plan.expirable.contains(&snapshot), "{snapshot} {plan:?}");
-        } else {
-            refused += 1;
+        match r.await.unwrap() {
+            (snapshot, Some(generation), present) => {
+                assert!(present, "pinned snapshot {snapshot} was expired");
+                assert!(!plan.expirable.contains(&snapshot), "{snapshot} {plan:?}");
+                if generation < plan.generation {
+                    before += 1;
+                    assert!(plan.protected.contains(&snapshot), "{snapshot} {plan:?}");
+                }
+            }
+            (_, None, _) => refused += 1,
         }
     }
+    assert!(before >= 4, "{before} pins admitted before the expiry");
 
     // The catalog holds exactly the kept snapshots.
     let after = writer.load_table(&ident).await.unwrap();
@@ -295,6 +315,7 @@ async fn safe_001_readers_race_a_snapshot_expiry() {
             "gate": "SAFE-001: readers pin snapshots while an expiry removes snapshots",
             "readers": 32,
             "refused": refused,
+            "pinned_before_expiry": before,
             "expired": plan.expirable,
             "protected": plan.protected,
             "pinned_snapshots_kept": true,
