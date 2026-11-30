@@ -19,6 +19,7 @@ use datafusion::datasource::file_format::parquet::ParquetFormat;
 use datafusion::datasource::listing::{
     ListingOptions, ListingTable, ListingTableConfig, ListingTableUrl,
 };
+use datafusion::execution::SessionStateBuilder;
 use datafusion::prelude::SessionContext;
 use nova_sql::error::{ErrorCode, NovaError, Result as NovaResult};
 use nova_sql::plan::NovaSession;
@@ -28,6 +29,7 @@ use sha2::{Digest, Sha256};
 use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
 use crate::auth::{Authenticator, Principal};
 use crate::config::{GatewayConfig, hex};
+use crate::iceberg_source::{IcebergSource, IcebergTable};
 use crate::sessions::SessionFactory;
 
 /// Role name to full table name to the compiled policy.
@@ -126,13 +128,25 @@ pub struct Built {
 /// and any policy expression that does not compile fails the start.
 pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> {
     let probe = SessionContext::new();
+    let iceberg = match &config.iceberg {
+        Some(c) => Some(Arc::new(IcebergSource::connect(c).await?)),
+        None => None,
+    };
     let mut tables: BTreeMap<String, Arc<dyn TableProvider>> = BTreeMap::new();
     for t in &config.tables {
-        let table = parquet_table(&probe, &t.parquet.to_string_lossy())
-            .await
-            .map_err(|_| format!("table {} cannot be opened", t.name))?;
+        let opened: datafusion::error::Result<Arc<dyn TableProvider>> =
+            match (&t.parquet, &t.iceberg, &iceberg) {
+                (Some(path), _, _) => parquet_table(&probe, &path.to_string_lossy()).await,
+                (None, Some(ident), Some(source)) => IcebergTable::open(source.clone(), ident)
+                    .await
+                    .map(|t| Arc::new(t) as Arc<dyn TableProvider>),
+                _ => Err(datafusion::error::DataFusionError::Plan("no source".into())),
+            };
+        // The error is not quoted: it may name storage locations.
+        let table = opened.map_err(|_| format!("table {} cannot be opened", t.name))?;
         tables.insert(t.name.clone(), table);
     }
+    let profiles = iceberg.as_ref().map(|s| s.profiles.clone());
 
     let mut grants: Grants = BTreeMap::new();
     for r in &config.roles {
@@ -242,6 +256,20 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                 s
             });
             let _ = schema.register_table(parts[2].to_owned(), table.clone());
+        }
+        if let Some(profiles) = &profiles {
+            // Iceberg scans find their storage profile in the session config.
+            let profiles = profiles.clone();
+            let installed = session.with_state(|state| {
+                let config = state.config().clone().with_extension(profiles);
+                Ok(SessionStateBuilder::new_from_existing(state)
+                    .with_config(config)
+                    .build())
+            });
+            if installed.is_err() {
+                // Without profiles Iceberg scans refuse to read: fail closed.
+                eprintln!("nova-gateway: storage profiles could not be installed in a session");
+            }
         }
         session.set_policy_provider(session_policy.clone());
         session

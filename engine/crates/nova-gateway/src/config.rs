@@ -39,6 +39,9 @@ pub struct GatewayConfig {
     /// key. Without them, assertion sign-in is refused.
     #[serde(default)]
     pub assertion_keys: BTreeMap<String, String>,
+    /// The catalog of the `iceberg` tables.
+    #[serde(default)]
+    pub iceberg: Option<IcebergConfig>,
 }
 
 fn default_ttl() -> u64 {
@@ -60,8 +63,41 @@ pub struct TableConfig {
     /// `database.schema.table`, lower case.
     pub name: String,
     /// A Parquet file, or a directory of Parquet files.
-    pub parquet: PathBuf,
+    #[serde(default)]
+    pub parquet: Option<PathBuf>,
+    /// An Iceberg table of the `iceberg` catalog, as `namespace.table`.
+    /// Each query reads its current snapshot.
+    #[serde(default)]
+    pub iceberg: Option<String>,
 }
+
+/// The Iceberg REST catalog (Polaris) Iceberg tables are read through, as
+/// one read-only principal with vended, table-scoped storage credentials.
+/// The gateway holds no storage key.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IcebergConfig {
+    pub uri: String,
+    pub warehouse: String,
+    /// `client_id:client_secret` of the principal. Never printed.
+    pub credential: String,
+    #[serde(default = "default_scope")]
+    pub scope: String,
+    /// The location every table lives under, like `s3://bucket/warehouse`.
+    pub lake_root: String,
+    /// Non-secret storage settings: `s3.region`, `s3.endpoint`,
+    /// `s3.path-style-access`.
+    #[serde(default)]
+    pub storage: BTreeMap<String, String>,
+}
+
+fn default_scope() -> String {
+    "PRINCIPAL_ROLE:ALL".into()
+}
+
+/// The storage settings an Iceberg source may set. Keys, secrets and
+/// tokens come only from the catalog, per table.
+pub const STORAGE_SETTINGS: [&str; 3] = ["s3.region", "s3.endpoint", "s3.path-style-access"];
 
 /// A user who may sign in with a password (tests).
 #[derive(Deserialize)]
@@ -147,6 +183,44 @@ impl GatewayConfig {
             }
             if !tables.insert(t.name.as_str()) {
                 return Err(format!("table {} is listed twice", t.name));
+            }
+            match (&t.parquet, &t.iceberg) {
+                (Some(_), None) => {}
+                (None, Some(ident)) => {
+                    if self.iceberg.is_none() {
+                        return Err(format!(
+                            "table {} is an Iceberg table, but there is no iceberg catalog",
+                            t.name
+                        ));
+                    }
+                    if ident.split('.').count() < 2 || ident.split('.').any(str::is_empty) {
+                        return Err(format!("table {}: iceberg needs namespace.table", t.name));
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "table {} needs exactly one of parquet and iceberg",
+                        t.name
+                    ));
+                }
+            }
+        }
+        if let Some(i) = &self.iceberg {
+            if let Some(key) = i
+                .storage
+                .keys()
+                .find(|k| !STORAGE_SETTINGS.contains(&k.as_str()))
+            {
+                return Err(format!(
+                    "iceberg storage setting {key} is not allowed; storage credentials \
+                     are vended by the catalog per table"
+                ));
+            }
+            if i.credential
+                .split_once(':')
+                .is_none_or(|(id, secret)| id.is_empty() || secret.is_empty())
+            {
+                return Err("iceberg credential must be client_id:client_secret".into());
             }
         }
         let mut roles = BTreeSet::new();
@@ -274,6 +348,67 @@ mod tests {
                 GatewayConfig::parse(&c.replacen(from, to, 1)).is_err(),
                 "{to}"
             );
+        }
+    }
+
+    /// An Iceberg catalog with vended credentials parses; a storage key in
+    /// the file, a table with two sources, or an Iceberg table without a
+    /// catalog is refused.
+    #[test]
+    fn iceberg_sources_take_no_storage_keys() {
+        let catalog = |storage: &str| {
+            format!(
+                r#", "iceberg": {{"uri": "http://127.0.0.1:1/api/catalog", "warehouse": "w",
+                     "credential": "id:secret", "lake_root": "s3://b/w",
+                     "storage": {{{storage}}}}}"#
+            )
+        };
+        let iceberg_table = |c: &str| {
+            c.replacen(
+                r#""parquet": "/x"}"#,
+                r#""parquet": "/x"}, {"name": "nova.sales.o", "iceberg": "ns.o"}"#,
+                1,
+            )
+        };
+        let ok = iceberg_table(&config(
+            "127.0.0.1:0",
+            &catalog(r#""s3.region": "us-east-1", "s3.path-style-access": "true""#),
+        ));
+        let c = GatewayConfig::parse(&ok).unwrap();
+        assert_eq!(c.iceberg.unwrap().scope, "PRINCIPAL_ROLE:ALL");
+
+        for (bad, says) in [
+            (
+                iceberg_table(&config(
+                    "127.0.0.1:0",
+                    &catalog(r#""s3.secret-access-key": "k""#),
+                )),
+                "not allowed",
+            ),
+            (
+                iceberg_table(&config("127.0.0.1:0", "")),
+                "no iceberg catalog",
+            ),
+            (
+                ok.replacen(
+                    r#""parquet": "/x"}"#,
+                    r#""parquet": "/x", "iceberg": "ns.t"}"#,
+                    1,
+                ),
+                "exactly one",
+            ),
+            (
+                ok.replacen(r#""iceberg": "ns.o""#, r#""iceberg": "o""#, 1),
+                "namespace.table",
+            ),
+            (
+                ok.replacen("id:secret", "secret", 1),
+                "client_id:client_secret",
+            ),
+        ] {
+            let e = GatewayConfig::parse(&bad).err().unwrap();
+            assert!(e.contains(says), "{e}");
+            assert!(!e.contains("secret\""), "{e}");
         }
     }
 }
