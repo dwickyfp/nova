@@ -9,15 +9,16 @@ product behavior unless it says so.
 - [Analysis](analysis/SUMMARY.md): summary, [plan](analysis/PLAN.md),
   [critique](analysis/CRITIQUE.md) and [gap against the codebase](analysis/GAP-VS-CURRENT.md).
 - [Spec source](source/README.md): the v2.0 draft spec, status proposal.
+- [Workload inventory](WORKLOAD_INVENTORY.md) and the [redacted corpus](corpus/README.md).
 
 ## Phase C1 status
 
 | Step | State | Evidence |
 |---|---|---|
-| S1 ADR and analysis | In review | This folder |
-| S2 Workload inventory | Not started | — |
+| S1 ADR and analysis | Merged (#272) | [ADR-001](ADR-001-engine-strategy.md) |
+| S2 Workload inventory | Code-derived inventory and extractor in review; query-history corpus and live table inventory pending | [WORKLOAD_INVENTORY](WORKLOAD_INVENTORY.md) |
 | S3 Benchmark harness and baseline | Not started | — |
-| S4 Engine Port | Not started | — |
-| S5 Type and error contract tests | Not started | — |
+| S4 Engine Port | QueryService group merged (#276); MySQL proxy and Dataviz dataset service groups in review | `backend/app/sql_frontend/engine/` |
+| S5 Type and error contract tests | In review (#275) | `backend/tests/integration/sql_contract/` |
 
 The C1 exit gate is not met.
