@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import shutil
 import threading
 
 import pyarrow as pa
@@ -119,11 +120,12 @@ def server():
         yield fake
     finally:
         fake.shutdown()
+        shutil.rmtree(fake._directory, ignore_errors=True)
 
 
 @pytest.fixture
 def client(server):
-    connected = GatewayClient(f"grpc://127.0.0.1:{server.port}", timeout_seconds=5)
+    connected = GatewayClient(server.uri, timeout_seconds=5)
     try:
         yield connected
     finally:
