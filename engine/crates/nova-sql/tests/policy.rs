@@ -22,7 +22,8 @@ impl PolicyProvider for Rules {
         table: &TableReference,
         role: &str,
     ) -> nova_sql::error::Result<TablePolicy> {
-        if table.table() != "emp" {
+        // The planner asks with the full name, whatever the query wrote.
+        if table.to_string() != "nova.public.emp" {
             return Ok(TablePolicy::default());
         }
         match role {
@@ -143,6 +144,17 @@ fn policies_apply_wherever_the_table_is_read() {
         rows("analyst", "select count(*), sum(salary) from emp"),
         ["2|NULL"]
     );
+    // A partial or full name is the same table under the same policy.
+    for name in ["public.emp", "nova.public.emp"] {
+        assert_eq!(
+            rows(
+                "analyst",
+                &format!("select count(*), sum(salary) from {name}")
+            ),
+            ["2|NULL"],
+            "{name}"
+        );
+    }
     assert_eq!(
         rows("analyst", "select e.salary from emp e where e.name = 'ana'"),
         ["NULL"]

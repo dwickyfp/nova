@@ -61,11 +61,15 @@ fn refused(table: &TableReference) -> NovaError {
     )
 }
 
-/// Wraps each table scan in the plan with its policy.
+/// Wraps each table scan in the plan with its policy. The provider is asked
+/// with the table's full `database.schema.table` name, resolved against the
+/// session's current database and schema, so a name written `t` or `s.t`
+/// cannot stand for another table.
 pub(crate) fn apply(
     plan: LogicalPlan,
     provider: &dyn PolicyProvider,
     role: &str,
+    current: (&str, &str),
 ) -> Result<LogicalPlan> {
     let mut error: Option<NovaError> = None;
     let out = plan.transform_up_with_subqueries(|node| {
@@ -73,7 +77,8 @@ pub(crate) fn apply(
             // A parent sees the masked columns' nullability.
             return Ok(Transformed::yes(node.recompute_schema()?));
         };
-        let table = scan.table_name.clone();
+        let resolved = scan.table_name.clone().resolve(current.0, current.1);
+        let table = TableReference::full(resolved.catalog, resolved.schema, resolved.table);
         let policy = match provider.table_policy(&table, role) {
             Ok(p) => p,
             Err(e) => {
