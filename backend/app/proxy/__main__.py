@@ -19,7 +19,6 @@ import signal
 
 from app.common.secret_keys import require_configured_secrets
 from app.core.config import settings
-from app.core.database import db
 from app.core.metadata_db import MetadataDatabase
 from app.core.metadata_process import (
     close_process_metadata,
@@ -30,6 +29,14 @@ from app.core.metadata_process import (
 from app.core.redis import session_store
 from app.observability.metrics import PROXY_EXPECTED, start_metrics_server
 from app.proxy.server import MySQLProxyServer
+
+
+def _engine_lifecycle():
+    """The engine's administrative pool, opened and closed through the Engine Port."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("engine_lifecycle")
+
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +57,7 @@ async def _run() -> None:
 
 
 async def _run_admitted(metadata: MetadataDatabase, readiness_interval: float) -> None:
-    await db.init_system_pool()
+    await _engine_lifecycle().start()
     # Notebook and task sandboxes log in with data tokens bound to Nova sessions in Redis.
     await session_store.init()
     # Train the SQL parser's prediction caches before the first connection.
@@ -94,7 +101,7 @@ async def _run_admitted(metadata: MetadataDatabase, readiness_interval: float) -
         telemetry_stop.set()
         await telemetry_task
         await session_store.close()
-        await db.close_system_pool()
+        await _engine_lifecycle().stop()
 
 
 def main() -> None:

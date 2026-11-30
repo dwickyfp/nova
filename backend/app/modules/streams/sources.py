@@ -239,9 +239,9 @@ class SourceRegistry:
 
     async def _execute(self, sql: str, params: tuple | list | None = None) -> dict:
         """Engine observations and journal DDL only; never Nova control metadata."""
-        from app.core.database import db
+        from app.sql_frontend.engine import current_engine
 
-        return await db.execute_system(sql, params)
+        return await current_engine().admin("object_lifecycle").execute(sql, params)
 
     # ── lookups ─────────────────────────────────────────────────────────
 

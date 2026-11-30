@@ -1,0 +1,153 @@
+# Engine catalog stack: production-shaped Polaris for the Nova engine.
+#
+#   Polaris 1.9.1 (Iceberg REST catalog) with PostgreSQL 17 persistence,
+#   MinIO with STS for credential vending, one Polaris principal per engine
+#   function. Lane C wires this into the product Compose file (docker/); this
+#   file is its tested template and the engine's M1 acceptance stack.
+#
+# Its own Compose project; it never touches the Nova `docker` project or the
+# engine test stack. Ports bind to 127.0.0.1, PostgreSQL included (28203, for
+# the engine's own `nova_engine` database).
+# Secrets live in ./.env (gitignored, mode 600), created by ./init-env.sh;
+# principal credentials land in ./principals.env (same rules) from
+# ./bootstrap.sh. Neither is ever printed.
+#
+#   ./init-env.sh && docker compose up -d --wait && ./bootstrap.sh
+#   docker compose down        # keeps the volumes
+#   docker compose down -v     # also drops the catalog and the lake
+#
+# Database logins: `polaris_owner` owns the schema and is used only by the
+# one-shot admin tool (tables + realm bootstrap); the server runs as
+# `polaris_app`, which has data privileges only. The engine's database
+# `nova_engine` (bootstrap.sh) follows the same split: `nova_engine_owner`
+# applies the schema migrations, engine processes log in as `nova_engine_app`.
+
+name: nova-engine-catalog
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  catalog-db:
+    image: postgres:17-bookworm@sha256:665dc7b37ac52a17e298511414c21d23ffa4e6a6ef6225b3e5d59c7afb35e994
+    environment:
+      POSTGRES_DB: polaris
+      POSTGRES_USER: catalog_admin
+      POSTGRES_PASSWORD: ${CATALOG_DB_ADMIN_PASSWORD:?run ./init-env.sh}
+      POLARIS_OWNER_PASSWORD: ${POLARIS_OWNER_PASSWORD:?run ./init-env.sh}
+      POLARIS_APP_PASSWORD: ${POLARIS_APP_PASSWORD:?run ./init-env.sh}
+    volumes:
+      - catalog-db:/var/lib/postgresql/data
+      - ./db-init.sh:/docker-entrypoint-initdb.d/10-polaris.sh:ro
+    ports:
+      - "127.0.0.1:28203:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U catalog_admin -d polaris"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    stop_grace_period: 30s
+    mem_limit: 512m
+    cpus: 1.0
+    logging: *logging
+    networks: [catalog]
+
+  minio:
+    image: ghcr.io/teableio/minio@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run ./init-env.sh}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run ./init-env.sh}
+    ports:
+      - "127.0.0.1:29120:9000"
+      - "127.0.0.1:29121:9001"
+    volumes:
+      - lake:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 512m
+    cpus: 1.0
+    logging: *logging
+    networks: [catalog]
+
+  # One-shot: the lake bucket and Polaris's storage user. Polaris is the only
+  # holder of a long-lived storage key; engines get vended STS credentials.
+  minio-init:
+    image: ghcr.io/teableio/minio-mc@sha256:aead63c77f9db9107f1696fb08ecb0faeda23729cde94b0f663edf4fe09728e3
+    depends_on:
+      minio: { condition: service_healthy }
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      LAKE_BUCKET: ${LAKE_BUCKET:?run ./init-env.sh}
+      POLARIS_S3_ACCESS_KEY: ${POLARIS_S3_ACCESS_KEY}
+      POLARIS_S3_SECRET_KEY: ${POLARIS_S3_SECRET_KEY}
+    volumes:
+      - ./minio-init.sh:/minio-init.sh:ro
+    entrypoint: ["/bin/sh", "/minio-init.sh"]
+    logging: *logging
+    networks: [catalog]
+
+  # One-shot, idempotent: creates the Polaris tables and bootstraps the realm
+  # with the root principal, as the schema owner.
+  polaris-bootstrap:
+    image: apache/polaris-admin-tool@sha256:813fddcd6e335e31e754d50fd47c3a3fb3e7fbbd20f015556a45990152c57e56
+    depends_on:
+      catalog-db: { condition: service_healthy }
+    environment:
+      POLARIS_PERSISTENCE_TYPE: relational-jdbc
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://catalog-db:5432/polaris?currentSchema=polaris_schema
+      QUARKUS_DATASOURCE_USERNAME: polaris_owner
+      QUARKUS_DATASOURCE_PASSWORD: ${POLARIS_OWNER_PASSWORD}
+      POLARIS_ROOT_SECRET: ${POLARIS_ROOT_SECRET:?run ./init-env.sh}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - exec java -jar /deployments/polaris-admin-tool.jar bootstrap -r nova -c "nova,root,$${POLARIS_ROOT_SECRET}"
+    logging: *logging
+    networks: [catalog]
+
+  polaris:
+    image: apache/polaris@sha256:f2a9a03f4e6ef40045c629bbd0d83d404f638e5900759438f5f4b6711a93d61c
+    depends_on:
+      polaris-bootstrap: { condition: service_completed_successfully }
+      minio-init: { condition: service_completed_successfully }
+    environment:
+      POLARIS_PERSISTENCE_TYPE: relational-jdbc
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://catalog-db:5432/polaris?currentSchema=polaris_schema
+      QUARKUS_DATASOURCE_USERNAME: polaris_app
+      QUARKUS_DATASOURCE_PASSWORD: ${POLARIS_APP_PASSWORD}
+      POLARIS_REALM_CONTEXT_REALMS: nova
+      # Tokens are signed and verified by this process only.
+      POLARIS_AUTHENTICATION_TOKEN_BROKER_TYPE: symmetric-key
+      POLARIS_AUTHENTICATION_TOKEN_BROKER_SYMMETRIC_KEY_SECRET: ${POLARIS_TOKEN_KEY:?run ./init-env.sh}
+      POLARIS_AUTHENTICATION_TOKEN_BROKER_MAX_TOKEN_GENERATION: PT1H
+      # Polaris's own storage key: metadata files and STS AssumeRole calls.
+      POLARIS_STORAGE_AWS_ACCESS_KEY: ${POLARIS_S3_ACCESS_KEY}
+      POLARIS_STORAGE_AWS_SECRET_KEY: ${POLARIS_S3_SECRET_KEY}
+      AWS_REGION: us-east-1
+      QUARKUS_OTEL_SDK_DISABLED: "true"
+      JAVA_OPTS_APPEND: "-Xmx512m"
+    ports:
+      - "127.0.0.1:28201:8181"
+      - "127.0.0.1:28202:8182"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8182/q/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+    stop_grace_period: 30s
+    mem_limit: 1g
+    cpus: 2.0
+    logging: *logging
+    networks: [catalog]
+
+volumes:
+  catalog-db:
+  lake:
+
+networks:
+  catalog:

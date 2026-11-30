@@ -149,9 +149,9 @@ class StreamService:
 
     async def _execute(self, sql: str, params: tuple | list | None = None) -> dict:
         """Engine observations only; Stream control metadata is in PostgreSQL."""
-        from app.core.database import db
+        from app.sql_frontend.engine import current_engine
 
-        return await db.execute_system(sql, params)
+        return await current_engine().admin("engine_monitoring").execute(sql, params)
 
     # ── authorization ───────────────────────────────────────────────────
 

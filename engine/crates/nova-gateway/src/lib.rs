@@ -1,0 +1,31 @@
+//! The Nova engine gateway (ADR-003 D2): client protocols over Nova SQL
+//! sessions.
+//!
+//! Every protocol is an entry point to the same session model: a signed-in
+//! user, exactly one active role, and a [`NovaSession`] that runs each
+//! statement through the Nova pipeline (parser, validator, planner, policy).
+//! No protocol is a side door.
+//!
+//! - [`auth`]: who may sign in. The PostgreSQL user store (ADR-003 D3) plugs
+//!   in behind [`Authenticator`].
+//! - [`sessions`]: signed-in sessions, keyed by an opaque bearer token that
+//!   expires.
+//! - [`flight`]: the Flight SQL endpoint.
+//! - [`status`]: Nova errors as gRPC statuses, with the structured fields in
+//!   metadata.
+//! - [`config`] and [`static_policy`]: the `nova-gateway` process's
+//!   configuration file and the static policy it serves until the Nova
+//!   policy store (W3).
+//!
+//! [`NovaSession`]: nova_sql::plan::NovaSession
+
+pub mod auth;
+pub mod config;
+pub mod flight;
+pub mod sessions;
+pub mod static_policy;
+pub mod status;
+
+pub use auth::{Authenticator, Principal};
+pub use flight::FlightSqlGateway;
+pub use sessions::{SessionFactory, Sessions};

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from app.core import database as core_database
 from app.core.config import settings
 from app.worker import __main__ as entry
 from app.worker import supervisor
@@ -54,7 +55,7 @@ def test_delegation_rejects_privileged_account(role, username, monkeypatch):
 async def test_unknown_role_does_not_open_dependencies(monkeypatch):
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
     pool = AsyncMock()
-    monkeypatch.setattr(entry.db, "init_system_pool", pool)
+    monkeypatch.setattr(core_database.db, "init_system_pool", pool)
     with pytest.raises(ValueError, match="Unknown worker role"):
         await entry._run("typo")
     pool.assert_not_awaited()
@@ -132,7 +133,7 @@ async def test_single_role_owns_only_its_lifecycle(role, monkeypatch, metadata):
     factory = Mock(return_value=health)
     build = AsyncMock(return_value=object())
     run = AsyncMock()
-    monkeypatch.setattr(entry, "db", pool)
+    monkeypatch.setattr(core_database, "db", pool)
     monkeypatch.setattr(entry, "session_store", session)
     monkeypatch.setattr(entry.aioredis, "from_url", Mock(return_value=client))
     monkeypatch.setattr(entry, "WorkerProcessHeartbeat", factory)
@@ -174,7 +175,7 @@ async def test_partial_startup_releases_opened_dependencies(failure, monkeypatch
     build, metrics = AsyncMock(), Mock()
     {"pool": pool.init_system_pool, "session": session.init, "ping": client.ping,
      "build": build, "metrics": metrics}[failure].side_effect = ValueError("fixture")
-    monkeypatch.setattr(entry, "db", pool)
+    monkeypatch.setattr(core_database, "db", pool)
     monkeypatch.setattr(entry, "session_store", session)
     monkeypatch.setattr(entry.aioredis, "from_url", Mock(return_value=client))
     monkeypatch.setattr(entry, "WorkerProcessHeartbeat", Mock(return_value=health))
@@ -349,7 +350,7 @@ async def test_shutdown_while_waiting_returns_without_workload():
 async def test_role_waits_for_engine_instead_of_exiting(monkeypatch):
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
     monkeypatch.setattr(entry, "validate_role", Mock())
-    monkeypatch.setattr(entry, "db", SimpleNamespace(
+    monkeypatch.setattr(core_database, "db", SimpleNamespace(
         init_system_pool=AsyncMock(), close_system_pool=AsyncMock()))
     session = SimpleNamespace(init=AsyncMock(), close=AsyncMock())
     monkeypatch.setattr(entry, "session_store", session)
@@ -396,7 +397,7 @@ async def test_metrics_port_held_by_draining_role_is_retried(monkeypatch):
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
     monkeypatch.setattr(entry, "validate_role", Mock())
     monkeypatch.delenv(supervisor.PARENT_PID_ENV, raising=False)
-    monkeypatch.setattr(entry, "db", SimpleNamespace(
+    monkeypatch.setattr(core_database, "db", SimpleNamespace(
         init_system_pool=AsyncMock(), close_system_pool=AsyncMock()))
     session = SimpleNamespace(init=AsyncMock(), close=AsyncMock())
     monkeypatch.setattr(entry, "session_store", session)
@@ -429,7 +430,7 @@ async def test_metadata_refusal_stops_the_role_before_any_other_dependency(
 
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
     pool = SimpleNamespace(init_system_pool=AsyncMock(), close_system_pool=AsyncMock())
-    monkeypatch.setattr(entry, "db", pool)
+    monkeypatch.setattr(core_database, "db", pool)
     from_url = Mock()
     monkeypatch.setattr(entry.aioredis, "from_url", from_url)
     failure = MetadataSchemaMismatch() if error == "mismatch" else MetadataConfigurationError()
@@ -444,7 +445,7 @@ async def test_metadata_refusal_stops_the_role_before_any_other_dependency(
 async def test_shutdown_while_waiting_for_metadata_opens_nothing_else(monkeypatch, metadata):
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
     pool = SimpleNamespace(init_system_pool=AsyncMock(), close_system_pool=AsyncMock())
-    monkeypatch.setattr(entry, "db", pool)
+    monkeypatch.setattr(core_database, "db", pool)
     metadata.open.return_value = None
     await entry._run("maintenance")
     assert metadata.open.call_args.kwargs["stop"] is not None

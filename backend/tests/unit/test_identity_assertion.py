@@ -1,0 +1,279 @@
+"""Identity assertions (ADR-003 D3.4) and the shared vectors the gateway verifies.
+
+``tests/fixtures/identity_assertion/vectors.json`` is the contract's test set
+(docs/architecture/native-engine/IDENTITY_ASSERTION.md, "Tests both sides
+run"). It is built here from a fixed, test-only key, so it is reproducible and
+a drift between the signer and the fixture fails this file. The reference
+checker below states the verification order for the vectors; the gateway's
+``AssertionVerifier`` must reach the same outcome and reason for each.
+Regenerate after an intended change with:
+
+    UV_NO_SYNC=1 uv run python -m tests.unit.test_identity_assertion
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+
+import pytest
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from app.sql_frontend.engine.assertion import (
+    AUDIENCE,
+    ISSUER,
+    MAX_LIFETIME_SECONDS,
+    TYPE,
+    AssertionKey,
+    AssertionRefused,
+    authorization_header,
+    sign_assertion,
+    sign_jws,
+)
+
+VECTORS = Path(__file__).resolve().parents[1] / "fixtures" / "identity_assertion" / "vectors.json"
+
+#: Test-only key material. Never used outside these vectors.
+TEST_SEED = bytes(range(32))
+OTHER_SEED = bytes(range(32, 64))
+NOW = 1_800_000_600
+#: Recent enough that an assertion issued before it has not yet expired.
+GATEWAY_STARTED_AT = NOW - 30
+CLAIMS = {"iss", "aud", "sub", "kind", "role", "scv", "sid", "iat", "exp", "jti", "purpose"}
+ROLE_GRANTS = {
+    "alice": ["ANALYST"],
+    "nova_task_worker": ["TASK_ROLE"],
+    "nova_stream_writer": ["STREAM_WRITER"],
+}
+USERS = {
+    "alice": {"enabled": True, "kind": "user"},
+    "bob": {"enabled": False, "kind": "user"},
+    "nova_task_worker": {
+        "enabled": True, "kind": "service", "purposes": ["task_worker_impersonation"],
+    },
+    "nova_stream_writer": {"enabled": True, "kind": "service", "purposes": ["stream_writer"]},
+}
+
+
+def _key(seed: bytes = TEST_SEED, kid: str = "test-2026-11") -> AssertionKey:
+    return AssertionKey(kid, Ed25519PrivateKey.from_private_bytes(seed))
+
+
+def _jti(n: int) -> str:
+    return base64.urlsafe_b64encode(n.to_bytes(16, "big")).rstrip(b"=").decode()
+
+
+def _claims(**overrides) -> dict:
+    claims = {
+        "iss": ISSUER, "aud": AUDIENCE, "sub": "alice", "kind": "user", "role": "ANALYST",
+        "scv": 3, "sid": "session-1", "iat": NOW, "exp": NOW + 60, "jti": _jti(1),
+    }
+    claims.update(overrides)
+    return {k: v for k, v in claims.items() if v is not None}
+
+
+def _header(**overrides) -> dict:
+    header = {"alg": "EdDSA", "typ": TYPE, "kid": "test-2026-11"}
+    header.update(overrides)
+    return header
+
+
+def build_vectors() -> dict:
+    key = _key()
+    ok_user = sign_assertion(
+        key, principal="alice", role="ANALYST", security_context_version=3,
+        session="session-1", now=NOW, jti=_jti(1),
+    )
+    ok_service = sign_assertion(
+        key, principal="nova_task_worker", role="TASK_ROLE", security_context_version=1,
+        session="task:run-7", kind="service", purpose="task_worker_impersonation",
+        now=NOW, jti=_jti(2),
+    )
+    raw = lambda header, claims: sign_jws(key, header, claims)  # noqa: E731
+    cases = [
+        ("valid_user", ok_user, "ok", None),
+        ("valid_service", ok_service, "ok", None),
+        ("replayed_jti", ok_user, "refused", "replayed"),  # verified after valid_user
+        ("alg_not_eddsa", raw(_header(alg="HS256"), _claims(jti=_jti(3))), "refused", "bad_header"),
+        ("typ_wrong", raw(_header(typ="JWT"), _claims(jti=_jti(4))), "refused", "bad_header"),
+        ("unknown_kid", sign_jws(_key(kid="retired"), _header(kid="retired"), _claims(jti=_jti(5))),
+         "refused", "unknown_kid"),
+        ("wrong_key", sign_jws(_key(OTHER_SEED), _header(), _claims(jti=_jti(6))),
+         "refused", "bad_signature"),
+        ("wrong_audience", raw(_header(), _claims(aud="starrocks", jti=_jti(7))),
+         "refused", "bad_claims"),
+        ("expired", raw(_header(), _claims(iat=NOW - 120, exp=NOW - 60, jti=_jti(8))),
+         "refused", "expired"),
+        ("lifetime_over_60s", raw(_header(), _claims(exp=NOW + 61, jti=_jti(9))),
+         "refused", "bad_lifetime"),
+        ("issued_in_future", raw(_header(), _claims(iat=NOW + 30, exp=NOW + 60, jti=_jti(10))),
+         "refused", "not_yet_valid"),
+        ("issued_before_gateway_start",
+         raw(_header(), _claims(iat=GATEWAY_STARTED_AT - 1, exp=GATEWAY_STARTED_AT + 59,
+                                jti=_jti(11))),
+         "refused", "before_start"),
+        ("unknown_claim", raw(_header(), _claims(admin=True, jti=_jti(12))),
+         "refused", "bad_claims"),
+        ("empty_role", raw(_header(), _claims(role="", jti=_jti(13))), "refused", "bad_claims"),
+        ("unknown_principal", raw(_header(), _claims(sub="mallory", jti=_jti(14))),
+         "refused", "unknown_principal"),
+        ("disabled_principal", raw(_header(), _claims(sub="bob", jti=_jti(15))),
+         "refused", "unknown_principal"),
+        ("role_not_granted", raw(_header(), _claims(role="ACCOUNTADMIN", jti=_jti(16))),
+         "refused", "role_not_granted"),
+        ("role_case_differs", raw(_header(), _claims(role="analyst", jti=_jti(17))),
+         "refused", "role_not_granted"),
+        ("service_without_purpose",
+         raw(_header(), _claims(sub="nova_task_worker", kind="service", role="TASK_ROLE",
+                                jti=_jti(18))),
+         "refused", "bad_purpose"),
+        ("service_wrong_purpose",
+         raw(_header(), _claims(sub="nova_task_worker", kind="service", role="TASK_ROLE",
+                                purpose="stream_writer", jti=_jti(19))),
+         "refused", "bad_purpose"),
+        ("user_with_purpose",
+         raw(_header(), _claims(purpose="stream_writer", jti=_jti(20))), "refused", "bad_claims"),
+    ]
+    public = key.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    return {
+        "about": (
+            "Shared identity assertion vectors (IDENTITY_ASSERTION.md). Test-only keys. "
+            "Verify the cases in order with one replay cache; every refusal returns the "
+            "same client error, and 'reason' is the audit reason."
+        ),
+        "public_keys": {"test-2026-11": base64.b64encode(public).decode()},
+        "gateway_started_at": GATEWAY_STARTED_AT,
+        "verify_at": NOW,
+        "users": USERS,
+        "role_grants": ROLE_GRANTS,
+        "cases": [
+            {"name": name, "token": token, "expect": expect, "reason": reason}
+            for name, token, expect, reason in cases
+        ],
+    }
+
+
+def _decode(part: str) -> dict:
+    return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+
+
+def reference_verify(token: str, vectors: dict, used: set[str]) -> str | None:
+    """The contract's verification order; returns the refusal reason or ``None``."""
+    head, body, signature = token.split(".")
+    header = _decode(head)
+    if set(header) != {"alg", "typ", "kid"} or header["alg"] != "EdDSA" or header["typ"] != TYPE:
+        return "bad_header"
+    if header["kid"] not in vectors["public_keys"]:
+        return "unknown_kid"
+    public = Ed25519PublicKey.from_public_bytes(
+        base64.b64decode(vectors["public_keys"][header["kid"]])
+    )
+    try:
+        public.verify(
+            base64.urlsafe_b64decode(signature + "=" * (-len(signature) % 4)),
+            f"{head}.{body}".encode(),
+        )
+    except InvalidSignature:
+        return "bad_signature"
+    claims = _decode(body)
+    required = CLAIMS - {"purpose"}
+    if not required <= set(claims) or not set(claims) <= CLAIMS:
+        return "bad_claims"
+    if claims["iss"] != ISSUER or claims["aud"] != AUDIENCE or not claims["role"]:
+        return "bad_claims"
+    if claims["kind"] == "user" and "purpose" in claims:
+        return "bad_claims"
+    now, skew = vectors["verify_at"], 5
+    if claims["exp"] - claims["iat"] > MAX_LIFETIME_SECONDS:
+        return "bad_lifetime"
+    if claims["iat"] > now + skew:
+        return "not_yet_valid"
+    if claims["exp"] <= now:
+        return "expired"
+    if claims["iat"] < vectors["gateway_started_at"]:
+        return "before_start"
+    if claims["jti"] in used:
+        return "replayed"
+    used.add(claims["jti"])
+    user = vectors["users"].get(claims["sub"])
+    if user is None or not user["enabled"] or user["kind"] != claims["kind"]:
+        return "unknown_principal"
+    if claims["kind"] == "service" and claims.get("purpose") not in user.get("purposes", []):
+        return "bad_purpose"
+    if claims["role"] not in vectors["role_grants"].get(claims["sub"], []):  # exact match
+        return "role_not_granted"
+    return None
+
+
+def test_the_checked_in_vectors_are_what_the_signer_produces() -> None:
+    assert json.loads(VECTORS.read_text(encoding="utf-8")) == build_vectors()
+
+
+def test_each_vector_reaches_its_outcome_in_the_contract_order() -> None:
+    vectors = json.loads(VECTORS.read_text(encoding="utf-8"))
+    used: set[str] = set()
+    for case in vectors["cases"]:
+        reason = reference_verify(case["token"], vectors, used)
+        assert (case["expect"], case["reason"]) == (
+            "ok" if reason is None else "refused", reason
+        ), case["name"]
+
+
+def test_a_signed_assertion_carries_exactly_the_contract_claims() -> None:
+    token = sign_assertion(
+        _key(), principal="alice", role="ANALYST", security_context_version=2,
+        session="s-9", now=NOW,
+    )
+    head, body, _ = token.split(".")
+    assert _decode(head) == {"alg": "EdDSA", "typ": TYPE, "kid": "test-2026-11"}
+    claims = _decode(body)
+    assert set(claims) == CLAIMS - {"purpose"}
+    assert claims["exp"] - claims["iat"] == MAX_LIFETIME_SECONDS
+    assert len(base64.urlsafe_b64decode(claims["jti"] + "==")) == 16
+    second = sign_assertion(
+        _key(), principal="alice", role="ANALYST", security_context_version=2,
+        session="s-9", now=NOW,
+    )
+    assert _decode(second.split(".")[1])["jti"] != claims["jti"]  # single use
+    assert authorization_header(token) == ("authorization", f"Nova-Assertion {token}")
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"principal": ""},
+        {"role": ""},
+        {"session": ""},
+        {"security_context_version": 0},
+        {"security_context_version": True},
+        {"kind": "service"},  # no purpose
+        {"kind": "service", "purpose": "export"},  # not a configured purpose
+        {"purpose": "stream_writer"},  # a user never names one
+        {"kind": "admin"},
+        {"lifetime_seconds": 61},
+        {"lifetime_seconds": 0},
+    ],
+)
+def test_the_signer_refuses_what_the_gateway_would_refuse(overrides) -> None:
+    options = {
+        "principal": "alice", "role": "ANALYST", "security_context_version": 1,
+        "session": "s-1",
+    }
+    options.update(overrides)
+    with pytest.raises(AssertionRefused):
+        sign_assertion(_key(), **options)
+
+
+def test_the_key_never_prints_its_material() -> None:
+    assert repr(_key()) == "AssertionKey(kid='test-2026-11')"
+
+
+if __name__ == "__main__":
+    VECTORS.parent.mkdir(parents=True, exist_ok=True)
+    VECTORS.write_text(json.dumps(build_vectors(), indent=2) + "\n", encoding="utf-8")

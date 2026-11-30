@@ -14,7 +14,13 @@
 //!   to the microseconds a `TIMESTAMP` holds.
 //! - `CONVERT_TIMEZONE(zone, t)`: the wall-clock `TIMESTAMP` in an IANA zone.
 //!   A `TIMESTAMPTZ` is an instant; a `TIMESTAMP` is read in the session time
-//!   zone (UTC until session time zones exist).
+//!   zone.
+//! - Casts between `TIMESTAMPTZ` and wall-clock values (NSQL-TYPE-007): a
+//!   `TIMESTAMPTZ` is a UTC instant. A `TIMESTAMP`, or text without an
+//!   offset, cast to it is read in the session time zone; a `TIMESTAMPTZ`
+//!   cast to `TIMESTAMP`, `DATE`, `TIME` or text is its wall-clock time
+//!   there. [`NovaSessionZone`] routes these casts through `nova$from_local`
+//!   and `nova$to_local`.
 //! - `TO_DATE`, `TO_TIMESTAMP`, `TO_TIMESTAMPTZ` `(s [, fmt])` and their
 //!   `TRY_` forms: with a format (strftime fields, as `TO_VARCHAR`), the text
 //!   must match it; without one, the call is a cast. The `TRY_` forms return
@@ -32,22 +38,33 @@ use arrow::compute::kernels::numeric::add;
 use arrow::compute::{CastOptions, cast, cast_with_options};
 use arrow::datatypes::{DataType, Field, FieldRef, Int64Type, IntervalMonthDayNano, TimeUnit};
 use arrow::util::display::FormatOptions;
-use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
-use datafusion::common::{Result as DfResult, ScalarValue};
-use datafusion::logical_expr::{
-    ColumnarValue, ReturnFieldArgs, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature,
-    TypeSignature, Volatility,
+use chrono::{
+    DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeZone,
 };
+use datafusion::common::config::ConfigOptions;
+use datafusion::common::tree_node::Transformed;
+use datafusion::common::{DFSchema, ExprSchema, Result as DfResult, ScalarValue};
+use datafusion::logical_expr::expr::{Cast, TryCast};
+use datafusion::logical_expr::{
+    ColumnarValue, Expr, ExprSchemable, LogicalPlan, ReturnFieldArgs, ScalarFunctionArgs,
+    ScalarUDF, ScalarUDFImpl, Signature, TypeSignature, Volatility,
+};
+use datafusion::optimizer::AnalyzerRule;
 
 use crate::error::{ErrorCode, NovaError};
 
-use super::semantics::nova;
+use super::semantics::{nova, rewrite_plan};
 
 pub(crate) const DATE_ADD: &str = "nova$date_add";
 pub(crate) const DATE_DIFF: &str = "nova$date_diff";
 pub(crate) const LAST_DAY: &str = "nova$last_day";
 pub(crate) const TIMESTAMP_FROM_PARTS: &str = "nova$timestamp_from_parts";
 pub(crate) const CONVERT_TIMEZONE: &str = "nova$convert_timezone";
+/// `MASK_YEAR(t)`: Ranger's show-year mask; the first instant of `t`'s year,
+/// in `t`'s type.
+pub(crate) const MASK_YEAR: &str = "nova$mask_year";
+/// A `TIMESTAMPTZ`'s wall-clock time in the session zone, as a `TIMESTAMP`.
+pub(crate) const TO_LOCAL: &str = "nova$to_local";
 
 /// The internal name for `TO_DATE`, `TRY_TO_TIMESTAMP` and the like.
 pub(crate) fn parse_function(canonical: &str) -> Option<&'static str> {
@@ -72,7 +89,14 @@ pub(crate) fn udfs() -> Vec<ScalarUDF> {
         ScalarUDF::new_from_impl(LastDay::default()),
         ScalarUDF::new_from_impl(FromParts::default()),
         ScalarUDF::new_from_impl(ConvertTimezone::default()),
+        ScalarUDF::new_from_impl(MaskYear::default()),
+        ScalarUDF::new_from_impl(ToLocal::default()),
     ];
+    for unit in [TimeUnit::Microsecond, TimeUnit::Nanosecond] {
+        for safe in [false, true] {
+            out.push(ScalarUDF::new_from_impl(FromLocal::new(unit, safe)));
+        }
+    }
     for (canonical, target) in [
         ("TO_DATE", Target::Date),
         ("TO_TIMESTAMP", Target::Timestamp),
@@ -88,8 +112,13 @@ pub(crate) fn udfs() -> Vec<ScalarUDF> {
                 name: parse_function(&name).unwrap(),
                 target,
                 safe,
+                // A third argument is the session zone the planner adds.
                 signature: Signature::one_of(
-                    vec![TypeSignature::String(1), TypeSignature::String(2)],
+                    vec![
+                        TypeSignature::String(1),
+                        TypeSignature::String(2),
+                        TypeSignature::String(3),
+                    ],
                     Volatility::Immutable,
                 ),
             }));
@@ -528,7 +557,10 @@ struct ConvertTimezone {
 impl Default for ConvertTimezone {
     fn default() -> Self {
         ConvertTimezone {
-            signature: Signature::any(2, Volatility::Immutable),
+            signature: Signature::one_of(
+                vec![TypeSignature::Any(2), TypeSignature::Any(3)],
+                Volatility::Immutable,
+            ),
         }
     }
 }
@@ -543,6 +575,36 @@ fn zone(name: &str) -> DfResult<chrono_tz::Tz> {
             .with_hint("use an IANA zone such as 'Europe/Berlin' or 'UTC'"),
         )
     })
+}
+
+/// The session zone a wall-clock value is read in: the literal argument
+/// `at` that [`NovaSessionZone`] adds at planning, so every worker uses the
+/// zone the statement was planned in. `None` (UTC) without it.
+fn session_zone(
+    args: &ScalarFunctionArgs,
+    at: usize,
+    function: &str,
+) -> DfResult<Option<chrono_tz::Tz>> {
+    if args.args.len() <= at {
+        return Ok(None);
+    }
+    zone(&literal_value(args, at, function)?).map(Some)
+}
+
+/// The UTC time of wall-clock `t` in `zone`. A time the zone skips (a DST
+/// gap) or shows twice (an overlap) has no single instant, so it fails
+/// rather than being moved.
+fn instant(zone: chrono_tz::Tz, t: NaiveDateTime) -> DfResult<NaiveDateTime> {
+    match zone.from_local_datetime(&t) {
+        LocalResult::Single(d) => Ok(d.naive_utc()),
+        LocalResult::None | LocalResult::Ambiguous(..) => Err(nova(
+            NovaError::new(
+                ErrorCode::InvalidCast,
+                "a local time in a daylight-saving gap or overlap has no single instant",
+            )
+            .with_hint("write the instant as a TIMESTAMPTZ with its UTC offset"),
+        )),
+    }
 }
 
 impl ScalarUDFImpl for ConvertTimezone {
@@ -580,10 +642,20 @@ impl ScalarUDFImpl for ConvertTimezone {
         let tz = zone(&literal_value(&args, 0, CONVERT_TIMEZONE)?)?;
         let target = args.return_field.data_type().clone();
         let a = arrays(&args)?;
+        // A TIMESTAMP is a wall-clock time in the session zone; a TIMESTAMPTZ
+        // is already an instant.
+        let session = match a[1].data_type() {
+            DataType::Timestamp(_, None) => session_zone(&args, 2, CONVERT_TIMEZONE)?,
+            _ => None,
+        };
         let local: Vec<Option<i64>> = naive(&a[1])?
             .into_iter()
             .map(|t| {
                 t.map(|t| {
+                    let t = match session {
+                        Some(s) => instant(s, t)?,
+                        None => t,
+                    };
                     let wall = tz.from_utc_datetime(&t).naive_local().and_utc();
                     match target {
                         DataType::Timestamp(TimeUnit::Nanosecond, _) => wall
@@ -597,6 +669,329 @@ impl ScalarUDFImpl for ConvertTimezone {
             .collect::<DfResult<_>>()?;
         let ints: ArrayRef = Arc::new(Int64Array::from(local));
         Ok(ColumnarValue::Array(cast(&ints, &target)?))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct MaskYear {
+    signature: Signature,
+}
+
+impl Default for MaskYear {
+    fn default() -> Self {
+        MaskYear {
+            signature: Signature::any(1, Volatility::Immutable),
+        }
+    }
+}
+
+impl ScalarUDFImpl for MaskYear {
+    fn name(&self) -> &str {
+        MASK_YEAR
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, arg_types: &[DataType]) -> DfResult<DataType> {
+        Ok(arg_types[0].clone())
+    }
+
+    fn return_field_from_args(&self, args: ReturnFieldArgs) -> DfResult<FieldRef> {
+        let t = args.arg_fields[0].data_type();
+        if !is_temporal(t) {
+            return Err(mismatch(MASK_YEAR, "a date or timestamp"));
+        }
+        Ok(Arc::new(Field::new("mask_year", t.clone(), true)))
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> DfResult<ColumnarValue> {
+        let a = arrays(&args)?;
+        let starts: Vec<Option<i64>> = naive(&a[0])?
+            .into_iter()
+            .map(|t| {
+                t.and_then(|t| NaiveDate::from_ymd_opt(t.year(), 1, 1))
+                    .map(|d| micros(d.and_time(NaiveTime::MIN)))
+            })
+            .collect();
+        let ts: ArrayRef = Arc::new(TimestampMicrosecondArray::from(starts));
+        Ok(ColumnarValue::Array(cast(&ts, a[0].data_type())?))
+    }
+}
+
+/// The instant of `s`: text with an offset (or `Z`) keeps it; text without
+/// one is wall-clock time in `session` (UTC when `None`). `None` when the
+/// text is not a timestamp. Fails when the local time falls in a DST gap or
+/// overlap.
+fn text_instant(s: &str, session: Option<chrono_tz::Tz>) -> Option<DfResult<NaiveDateTime>> {
+    use arrow::compute::kernels::cast_utils::string_to_datetime;
+    let as_utc = string_to_datetime(&chrono::Utc, s).ok()?;
+    // The same text read in two zones gives the same instant only when it
+    // names its own offset.
+    let east = chrono::FixedOffset::east_opt(5 * 3600).unwrap();
+    let explicit = string_to_datetime(&east, s).is_ok_and(|d| d.naive_utc() == as_utc.naive_utc());
+    let t = as_utc.naive_utc();
+    Some(match (explicit, session) {
+        (true, _) | (false, None) => Ok(t),
+        (false, Some(zone)) => instant(zone, t),
+    })
+}
+
+/// `nova$from_local[_ns]` and `nova$try_from_local[_ns]`: a `TIMESTAMP` or
+/// text as a `TIMESTAMPTZ` (NSQL-TYPE-007). Wall-clock values are read in the
+/// session zone; a time it skips or shows twice fails (`NULL` for the `try`
+/// form). The result is a UTC instant.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(crate) struct FromLocal {
+    name: &'static str,
+    unit: TimeUnit,
+    safe: bool,
+    signature: Signature,
+}
+
+impl FromLocal {
+    fn new(unit: TimeUnit, safe: bool) -> Self {
+        let name = match (unit, safe) {
+            (TimeUnit::Nanosecond, false) => "nova$from_local_ns",
+            (TimeUnit::Nanosecond, true) => "nova$try_from_local_ns",
+            (_, false) => "nova$from_local",
+            (_, true) => "nova$try_from_local",
+        };
+        FromLocal {
+            name,
+            unit,
+            safe,
+            signature: Signature::one_of(
+                vec![TypeSignature::Any(1), TypeSignature::Any(2)],
+                Volatility::Immutable,
+            ),
+        }
+    }
+
+    /// The function for a cast to a `TIMESTAMPTZ` of `unit`.
+    fn udf(unit: TimeUnit, safe: bool) -> ScalarUDF {
+        let unit = match unit {
+            TimeUnit::Nanosecond => TimeUnit::Nanosecond,
+            _ => TimeUnit::Microsecond,
+        };
+        ScalarUDF::new_from_impl(FromLocal::new(unit, safe))
+    }
+}
+
+impl ScalarUDFImpl for FromLocal {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, _arg_types: &[DataType]) -> DfResult<DataType> {
+        Ok(DataType::Timestamp(self.unit, Some("UTC".into())))
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> DfResult<ColumnarValue> {
+        let session = session_zone(&args, 1, self.name)?;
+        let a = arrays(&args)?;
+        let failed = || fail(ErrorCode::InvalidCast, "a value is not a valid timestamptz");
+        let instants: Vec<DfResult<Option<NaiveDateTime>>> = match a[0].data_type() {
+            DataType::Timestamp(_, None) => naive(&a[0])?
+                .into_iter()
+                .map(|t| {
+                    t.map(|t| match session {
+                        Some(zone) => instant(zone, t),
+                        None => Ok(t),
+                    })
+                    .transpose()
+                })
+                .collect(),
+            DataType::Null => (0..a[0].len()).map(|_| Ok(None)).collect(),
+            _ => {
+                let text = cast(&a[0], &DataType::Utf8)?;
+                text.as_string::<i32>()
+                    .iter()
+                    .map(|s| {
+                        s.map(|s| text_instant(s, session).unwrap_or_else(|| Err(failed())))
+                            .transpose()
+                    })
+                    .collect()
+            }
+        };
+        let values: Vec<Option<i64>> = instants
+            .into_iter()
+            .map(|t| match t {
+                Ok(Some(t)) => match self.unit {
+                    TimeUnit::Nanosecond => t
+                        .and_utc()
+                        .timestamp_nanos_opt()
+                        .map(Some)
+                        .ok_or_else(|| out_of_range(self.name)),
+                    _ => Ok(Some(micros(t))),
+                },
+                Ok(None) => Ok(None),
+                Err(_) if self.safe => Ok(None),
+                Err(e) => Err(e),
+            })
+            .collect::<DfResult<_>>()?;
+        let ints: ArrayRef = Arc::new(Int64Array::from(values));
+        Ok(ColumnarValue::Array(cast(
+            &ints,
+            &DataType::Timestamp(self.unit, Some("UTC".into())),
+        )?))
+    }
+}
+
+/// `nova$to_local(t)`: a `TIMESTAMPTZ`'s wall-clock time in the session zone,
+/// as a `TIMESTAMP` of the same unit (NSQL-TYPE-007).
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ToLocal {
+    signature: Signature,
+}
+
+impl Default for ToLocal {
+    fn default() -> Self {
+        ToLocal {
+            signature: Signature::one_of(
+                vec![TypeSignature::Any(1), TypeSignature::Any(2)],
+                Volatility::Immutable,
+            ),
+        }
+    }
+}
+
+impl ScalarUDFImpl for ToLocal {
+    fn name(&self) -> &str {
+        TO_LOCAL
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, arg_types: &[DataType]) -> DfResult<DataType> {
+        Ok(match &arg_types[0] {
+            DataType::Timestamp(TimeUnit::Nanosecond, _) => {
+                DataType::Timestamp(TimeUnit::Nanosecond, None)
+            }
+            _ => DataType::Timestamp(TimeUnit::Microsecond, None),
+        })
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> DfResult<ColumnarValue> {
+        let target = args.return_field.data_type().clone();
+        let session = session_zone(&args, 1, TO_LOCAL)?;
+        let a = arrays(&args)?;
+        let Some(zone) = session else {
+            return Ok(ColumnarValue::Array(cast(&a[0], &target)?));
+        };
+        let values: Vec<Option<i64>> = naive(&a[0])?
+            .into_iter()
+            .map(|t| {
+                t.map(|t| {
+                    let wall = zone.from_utc_datetime(&t).naive_local().and_utc();
+                    match target {
+                        DataType::Timestamp(TimeUnit::Nanosecond, _) => wall
+                            .timestamp_nanos_opt()
+                            .ok_or_else(|| out_of_range(TO_LOCAL)),
+                        _ => Ok(wall.timestamp_micros()),
+                    }
+                })
+                .transpose()
+            })
+            .collect::<DfResult<_>>()?;
+        let ints: ArrayRef = Arc::new(Int64Array::from(values));
+        Ok(ColumnarValue::Array(cast(&ints, &target)?))
+    }
+}
+
+fn is_text(t: &DataType) -> bool {
+    matches!(t, DataType::Utf8 | DataType::Utf8View | DataType::LargeUtf8)
+}
+
+/// Casts between `TIMESTAMPTZ` and wall-clock values use the session time
+/// zone (NSQL-TYPE-007). Runs after type coercion, so the casts coercion
+/// adds are covered too. Without a session zone, or in UTC, the plan is
+/// unchanged.
+#[derive(Debug, Default)]
+pub(crate) struct NovaSessionZone;
+
+impl NovaSessionZone {
+    fn rewrite(expr: Expr, schema: &DFSchema, zone: &str) -> DfResult<Transformed<Expr>> {
+        let zone_arg = || Expr::Literal(ScalarValue::Utf8(Some(zone.to_owned())), None);
+        let (inner, to, safe) = match &expr {
+            Expr::Cast(Cast { expr, field }) => (expr, field, false),
+            Expr::TryCast(TryCast { expr, field }) => (expr, field, true),
+            // Functions that read wall-clock values get the zone as a
+            // literal, once.
+            Expr::ScalarFunction(f) => {
+                let name = f.func.name();
+                let parse = name == "nova$to_timestamptz" || name == "nova$try_to_timestamptz";
+                if parse && f.args.len() == 1 {
+                    // Without a format the call is a cast.
+                    let udf = FromLocal::udf(TimeUnit::Microsecond, name.starts_with("nova$try_"));
+                    return Ok(Transformed::yes(
+                        udf.call(vec![f.args[0].clone(), zone_arg()]),
+                    ));
+                }
+                if (parse || name == CONVERT_TIMEZONE) && f.args.len() == 2 {
+                    let mut f = f.clone();
+                    f.args.push(zone_arg());
+                    return Ok(Transformed::yes(Expr::ScalarFunction(f)));
+                }
+                return Ok(Transformed::no(expr));
+            }
+            _ => return Ok(Transformed::no(expr)),
+        };
+        let from = inner.get_type(schema as &dyn ExprSchema)?;
+        // The cast keeps its target field, metadata included.
+        let wrap = |e: Expr| {
+            let e = Box::new(e);
+            if safe {
+                Expr::TryCast(TryCast::new_from_field(e, Arc::clone(to)))
+            } else {
+                Expr::Cast(Cast::new_from_field(e, Arc::clone(to)))
+            }
+        };
+        let rewritten = match (&from, to.data_type()) {
+            (DataType::Timestamp(_, None) | DataType::Null, DataType::Timestamp(unit, Some(_))) => {
+                wrap(FromLocal::udf(*unit, safe).call(vec![(**inner).clone(), zone_arg()]))
+            }
+            (t, DataType::Timestamp(unit, Some(_))) if is_text(t) => {
+                wrap(FromLocal::udf(*unit, safe).call(vec![(**inner).clone(), zone_arg()]))
+            }
+            (
+                DataType::Timestamp(_, Some(_)),
+                DataType::Timestamp(_, None)
+                | DataType::Date32
+                | DataType::Date64
+                | DataType::Time32(_)
+                | DataType::Time64(_),
+            ) => wrap(
+                ScalarUDF::new_from_impl(ToLocal::default())
+                    .call(vec![(**inner).clone(), zone_arg()]),
+            ),
+            (DataType::Timestamp(unit, Some(_)), t) if is_text(t) => wrap(Expr::Cast(Cast::new(
+                inner.clone(),
+                DataType::Timestamp(*unit, Some(zone.into())),
+            ))),
+            _ => return Ok(Transformed::no(expr)),
+        };
+        Ok(Transformed::yes(rewritten))
+    }
+}
+
+impl AnalyzerRule for NovaSessionZone {
+    fn analyze(&self, plan: LogicalPlan, config: &ConfigOptions) -> DfResult<LogicalPlan> {
+        match config.execution.time_zone.as_ref().map(|z| z.as_str()) {
+            None | Some("UTC") => Ok(plan),
+            Some(zone) => rewrite_plan(plan, &|e, schema| Self::rewrite(e, schema, zone)),
+        }
+    }
+
+    fn name(&self) -> &str {
+        "nova_session_zone"
     }
 }
 
@@ -625,8 +1020,10 @@ struct ParseTemporal {
     signature: Signature,
 }
 
-/// One value parsed with a strftime format, as days or microseconds.
-fn parse_with(target: Target, s: &str, fmt: &str) -> Option<i64> {
+/// One value parsed with a strftime format, as days or microseconds. A
+/// `TIMESTAMPTZ` format without an offset reads the text in `session` (UTC
+/// when `None`); a local time in a DST gap or overlap does not parse.
+fn parse_with(target: Target, s: &str, fmt: &str, session: Option<chrono_tz::Tz>) -> Option<i64> {
     match target {
         Target::Date => NaiveDate::parse_from_str(s, fmt)
             .ok()
@@ -642,9 +1039,16 @@ fn parse_with(target: Target, s: &str, fmt: &str) -> Option<i64> {
         Target::TimestampTz => DateTime::parse_from_str(s, fmt)
             .ok()
             .map(|d| d.timestamp_micros())
-            // Without an offset in the format, the text is in the session
-            // time zone (UTC for now).
-            .or_else(|| parse_with(Target::Timestamp, s, fmt)),
+            .or_else(|| {
+                let local = parse_with(Target::Timestamp, s, fmt, None)?;
+                match session {
+                    None => Some(local),
+                    Some(zone) => {
+                        let t = DateTime::from_timestamp_micros(local)?.naive_utc();
+                        instant(zone, t).ok().map(micros)
+                    }
+                }
+            }),
     }
 }
 
@@ -678,6 +1082,11 @@ impl ScalarUDFImpl for ParseTemporal {
                 ),
             )
         };
+        // Without a format the call is a cast; a TIMESTAMPTZ reads text
+        // without an offset in the session zone, like `CAST`.
+        if a.len() == 1 && self.target == Target::TimestampTz {
+            return FromLocal::new(TimeUnit::Microsecond, self.safe).invoke_with_args(args);
+        }
         if a.len() == 1 {
             let options = CastOptions {
                 safe: self.safe,
@@ -686,6 +1095,7 @@ impl ScalarUDFImpl for ParseTemporal {
             let out = cast_with_options(&a[0], &target, &options).map_err(|_| failed())?;
             return Ok(ColumnarValue::Array(out));
         }
+        let session = session_zone(&args, 2, self.name)?;
         let text = cast(&a[0], &DataType::Utf8)?;
         let fmt = cast(&a[1], &DataType::Utf8)?;
         let (text, fmt): (&StringArray, &StringArray) = (text.as_string(), fmt.as_string());
@@ -693,7 +1103,7 @@ impl ScalarUDFImpl for ParseTemporal {
             .iter()
             .zip(fmt.iter())
             .map(|(s, f)| match (s, f) {
-                (Some(s), Some(f)) => match parse_with(self.target, s, f) {
+                (Some(s), Some(f)) => match parse_with(self.target, s, f, session) {
                     Some(v) => Ok(Some(v)),
                     None if self.safe => Ok(None),
                     None => Err(failed()),

@@ -39,10 +39,19 @@ impl TablePolicy {
     }
 }
 
-/// Resolves the policies for a table under the active role. Implemented by
-/// the Nova policy engine; errors fail the query.
+/// The Nova privilege and policy store as the planner sees it.
+/// Implemented by the Nova policy engine; errors fail the statement.
 pub trait PolicyProvider: Send + Sync + Debug {
+    /// The policies for a table under the active role.
     fn table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy>;
+
+    /// Whether `user` may activate `role`: granted directly or through the
+    /// role hierarchy. `false` for a role that does not exist.
+    fn may_activate(&self, user: &str, role: &str) -> Result<bool>;
+
+    /// The revision of the store the answers come from; it changes with
+    /// every grant, revoke and policy change.
+    fn revision(&self) -> Result<String>;
 }
 
 fn refused(table: &TableReference) -> NovaError {
@@ -52,11 +61,15 @@ fn refused(table: &TableReference) -> NovaError {
     )
 }
 
-/// Wraps each table scan in the plan with its policy.
+/// Wraps each table scan in the plan with its policy. The provider is asked
+/// with the table's full `database.schema.table` name, resolved against the
+/// session's current database and schema, so a name written `t` or `s.t`
+/// cannot stand for another table.
 pub(crate) fn apply(
     plan: LogicalPlan,
     provider: &dyn PolicyProvider,
     role: &str,
+    current: (&str, &str),
 ) -> Result<LogicalPlan> {
     let mut error: Option<NovaError> = None;
     let out = plan.transform_up_with_subqueries(|node| {
@@ -64,7 +77,8 @@ pub(crate) fn apply(
             // A parent sees the masked columns' nullability.
             return Ok(Transformed::yes(node.recompute_schema()?));
         };
-        let table = scan.table_name.clone();
+        let resolved = scan.table_name.clone().resolve(current.0, current.1);
+        let table = TableReference::full(resolved.catalog, resolved.schema, resolved.table);
         let policy = match provider.table_policy(&table, role) {
             Ok(p) => p,
             Err(e) => {

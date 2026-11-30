@@ -7,10 +7,12 @@ on:
   merge_group:
 
 # One run per pull request: a new push cancels the stale run. Pushes to main
-# and merge-queue runs each keep their own run.
+# share one group, so a newer main commit cancels the older run: main is
+# squash-merged, so its newest commit contains everything before it.
+# Merge-queue runs each keep their own run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   changes:
@@ -18,10 +20,18 @@ jobs:
     # for its area. Pushes to main, merge-queue runs, a change to CI itself
     # and any path not classified below run everything. Docs-only changes run
     # none of the heavy jobs.
+    #
+    # `full` is false for a pull request stacked on another branch: it runs
+    # only the cheap checks (backend static, grammar drift, engine rustfmt).
+    # The full suite runs once the pull request targets main; retargeting
+    # does not trigger a run, so close and reopen it (or push) after
+    # retargeting.
     name: Changed areas
     runs-on: ubuntu-24.04
     outputs:
+      full: ${{ github.event_name != 'pull_request' || github.event.pull_request.base.ref == github.event.repository.default_branch }}
       engine: ${{ steps.areas.outputs.engine }}
+      engine_stack: ${{ steps.areas.outputs.engine_stack }}
       backend: ${{ steps.areas.outputs.backend }}
       frontend: ${{ steps.areas.outputs.frontend }}
       notebook: ${{ steps.areas.outputs.notebook }}
@@ -40,7 +50,7 @@ jobs:
   metadata-pg:
     name: PostgreSQL 17 metadata boundaries
     needs: [changes]
-    if: needs.changes.outputs.backend == 'true'
+    if: needs.changes.outputs.backend == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -287,7 +297,7 @@ jobs:
     # engine/README.md. Toolchain from engine/rust-toolchain.toml.
     name: Engine (Rust fmt, clippy, test, deny, SBOM)
     needs: [changes]
-    if: needs.changes.outputs.engine == 'true'
+    if: needs.changes.outputs.engine == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -338,13 +348,35 @@ jobs:
           path: engine/crates/*/*.cdx.json
           if-no-files-found: warn
 
+  engine-fmt:
+    # The cheap engine check for a stacked pull request; `engine` runs the
+    # full engine gate once the pull request targets main.
+    name: Engine rustfmt (stacked pull request)
+    needs: [changes]
+    if: needs.changes.outputs.engine == 'true' && needs.changes.outputs.full != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: rustfmt
+        run: cargo fmt --all --check
+
   engine-stack:
-    # The engine's #[ignore]d gates: Iceberg Java fixtures (reference reader)
-    # and the Polaris + MinIO test stack (engine/test-stack), its own Compose
-    # project on 127.0.0.1. Secrets are generated per run and never printed.
+    # The engine's #[ignore]d gates: Iceberg Java fixtures (reference reader),
+    # the Polaris + MinIO test stack (engine/test-stack) and, for vended
+    # credentials, the catalog stack (engine/catalog-stack); each its own
+    # Compose project on 127.0.0.1. Secrets are generated per run and never
+    # printed.
     name: Engine stack gates (Iceberg Java oracle, Polaris + MinIO)
     needs: [changes]
-    if: needs.changes.outputs.engine == 'true'
+    if: needs.changes.outputs.engine_stack == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -371,8 +403,27 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # Maven and the Iceberg Java jars, keyed on the pinned versions, so a
+      # run does not depend on Maven Central answering (it rate-limits: 429).
+      - name: Restore Maven and the Iceberg Java jars
+        id: tools
+        uses: actions/cache/restore@v4
+        with:
+          path: engine/.tools
+          key: engine-tools-${{ hashFiles('engine/fixtures/iceberg-java/pom.xml') }}-mvn-3.9.11
+
       - name: Iceberg Java fixtures and reference rows
+        env:
+          NOVA_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
         run: fixtures/generate.sh
+
+      # Saved right after the download, so a later failing step still keeps it.
+      - name: Save Maven and the Iceberg Java jars
+        if: steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: engine/.tools
+          key: engine-tools-${{ hashFiles('engine/fixtures/iceberg-java/pom.xml') }}-mvn-3.9.11
 
       - name: Start the test stack
         working-directory: engine/test-stack
@@ -381,18 +432,62 @@ jobs:
           docker compose up -d
           ./bootstrap.sh
 
-      - name: Ignored gates (fixtures and stack)
+      - name: Start the catalog stack (vended-credential gate)
+        working-directory: engine/catalog-stack
+        run: |
+          ./init-env.sh
+          docker compose up -d --wait
+          ./bootstrap.sh
+
+      - name: Ignored gates (fixtures and stacks)
         run: cargo test --workspace --locked -- --ignored --test-threads=1
 
+      # A stack that never started has no .env; there is nothing to remove.
       - name: Tear down the test stack
         if: always()
         working-directory: engine/test-stack
-        run: docker compose down -v
+        run: if [ -f .env ]; then docker compose down -v; fi
+
+      - name: Tear down the catalog stack
+        if: always()
+        working-directory: engine/catalog-stack
+        run: if [ -f .env ]; then docker compose down -v; fi
+
+  engine-catalog:
+    # The production-shaped catalog (engine/catalog-stack): Polaris on
+    # PostgreSQL 17, engine principals and credential vending through MinIO
+    # STS, checked by its acceptance script. Its own Compose project on
+    # 127.0.0.1; secrets are generated per run and never printed.
+    name: Engine catalog acceptance (Polaris + PostgreSQL + STS)
+    needs: [changes]
+    if: needs.changes.outputs.engine_stack == 'true' && needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: engine/catalog-stack
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the catalog stack
+        run: |
+          ./init-env.sh
+          docker compose up -d --wait
+
+      - name: Bootstrap the catalog and the engine principals
+        run: ./bootstrap.sh
+
+      - name: Acceptance
+        run: ./acceptance.sh
+
+      - name: Tear down the catalog stack
+        if: always()
+        run: if [ -f .env ]; then docker compose down -v; fi
 
   backend-unit:
     name: Backend unit (L1)
     needs: [changes]
-    if: needs.changes.outputs.backend == 'true'
+    if: needs.changes.outputs.backend == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -459,7 +554,7 @@ jobs:
   backend-integration:
     name: Backend integration (L3, real engine)
     needs: [changes, backend-unit]
-    if: needs.changes.outputs.backend == 'true'
+    if: needs.changes.outputs.backend == 'true' && needs.changes.outputs.full == 'true'
     # Pinned: on the ubuntu-latest 26.04 image the compose engine stopped
     # accepting connections on 127.0.0.1:29030 within a minute of the suite
     # starting (run 41998251723), while the same stack completes on 24.04.
@@ -676,7 +771,7 @@ jobs:
   frontend:
     name: Frontend (lint, build, vitest)
     needs: [changes]
-    if: needs.changes.outputs.frontend == 'true'
+    if: needs.changes.outputs.frontend == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     container:
       # Match the locked Playwright package; this image supplies browser OS deps.
@@ -755,7 +850,7 @@ jobs:
   notebook-runtime:
     name: Notebook runtime image (build, kernel tests)
     needs: [changes]
-    if: needs.changes.outputs.notebook == 'true'
+    if: needs.changes.outputs.notebook == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

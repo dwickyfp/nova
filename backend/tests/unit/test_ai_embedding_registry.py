@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.common import nova_system
+from app.core import database as core_database
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.ai_ml import router as ai_router_module
 from app.modules.ai_ml import service as service_module
@@ -145,7 +146,7 @@ async def test_additive_model_migration_is_idempotent(monkeypatch):
         applied.append(sql)
 
     monkeypatch.setattr(nova_system, "_column_exists", exists)
-    monkeypatch.setattr(nova_system.db, "execute_system", execute)
+    monkeypatch.setattr(core_database.db, "execute_system", execute)
     await nova_system.migrate_ai_model_columns()
     assert len(applied) == len(nova_system.AI_MODEL_COLUMN_MIGRATIONS) - 1
     assert all("ADD COLUMN revision" not in sql for sql in applied)

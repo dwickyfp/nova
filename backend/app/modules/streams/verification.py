@@ -103,9 +103,9 @@ class TargetCommitVerifier:
 
     def __init__(self, reader: MetadataReader | None = None) -> None:
         if reader is None:
-            from app.core.database import db
+            from app.sql_frontend.engine import current_engine
 
-            reader = db.execute_system
+            reader = current_engine().admin("engine_monitoring").execute
         self._read = reader
 
     async def verify(self, target: TargetIdentity) -> CommitReceipt:

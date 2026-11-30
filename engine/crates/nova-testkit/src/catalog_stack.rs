@@ -1,0 +1,124 @@
+//! Access to the production-shaped catalog stack (`engine/catalog-stack/`):
+//! Polaris on PostgreSQL with credential vending, one principal per engine
+//! function.
+//!
+//! Settings and secrets come from the stack's gitignored `.env` and
+//! `principals.env` (directory `NOVA_ENGINE_CATALOG_STACK_DIR`, default
+//! `engine/catalog-stack/`). They are read into this process and never
+//! printed. Tests that need the stack are `#[ignore]`d; run them after
+//! `init-env.sh`, `docker compose up -d --wait` and `bootstrap.sh`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use nova_iceberg::StorageProfile;
+use nova_iceberg::catalog::RestCatalogConfig;
+
+/// Engine principals created by `bootstrap.sh`.
+pub const PLANNER: &str = "nova_planner";
+pub const EXECUTOR: &str = "nova_executor";
+pub const WRITER: &str = "nova_writer";
+pub const MAINTENANCE: &str = "nova_maintenance";
+
+pub struct CatalogStack {
+    env: HashMap<String, String>,
+}
+
+impl CatalogStack {
+    pub fn dir() -> PathBuf {
+        std::env::var_os("NOVA_ENGINE_CATALOG_STACK_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog-stack"))
+    }
+
+    /// Loads the stack's settings and principal credentials; panics with a
+    /// setup hint when they are missing.
+    pub fn load() -> Self {
+        let dir = Self::dir();
+        let mut env = HashMap::new();
+        for file in [".env", "principals.env"] {
+            let text = std::fs::read_to_string(dir.join(file)).unwrap_or_else(|_| {
+                panic!(
+                    "catalog stack not set up: run init-env.sh, docker compose up and \
+                     bootstrap.sh in engine/catalog-stack (or set NOVA_ENGINE_CATALOG_STACK_DIR)"
+                )
+            });
+            env.extend(
+                text.lines()
+                    .filter_map(|l| l.split_once('='))
+                    .map(|(k, v)| (k.trim().to_string(), v.trim().to_string())),
+            );
+        }
+        Self { env }
+    }
+
+    fn get(&self, key: &str) -> String {
+        self.env
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| panic!("{key} missing from the catalog stack env files"))
+    }
+
+    /// Root of every table the catalog manages (its allowed location).
+    pub fn lake_root(&self) -> String {
+        format!("s3://{}/warehouse", self.get("LAKE_BUCKET"))
+    }
+
+    /// The catalog as one engine principal (`nova_planner`, ...).
+    pub fn catalog_config(&self, principal: &str) -> RestCatalogConfig {
+        let key = principal.to_uppercase();
+        RestCatalogConfig {
+            uri: self.get("NOVA_CATALOG_POLARIS_URI"),
+            warehouse: self.get("NOVA_CATALOG_NAME"),
+            credential: format!(
+                "{}:{}",
+                self.get(&format!("{key}_CLIENT_ID")),
+                self.get(&format!("{key}_CLIENT_SECRET"))
+            ),
+            scope: "PRINCIPAL_ROLE:ALL".into(),
+        }
+    }
+
+    /// A vended storage profile for the lake as `principal`: no storage key,
+    /// only non-secret settings. `refresh_before` overrides the reload margin.
+    pub fn vended_profile(
+        &self,
+        principal: &str,
+        refresh_before: Option<Duration>,
+    ) -> StorageProfile {
+        let p = StorageProfile::vended(self.lake_root(), self.catalog_config(principal))
+            .with_private_prop("s3.region", "us-east-1")
+            .with_private_prop("s3.path-style-access", "true");
+        match refresh_before {
+            Some(m) => p.with_refresh_before(m),
+            None => p,
+        }
+    }
+
+    /// The engine database (`nova_engine`) as its data-only login, as a
+    /// libpq-style configuration string. Holds a password: never print it.
+    pub fn engine_db_config(&self) -> String {
+        format!(
+            "host={} port={} dbname=nova_engine user=nova_engine_app password={}",
+            self.get("NOVA_ENGINE_DB_HOST"),
+            self.get("NOVA_ENGINE_DB_PORT"),
+            self.get("NOVA_ENGINE_DB_APP_PASSWORD")
+        )
+    }
+
+    /// Every secret of the stack (passwords, keys, principal secrets), for
+    /// leak scans. Never print these.
+    pub fn secrets(&self) -> Vec<(String, String)> {
+        self.env
+            .iter()
+            .filter(|(k, _)| {
+                k.contains("SECRET")
+                    || k.contains("PASSWORD")
+                    || k.ends_with("_KEY")
+                    || k.ends_with("_CLIENT_ID")
+            })
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+}

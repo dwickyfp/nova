@@ -1,0 +1,36 @@
+[package]
+name = "nova-gateway"
+description = "The Nova engine gateway: client protocols (Flight SQL) over Nova SQL sessions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nova-sql = { path = "../nova-sql" }
+arrow = { workspace = true }
+datafusion = { workspace = true }
+arrow-flight = { workspace = true }
+async-trait = { workspace = true }
+base64 = { workspace = true }
+futures = { workspace = true }
+prost = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+# signal: SIGINT/SIGTERM shutdown of the nova-gateway process.
+tokio = { workspace = true, features = ["signal"] }
+tokio-stream = { workspace = true }
+# TLS on the same rustls/aws-lc stack iceberg-rust already brings in.
+tonic = { workspace = true, features = ["tls-aws-lc"] }
+uuid = { workspace = true }
+
+[[bin]]
+name = "nova-gateway"
+path = "src/main.rs"
+
+[dev-dependencies]
+
+[lints]
+workspace = true

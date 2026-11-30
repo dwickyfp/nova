@@ -12,7 +12,6 @@ import redis.asyncio as aioredis
 from app.common.nova_system import init_task_orchestration
 from app.common.secret_keys import require_configured_secrets
 from app.core.config import settings
-from app.core.database import db
 from app.core.metadata_db import MetadataDatabase
 from app.core.metadata_process import (
     close_process_metadata,
@@ -25,6 +24,14 @@ from app.modules.task_orchestration.schedule import engine_timezone_matches
 from app.modules.task_orchestration.service import build_scheduler_service
 from app.modules.task_orchestration.transport import RedisGraphRunTransport
 from app.observability.metrics import start_metrics_server
+
+
+def _engine_lifecycle():
+    """The engine's administrative pool, opened and closed through the Engine Port."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().admin("engine_lifecycle")
+
 
 logger = logging.getLogger(__name__)
 
@@ -85,12 +92,12 @@ async def _run() -> None:
 
 
 async def _run_admitted(metadata: MetadataDatabase, readiness_interval: float) -> None:
-    await db.init_system_pool()
+    await _engine_lifecycle().start()
     try:
         await _assert_engine_timezone()
         await init_task_orchestration()
     except Exception:
-        await db.close_system_pool()
+        await _engine_lifecycle().stop()
         raise
     client = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
 
@@ -121,7 +128,7 @@ async def _run_admitted(metadata: MetadataDatabase, readiness_interval: float) -
         stop_event.set()
         await readiness
         await client.aclose()
-        await db.close_system_pool()
+        await _engine_lifecycle().stop()
 
 
 def main() -> None:

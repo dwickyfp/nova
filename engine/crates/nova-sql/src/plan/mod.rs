@@ -17,28 +17,39 @@
 
 mod context;
 mod datetime;
+pub mod distributed;
+mod flatten;
 mod functions;
 mod lower;
+mod object;
+mod params;
 pub mod policy;
+mod sample;
 mod semantics;
 pub mod types;
 mod variant;
 
+use std::collections::BTreeMap;
+use std::pin::Pin;
 use std::sync::Arc;
 
+use arrow::datatypes::SchemaRef;
 use arrow::error::ArrowError;
 use arrow::record_batch::RecordBatch;
 use datafusion::common::{DataFusionError, SchemaError};
-use datafusion::execution::{SessionStateBuilder, SessionStateDefaults};
+use datafusion::execution::{SessionState, SessionStateBuilder, SessionStateDefaults};
 use datafusion::logical_expr::LogicalPlan;
 use datafusion::logical_expr::planner::ExprPlanner;
 use datafusion::optimizer::{Analyzer, AnalyzerRule};
 use datafusion::prelude::{DataFrame, SessionConfig, SessionContext};
 use datafusion::sql::parser::Statement as DfStatement;
-use sqlparser::ast::Query;
+use futures::{Stream, StreamExt, TryStreamExt};
+use sqlparser::ast::{Ident, ObjectName, ObjectNamePart, Query};
 
-use crate::ast::{ParsedStatement, Statement};
-use crate::error::{ErrorCode, NovaError, Result};
+pub use params::Parameters;
+
+use crate::ast::{Describe, ParsedStatement, PropertyChange, PropertyValue, Statement, Use};
+use crate::error::{ErrorCode, NovaError, Position, Result};
 use crate::features::Phase;
 use crate::parser::NovaParser;
 use crate::validate::{ValidationContext, validate};
@@ -53,11 +64,38 @@ pub(crate) fn internal(trace: impl Into<String>) -> DataFusionError {
     DataFusionError::Internal(trace.into())
 }
 
+/// A query's rows as they are produced.
+pub type RowStream = Pin<Box<dyn Stream<Item = Result<RecordBatch>> + Send>>;
+
+/// What a statement returns.
+pub enum Output {
+    /// A statement without rows: `USE`, `ALTER SESSION`.
+    Done,
+    /// A query: its schema, and its rows as they are read.
+    Rows {
+        schema: SchemaRef,
+        stream: RowStream,
+    },
+}
+
 /// A DataFusion session with the Nova planner hooks.
 pub struct NovaSession {
     ctx: SessionContext,
+    user: Option<String>,
     role: Option<String>,
+    /// The store revision `USE ROLE` checked the active role against.
+    role_revision: Option<String>,
+    /// Whether the role was fixed by the identity that opened the session,
+    /// so `USE ROLE` is refused.
+    role_fixed: bool,
     policy: Option<Arc<dyn policy::PolicyProvider>>,
+    /// Session parameters set by `ALTER SESSION SET`, by upper-case key.
+    parameters: BTreeMap<String, PropertyValue>,
+    /// Account and user defaults, below the session's own values.
+    account_parameters: BTreeMap<String, PropertyValue>,
+    user_parameters: BTreeMap<String, PropertyValue>,
+    /// The ID of the latest statement.
+    query_id: std::sync::Mutex<Option<String>>,
 }
 
 impl Default for NovaSession {
@@ -83,6 +121,7 @@ impl NovaSession {
         ];
         analyzer_rules.extend(Analyzer::new().rules);
         analyzer_rules.push(Arc::new(semantics::NovaCheckedArithmetic));
+        analyzer_rules.push(Arc::new(datetime::NovaSessionZone));
         let state = SessionStateBuilder::new()
             .with_config(config)
             .with_default_features()
@@ -91,7 +130,12 @@ impl NovaSession {
             .with_analyzer_rules(analyzer_rules)
             .build();
         let ctx = SessionContext::new_with_state(state);
-        for f in variant::udfs().into_iter().chain(datetime::udfs()) {
+        for f in variant::udfs()
+            .into_iter()
+            .chain(datetime::udfs())
+            .chain(object::udfs())
+            .chain(flatten::udfs())
+        {
             ctx.register_udf(f);
         }
         for name in ["greatest", "least"] {
@@ -105,13 +149,21 @@ impl NovaSession {
             context::current_database("nova"),
             context::current_schema("public"),
             context::uuid_random(),
+            context::current_query_id(None),
         ] {
             ctx.register_udf(f);
         }
         NovaSession {
             ctx,
+            user: None,
             role: None,
+            role_revision: None,
+            role_fixed: false,
             policy: None,
+            parameters: BTreeMap::new(),
+            account_parameters: BTreeMap::new(),
+            user_parameters: BTreeMap::new(),
+            query_id: std::sync::Mutex::new(None),
         }
     }
 
@@ -121,12 +173,23 @@ impl NovaSession {
         self.ctx
             .register_udf(context::current_role(Some(role.clone())));
         self.role = Some(role);
+        self.role_revision = None;
+    }
+
+    /// Fixes the active role: `USE ROLE` is refused from now on. For
+    /// sessions opened by an identity assertion, whose role is bound to the
+    /// caller's security context version; a role switch opens a new session
+    /// (IDENTITY_ASSERTION.md).
+    pub fn fix_role(&mut self) {
+        self.role_fixed = true;
     }
 
     /// Sets the signed-in user that `CURRENT_USER()` returns.
     pub fn set_user(&mut self, user: impl Into<String>) {
+        let user = user.into();
         self.ctx
-            .register_udf(context::current_user(Some(user.into())));
+            .register_udf(context::current_user(Some(user.clone())));
+        self.user = Some(user);
     }
 
     /// The active role, if one is set.
@@ -140,6 +203,39 @@ impl NovaSession {
         self.policy = Some(provider);
     }
 
+    /// Rebuilds the session's state with `f`: for example, to run its plans
+    /// on a distributed runtime with the [`distributed`] codecs. The
+    /// session's catalogs and functions win over any `f` installs under the
+    /// same name (a rebuilt state re-creates its default catalog, and
+    /// Ballista resets the registry to DataFusion's defaults).
+    pub fn with_state(
+        &mut self,
+        f: impl FnOnce(SessionState) -> datafusion::common::Result<SessionState>,
+    ) -> Result<()> {
+        let old = self.ctx.state();
+        let list = old.catalog_list();
+        let catalogs: Vec<_> = list
+            .catalog_names()
+            .into_iter()
+            .filter_map(|name| list.catalog(&name).map(|c| (name, c)))
+            .collect();
+        let ctx = SessionContext::new_with_state(f(old.clone()).map_err(engine_error)?);
+        for (name, catalog) in catalogs {
+            ctx.register_catalog(name, catalog);
+        }
+        for udf in old.scalar_functions().values() {
+            ctx.register_udf(udf.as_ref().clone());
+        }
+        for udaf in old.aggregate_functions().values() {
+            ctx.register_udaf(udaf.as_ref().clone());
+        }
+        for udwf in old.window_functions().values() {
+            ctx.register_udwf(udwf.as_ref().clone());
+        }
+        self.ctx = ctx;
+        Ok(())
+    }
+
     /// The underlying context, to register tables and catalogs.
     pub fn context(&self) -> &SessionContext {
         &self.ctx
@@ -147,6 +243,45 @@ impl NovaSession {
 
     /// Plans a validated query.
     pub async fn plan(&self, stmt: &ParsedStatement) -> Result<LogicalPlan> {
+        self.plan_with(stmt, &Parameters::default()).await
+    }
+
+    /// Plans a validated query and binds its parameters.
+    pub async fn plan_with(
+        &self,
+        stmt: &ParsedStatement,
+        params: &Parameters,
+    ) -> Result<LogicalPlan> {
+        let plan = self.plan_unbound(stmt, params).await?;
+        params::bind_values(plan, params).map_err(|e| e.at_if_unset(Some(stmt.position)))
+    }
+
+    /// The output schema and parameter types of a validated query, without
+    /// running it: `None` for a parameter whose type the query leaves open.
+    pub async fn describe(
+        &self,
+        stmt: &ParsedStatement,
+        params: &Parameters,
+    ) -> Result<(SchemaRef, Vec<Option<arrow::datatypes::DataType>>)> {
+        let plan = self.plan_unbound(stmt, params).await?;
+        let fields = plan.get_parameter_fields().map_err(engine_error)?;
+        let types = (1..=fields.len())
+            .map(|i| {
+                fields
+                    .get(&format!("${i}"))
+                    .and_then(|f| f.as_ref().map(|f| f.data_type().clone()))
+            })
+            .collect();
+        Ok((Arc::new(plan.schema().as_arrow().clone()), types))
+    }
+
+    /// Plans a validated query with `IDENTIFIER(:name)` bound and its value
+    /// parameters still open.
+    async fn plan_unbound(
+        &self,
+        stmt: &ParsedStatement,
+        params: &Parameters,
+    ) -> Result<LogicalPlan> {
         let Statement::Query(query) = &stmt.statement else {
             return Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,
@@ -158,6 +293,10 @@ impl NovaSession {
             .at(stmt.position));
         };
         let mut query = query.as_ref().clone();
+        params::bind_text(&mut query, params).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        let samples = sample::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        let flattens =
+            flatten::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         lower::lower_expressions(&mut query, &stmt.type_refs)
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         while let Some(probe) = lower::find_expansion(&query) {
@@ -166,8 +305,10 @@ impl NovaSession {
                 .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         }
         let plan = self.plan_query(query).await?;
-        match &self.policy {
-            None => Ok(plan),
+        let plan = sample::apply(plan, &samples).map_err(engine_error)?;
+        let plan = flatten::apply(plan, flattens).map_err(engine_error)?;
+        let plan = match &self.policy {
+            None => plan,
             Some(provider) => {
                 let Some(role) = &self.role else {
                     return Err(NovaError::new(
@@ -176,8 +317,13 @@ impl NovaSession {
                     )
                     .with_hint("USE ROLE <role> first"));
                 };
-                policy::apply(plan, provider.as_ref(), role)
+                let (database, schema) = self.current();
+                policy::apply(plan, provider.as_ref(), role, (&database, &schema))?
             }
+        };
+        match self.time_zone() {
+            None => Ok(plan),
+            Some(zone) => in_zone(plan, &zone).map_err(engine_error),
         }
     }
 
@@ -211,14 +357,464 @@ impl NovaSession {
 
     /// Runs one query and collects its batches.
     pub async fn collect(&self, sql: &str) -> Result<Vec<RecordBatch>> {
-        self.sql(sql).await?.collect().await.map_err(engine_error)
+        let id = self.begin_statement();
+        let run = async {
+            let df = self.sql(sql).await?;
+            df.collect()
+                .await
+                .map_err(|e| engine_error(e).at_if_unset(Some(Position::new(1, 1))))
+        };
+        run.await.map_err(|e| tagged(e, &id))
     }
+
+    /// The ID of the latest statement this session started, if any.
+    pub fn query_id(&self) -> Option<String> {
+        self.query_id.lock().ok().and_then(|q| q.clone())
+    }
+
+    /// Starts a statement: a new time-ordered query ID, which
+    /// `CURRENT_QUERY_ID()` returns while it runs and its errors carry.
+    fn begin_statement(&self) -> String {
+        let id = uuid::Uuid::now_v7().to_string();
+        self.ctx
+            .register_udf(context::current_query_id(Some(id.clone())));
+        if let Ok(mut q) = self.query_id.lock() {
+            *q = Some(id.clone());
+        }
+        id
+    }
+
+    /// Runs one statement: `USE DATABASE` and `USE SCHEMA` change where
+    /// unqualified names resolve; a query returns its batches, at least one,
+    /// so an empty result still has its schema. Every error carries the
+    /// statement's query ID and a position.
+    pub async fn execute(&mut self, sql: &str) -> Result<Vec<RecordBatch>> {
+        self.execute_with(sql, &Parameters::default()).await
+    }
+
+    /// Runs one statement like [`execute`](Self::execute), with values for
+    /// its parameters.
+    pub async fn execute_with(
+        &mut self,
+        sql: &str,
+        params: &Parameters,
+    ) -> Result<Vec<RecordBatch>> {
+        match self.execute_stream_with(sql, params).await? {
+            Output::Done => Ok(vec![]),
+            Output::Rows { schema, stream } => {
+                let batches: Vec<RecordBatch> = stream.try_collect().await?;
+                if batches.is_empty() {
+                    Ok(vec![RecordBatch::new_empty(schema)])
+                } else {
+                    Ok(batches)
+                }
+            }
+        }
+    }
+
+    /// Runs one statement like [`execute`](Self::execute), but a query's
+    /// rows are produced as the stream is read, so a client can read a large
+    /// result without the engine holding all of it. Planning errors return
+    /// here; execution errors arrive in the stream. Both carry the
+    /// statement's query ID and a position.
+    pub async fn execute_stream(&mut self, sql: &str) -> Result<Output> {
+        self.execute_stream_with(sql, &Parameters::default()).await
+    }
+
+    /// Runs one statement like [`execute_stream`](Self::execute_stream),
+    /// with values for its `?` or `$n` parameters and names for its
+    /// `IDENTIFIER(:name)` parameters.
+    pub async fn execute_stream_with(&mut self, sql: &str, params: &Parameters) -> Result<Output> {
+        let id = self.begin_statement();
+        match self.run_statement(sql, params).await {
+            Ok(Output::Rows { schema, stream }) => Ok(Output::Rows {
+                schema,
+                stream: Box::pin(stream.map(move |r| r.map_err(|e| tagged(e, &id)))),
+            }),
+            Ok(Output::Done) => Ok(Output::Done),
+            Err(e) => Err(tagged(e, &id)),
+        }
+    }
+
+    async fn run_statement(&mut self, sql: &str, params: &Parameters) -> Result<Output> {
+        let stmt = NovaParser::new().parse_one(sql)?;
+        validate(
+            &stmt,
+            &ValidationContext {
+                release: Phase::V1,
+                in_transaction: false,
+            },
+        )?;
+        let position = stmt.position;
+        self.run_parsed(&stmt, params)
+            .await
+            .map_err(|e| e.at_if_unset(Some(position)))
+    }
+
+    /// Runs a validated statement.
+    async fn run_parsed(&mut self, stmt: &ParsedStatement, params: &Parameters) -> Result<Output> {
+        match &stmt.statement {
+            Statement::Use(Use::Database(name)) => {
+                let parts = parts(name);
+                let [database] = parts.as_slice() else {
+                    return Err(NovaError::new(
+                        ErrorCode::SyntaxError,
+                        "USE DATABASE takes a one-part name",
+                    )
+                    .at(stmt.position));
+                };
+                self.use_schema(database, "public")
+                    .map_err(|e| e.at(stmt.position))?;
+                Ok(Output::Done)
+            }
+            Statement::Use(Use::Schema(name)) => {
+                let parts = parts(name);
+                let (database, schema) = match parts.as_slice() {
+                    [schema] => (self.current().0, schema.clone()),
+                    [database, schema] => (database.clone(), schema.clone()),
+                    _ => {
+                        return Err(NovaError::new(
+                            ErrorCode::SyntaxError,
+                            "USE SCHEMA takes a schema or database.schema name",
+                        )
+                        .at(stmt.position));
+                    }
+                };
+                self.use_schema(&database, &schema)
+                    .map_err(|e| e.at(stmt.position))?;
+                Ok(Output::Done)
+            }
+            Statement::Use(Use::Role(role)) => {
+                self.use_role(role).map_err(|e| e.at(stmt.position))?;
+                Ok(Output::Done)
+            }
+            Statement::Describe(Describe::Session) => {
+                let batch = self.describe_session().map_err(|e| e.at(stmt.position))?;
+                Ok(Output::Rows {
+                    schema: batch.schema(),
+                    stream: Box::pin(futures::stream::iter([Ok(batch)])),
+                })
+            }
+            Statement::AlterSession(change) => {
+                self.alter_session(change)
+                    .map_err(|e| e.at(stmt.position))?;
+                Ok(Output::Done)
+            }
+            Statement::Query(_) => {
+                let plan = self.plan_with(stmt, params).await?;
+                let df = self
+                    .ctx
+                    .execute_logical_plan(plan)
+                    .await
+                    .map_err(engine_error)?;
+                let position = stmt.position;
+                let stream = df
+                    .execute_stream()
+                    .await
+                    .map_err(|e| engine_error(e).at_if_unset(Some(position)))?;
+                // A result always carries its schema, even with no rows.
+                let schema = stream.schema();
+                Ok(Output::Rows {
+                    schema,
+                    stream: Box::pin(
+                        stream.map(move |r| {
+                            r.map_err(|e| engine_error(e).at_if_unset(Some(position)))
+                        }),
+                    ),
+                })
+            }
+            other => Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!(
+                    "the session does not run {} statements yet",
+                    other.kind_name()
+                ),
+            )
+            .at(stmt.position)),
+        }
+    }
+
+    /// A parameter's value, by upper-case key: the session's own
+    /// (`ALTER SESSION SET`), else the user's default, else the account's.
+    /// Output formats and the statement timeout are applied where results
+    /// leave the engine; `TIMEZONE` is applied here.
+    pub fn parameter(&self, key: &str) -> Option<&PropertyValue> {
+        self.parameters
+            .get(key)
+            .or_else(|| self.user_parameters.get(key))
+            .or_else(|| self.account_parameters.get(key))
+    }
+
+    /// Sets the account and user parameter defaults the session starts from
+    /// (read from the control store at sign-in), by upper-case key. Every
+    /// value is checked first; an invalid one fails and changes nothing.
+    pub fn set_parameter_levels(
+        &mut self,
+        account: BTreeMap<String, PropertyValue>,
+        user: BTreeMap<String, PropertyValue>,
+    ) -> Result<()> {
+        for level in [&account, &user] {
+            if let Some(zone) = level.get("TIMEZONE") {
+                session_zone(zone)?;
+            }
+        }
+        self.account_parameters = account;
+        self.user_parameters = user;
+        self.apply_time_zone();
+        Ok(())
+    }
+
+    /// Applies the `TIMEZONE` the levels resolve to; UTC when none sets it.
+    /// Values were checked when they were set.
+    fn apply_time_zone(&mut self) {
+        let zone = self
+            .parameter("TIMEZONE")
+            .and_then(|z| session_zone(z).ok());
+        self.set_time_zone(zone);
+    }
+
+    /// Applies `ALTER SESSION SET|UNSET`. Every value is checked before any
+    /// is applied, so a failed statement leaves the session unchanged.
+    fn alter_session(&mut self, change: &PropertyChange) -> Result<()> {
+        match change {
+            PropertyChange::Set(properties) => {
+                for p in properties {
+                    if p.key == "TIMEZONE" {
+                        session_zone(&p.value)?;
+                    }
+                }
+                for p in properties {
+                    self.parameters.insert(p.key.clone(), p.value.clone());
+                }
+            }
+            // The user's or the account's value applies again.
+            PropertyChange::Unset(keys) => {
+                for key in keys {
+                    self.parameters.remove(key);
+                }
+            }
+        }
+        self.apply_time_zone();
+        Ok(())
+    }
+
+    /// The zone `CURRENT_DATE` and `CURRENT_TIMESTAMP` read the clock in and
+    /// TIMESTAMPTZ results are shown in; UTC when `None`.
+    fn set_time_zone(&mut self, zone: Option<String>) {
+        let state = self.ctx.state_ref();
+        let mut state = state.write();
+        state.config_mut().options_mut().execution.time_zone = zone.and_then(|z| z.parse().ok());
+    }
+
+    /// The session's display zone, when one is set.
+    fn time_zone(&self) -> Option<String> {
+        self.ctx
+            .state()
+            .config_options()
+            .execution
+            .time_zone
+            .as_ref()
+            .map(|z| z.as_str().to_owned())
+    }
+
+    /// `USE ROLE`: activates `role` when the policy store grants it to the
+    /// signed-in user. Fails closed, leaving the session unchanged, without a
+    /// store, without a user, or when the role is not granted; the refusal
+    /// does not say whether the role exists.
+    fn use_role(&mut self, role: &Ident) -> Result<()> {
+        if self.role_fixed {
+            return Err(NovaError::new(
+                ErrorCode::PermissionDenied,
+                "the session's role cannot change",
+            )
+            .with_hint("switch roles in Nova; the new role opens a new session"));
+        }
+        let name = match role.quote_style {
+            None => role.value.to_lowercase(),
+            Some(_) => role.value.clone(),
+        };
+        let refused = || {
+            NovaError::new(
+                ErrorCode::PermissionDenied,
+                format!("the user cannot use role {name}"),
+            )
+            .with_hint("use a role granted to you")
+        };
+        let (Some(provider), Some(user)) = (&self.policy, &self.user) else {
+            return Err(refused());
+        };
+        let revision = provider.revision()?;
+        if !provider.may_activate(user, &name)? {
+            return Err(refused());
+        }
+        self.set_role(name);
+        self.role_revision = Some(revision);
+        Ok(())
+    }
+
+    /// `DESCRIBE SESSION`: one row per property, with exactly one active
+    /// role (`NULL` when none is set) and the policy store revision.
+    fn describe_session(&self) -> Result<RecordBatch> {
+        let (database, schema) = self.current();
+        let revision = match (&self.role_revision, &self.policy) {
+            (Some(r), _) => Some(r.clone()),
+            (None, Some(provider)) => Some(provider.revision()?),
+            (None, None) => None,
+        };
+        let mut rows: Vec<(String, Option<String>)> = vec![
+            ("USER".into(), self.user.clone()),
+            ("ROLE".into(), self.role.clone()),
+            ("DATABASE".into(), Some(database)),
+            ("SCHEMA".into(), Some(schema)),
+            (
+                "TIMEZONE".into(),
+                Some(self.time_zone().unwrap_or_else(|| "UTC".into())),
+            ),
+            ("POLICY_REVISION".into(), revision),
+        ];
+        let keys: std::collections::BTreeSet<&String> = self
+            .parameters
+            .keys()
+            .chain(self.user_parameters.keys())
+            .chain(self.account_parameters.keys())
+            .collect();
+        for key in keys {
+            if key != "TIMEZONE" {
+                rows.push((key.clone(), self.parameter(key).map(|v| v.to_string())));
+            }
+        }
+        let schema = Arc::new(arrow::datatypes::Schema::new(vec![
+            arrow::datatypes::Field::new("property", arrow::datatypes::DataType::Utf8, false),
+            arrow::datatypes::Field::new("value", arrow::datatypes::DataType::Utf8, true),
+        ]));
+        RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(arrow::array::StringArray::from(
+                    rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+                )),
+                Arc::new(arrow::array::StringArray::from(
+                    rows.iter().map(|r| r.1.as_deref()).collect::<Vec<_>>(),
+                )),
+            ],
+        )
+        .map_err(|e| engine_error(e.into()))
+    }
+
+    /// The database and schema unqualified names resolve in.
+    pub fn current(&self) -> (String, String) {
+        let state = self.ctx.state();
+        let c = &state.config_options().catalog;
+        (c.default_catalog.clone(), c.default_schema.clone())
+    }
+
+    /// Resolves unqualified names in `database.schema`, which must exist.
+    fn use_schema(&mut self, database: &str, schema: &str) -> Result<()> {
+        let Some(catalog) = self.ctx.catalog(database) else {
+            return Err(NovaError::new(
+                ErrorCode::ObjectNotFound,
+                format!("database {database} does not exist"),
+            ));
+        };
+        if catalog.schema(schema).is_none() {
+            return Err(NovaError::new(
+                ErrorCode::ObjectNotFound,
+                format!("schema {database}.{schema} does not exist"),
+            ));
+        }
+        {
+            let state = self.ctx.state_ref();
+            let mut state = state.write();
+            let options = state.config_mut().options_mut();
+            options.catalog.default_catalog = database.to_owned();
+            options.catalog.default_schema = schema.to_owned();
+        }
+        self.ctx.register_udf(context::current_database(database));
+        self.ctx.register_udf(context::current_schema(schema));
+        Ok(())
+    }
+}
+
+/// The zone a `TIMEZONE` value names; IANA names only, as `CONVERT_TIMEZONE`
+/// takes.
+fn session_zone(value: &PropertyValue) -> Result<String> {
+    let invalid = || {
+        NovaError::new(
+            ErrorCode::InvalidProperty,
+            "TIMEZONE needs a time zone name",
+        )
+        .with_hint("use an IANA zone such as 'Europe/Berlin' or 'UTC'")
+    };
+    let PropertyValue::String(name) = value else {
+        return Err(invalid());
+    };
+    let zone: chrono_tz::Tz = name.parse().map_err(|_| invalid())?;
+    Ok(zone.name().to_owned())
+}
+
+/// Shows each TIMESTAMPTZ output column in `zone`. Only the Arrow time zone
+/// changes; the stored instants do not.
+fn in_zone(plan: LogicalPlan, zone: &str) -> datafusion::common::Result<LogicalPlan> {
+    use datafusion::arrow::datatypes::DataType;
+    use datafusion::logical_expr::{Expr, LogicalPlanBuilder, cast};
+    let schema = plan.schema().clone();
+    let shifted = schema
+        .fields()
+        .iter()
+        .any(|f| matches!(f.data_type(), DataType::Timestamp(_, Some(_))));
+    if !shifted {
+        return Ok(plan);
+    }
+    let columns = schema
+        .iter()
+        .map(|(qualifier, field)| {
+            let column = Expr::Column((qualifier, field).into());
+            match field.data_type() {
+                DataType::Timestamp(unit, Some(_)) => {
+                    let to = DataType::Timestamp(*unit, Some(zone.into()));
+                    Ok(cast(column, to).alias_qualified(qualifier.cloned(), field.name()))
+                }
+                _ => Ok(column),
+            }
+        })
+        .collect::<datafusion::common::Result<Vec<_>>>()?;
+    LogicalPlanBuilder::from(plan).project(columns)?.build()
+}
+
+/// `e` with the statement's query ID, unless it has one.
+fn tagged(e: NovaError, id: &str) -> NovaError {
+    if e.query_id.is_some() {
+        e
+    } else {
+        e.with_query_id(id)
+    }
+}
+
+/// The parts of a name as stored: unquoted parts fold to lower case.
+fn parts(name: &ObjectName) -> Vec<String> {
+    name.0
+        .iter()
+        .map(|p| match p {
+            ObjectNamePart::Identifier(Ident {
+                value,
+                quote_style: None,
+                ..
+            }) => value.to_lowercase(),
+            ObjectNamePart::Identifier(id) => id.value.clone(),
+            other => other.to_string(),
+        })
+        .collect()
 }
 
 /// Maps an engine error to the Nova catalog. Messages name the failing
 /// operation, never data values or engine components.
 pub fn engine_error(e: DataFusionError) -> NovaError {
     let root = e.find_root();
+    if let DataFusionError::Execution(m) = root
+        && let Some(n) = remote_error(m)
+    {
+        return n;
+    }
     match root {
         DataFusionError::SchemaError(s, _) => match s.as_ref() {
             SchemaError::FieldNotFound {
@@ -247,6 +843,10 @@ pub fn engine_error(e: DataFusionError) -> NovaError {
             .with_hint("give each column a distinct alias"),
         },
         DataFusionError::ArrowError(a, _) => arrow_error(a),
+        // A table's files cannot be read: missing, unreachable or refused by
+        // the store. Never quotes paths or store details.
+        DataFusionError::ObjectStore(_) | DataFusionError::IoError(_) => storage_unavailable(),
+        DataFusionError::ParquetError(p) if parquet_storage_error(p) => storage_unavailable(),
         DataFusionError::External(x) => {
             if let Some(n) = x.downcast_ref::<NovaError>() {
                 n.clone()
@@ -291,11 +891,97 @@ pub fn engine_error(e: DataFusionError) -> NovaError {
     }
 }
 
+/// How the Parquet reader words a store failure it reports as text, such as
+/// a footer it could not fetch.
+const OBJECT_STORE_TEXT: &str = "Object Store error";
+
+/// Whether a Parquet error is the store failing rather than the file's
+/// contents: an external store error, or a fetch the reader reports as text.
+fn parquet_storage_error(p: &datafusion::parquet::errors::ParquetError) -> bool {
+    use datafusion::parquet::errors::ParquetError;
+    match p {
+        ParquetError::External(_) => true,
+        ParquetError::General(m) => m.contains(OBJECT_STORE_TEXT),
+        _ => false,
+    }
+}
+
+/// A failure a distributed runtime reports as text: Ballista sends a failed
+/// task's error in its debug form. Recovers the Nova error, or the class of
+/// the Arrow error; the data values the text may hold are dropped.
+fn remote_error(m: &str) -> Option<NovaError> {
+    if !(m.starts_with("Job ") && m.contains(" failed")) {
+        return None;
+    }
+    // The text after `marker`, up to the closing quote of a debug string.
+    let quoted = |marker: &str| -> Option<String> {
+        let rest = &m[m.find(marker)? + marker.len()..];
+        let mut out = String::new();
+        let mut chars = rest.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => out.push(chars.next()?),
+                '"' => return Some(out),
+                c => out.push(c),
+            }
+        }
+        None
+    };
+    if let Some(at) = m.find("NovaError { code: ") {
+        let rest = &m[at + "NovaError { code: ".len()..];
+        let code = ErrorCode::ALL
+            .iter()
+            .copied()
+            .find(|c| rest.starts_with(&format!("{c:?},")))?;
+        let message = quoted("message: \"").unwrap_or_else(|| "the statement failed".into());
+        return Some(NovaError::new(code, message));
+    }
+    if m.contains("ObjectStore(")
+        || m.contains("IoError(")
+        || m.contains("ParquetError(External(")
+        || m.contains(OBJECT_STORE_TEXT)
+    {
+        return Some(storage_unavailable());
+    }
+    let arrow = if m.contains("ArithmeticOverflow(") {
+        ArrowError::ArithmeticOverflow(String::new())
+    } else if m.contains("DivideByZero") {
+        ArrowError::DivideByZero
+    } else if let Some(c) = quoted("CastError(\"") {
+        ArrowError::CastError(c)
+    } else if m.contains("ParseError(") {
+        ArrowError::ParseError(String::new())
+    } else if let Some(c) = quoted("ComputeError(\"") {
+        ArrowError::ComputeError(c)
+    } else if let Some(c) = quoted("InvalidArgumentError(\"") {
+        ArrowError::InvalidArgumentError(c)
+    } else {
+        return None;
+    };
+    Some(arrow_error(&arrow))
+}
+
+fn storage_unavailable() -> NovaError {
+    NovaError::new(
+        ErrorCode::StorageUnavailable,
+        "the table's storage cannot be read",
+    )
+    .with_hint("try again; if it keeps failing, the table's files are missing or unreachable")
+}
+
 fn arrow_error(a: &ArrowError) -> NovaError {
     match a {
+        ArrowError::IoError(..) => storage_unavailable(),
         // A numeric value that does not fit its target type: Arrow reports
         // it as a cast error with this wording.
         ArrowError::CastError(m) if m.starts_with("Can't cast value") || m.contains("verflow") => {
+            NovaError::new(
+                ErrorCode::NumericOutOfRange,
+                "a value is out of range for its type",
+            )
+        }
+        // A decimal with more digits than its precision.
+        ArrowError::InvalidArgumentError(m) if m.contains("too large to store in a Decimal") => {
             NovaError::new(
                 ErrorCode::NumericOutOfRange,
                 "a value is out of range for its type",

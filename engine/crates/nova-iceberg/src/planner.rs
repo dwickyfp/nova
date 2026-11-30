@@ -25,6 +25,7 @@ use iceberg::spec::{
 use iceberg::table::{StaticTable, Table};
 
 use crate::descriptor::{ScanDescriptor, ScanPartition, ScanWork, TableBinding};
+use crate::stats::{FileStats, scan_statistics};
 use crate::storage::StorageProfiles;
 use crate::task::{TaskDecoder, TaskEncoder, TaskFields, check_round_trip};
 
@@ -57,6 +58,8 @@ pub struct PlanMetrics {
 pub struct PlannedScan {
     pub descriptor: ScanDescriptor,
     pub schema: SchemaRef,
+    /// Optimizer statistics of the kept files (manifest metadata, inexact).
+    pub statistics: datafusion::common::Statistics,
     pub metrics: PlanMetrics,
 }
 
@@ -67,7 +70,9 @@ pub async fn load_table(
     metadata_location: &str,
     table_ident: &str,
 ) -> Result<Table> {
-    let file_io = profiles.file_io_for(profile, metadata_location)?;
+    let file_io = profiles
+        .table_file_io(profile, table_ident, metadata_location)
+        .await?;
     let ident = TableIdent::from_strs(table_ident.split('.'))
         .map_err(|e| DataFusionError::Plan(format!("invalid table name '{table_ident}': {e}")))?;
     let table = StaticTable::from_metadata_file(metadata_location, ident, file_io)
@@ -263,6 +268,7 @@ pub async fn plan_scan_filtered(
     metrics.live_data_bytes = live.bytes;
     metrics.pruning_predicate = predicate.map(|p| p.to_string());
     let split_offsets = live.offsets;
+    let file_stats = live.stats;
 
     let mut works = Vec::new();
     let mut encoder = TaskEncoder::new(snap_schema.clone());
@@ -303,6 +309,15 @@ pub async fn plan_scan_filtered(
 
     let projected_field_ids = projected_field_ids(table, binding, columns)?;
     let schema = projected_schema(table, binding, columns)?;
+    let kept: Vec<&FileStats> = tasks
+        .iter()
+        .filter_map(|t| file_stats.get(t.data_file_path()))
+        .collect();
+    let statistics = if kept.len() == tasks.len() {
+        scan_statistics(&schema, &projected_field_ids, &kept)
+    } else {
+        datafusion::common::Statistics::new_unknown(&schema)
+    };
     let arrow_schema = encode_schema(&schema)?;
     metrics.planning_micros = started.elapsed().as_micros();
 
@@ -329,6 +344,7 @@ pub async fn plan_scan_filtered(
     Ok(PlannedScan {
         descriptor,
         schema,
+        statistics,
         metrics,
     })
 }
@@ -475,6 +491,7 @@ fn check_task(task: &FileScanTask) -> Result<()> {
 
 struct LiveFiles {
     offsets: HashMap<String, Vec<i64>>,
+    stats: HashMap<String, FileStats>,
     manifests_read: usize,
     files: usize,
     bytes: u64,
@@ -487,6 +504,7 @@ async fn load_split_offsets(table: &Table, snapshot: &SnapshotRef) -> Result<Liv
         .await
         .map_err(ice)?;
     let mut offsets = HashMap::new();
+    let mut stats = HashMap::new();
     let mut read = 0;
     let (mut files, mut bytes) = (0, 0);
     for manifest_file in list.entries() {
@@ -509,10 +527,15 @@ async fn load_split_offsets(table: &Table, snapshot: &SnapshotRef) -> Result<Liv
             if let Some(o) = file.split_offsets() {
                 offsets.insert(file.file_path().to_string(), o.to_vec());
             }
+            stats.insert(
+                file.file_path().to_string(),
+                FileStats::from_data_file(file),
+            );
         }
     }
     Ok(LiveFiles {
         offsets,
+        stats,
         manifests_read: read,
         files,
         bytes,
