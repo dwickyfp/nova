@@ -72,7 +72,7 @@ class AuthorizedSQL:
             async with current_engine().connect_as_caller(
                 scope.principal, decrypt_password(session["encrypted_password"])
             ) as engine_session:
-                yield engine_session.handle
+                yield engine_session
         elif self.executor is not None:
             try:
                 async with self.executor.owner_connection(scope.principal) as conn:
