@@ -1,8 +1,9 @@
-//! Session statements: `USE DATABASE` and `USE SCHEMA` (ADR-002 §2).
+//! Session statements: `USE DATABASE`, `USE SCHEMA` and `ALTER SESSION`
+//! (ADR-002 §2).
 
 use std::sync::Arc;
 
-use arrow::array::{Int32Array, RecordBatch, StringArray};
+use arrow::array::{Int32Array, RecordBatch};
 use arrow::datatypes::{DataType, Field, Schema};
 use datafusion::catalog::{
     CatalogProvider, MemoryCatalogProvider, MemorySchemaProvider, SchemaProvider,
@@ -54,15 +55,12 @@ fn run(statements: &[&str]) -> Result<String, ErrorCode> {
                 last = rt.block_on(s.execute(sql)).map_err(|e| e.code)?;
             }
             let col = last[0].column(0);
-            Ok(match col.as_any().downcast_ref::<StringArray>() {
-                Some(text) => text.value(0).to_owned(),
-                None => col
-                    .as_any()
-                    .downcast_ref::<Int32Array>()
+            Ok(
+                arrow::util::display::ArrayFormatter::try_new(col.as_ref(), &Default::default())
                     .unwrap()
                     .value(0)
                     .to_string(),
-            })
+            )
         })
         .unwrap()
         .join()
@@ -132,5 +130,155 @@ fn nsql_name_002_no_search_path() {
     assert_eq!(
         run(&["use role analyst"]),
         Err(ErrorCode::FeatureUnsupported)
+    );
+}
+
+/// Runs `statements` on one session; returns the last result's batches. A
+/// statement starting with `!` must fail, and the session goes on after it.
+fn batches(statements: &[&str]) -> Result<Vec<RecordBatch>, ErrorCode> {
+    let statements: Vec<String> = statements.iter().map(|s| s.to_string()).collect();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let mut s = session();
+            let mut last = vec![];
+            for sql in &statements {
+                match sql.strip_prefix('!') {
+                    Some(sql) => assert!(rt.block_on(s.execute(sql)).is_err(), "{sql}"),
+                    None => last = rt.block_on(s.execute(sql)).map_err(|e| e.code)?,
+                }
+            }
+            Ok(last)
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// The first value of the last statement as displayed, its Arrow type and
+/// its stored instant in microseconds.
+fn shown(statements: &[&str]) -> (String, DataType, i64) {
+    let b = batches(statements).unwrap();
+    let col = b[0].column(0);
+    let text = arrow::util::display::ArrayFormatter::try_new(col.as_ref(), &Default::default())
+        .unwrap()
+        .value(0)
+        .to_string();
+    let micros = arrow::compute::cast(col, &DataType::Int64)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<arrow::array::Int64Array>()
+        .unwrap()
+        .value(0);
+    (text, col.data_type().clone(), micros)
+}
+
+/// NSQL-SESS-003: `ALTER SESSION SET TIMEZONE` changes display and
+/// `CURRENT_DATE`, not stored instants.
+#[test]
+fn nsql_sess_003_session_time_zone() {
+    let instant = "select timestamptz '2024-07-01 12:00:00+00:00' as t";
+    let (utc, utc_type, utc_micros) = shown(&[instant]);
+    assert_eq!(utc, "2024-07-01T12:00:00Z");
+    let (jakarta, jakarta_type, jakarta_micros) =
+        shown(&["alter session set timezone = 'Asia/Jakarta'", instant]);
+    assert_eq!(jakarta, "2024-07-01T19:00:00+07:00");
+    assert_eq!(
+        jakarta_micros, utc_micros,
+        "the stored instant is unchanged"
+    );
+    assert_ne!(jakarta_type, utc_type);
+
+    // A plain TIMESTAMP has no zone and is not shifted.
+    let local = "select timestamp '2024-07-01 12:00:00' as t";
+    assert_eq!(
+        shown(&["alter session set timezone = 'Asia/Jakarta'", local]).0,
+        "2024-07-01T12:00:00"
+    );
+
+    // Comparing instants is unaffected by the display zone.
+    assert_eq!(
+        run(&[
+            "alter session set timezone = 'Asia/Jakarta'",
+            "select count(*)::int from t \
+             where timestamptz '2024-07-01 19:00:00+07:00' = timestamptz '2024-07-01 12:00:00+00:00'"
+        ]),
+        Ok("1".into())
+    );
+
+    // CURRENT_DATE reads the clock in the session zone. UTC+14 and UTC-11
+    // are 25 hours apart, so their dates always differ.
+    let date = |zone: &str| {
+        run(&[
+            &format!("alter session set timezone = '{zone}'"),
+            "select current_date::varchar",
+        ])
+        .unwrap()
+    };
+    assert!(date("Pacific/Kiritimati") > date("Pacific/Pago_Pago"));
+
+    // UNSET returns to UTC.
+    assert_eq!(
+        shown(&[
+            "alter session set timezone = 'Asia/Jakarta'",
+            "alter session unset timezone",
+            instant
+        ])
+        .0,
+        utc
+    );
+
+    // An unknown zone fails and leaves the session unchanged.
+    assert_eq!(
+        batches(&["alter session set timezone = 'Mars/Olympus'"]).err(),
+        Some(ErrorCode::InvalidProperty)
+    );
+    assert_eq!(
+        shown(&[
+            "alter session set timezone = 'Asia/Jakarta'",
+            "!alter session set query_tag = 'x' timezone = 'Mars/Olympus'",
+            instant
+        ])
+        .0,
+        jakarta
+    );
+}
+
+/// NSQL-TYPE-008: a DST gap or overlap in a local time conversion fails
+/// unless resolved explicitly.
+#[test]
+fn nsql_type_008_dst_gap_and_overlap() {
+    let berlin = "alter session set timezone = 'Europe/Berlin'";
+    let utc_of = |local: &str| {
+        run(&[
+            berlin,
+            &format!("select convert_timezone('UTC', timestamp '{local}')::varchar"),
+        ])
+    };
+    // A TIMESTAMP is read in the session zone: summer time is UTC+2.
+    assert_eq!(
+        utc_of("2024-07-01 12:00:00"),
+        Ok("2024-07-01T10:00:00".into())
+    );
+    // 02:30 on 31 March is skipped, and on 27 October happens twice.
+    assert_eq!(utc_of("2024-03-31 02:30:00"), Err(ErrorCode::InvalidCast));
+    assert_eq!(utc_of("2024-10-27 02:30:00"), Err(ErrorCode::InvalidCast));
+    // Writing the offset resolves the overlap explicitly.
+    assert_eq!(
+        run(&[
+            berlin,
+            "select convert_timezone('UTC', timestamptz '2024-10-27 02:30:00+01:00')::varchar"
+        ]),
+        Ok("2024-10-27T01:30:00".into())
+    );
+    // UTC has no gaps: without a session zone the same time converts.
+    assert_eq!(
+        run(&[
+            "select convert_timezone('Europe/Berlin', timestamp '2024-03-31 02:30:00')::varchar"
+        ]),
+        Ok("2024-03-31T04:30:00".into())
     );
 }

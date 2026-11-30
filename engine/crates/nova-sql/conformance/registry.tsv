@@ -44,7 +44,7 @@ NSQL-SHOW-006	v1	pass	tests/frontend.rs	-
 NSQL-SHOW-007	v1	pending	-	A-W2
 NSQL-SESS-001	v1	pending	-	A-W2
 NSQL-SESS-002	v1	pass	tests/frontend.rs	-
-NSQL-SESS-003	v1	pending	-	A-W1
+NSQL-SESS-003	v1	pass	tests/session.rs	-
 NSQL-SESS-004	v1	pass	tests/frontend.rs	-
 NSQL-SESS-005	v1	pending	-	A-W2
 NSQL-SESS-006	v1	frontend	tests/frontend.rs	A-W2
@@ -92,7 +92,7 @@ NSQL-TYPE-004	v1	pass	tests/frontend.rs	-
 NSQL-TYPE-005	v1	pass	tests/planner.rs	-
 NSQL-TYPE-006	v1	pending	-	B-W2
 NSQL-TYPE-007	v1	pending	-	A-W2
-NSQL-TYPE-008	v1	pending	-	A-W1
+NSQL-TYPE-008	v1	pass	tests/session.rs	-
 NSQL-TYPE-009	v1	pending	-	B-W2
 NSQL-TYPE-010	v1	pending	-	B-W2
 NSQL-TYPE-011	v1	pending	-	B-W2

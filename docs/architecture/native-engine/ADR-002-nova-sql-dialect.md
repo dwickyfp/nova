@@ -674,8 +674,10 @@ Date and time functions (`plan/datetime.rs`) follow these rules:
   holds.
 - `CONVERT_TIMEZONE(zone, t)` returns the wall-clock `TIMESTAMP` in an IANA
   zone. It reads a `TIMESTAMPTZ` as an instant and a `TIMESTAMP` in the
-  session time zone, which is UTC until session time zones exist
-  (NSQL-SESS-003).
+  session time zone (UTC by default). A `TIMESTAMP` that the session zone
+  skips or shows twice at a daylight-saving change fails with
+  `NOVA_INVALID_CAST`; writing the instant as a `TIMESTAMPTZ` with its offset
+  resolves it (NSQL-TYPE-008).
 - With a format, `TO_DATE`, `TO_TIMESTAMP` and `TO_TIMESTAMPTZ` read strftime
   fields, as `TO_VARCHAR` writes them. Without one, the call is a cast. The
   `TRY_` forms return `NULL` where the plain forms fail with
@@ -725,6 +727,16 @@ unchanged when the target does not exist. `CURRENT_DATABASE()` and
 `CURRENT_SCHEMA()` follow them, and an unresolved name is never looked up in
 another schema. `USE ROLE` waits for the Nova policy store, since it must
 check the role's grants.
+
+`ALTER SESSION SET` checks every value before applying any, so a failed
+statement leaves the session unchanged, and `ALTER SESSION UNSET` restores
+the default. `TIMEZONE` takes an IANA zone name. It sets the zone that
+`CURRENT_DATE` and `CURRENT_TIMESTAMP` read the clock in, and a final
+projection shows each `TIMESTAMPTZ` output column in that zone. Only the
+Arrow time zone of the column changes, never the stored instant
+(NSQL-SESS-003). The session keeps the other v1 parameters for the gateway,
+which applies the output formats and the statement timeout where results
+leave the engine.
 
 DataFusion's `enable_ident_normalization` stays on, which gives the lowercase
 folding of Q1 without Nova code. Platform statements (DDL, stream, task,
