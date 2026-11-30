@@ -36,8 +36,8 @@ use crate::ast::*;
 use crate::error::{ErrorCode, NovaError, Position, Result};
 use crate::features::{Phase, feature};
 use crate::functions;
-use crate::parser::TYPE_REF_PREFIX;
 use crate::parser::util::span_position;
+use crate::parser::{INTERNAL_PREFIX, TYPE_REF_PREFIX};
 use crate::types::{NovaType, classify_data_type};
 
 /// What the validator admits.
@@ -927,13 +927,12 @@ impl Validator<'_> {
         if opt_alias.is_some() {
             return Err(not_nova(span, "an alias on *"));
         }
+        // grammar/query.md: ILIKE and EXCLUDE are mutually exclusive; either
+        // may be followed by REPLACE and RENAME.
         if let Some(IlikeSelectItem { pattern: _ }) = opt_ilike
-            && (opt_exclude.is_some() || opt_replace.is_some() || opt_rename.is_some())
+            && opt_exclude.is_some()
         {
-            return Err(syntax(
-                span,
-                "* ILIKE cannot be combined with EXCLUDE, REPLACE or RENAME",
-            ));
+            return Err(syntax(span, "* ILIKE cannot be combined with EXCLUDE"));
         }
         match opt_exclude {
             None | Some(ExcludeSelectItem::Single(_)) | Some(ExcludeSelectItem::Multiple(_)) => {}
@@ -1672,6 +1671,14 @@ impl Validator<'_> {
             over,
         } = f;
         let span = name.span();
+        // The planner lowers Nova forms to internal functions named `nova$...`;
+        // user SQL cannot call them directly.
+        if name.0.iter().any(|p| {
+            p.as_ident()
+                .is_some_and(|id| id.value.to_lowercase().starts_with(INTERNAL_PREFIX))
+        }) {
+            return Err(syntax(span, "unknown function"));
+        }
         let simple = match name.0.as_slice() {
             [ObjectNamePart::Identifier(id)] if id.quote_style.is_none() => Some(id.value.as_str()),
             _ => None,

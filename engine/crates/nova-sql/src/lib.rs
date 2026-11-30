@@ -12,6 +12,7 @@ pub mod error;
 pub mod features;
 pub mod functions;
 pub mod parser;
+pub mod plan;
 pub mod types;
 pub mod validate;
 

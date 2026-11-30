@@ -9,6 +9,14 @@ publish.workspace = true
 
 [dependencies]
 sqlparser = { workspace = true }
+datafusion = { workspace = true, features = ["sql"] }
+arrow = { workspace = true }
+arrow-schema = { workspace = true }
+parquet-variant = { workspace = true }
+parquet-variant-compute = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
 
 [lints]
 workspace = true
