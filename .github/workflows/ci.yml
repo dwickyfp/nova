@@ -249,6 +249,60 @@ jobs:
             exit 1
           fi
 
+  engine:
+    # Rust engine workspace (engine/). Not in the product path; see
+    # engine/README.md. Toolchain from engine/rust-toolchain.toml.
+    name: Engine (Rust fmt, clippy, test, deny, SBOM)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: engine
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+
+      - name: Install cargo-deny and cargo-cyclonedx
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.20.2,cargo-cyclonedx@0.5.9
+
+      - name: rustfmt
+        run: cargo fmt --all --check
+
+      - name: clippy (warnings are errors)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace --locked
+
+      - name: Conformance coverage
+        run: cargo test -p nova-sql --locked --test conformance_registry coverage_report -- --nocapture
+
+      - name: Licenses, sources, bans and advisories
+        run: cargo deny --locked check
+
+      - name: CycloneDX SBOM
+        run: cargo cyclonedx --format json --all-features
+
+      - name: Upload SBOM
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-sbom
+          path: engine/crates/*/*.cdx.json
+          if-no-files-found: warn
+
   backend-unit:
     name: Backend unit (L1)
     runs-on: ubuntu-latest
