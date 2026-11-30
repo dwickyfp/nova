@@ -55,7 +55,7 @@ fn bind_options(partitions: u32) -> BindOptions {
         target_partitions: partitions,
         target_split_bytes: 1,
         row_lineage: false,
-        data_files: vec![],
+        ..BindOptions::default()
     }
 }
 

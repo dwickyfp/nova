@@ -53,7 +53,7 @@ use datafusion::arrow::array::{Array, UInt64Array};
 use datafusion::prelude::SessionContext;
 use iceberg::spec::{FormatVersion, Operation};
 use iceberg::{Catalog, Error, ErrorKind, Result};
-use nova_iceberg::{BindOptions, NovaIcebergTableProvider, StorageProfiles};
+use nova_iceberg::{BindOptions, NovaIcebergTableProvider, ReadSchema, StorageProfiles};
 use serde_json::json;
 
 use crate::exec::{NovaIcebergWriteTarget, WriteBinding};
@@ -669,6 +669,8 @@ async fn rewrite_distributed(
         &txn.intent.table,
         &BindOptions {
             snapshot_id,
+            // A rewrite keeps the rows under the table's current columns.
+            schema: ReadSchema::Current,
             target_partitions: tasks as u32,
             target_split_bytes: target.max(1),
             row_lineage: lineage,

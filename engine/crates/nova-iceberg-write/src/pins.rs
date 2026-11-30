@@ -195,7 +195,10 @@ impl SnapshotPins {
                     ),
                 ));
             }
-            if meta.snapshot_by_id(binding.snapshot_id).is_none() {
+            // A current read of a table without a snapshot (ID 0) reads no
+            // files, so there is nothing to keep.
+            let empty = binding.current && binding.snapshot_id == 0;
+            if !empty && meta.snapshot_by_id(binding.snapshot_id).is_none() {
                 return Err(Error::new(
                     ErrorKind::DataInvalid,
                     format!(

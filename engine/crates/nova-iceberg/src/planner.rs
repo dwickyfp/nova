@@ -86,8 +86,12 @@ pub async fn load_table(
 /// How a table is bound for one query.
 #[derive(Debug, Clone)]
 pub struct BindOptions {
-    /// Snapshot to read; the current snapshot when `None`.
+    /// Snapshot to read; the current snapshot when `None`. A read without
+    /// a snapshot ID is a current read: it uses the table's current schema,
+    /// and a table without a snapshot reads no rows.
     pub snapshot_id: Option<i64>,
+    /// The schema a read of `snapshot_id` uses (ignored without one).
+    pub schema: ReadSchema,
     pub target_partitions: u32,
     pub target_split_bytes: u64,
     /// Expose `_row_id` and `_last_updated_sequence_number` (v3 tables only).
@@ -97,10 +101,25 @@ pub struct BindOptions {
     pub data_files: Vec<String>,
 }
 
+/// The schema a read of an explicit snapshot uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReadSchema {
+    /// The schema the snapshot was written with: time travel.
+    #[default]
+    OfSnapshot,
+    /// The table's current schema, applied to that snapshot's files by
+    /// field ID: a column added since reads as NULL, a renamed one by its
+    /// new name. For internal rewrites (compaction) planned on a snapshot
+    /// that a later commit may have superseded; user reads are either
+    /// current (no snapshot ID) or time travel ([`ReadSchema::OfSnapshot`]).
+    Current,
+}
+
 impl Default for BindOptions {
     fn default() -> Self {
         Self {
             snapshot_id: None,
+            schema: ReadSchema::default(),
             target_partitions: DEFAULT_TARGET_PARTITIONS,
             target_split_bytes: DEFAULT_TARGET_SPLIT_BYTES,
             row_lineage: false,
@@ -125,16 +144,34 @@ pub fn bind(
             "row lineage columns exist only on Iceberg format v3 tables".into(),
         ));
     }
-    let snapshot = match options.snapshot_id {
-        Some(id) => metadata.snapshot_by_id(id).cloned(),
-        None => metadata.current_snapshot().cloned(),
-    }
-    .ok_or_else(|| DataFusionError::Plan("table has no such snapshot".into()))?;
+    // A current read uses the table's current schema, so a column renamed,
+    // added or dropped since the last commit reads by its new name; time
+    // travel reads a snapshot with the schema it was written with.
+    let current = options.snapshot_id.is_none() || options.schema == ReadSchema::Current;
+    let (snapshot_id, schema_id) = match options.snapshot_id {
+        Some(id) => {
+            let snapshot = metadata
+                .snapshot_by_id(id)
+                .cloned()
+                .ok_or_else(|| DataFusionError::Plan("table has no such snapshot".into()))?;
+            let schema_id = if current {
+                metadata.current_schema_id()
+            } else {
+                snapshot_schema_id(table, &snapshot)?
+            };
+            (id, schema_id)
+        }
+        None => (
+            metadata.current_snapshot().map_or(0, |s| s.snapshot_id()),
+            metadata.current_schema_id(),
+        ),
+    };
     Ok(TableBinding {
         table_ident: table.identifier().to_string(),
         metadata_location: metadata_location.to_string(),
-        snapshot_id: snapshot.snapshot_id(),
-        schema_id: snapshot_schema_id(table, &snapshot)?,
+        snapshot_id,
+        schema_id,
+        current,
         storage_profile: storage_profile.to_string(),
         target_partitions: options.target_partitions.max(1),
         target_split_bytes: options.target_split_bytes.max(1),
@@ -144,7 +181,8 @@ pub fn bind(
     })
 }
 
-/// The Arrow schema a binding reads: the schema the pinned snapshot was written with.
+/// The Arrow schema a binding reads: the table's current schema for a
+/// current read, else the schema the pinned snapshot was written with.
 pub fn binding_schema(table: &Table, binding: &TableBinding) -> Result<SchemaRef> {
     let schema = table
         .metadata()
@@ -181,7 +219,7 @@ pub async fn plan_scan(
     plan_scan_filtered(table, binding, columns, None).await
 }
 
-/// The schema the pinned snapshot was written with.
+/// The schema a binding reads with (see [`binding_schema`]).
 pub fn snapshot_schema(table: &Table, binding: &TableBinding) -> Result<IcebergSchemaRef> {
     table
         .metadata()
@@ -208,7 +246,21 @@ pub async fn plan_scan_filtered(
             "table UUID changed since the query was bound; refusing to read".into(),
         ));
     }
-    // Step 1: the pinned snapshot must still exist.
+    // Step 1: the bound state must still be the one read. A current-schema
+    // read loads the same immutable metadata file, so its current schema
+    // (and, without a snapshot, its lack of one) are the bound ones.
+    if binding.current {
+        let changed = metadata.current_schema_id() != binding.schema_id
+            || (binding.snapshot_id == 0 && metadata.current_snapshot().is_some());
+        if changed {
+            return Err(DataFusionError::Plan(
+                "table metadata changed since bind; refusing to read".into(),
+            ));
+        }
+        if binding.snapshot_id == 0 {
+            return empty_scan(table, binding, columns, started);
+        }
+    }
     let snapshot = metadata
         .snapshot_by_id(binding.snapshot_id)
         .cloned()
@@ -218,14 +270,30 @@ pub async fn plan_scan_filtered(
                 binding.snapshot_id
             ))
         })?;
-    if snapshot_schema_id(table, &snapshot)? != binding.schema_id {
+    if !binding.current && snapshot_schema_id(table, &snapshot)? != binding.schema_id {
         return Err(DataFusionError::Plan(
             "snapshot schema changed since bind".into(),
         ));
     }
 
     // Steps 2-6: manifests, pruning and delete association are iceberg-rust's.
-    let builder = table.scan().snapshot_id(binding.snapshot_id);
+    // Without a snapshot ID iceberg-rust scans the current snapshot with the
+    // current schema; with one, the snapshot with its own schema. A
+    // current-schema read of an older snapshot scans a view of the metadata
+    // whose main branch is that snapshot.
+    let view;
+    let older = binding.current && metadata.current_snapshot_id() != Some(binding.snapshot_id);
+    let builder = if older {
+        view = with_main_at(table, binding.snapshot_id)?;
+        view.scan()
+    } else if binding.current {
+        table.scan()
+    } else {
+        table.scan().snapshot_id(binding.snapshot_id)
+    };
+    // Pruning an older snapshot's files on columns they may predate is not
+    // attempted: such a rewrite reads its files whole.
+    let predicate = predicate.filter(|_| !older);
     let all_columns;
     let columns = match columns {
         Some(cols) => Some(cols),
@@ -351,6 +419,62 @@ pub async fn plan_scan_filtered(
         descriptor,
         schema,
         statistics,
+        metrics,
+    })
+}
+
+/// `table` as if `snapshot_id` were its current snapshot, keeping the
+/// current schema: an in-memory view of the same metadata file, never
+/// committed.
+fn with_main_at(table: &Table, snapshot_id: i64) -> Result<Table> {
+    use iceberg::spec::{MAIN_BRANCH, SnapshotReference, SnapshotRetention, TableMetadataBuilder};
+    let metadata = TableMetadataBuilder::new_from_metadata(table.metadata().clone(), None)
+        .set_ref(
+            MAIN_BRANCH,
+            SnapshotReference::new(snapshot_id, SnapshotRetention::branch(None, None, None)),
+        )
+        .map_err(ice)?
+        .build()
+        .map_err(ice)?
+        .metadata;
+    let mut view = Table::builder()
+        .metadata(metadata)
+        .identifier(table.identifier().clone())
+        .file_io(table.file_io().clone())
+        .runtime(iceberg::Runtime::try_current().map_err(ice)?)
+        .readonly(true);
+    if let Some(location) = table.metadata_location() {
+        view = view.metadata_location(location);
+    }
+    view.build().map_err(ice)
+}
+
+/// The scan of a table without a snapshot: no partitions, no rows.
+fn empty_scan(
+    table: &Table,
+    binding: &TableBinding,
+    columns: Option<&[String]>,
+    started: Instant,
+) -> Result<PlannedScan> {
+    let projected_field_ids = projected_field_ids(table, binding, columns)?;
+    let schema = projected_schema(table, binding, columns)?;
+    let mut descriptor = ScanDescriptor {
+        table: Some(binding.clone()),
+        projected_field_ids,
+        arrow_schema: encode_schema(&schema)?,
+        total_partitions: 0,
+        partitions: vec![],
+        ..ScanDescriptor::default()
+    };
+    TaskEncoder::new(snapshot_schema(table, binding)?).finish(None, &mut descriptor)?;
+    let metrics = PlanMetrics {
+        planning_micros: started.elapsed().as_micros(),
+        ..PlanMetrics::default()
+    };
+    Ok(PlannedScan {
+        descriptor,
+        statistics: datafusion::common::Statistics::new_unknown(&schema),
+        schema,
         metrics,
     })
 }

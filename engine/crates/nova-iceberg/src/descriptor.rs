@@ -77,6 +77,13 @@ pub struct TableBinding {
     /// empty reads every file. Compaction reads one group this way.
     #[prost(string, repeated, tag = "10")]
     pub data_files: Vec<String>,
+    /// Read with the metadata file's current schema (`schema_id`): a
+    /// current read, whose `snapshot_id` is the current snapshot or 0 when
+    /// the table has none (it reads no rows), or an internal rewrite of a
+    /// named snapshot under the current schema. Time travel leaves it false
+    /// and reads with the schema its snapshot was written with.
+    #[prost(bool, tag = "11")]
+    pub current: bool,
 }
 
 /// The distributed scan: one entry per output partition. Carried scheduler -> executors.

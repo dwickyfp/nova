@@ -9,7 +9,12 @@
 //! - invalid changes are refused: dropping a partition source column,
 //!   narrowing a type, adding an existing name;
 //! - concurrent ALTERs serialize on the commit gate and both apply;
-//! - a lost response is resent and applied exactly once.
+//! - a lost response is resent and applied exactly once;
+//! - a current read follows the current schema right after an ALTER, before
+//!   any new commit, time travel keeps the snapshot's schema, a
+//!   current-schema read of a superseded snapshot reads its rows under the
+//!   current columns (an added column as NULL), and a table without a
+//!   snapshot reads empty.
 //!
 //! Run with `cargo test -p nova-iceberg-write --test alter -- --ignored`
 //! after setting up `engine/catalog-stack/`.
@@ -22,7 +27,7 @@ use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::prelude::{SessionConfig, SessionContext};
 use iceberg::spec::{FormatVersion, PrimitiveType, Transform};
 use iceberg::{Catalog, NamespaceIdent};
-use nova_iceberg::{BindOptions, NovaIcebergTableProvider, StorageProfiles, catalog};
+use nova_iceberg::{BindOptions, NovaIcebergTableProvider, ReadSchema, StorageProfiles, catalog};
 use nova_iceberg_write::actions;
 use nova_iceberg_write::alter::{
     INVALID_ALTER, SchemaChange, SpecChange, alter_partitioning, alter_schema,
@@ -57,6 +62,22 @@ fn evolved(ids: std::ops::Range<i64>, quantity: impl Fn(i64) -> i64, note: &str)
     .unwrap()
 }
 
+/// `orders` rows with the region and qty columns renamed, as the table
+/// names them now.
+fn named(batch: RecordBatch, region: &str, qty: &str) -> RecordBatch {
+    let fields: Vec<Field> = batch
+        .schema()
+        .fields()
+        .iter()
+        .map(|f| match f.name().as_str() {
+            "region" => f.as_ref().clone().with_name(region),
+            "qty" => f.as_ref().clone().with_name(qty),
+            _ => f.as_ref().clone(),
+        })
+        .collect();
+    RecordBatch::try_new(Arc::new(Schema::new(fields)), batch.columns().to_vec()).unwrap()
+}
+
 async fn append(c: &Coordinator, table: &str, batch: RecordBatch) -> i64 {
     let mut txn = c.begin(table, "append").await.unwrap();
     let files = c.write_local(&txn, "a", false, vec![batch]).await.unwrap();
@@ -83,6 +104,23 @@ async fn query(
     snapshot: Option<i64>,
     sql: &str,
 ) -> (Vec<Option<i64>>, Vec<String>) {
+    let options = BindOptions {
+        snapshot_id: snapshot,
+        ..Default::default()
+    };
+    query_with(stack, profiles, table, &options, sql)
+        .await
+        .unwrap()
+}
+
+/// [`query`] with explicit bind options; a bind or plan error is returned.
+async fn query_with(
+    stack: &CatalogStack,
+    profiles: &StorageProfiles,
+    table: &str,
+    options: &BindOptions,
+    sql: &str,
+) -> datafusion::error::Result<(Vec<Option<i64>>, Vec<String>)> {
     let cat = catalog::connect(&stack.catalog_config(WRITER))
         .await
         .unwrap();
@@ -91,13 +129,9 @@ async fn query(
         profiles,
         LAKE_WRITE,
         table,
-        &BindOptions {
-            snapshot_id: snapshot,
-            ..Default::default()
-        },
+        options,
     )
-    .await
-    .unwrap();
+    .await?;
     let ctx = SessionContext::new_with_config(
         SessionConfig::new().with_extension(Arc::new(profiles.clone())),
     );
@@ -111,7 +145,7 @@ async fn query(
             .collect()
     };
     ctx.register_table("t", Arc::new(provider)).unwrap();
-    let out = ctx.sql(sql).await.unwrap().collect().await.unwrap();
+    let out = ctx.sql(sql).await?.collect().await?;
     let b = &out[0];
     let vals = (0..b.num_columns())
         .map(|i| {
@@ -120,7 +154,7 @@ async fn query(
             (!datafusion::arrow::array::Array::is_null(c, 0)).then(|| c.value(0))
         })
         .collect();
-    (vals, names)
+    Ok((vals, names))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
@@ -376,4 +410,161 @@ async fn schema_and_partition_evolution_with_time_travel() {
         .unwrap(),
     )
     .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn current_reads_use_the_current_schema() {
+    let stack = CatalogStack::load();
+    let writer = catalog::connect(&stack.catalog_config(WRITER))
+        .await
+        .unwrap();
+    let ns = NamespaceIdent::new(WRITE_NS.into());
+    if !writer.namespace_exists(&ns).await.unwrap() {
+        writer
+            .create_namespace(&ns, Default::default())
+            .await
+            .unwrap();
+    }
+    let profiles =
+        StorageProfiles::new().with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None));
+    let c = Coordinator {
+        port: Arc::new(
+            RestCommitPort::connect(&stack.catalog_config(WRITER))
+                .await
+                .unwrap(),
+        ),
+        store: IntentStore::postgres(&stack.engine_db_config())
+            .await
+            .unwrap(),
+        profiles: profiles.clone(),
+        profile: LAKE_WRITE.into(),
+    };
+
+    for fv in [FormatVersion::V2, FormatVersion::V3] {
+        let name = format!("current_v{}_{}", fv as u8, uuid::Uuid::now_v7().simple());
+        fresh_table(&writer, &name, fv).await;
+        let table = format!("{WRITE_NS}.{name}");
+
+        // No snapshot: the table reads empty, with its columns.
+        let (v, cols) = query(
+            &stack,
+            &profiles,
+            &table,
+            None,
+            "SELECT count(*), sum(qty) FROM t",
+        )
+        .await;
+        assert_eq!(v, vec![Some(0), None]);
+        assert_eq!(cols, ["id", "region", "qty"]);
+        // Its columns may change before the first commit.
+        alter_schema(
+            &c,
+            &table,
+            &[SchemaChange::RenameColumn {
+                from: "region".into(),
+                to: "area".into(),
+            }],
+        )
+        .await
+        .unwrap();
+        let (v, cols) = query(&stack, &profiles, &table, None, "SELECT count(area) FROM t").await;
+        assert_eq!(v, vec![Some(0)]);
+        assert_eq!(cols, ["id", "area", "qty"]);
+
+        // A rename without a later commit: the current read uses the new
+        // name; time travel to the snapshot keeps the name it was written with.
+        let s1 = append(&c, &table, named(orders(0..100), "area", "qty")).await;
+        alter_schema(
+            &c,
+            &table,
+            &[
+                SchemaChange::RenameColumn {
+                    from: "qty".into(),
+                    to: "quantity".into(),
+                },
+                SchemaChange::AddColumn {
+                    name: "note".into(),
+                    ty: PrimitiveType::String,
+                    doc: None,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+        let (v, cols) = query(
+            &stack,
+            &profiles,
+            &table,
+            None,
+            "SELECT count(*), sum(quantity), count(note) FROM t",
+        )
+        .await;
+        assert_eq!(v, vec![Some(100), Some(4950), Some(0)]);
+        assert_eq!(cols, ["id", "area", "quantity", "note"]);
+        let (v, cols) = query(
+            &stack,
+            &profiles,
+            &table,
+            Some(s1),
+            "SELECT count(*), sum(qty) FROM t",
+        )
+        .await;
+        assert_eq!(v, vec![Some(100), Some(4950)]);
+        assert_eq!(cols, ["id", "area", "qty"]);
+
+        // The current snapshot named explicitly, with the current schema (a
+        // rewrite of the current state).
+        let current = |snapshot| BindOptions {
+            snapshot_id: Some(snapshot),
+            schema: ReadSchema::Current,
+            ..Default::default()
+        };
+        let (v, cols) = query_with(
+            &stack,
+            &profiles,
+            &table,
+            &current(s1),
+            "SELECT sum(quantity) FROM t",
+        )
+        .await
+        .unwrap();
+        assert_eq!(v, vec![Some(4950)]);
+        assert_eq!(cols, ["id", "area", "quantity", "note"]);
+        // Once a later commit supersedes it, the same request still reads
+        // that snapshot's rows under the current columns (a rewrite planned
+        // before the commit): the column added since reads as NULL.
+        append(&c, &table, named(orders(100..110), "area", "quantity")).await;
+        let (v, cols) = query_with(
+            &stack,
+            &profiles,
+            &table,
+            &current(s1),
+            "SELECT count(*), sum(quantity), count(note), count(area) FROM t",
+        )
+        .await
+        .unwrap();
+        assert_eq!(v, vec![Some(100), Some(4950), Some(0), Some(100)]);
+        assert_eq!(cols, ["id", "area", "quantity", "note"]);
+        let (v, _) = query(
+            &stack,
+            &profiles,
+            &table,
+            None,
+            "SELECT count(*), count(area), sum(quantity) FROM t",
+        )
+        .await;
+        assert_eq!(v, vec![Some(110), Some(110), Some(4950 + 45)]);
+        // Time travel to the same snapshot keeps its own columns.
+        let (v, cols) = query(
+            &stack,
+            &profiles,
+            &table,
+            Some(s1),
+            "SELECT count(*), sum(qty) FROM t",
+        )
+        .await;
+        assert_eq!(v, vec![Some(100), Some(4950)]);
+        assert_eq!(cols, ["id", "area", "qty"]);
+    }
 }

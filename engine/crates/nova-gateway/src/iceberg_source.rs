@@ -6,9 +6,10 @@
 //! table's location only (`nova_iceberg::StorageProfile::vended`). A query
 //! binds the table's current snapshot when it is planned, so every query
 //! sees the latest commit and every node of one query reads the same
-//! snapshot. A table whose columns changed since the gateway started fails
-//! the query rather than being read with columns its grants were not
-//! compiled for. [`IcebergHistory`] serves `AT` and `BEFORE`.
+//! snapshot, with the table's current columns. A table whose columns changed
+//! since the gateway started (an ALTER, even before any new commit) is
+//! refused with `NOVA_PERMISSION_DENIED` rather than read with columns its
+//! grants were not compiled for. [`IcebergHistory`] serves `AT` and `BEFORE`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -127,11 +128,21 @@ impl TableProvider for IcebergTable {
         };
         let current = self.source.bind(&self.ident, &options).await?;
         if current.schema() != self.schema {
-            return Err(DataFusionError::Plan(
-                "the table's columns changed since the gateway started; it serves the \
-                 table again after a restart"
-                    .into(),
-            ));
+            // Its grants (row filter, masks) were compiled against the
+            // columns at start: refused, never read under new names.
+            return Err(DataFusionError::External(Box::new(
+                NovaError::new(
+                    ErrorCode::PermissionDenied,
+                    format!(
+                        "the access policy for table {} cannot be applied",
+                        self.ident
+                    ),
+                )
+                .with_hint(
+                    "the table's columns changed since the gateway started; it serves the \
+                     table again after a restart",
+                ),
+            )));
         }
         current.scan(state, projection, filters, limit).await
     }
