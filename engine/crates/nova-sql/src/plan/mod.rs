@@ -88,6 +88,9 @@ pub struct NovaSession {
     policy: Option<Arc<dyn policy::PolicyProvider>>,
     /// Session parameters set by `ALTER SESSION SET`, by upper-case key.
     parameters: BTreeMap<String, PropertyValue>,
+    /// Account and user defaults, below the session's own values.
+    account_parameters: BTreeMap<String, PropertyValue>,
+    user_parameters: BTreeMap<String, PropertyValue>,
     /// The ID of the latest statement.
     query_id: std::sync::Mutex<Option<String>>,
 }
@@ -153,6 +156,8 @@ impl NovaSession {
             role_revision: None,
             policy: None,
             parameters: BTreeMap::new(),
+            account_parameters: BTreeMap::new(),
+            user_parameters: BTreeMap::new(),
             query_id: std::sync::Mutex::new(None),
         }
     }
@@ -515,11 +520,43 @@ impl NovaSession {
         }
     }
 
-    /// A session parameter set by `ALTER SESSION SET`, by upper-case key.
+    /// A parameter's value, by upper-case key: the session's own
+    /// (`ALTER SESSION SET`), else the user's default, else the account's.
     /// Output formats and the statement timeout are applied where results
     /// leave the engine; `TIMEZONE` is applied here.
     pub fn parameter(&self, key: &str) -> Option<&PropertyValue> {
-        self.parameters.get(key)
+        self.parameters
+            .get(key)
+            .or_else(|| self.user_parameters.get(key))
+            .or_else(|| self.account_parameters.get(key))
+    }
+
+    /// Sets the account and user parameter defaults the session starts from
+    /// (read from the control store at sign-in), by upper-case key. Every
+    /// value is checked first; an invalid one fails and changes nothing.
+    pub fn set_parameter_levels(
+        &mut self,
+        account: BTreeMap<String, PropertyValue>,
+        user: BTreeMap<String, PropertyValue>,
+    ) -> Result<()> {
+        for level in [&account, &user] {
+            if let Some(zone) = level.get("TIMEZONE") {
+                session_zone(zone)?;
+            }
+        }
+        self.account_parameters = account;
+        self.user_parameters = user;
+        self.apply_time_zone();
+        Ok(())
+    }
+
+    /// Applies the `TIMEZONE` the levels resolve to; UTC when none sets it.
+    /// Values were checked when they were set.
+    fn apply_time_zone(&mut self) {
+        let zone = self
+            .parameter("TIMEZONE")
+            .and_then(|z| session_zone(z).ok());
+        self.set_time_zone(zone);
     }
 
     /// Applies `ALTER SESSION SET|UNSET`. Every value is checked before any
@@ -527,28 +564,23 @@ impl NovaSession {
     fn alter_session(&mut self, change: &PropertyChange) -> Result<()> {
         match change {
             PropertyChange::Set(properties) => {
-                let mut zone = None;
                 for p in properties {
                     if p.key == "TIMEZONE" {
-                        zone = Some(session_zone(&p.value)?);
+                        session_zone(&p.value)?;
                     }
-                }
-                if let Some(zone) = zone {
-                    self.set_time_zone(Some(zone));
                 }
                 for p in properties {
                     self.parameters.insert(p.key.clone(), p.value.clone());
                 }
             }
+            // The user's or the account's value applies again.
             PropertyChange::Unset(keys) => {
                 for key in keys {
-                    if key == "TIMEZONE" {
-                        self.set_time_zone(None);
-                    }
                     self.parameters.remove(key);
                 }
             }
         }
+        self.apply_time_zone();
         Ok(())
     }
 
@@ -619,9 +651,15 @@ impl NovaSession {
             ),
             ("POLICY_REVISION".into(), revision),
         ];
-        for (key, value) in &self.parameters {
+        let keys: std::collections::BTreeSet<&String> = self
+            .parameters
+            .keys()
+            .chain(self.user_parameters.keys())
+            .chain(self.account_parameters.keys())
+            .collect();
+        for key in keys {
             if key != "TIMEZONE" {
-                rows.push((key.clone(), Some(value.to_string())));
+                rows.push((key.clone(), self.parameter(key).map(|v| v.to_string())));
             }
         }
         let schema = Arc::new(arrow::datatypes::Schema::new(vec![

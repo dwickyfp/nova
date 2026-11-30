@@ -356,3 +356,127 @@ fn nsql_err_001_statement_errors_carry_query_id() {
         get("retryable");
     }
 }
+
+/// Runs `statements` on a session with account and user parameter
+/// defaults; returns each statement's rows, or its error code. Rows are `|`-joined columns, `;`-joined.
+fn levels(
+    account: &[(&str, &str)],
+    user: &[(&str, &str)],
+    statements: &[&str],
+) -> Vec<Result<String, ErrorCode>> {
+    use std::collections::BTreeMap;
+
+    use nova_sql::ast::PropertyValue;
+    let level = |pairs: &[(&str, &str)]| -> BTreeMap<String, PropertyValue> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), PropertyValue::String(v.to_string())))
+            .collect()
+    };
+    let (account, user) = (level(account), level(user));
+    let statements: Vec<String> = statements.iter().map(|s| s.to_string()).collect();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let mut s = session();
+            if let Err(e) = s.set_parameter_levels(account, user) {
+                return vec![Err(e.code)];
+            }
+            statements
+                .iter()
+                .map(|sql| {
+                    let batches = rt.block_on(s.execute(sql)).map_err(|e| e.code)?;
+                    let mut rows = vec![];
+                    for b in &batches {
+                        let fmts: Vec<_> = b
+                            .columns()
+                            .iter()
+                            .map(|c| {
+                                arrow::util::display::ArrayFormatter::try_new(
+                                    c.as_ref(),
+                                    &Default::default(),
+                                )
+                                .unwrap()
+                            })
+                            .collect();
+                        for r in 0..b.num_rows() {
+                            rows.push(
+                                fmts.iter()
+                                    .map(|f| f.value(r).to_string())
+                                    .collect::<Vec<_>>()
+                                    .join("|"),
+                            );
+                        }
+                    }
+                    Ok(rows.join(";"))
+                })
+                .collect()
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// NSQL-SESS-005: account, user and session parameter levels resolve in
+/// that order: the session's own value, else the user's, else the account's.
+#[test]
+fn nsql_sess_005_parameter_levels() {
+    let instant = "select timestamptz '2024-07-01 12:00:00+00:00'";
+    let account = [("TIMEZONE", "America/New_York")];
+    let user = [("TIMEZONE", "Asia/Tokyo")];
+    // The account's value applies with no user or session value.
+    assert_eq!(
+        levels(&account, &[], &[instant]),
+        [Ok("2024-07-01T08:00:00-04:00".to_string())]
+    );
+    // The user's over the account's, the session's over both, and UNSET
+    // returns to the user's.
+    assert_eq!(
+        levels(
+            &account,
+            &user,
+            &[
+                instant,
+                "alter session set timezone = 'Asia/Jakarta'",
+                instant,
+                "alter session unset timezone",
+                instant,
+            ]
+        ),
+        [
+            Ok("2024-07-01T21:00:00+09:00".to_string()),
+            Ok(String::new()),
+            Ok("2024-07-01T19:00:00+07:00".to_string()),
+            Ok(String::new()),
+            Ok("2024-07-01T21:00:00+09:00".to_string()),
+        ]
+    );
+    // DESCRIBE SESSION shows the resolved value of every level's parameter.
+    let shown = levels(
+        &[("QUERY_TAG", "account-tag"), ("TIMEZONE", "UTC")],
+        &[("QUERY_TAG", "user-tag")],
+        &[
+            "describe session",
+            "alter session set query_tag = 'session-tag'",
+            "describe session",
+        ],
+    );
+    let tag = |i: usize| {
+        shown[i]
+            .clone()
+            .unwrap()
+            .split(';')
+            .find(|r| r.starts_with("QUERY_TAG|"))
+            .map(str::to_owned)
+    };
+    assert_eq!(tag(0).as_deref(), Some("QUERY_TAG|'user-tag'"));
+    assert_eq!(tag(2).as_deref(), Some("QUERY_TAG|'session-tag'"));
+    // An invalid default fails and changes nothing.
+    assert_eq!(
+        levels(&[("TIMEZONE", "Mars/Olympus")], &[], &[instant]),
+        [Err(ErrorCode::InvalidProperty)]
+    );
+}
