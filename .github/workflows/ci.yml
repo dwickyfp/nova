@@ -608,8 +608,24 @@ jobs:
       RANGER_ADMIN_URL: http://127.0.0.1:6080
       RANGER_SERVICE_NAME: nova_starrocks_ci
       RANGER_USERNAME: admin
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
+
+      # The policy equivalence run (ADR-003 D1.7) compares Ranger with the
+      # Nova policy engine, which runs as the nova-policy example below.
+      - name: Install the pinned Rust toolchain
+        working-directory: engine
+        run: rustup toolchain install
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+
+      - name: Build the Nova policy runner
+        working-directory: engine
+        run: cargo build --locked -p nova-policy --example policy_eval
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -721,6 +737,8 @@ jobs:
           # runner's Engine) has to be involved.
           NOVA_PROXY_E2E_NETWORK: host
           NOVA_PROXY_E2E_HOST: 127.0.0.1
+          NOVA_POLICY_EVAL_BIN: ${{ github.workspace }}/engine/target/debug/examples/policy_eval
+          NOVA_EQUIVALENCE_REPORT: ${{ github.workspace }}/backend/policy-equivalence.json
         run: |
           # Three distinct states, and only one of them is a pass:
           #
@@ -802,7 +820,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: backend-integration
-          path: backend/integration.xml
+          path: |
+            backend/integration.xml
+            backend/policy-equivalence.json
           retention-days: 7
           if-no-files-found: ignore
 

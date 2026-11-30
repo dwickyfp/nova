@@ -158,3 +158,39 @@ becomes `analyst`, and a Nova session must assert that folded name. The
 policy engine compares names exactly, so an assertion for `ANALYST` is
 refused. Before cutover, either the tool quotes names whose case matters, or
 the app asserts the folded role name.
+
+## Equivalence run (ADR-003 D1.7)
+
+`backend/tests/integration/test_policy_equivalence.py` compares the policy
+engine with Ranger on a corpus it builds for one run, in the CI L3 job (the
+real engine with the patched FE and Ranger):
+
+1. Roles, users and three tables in StarRocks, and in Ranger: table grants,
+   a grant on every table of the database, two row filters (one with a role
+   named twice) and masks of every translated type (`MASK`, `MASK_HASH`,
+   `MASK_NULL`, `MASK_NONE`, `MASK_DATE_SHOW_YEAR`, `CUSTOM`). One role
+   inherits another, and one user holds two roles.
+2. This tool reads Ranger and writes a snapshot. The corpus's roles and
+   policies are kept and planned from that snapshot.
+3. The tables are exported to Parquet as root.
+4. Each case of the matrix (user, role, table, statement) runs twice: on
+   StarRocks as the user with `SET ROLE`, and under the policy engine through
+   the `nova-policy` example `policy_eval`. Every role is tried with every
+   user, so roles a user does not hold are covered. The statements are
+   `SELECT *`, `count(*)`, each column alone, filters on masked columns and an
+   aggregate.
+5. The outcomes (role refused, statement refused, error, rows) and the rows,
+   in any order, are compared. Each difference falls into a mismatch class:
+   a different outcome per table, a different row count, or different values
+   per column and mask type.
+
+The report (`policy-equivalence.json`, kept with the job's artifacts) lists
+each class with a case count and one example, and the plan that was used.
+The test fails while any class exists.
+
+Locally, with a stack that has Ranger:
+
+```bash
+cargo build -p nova-policy --example policy_eval   # in engine/
+uv run pytest tests/integration/test_policy_equivalence.py -m engine
+```
