@@ -1,11 +1,22 @@
 //! Nova SQL frontend (ADR-002).
 //!
-//! The public SQL language of the Nova engine: errors, and in later changes
-//! the dialect, parser, admission validator, canonical type and function
+//! The public SQL language of the Nova engine: errors, the dialect, the
+//! parser, the admission validator and, in later changes, canonical function
 //! names and the DataFusion planner hooks. It is not in the product path;
 //! `backend/app/sql_frontend/` stays the owner of today's SQL until an
 //! approved cutover (ADR-001 Q13).
 
+pub mod ast;
+pub mod dialect;
 pub mod error;
+pub mod features;
+pub mod functions;
+pub mod parser;
+pub mod types;
+pub mod validate;
 
+pub use ast::ParsedStatement;
+pub use dialect::NovaDialect;
 pub use error::{CommitOutcome, ErrorCode, NovaError, Position, Retry};
+pub use parser::{NovaParser, parse};
+pub use validate::{ValidationContext, validate};

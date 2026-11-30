@@ -1,0 +1,351 @@
+//! Nova-internal write actions on top of the coordinator.
+//!
+//! - `insert_overwrite`: replace every live file with new rows.
+//! - `delete_cow` / `update_cow`: copy-on-write rewrite of affected files.
+//! - `delete_mor` / `update_mor`: RowDelta. On v3, deletion vectors (merged
+//!   with any existing DV of the file); on v2, one position-delete file per
+//!   affected data file. Updates also add the new row versions.
+//! - `compact`: rewrite all live rows into new files (`replace`).
+//!
+//! Row lineage (v3): rows carried into a new file keep `_row_id`; rows that
+//! did not change keep `_last_updated_sequence_number`; updated rows write it
+//! as null so it inherits the commit's sequence number; new rows write both
+//! as null and inherit the snapshot's row-id range.
+//!
+//! Rewrites run in the coordinator process (one file at a time); the
+//! distributed path is the append exec. Design references: upstream
+//! iceberg-rust PRs #3300 (overwrite), #2203/#2580/#2367 (DVs), #3401 (lineage).
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use datafusion::arrow::array::{Array, AsArray, BooleanArray, new_null_array};
+use datafusion::arrow::compute::{filter_record_batch, not};
+use datafusion::arrow::datatypes::Int64Type;
+use datafusion::arrow::record_batch::RecordBatch;
+use iceberg::metadata_columns::{
+    RESERVED_COL_NAME_LAST_UPDATED_SEQUENCE_NUMBER, RESERVED_COL_NAME_POS,
+};
+use iceberg::spec::{FormatVersion, Operation};
+use iceberg::{Error, ErrorKind, Result};
+use roaring::RoaringTreemap;
+
+use crate::dv::{self, DvInput};
+use crate::files::{self, err};
+use crate::producer::{Change, LiveEntry, SpecFile, delete_key, live_files};
+use crate::txn::{CommitReport, Coordinator, Txn};
+
+/// Selects rows of a batch (table columns plus `_pos` and, on v3, lineage).
+pub type RowPredicate = Arc<dyn Fn(&RecordBatch) -> Result<BooleanArray> + Send + Sync>;
+/// Returns the new version of the given (matching) rows, same columns.
+pub type RowUpdate = Arc<dyn Fn(&RecordBatch) -> Result<RecordBatch> + Send + Sync>;
+
+fn is_v3(txn: &Txn) -> bool {
+    txn.base.metadata().format_version() >= FormatVersion::V3
+}
+
+/// Nulls `_last_updated_sequence_number`, so updated rows inherit the commit's.
+fn mark_updated(batch: &RecordBatch) -> Result<RecordBatch> {
+    let schema = batch.schema();
+    let Ok(i) = schema.index_of(RESERVED_COL_NAME_LAST_UPDATED_SEQUENCE_NUMBER) else {
+        return Ok(batch.clone());
+    };
+    let mut cols = batch.columns().to_vec();
+    cols[i] = new_null_array(cols[i].data_type(), batch.num_rows());
+    let fields: Vec<_> = schema
+        .fields()
+        .iter()
+        .map(|f| {
+            if f.name() == RESERVED_COL_NAME_LAST_UPDATED_SEQUENCE_NUMBER {
+                Arc::new(f.as_ref().clone().with_nullable(true))
+            } else {
+                f.clone()
+            }
+        })
+        .collect();
+    RecordBatch::try_new(
+        Arc::new(datafusion::arrow::datatypes::Schema::new(fields)),
+        cols,
+    )
+    .map_err(err)
+}
+
+/// Delete files that must go when `data_file` is rewritten: its DV and any
+/// position-delete file scoped to it.
+fn file_scoped_deletes(live: &[LiveEntry], data_file: &str) -> Vec<String> {
+    live.iter()
+        .filter(|d| files::scoped_data_file(&d.file).as_deref() == Some(data_file))
+        .map(|d| delete_key(&d.file))
+        .collect()
+}
+
+struct Split {
+    matched: Vec<RecordBatch>,
+    kept: Vec<RecordBatch>,
+    positions: RoaringTreemap,
+}
+
+async fn split(txn: &Txn, entry: &LiveEntry, pred: &RowPredicate) -> Result<Split> {
+    let mut s = Split {
+        matched: vec![],
+        kept: vec![],
+        positions: RoaringTreemap::new(),
+    };
+    for b in files::read_live_rows(&txn.base, entry.file.file_path()).await? {
+        let mask = pred(&b)?;
+        if mask.null_count() > 0 {
+            return Err(err(
+                "predicate returned nulls; treat unknown as false explicitly",
+            ));
+        }
+        let matched = filter_record_batch(&b, &mask).map_err(err)?;
+        if matched.num_rows() > 0 {
+            let pos = matched
+                .column_by_name(RESERVED_COL_NAME_POS)
+                .ok_or_else(|| err("reader returned no _pos"))?
+                .as_primitive::<Int64Type>();
+            s.positions.extend(pos.values().iter().map(|p| *p as u64));
+            s.matched.push(matched);
+        }
+        s.kept
+            .push(filter_record_batch(&b, &not(&mask).map_err(err)?).map_err(err)?);
+    }
+    Ok(s)
+}
+
+async fn begin(
+    c: &Coordinator,
+    table: &str,
+    op: &str,
+) -> Result<(Txn, Vec<LiveEntry>, Vec<LiveEntry>)> {
+    let txn = c.begin(table, op).await?;
+    let live = live_files(&txn.base).await?;
+    Ok((txn, live.data, live.deletes))
+}
+
+fn base_change(txn: &Txn, op: Operation) -> Change {
+    Change {
+        operation: Some(op),
+        validate_deletes_after: Some(txn.base.metadata().last_sequence_number()),
+        ..Default::default()
+    }
+}
+
+/// Replaces every live file of the table with `batches`.
+pub async fn insert_overwrite(
+    c: &Coordinator,
+    table: &str,
+    batches: Vec<RecordBatch>,
+) -> Result<CommitReport> {
+    let (mut txn, data, deletes) = begin(c, table, "insert-overwrite").await?;
+    let mut change = base_change(&txn, Operation::Overwrite);
+    change.added_data = c.write_local(&txn, "overwrite", false, batches).await?;
+    change.removed_data = data
+        .iter()
+        .map(|e| e.file.file_path().to_string())
+        .collect();
+    change.removed_deletes = deletes.iter().map(|e| delete_key(&e.file)).collect();
+    c.commit(&mut txn, change).await
+}
+
+/// Copy-on-write DELETE (`update` = None) or UPDATE.
+async fn rewrite_cow(
+    c: &Coordinator,
+    table: &str,
+    pred: RowPredicate,
+    update: Option<RowUpdate>,
+) -> Result<CommitReport> {
+    let op = if update.is_some() {
+        "update-cow"
+    } else {
+        "delete-cow"
+    };
+    let (mut txn, data, deletes) = begin(c, table, op).await?;
+    let lineage = is_v3(&txn);
+    let mut change = base_change(&txn, Operation::Overwrite);
+    for (i, entry) in data.iter().enumerate() {
+        let s = split(&txn, entry, &pred).await?;
+        if s.positions.is_empty() {
+            continue;
+        }
+        let mut out = s.kept;
+        if let Some(u) = &update {
+            for m in &s.matched {
+                out.push(mark_updated(&u(m)?)?);
+            }
+        }
+        if out.iter().any(|b| b.num_rows() > 0) {
+            change.added_data.extend(
+                c.write_local(&txn, &format!("cow{i}"), lineage, out)
+                    .await?,
+            );
+        }
+        let path = entry.file.file_path().to_string();
+        change
+            .removed_deletes
+            .extend(file_scoped_deletes(&deletes, &path));
+        change.removed_data.insert(path);
+    }
+    if change.removed_data.is_empty() {
+        c.abort(&mut txn, "no rows matched").await?;
+        return Err(Error::new(ErrorKind::DataInvalid, "no rows matched"));
+    }
+    c.commit(&mut txn, change).await
+}
+
+pub async fn delete_cow(c: &Coordinator, table: &str, pred: RowPredicate) -> Result<CommitReport> {
+    rewrite_cow(c, table, pred, None).await
+}
+
+pub async fn update_cow(
+    c: &Coordinator,
+    table: &str,
+    pred: RowPredicate,
+    update: RowUpdate,
+) -> Result<CommitReport> {
+    rewrite_cow(c, table, pred, Some(update)).await
+}
+
+/// Merge-on-read DELETE (`update` = None) or UPDATE: v3 deletion vectors, or
+/// v2 position-delete files.
+async fn row_delta(
+    c: &Coordinator,
+    table: &str,
+    pred: RowPredicate,
+    update: Option<RowUpdate>,
+) -> Result<CommitReport> {
+    let op = if update.is_some() {
+        "update-mor"
+    } else {
+        "delete-mor"
+    };
+    let (mut txn, data, deletes) = begin(c, table, op).await?;
+    let v3 = is_v3(&txn);
+    let io = c.file_io(&txn.intent.write_prefix)?;
+    let opts = files::WriteOptions::from_table(txn.base.metadata())?;
+    let mut change = base_change(
+        &txn,
+        if update.is_some() {
+            Operation::Overwrite
+        } else {
+            Operation::Delete
+        },
+    );
+    let mut dvs = Vec::new();
+    let mut updated = Vec::new();
+    for entry in &data {
+        let s = split(&txn, entry, &pred).await?;
+        if s.positions.is_empty() {
+            continue;
+        }
+        let path = entry.file.file_path();
+        if let Some(u) = &update {
+            for m in &s.matched {
+                updated.push(mark_updated(&u(m)?)?);
+            }
+        }
+        if !v3 {
+            // v2: the reader already applied older deletes, so these positions
+            // are all new; older position-delete files stay.
+            let name = format!("pos-{}", uuid::Uuid::now_v7().simple());
+            for file in files::write_position_deletes(
+                &io,
+                &txn.intent.write_prefix,
+                &name,
+                path,
+                &s.positions,
+                &opts,
+            )
+            .await?
+            {
+                change.added_deletes.push(SpecFile {
+                    file,
+                    spec_id: entry.spec_id,
+                });
+            }
+            continue;
+        }
+        let mut positions = s.positions;
+        // One DV per data file: merge the live one and replace it.
+        if let Some(old) = deletes.iter().find(|d| {
+            d.file.file_format() == iceberg::spec::DataFileFormat::Puffin
+                && d.file.referenced_data_file().as_deref() == Some(path)
+        }) {
+            positions |= dv::read(&io, &old.file).await?;
+            change.removed_deletes.insert(delete_key(&old.file));
+        }
+        dvs.push(DvInput {
+            data_file: path.to_string(),
+            partition: entry.file.partition().clone(),
+            partition_spec_id: entry.spec_id,
+            positions,
+        });
+    }
+    if dvs.is_empty() && change.added_deletes.is_empty() {
+        c.abort(&mut txn, "no rows matched").await?;
+        return Err(Error::new(ErrorKind::DataInvalid, "no rows matched"));
+    }
+    if !dvs.is_empty() {
+        let puffin = format!(
+            "{}/dv-{}.puffin",
+            txn.intent.write_prefix,
+            uuid::Uuid::now_v7().simple()
+        );
+        change.added_deletes = dv::write_puffin(&io, &puffin, &dvs)
+            .await?
+            .into_iter()
+            .zip(&dvs)
+            .map(|(file, d)| SpecFile {
+                file,
+                spec_id: d.partition_spec_id,
+            })
+            .collect();
+    }
+    if !updated.is_empty() {
+        change.added_data = c.write_local(&txn, "mor-update", v3, updated).await?;
+    }
+    c.commit(&mut txn, change).await
+}
+
+pub async fn delete_mor(c: &Coordinator, table: &str, pred: RowPredicate) -> Result<CommitReport> {
+    row_delta(c, table, pred, None).await
+}
+
+pub async fn update_mor(
+    c: &Coordinator,
+    table: &str,
+    pred: RowPredicate,
+    update: RowUpdate,
+) -> Result<CommitReport> {
+    row_delta(c, table, pred, Some(update)).await
+}
+
+/// Rewrites every live row into new files, keeping row lineage unchanged.
+pub async fn compact(c: &Coordinator, table: &str) -> Result<CommitReport> {
+    let (mut txn, data, deletes) = begin(c, table, "compact").await?;
+    let lineage = is_v3(&txn);
+    let mut rows = Vec::new();
+    for entry in &data {
+        rows.extend(files::read_live_rows(&txn.base, entry.file.file_path()).await?);
+    }
+    let mut change = base_change(&txn, Operation::Replace);
+    change.added_data = c.write_local(&txn, "compact", lineage, rows).await?;
+    change.removed_data = data
+        .iter()
+        .map(|e| e.file.file_path().to_string())
+        .collect();
+    change.removed_deletes = deletes.iter().map(|e| delete_key(&e.file)).collect();
+    c.commit(&mut txn, change).await
+}
+
+/// Ids of a batch's `id` column, for tests.
+pub fn ids(batches: &[RecordBatch]) -> BTreeSet<i64> {
+    batches
+        .iter()
+        .flat_map(|b| {
+            b.column_by_name("id")
+                .map(|c| c.as_primitive::<Int64Type>().values().to_vec())
+                .unwrap_or_default()
+        })
+        .collect()
+}

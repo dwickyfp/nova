@@ -3,7 +3,12 @@
 # only product engine until a later ADR approves a cutover.
 [workspace]
 resolver = "3"
-members = ["crates/nova-sql"]
+members = [
+  "crates/nova-sql",
+  "crates/nova-iceberg",
+  "crates/nova-iceberg-write",
+  "crates/nova-testkit",
+]
 
 [workspace.package]
 version = "0.0.0"
@@ -13,6 +18,34 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+# One DataFusion major (56) and one Arrow major (60) across every binary.
+datafusion = { version = "=56.0.0", default-features = false, features = ["parquet", "nested_expressions", "unicode_expressions", "string_expressions", "datetime_expressions", "crypto_expressions", "regex_expressions"] }
+datafusion-proto = { version = "=56.0.0" }
+ballista = { version = "=56.0.0", default-features = false }
+ballista-core = { version = "=56.0.0" }
+ballista-scheduler = { version = "=56.0.0", default-features = false }
+ballista-executor = { version = "=56.0.0", default-features = false }
+# iceberg-rust core only (no iceberg-datafusion): main as of 2026-11-28, on Arrow 60, with v3
+# deletion-vector read (#3035, #3145), row lineage read (#3058) and variant read (#2880).
+# v0.11.0 on crates.io is on Arrow 58 and cannot share Arrow types with DataFusion 56.
+iceberg = { git = "https://github.com/apache/iceberg-rust", rev = "3cef7b693e53a3f8c31c9ee1172de298546a8969" }
+# Polaris (REST catalog) and S3 storage, from the same pinned revision.
+iceberg-catalog-rest = { git = "https://github.com/apache/iceberg-rust", rev = "3cef7b693e53a3f8c31c9ee1172de298546a8969" }
+iceberg-storage-opendal = { git = "https://github.com/apache/iceberg-rust", rev = "3cef7b693e53a3f8c31c9ee1172de298546a8969", default-features = false, features = ["opendal-fs", "opendal-s3"] }
+# Same opendal as iceberg-storage-opendal; used only to list a transaction's files.
+opendal = { version = "0.59", default-features = false, features = ["services-fs", "services-s3"] }
+prost = "0.14"
+tonic = "0.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs", "io-util"] }
+futures = "0.3"
+async-trait = "0.1"
+log = "0.4"
+# Pinned to the version DataFusion 56 uses (ADR-002 §6.1). An upgrade reruns
+# the parser corpus and the validator inventory (NSQL-PARSE-004).
+sqlparser = { version = "=0.63.0", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -22,6 +55,10 @@ unreachable_pub = "warn"
 dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
+# `NovaError` is the structured, public SQL error (ADR-002 §5). It is returned
+# on the failure path only; boxing it would allocate on every error and hide
+# the fields callers match on.
+result_large_err = "allow"
 
 [profile.dev]
 # Keep the debug target small on developer machines and CI caches.
