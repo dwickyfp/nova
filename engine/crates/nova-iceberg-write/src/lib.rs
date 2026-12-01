@@ -19,6 +19,8 @@
 //!   do work.
 //!   [`policy`] resolves the maintenance a table's Polaris policies allow,
 //!   within Nova's safety floors.
+//!   [`scheduler`] queues maintenance jobs durably and leases them to
+//!   workers (fenced leases, deduplication, pool quotas).
 //!
 //! Not wired into the Nova product path yet (see `engine/AGENTS.md`). Writes
 //! use the default spec only (rewrites move rows into it).
@@ -41,6 +43,7 @@ pub mod policy;
 pub mod producer;
 pub mod rest;
 pub mod row_level;
+pub mod scheduler;
 pub mod stats;
 pub mod ttl;
 pub mod txn;

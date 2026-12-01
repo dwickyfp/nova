@@ -94,6 +94,15 @@ it after fencing its owner.
 snapshot, the recommended action and every measure as JSON. `nova_engine_app`
 may insert and delete rows, not update them.
 
+`maintenance_jobs` and `maintenance_pools` hold the durable maintenance
+scheduler (`nova-iceberg-write` `scheduler`, M4-003). A job is pending, leased
+to one worker, or finished; one open job exists per deduplication key, and a
+table has at most one leased job. A pool caps how many of its jobs are leased
+at once, and claims of a pool serialize on its row. Each lease advances the
+job's fence: once a lease lapses, the next claim re-queues or fails the job
+and the old worker can no longer heartbeat or finish it. `nova_engine_app` may
+not delete jobs or pools.
+
 `maintenance_runs` audits table maintenance: one row per snapshot expiry
 (`nova-iceberg-write` `expire`), orphan sweep (`orphan`), compaction
 (`compaction`), manifest rewrite (`manifests`), delete-file rewrite
