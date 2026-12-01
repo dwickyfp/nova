@@ -3198,7 +3198,7 @@ mod iceberg_stack {
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
-        merge_recovery::verify(&path, &c, &dst).await;
+        merge_recovery::verify(&path, &c, &src, &dst).await;
         std::fs::remove_dir_all(&dir).ok();
     }
     async fn verify_restored_query_history(

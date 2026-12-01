@@ -63,18 +63,28 @@ pub struct InsertColumn {
     pub has_default: bool,
 }
 
+#[derive(Debug)]
+pub enum MergeOutcome {
+    Aborted,
+    Committed {
+        table_uuid: String,
+        snapshot_id: i64,
+        txn_id: String,
+    },
+}
+
 /// Writes rows into the tables of a store. The session has authorized the
 /// statement and shaped the rows to the target's columns.
 #[async_trait]
 pub trait TableWrite: Debug + Send + Sync {
     /// Observes a MERGE intent without submitting or replaying its change.
-    /// Some(true) is committed, Some(false) is aborted, None is uncertain.
+    /// A missing proof leaves the original outcome unresolved.
     async fn observed_merge(
         &self,
         _catalog: &str,
         _table_uuid: &str,
         _txn_id: &str,
-    ) -> Result<Option<bool>> {
+    ) -> Result<Option<MergeOutcome>> {
         Ok(None)
     }
 

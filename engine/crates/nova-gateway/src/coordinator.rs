@@ -405,7 +405,7 @@ impl Open {
             {
                 Outcome::Interrupted("commit_outcome_unknown")
             }
-            Outcome::Cancelled(reason) => self.merge.stopped(reason),
+            Outcome::Cancelled(reason) => self.merge.stopped(reason, !self.receipts.is_empty()),
             other => other,
         };
         self.coordinator
@@ -418,8 +418,9 @@ impl Drop for Open {
         if !self.done {
             self.coordinator.finish(
                 self.query_id,
-                self.merge.stopped(crate::cancel::DISCONNECTED),
-                Receipts::new(),
+                self.merge
+                    .stopped(crate::cancel::DISCONNECTED, !self.receipts.is_empty()),
+                std::mem::take(&mut self.receipts),
             );
         }
     }

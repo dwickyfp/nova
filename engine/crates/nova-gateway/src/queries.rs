@@ -436,10 +436,12 @@ impl QueryLog {
         table: &str,
         txn: &str,
     ) -> Result<()> {
+        let sources = serde_json::to_string(&crate::query_history::pinned_sources()?)
+            .map_err(|_| unavailable())?;
         let sql =
             format!(
-            "INSERT INTO {schema}.merge_query_receipts (query_id, catalog_name, table_uuid, txn_id)
-             SELECT q.query_id, $3, $4::text::uuid, $5::text::uuid
+            "INSERT INTO {schema}.merge_query_receipts (query_id, catalog_name, table_uuid, txn_id, source_snapshots)
+             SELECT q.query_id, $3, $4::text::uuid, $5::text::uuid, $6::text::jsonb
              FROM {queries} q JOIN {instances} i USING (instance_id)
              WHERE q.query_id = $1::text::uuid AND i.instance_id = $2::text::uuid
                AND q.state = 'running' AND i.state IN ('running', 'draining')
@@ -457,6 +459,7 @@ impl QueryLog {
                     &catalog,
                     &table,
                     &txn,
+                    &sources,
                 ],
             )
             .await
@@ -469,44 +472,71 @@ impl QueryLog {
         mut row: QueryRow,
         tables: &dyn nova_sql::plan::dml::TableWrite,
     ) -> Result<QueryRow> {
-        let client = self.client().await?;
-        let sql = format!(
-            "SELECT catalog_name, table_uuid::text, txn_id::text FROM {}.merge_query_receipts
-             WHERE query_id = $1::text::uuid",
-            self.schema
+        use nova_sql::plan::dml::MergeOutcome;
+        // Serialize observers across gateway instances through cleanup and publication.
+        let mut client = connect(&self.settings).await?;
+        let tx = client.transaction().await.map_err(|_| unavailable())?;
+        let sql =
+            format!(
+            "SELECT r.catalog_name, r.table_uuid::text, r.txn_id::text, r.source_snapshots::text,
+                    q.state, q.reason, q.error_code
+             FROM {}.merge_query_receipts r JOIN {} q USING (query_id)
+             WHERE r.query_id = $1::text::uuid FOR UPDATE OF q", self.schema, self.queries()
         );
-        let Some(receipt) = client
+        let Some(receipt) = tx
             .query_opt(&sql, &[&row.query_id])
             .await
             .map_err(|_| unavailable())?
         else {
             return Ok(row);
         };
+        row.state = receipt.try_get(4).map_err(|_| unavailable())?;
+        row.reason = receipt.try_get(5).map_err(|_| unavailable())?;
+        row.error_code = receipt.try_get(6).map_err(|_| unavailable())?;
+        if row.state != "interrupted" {
+            return Ok(row);
+        }
         let catalog: String = receipt.try_get(0).map_err(|_| unavailable())?;
         let table: String = receipt.try_get(1).map_err(|_| unavailable())?;
         let txn: String = receipt.try_get(2).map_err(|_| unavailable())?;
         let proof = tables.observed_merge(&catalog, &table, &txn).await;
-        if proof.is_err() {
-            log::warn!("could not verify an interrupted MERGE intent");
-        }
-        let Ok(Some(committed)) = proof else {
-            row.error_code = Some(ErrorCode::CommitOutcomeUnknown.as_str().into());
-            return Ok(row);
-        };
-        let (state, reason) = if committed {
-            ("succeeded", "merge_commit_verified")
-        } else {
-            ("failed", "merge_abort_verified")
+        let (state, reason, pins) = match proof {
+            Ok(Some(MergeOutcome::Committed {
+                table_uuid,
+                snapshot_id,
+                txn_id,
+            })) if table_uuid == table && txn_id == txn => {
+                let sources: &str = receipt.try_get(3).map_err(|_| unavailable())?;
+                let mut pins: crate::query_history::Receipts =
+                    serde_json::from_str(sources).map_err(|_| unavailable())?;
+                pins.insert(
+                    table_uuid,
+                    Some(crate::query_history::Snapshot {
+                        id: snapshot_id,
+                        transaction: Some(txn_id),
+                    }),
+                );
+                (
+                    "succeeded",
+                    "merge_commit_verified",
+                    serde_json::to_string(&pins).map_err(|_| unavailable())?,
+                )
+            }
+            Ok(Some(MergeOutcome::Aborted)) => ("failed", "merge_abort_verified", "{}".into()),
+            _ => {
+                row.error_code = Some(ErrorCode::CommitOutcomeUnknown.as_str().into());
+                return Ok(row);
+            }
         };
         let sql = format!(
-            "UPDATE {} SET state = $2, reason = $3, error_code = NULL
+            "UPDATE {} SET state = $2, reason = $3, error_code = NULL, snapshots = $4::text::jsonb
              WHERE query_id = $1::text::uuid AND state = 'interrupted'",
             self.queries()
         );
-        client
-            .execute(&sql, &[&row.query_id, &state, &reason])
+        tx.execute(&sql, &[&row.query_id, &state, &reason, &pins])
             .await
             .map_err(|_| unavailable())?;
+        tx.commit().await.map_err(|_| unavailable())?;
         row.state = state.into();
         row.reason = Some(reason.into());
         row.error_code = None;
