@@ -362,6 +362,21 @@ impl QueryLog {
     /// Records how a statement ended, once; a record already closed (by
     /// this instance, or by a successor that fenced it) is left as it is.
     pub async fn finish(&self, query_id: Uuid, outcome: Outcome) -> Result<()> {
+        self.finish_with_snapshots(query_id, outcome, Default::default())
+            .await
+    }
+
+    pub(crate) async fn finish_with_snapshots(
+        &self,
+        query_id: Uuid,
+        outcome: Outcome,
+        receipts: crate::query_history::Receipts,
+    ) -> Result<()> {
+        let pins = if outcome == Outcome::Succeeded {
+            serde_json::to_string(&receipts).map_err(|_| unavailable())?
+        } else {
+            "{}".to_owned()
+        };
         let (state, code, reason) = match outcome {
             Outcome::Succeeded => ("succeeded", None, None),
             Outcome::Failed(code) => ("failed", Some(code.as_str()), None),
@@ -371,15 +386,39 @@ impl QueryLog {
             .await?
             .execute(
                 &format!(
-                    "UPDATE {} SET state = $2, error_code = $3, reason = $4, finished_at = now()
+                    "UPDATE {} SET state = $2, error_code = $3, reason = $4, finished_at = now(), snapshots = $5::text::jsonb
                      WHERE query_id = $1::text::uuid AND finished_at IS NULL",
                     self.queries()
                 ),
-                &[&query_id.to_string(), &state, &code, &reason],
+                &[&query_id.to_string(), &state, &code, &reason, &pins],
             )
             .await
             .map_err(|_| unavailable())?;
         Ok(())
+    }
+
+    pub(crate) async fn snapshot(
+        &self,
+        id: Uuid,
+        table_uuid: &str,
+        user: Option<&str>,
+    ) -> Result<crate::query_history::Snapshot> {
+        let row = self.client().await?.query_opt(
+            &format!("SELECT (snapshots -> $2::text)::text FROM {} WHERE query_id = $1::text::uuid AND state = 'succeeded' AND ($3::text IS NULL OR principal = $3)", self.queries()),
+            &[&id.to_string(), &table_uuid, &user],
+        ).await.map_err(|_| unavailable())?.ok_or_else(crate::query_history::not_found)?;
+        let pin: Option<String> = row.try_get(0).map_err(|_| unavailable())?;
+        match pin.as_deref() {
+            None => Err(NovaError::new(
+                ErrorCode::SnapshotExpired,
+                "the query has no recorded snapshot for this table",
+            )),
+            Some("null") => Err(NovaError::new(
+                ErrorCode::AmbiguousName,
+                "the query read multiple snapshots of this table",
+            )),
+            Some(json) => serde_json::from_str(json).map_err(|_| unavailable()),
+        }
     }
 
     /// Renews this instance's heartbeat; [`Liveness::Fenced`] once a

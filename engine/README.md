@@ -135,7 +135,10 @@ in one JSON file, kept outside Git with the deployment's other files:
   and Nova's `ALTER TABLE` refuses to rename, drop or retype a bound
   column (`NOVA_DEPENDENT_OBJECTS`). `AT` and `BEFORE` read earlier
   snapshots under the same policy; a point the table no longer holds is
-  `NOVA_SNAPSHOT_EXPIRED`.
+  `NOVA_SNAPSHOT_EXPIRED`. With gateway query records, `QUERY => 'id'`
+  selects the snapshot of that table in a completed query. A query can
+  see its caller's own records, or all records under `accountadmin`.
+  [Native query grammar](../docs/architecture/native-engine/grammar/query.md).
 - Table DDL (`CREATE`/`ALTER`/`DROP TABLE` in a catalog database) needs
   `ddl_credential`, the catalog principal it is sent as, and `engine_db`,
   the engine database whose commit gate `ALTER TABLE` takes so a schema

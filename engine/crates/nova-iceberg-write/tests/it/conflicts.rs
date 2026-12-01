@@ -104,6 +104,27 @@ struct Env {
 }
 
 impl Env {
+    async fn new() -> Self {
+        let stack = CatalogStack::load();
+        let writer = catalog::connect(&stack.catalog_config(WRITER))
+            .await
+            .unwrap();
+        let ns = NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let profiles =
+            StorageProfiles::new().with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None));
+        Self {
+            stack,
+            writer,
+            profiles,
+        }
+    }
+
     async fn coordinator<P: CommitPort + 'static>(&self, port: Arc<P>, store: &str) -> Coordinator {
         Coordinator {
             port,
@@ -132,23 +153,288 @@ impl Env {
     }
 }
 
+async fn append_change(
+    c: &Coordinator,
+    txn: &nova_iceberg_write::txn::Txn,
+    ids: std::ops::Range<i64>,
+) -> Change {
+    Change {
+        added_data: c
+            .write_local(txn, "a", false, vec![orders(ids)])
+            .await
+            .unwrap(),
+        ..Default::default()
+    }
+}
+
 async fn append(c: &Coordinator, table: &str, ids: std::ops::Range<i64>) {
     let mut txn = c.begin(table, "append").await.unwrap();
-    let files = c
-        .write_local(&txn, "a", false, vec![orders(ids)])
+    let change = append_change(c, &txn, ids).await;
+    let report = c.commit(&mut txn, change).await.unwrap();
+    assert_eq!(report.state, TxnState::Done);
+}
+
+struct OfflineCatalog;
+
+#[async_trait::async_trait]
+impl CommitPort for OfflineCatalog {
+    async fn load(
+        &self,
+        _: &TableIdent,
+        _: &iceberg::io::FileIO,
+    ) -> iceberg::Result<iceberg::table::Table> {
+        Err(iceberg::Error::new(
+            iceberg::ErrorKind::Unexpected,
+            "catalog connection refused",
+        ))
+    }
+
+    async fn commit(
+        &self,
+        _: &TableIdent,
+        _: Vec<TableRequirement>,
+        _: Vec<TableUpdate>,
+    ) -> iceberg::Result<nova_iceberg_write::rest::CommitOutcome> {
+        panic!("reconciliation dispatched a write to an unavailable catalog")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn append_fences_replacement_and_reconciles_only_on_the_original_table() {
+    use nova_iceberg_write::producer::find_txn_snapshot;
+    use nova_iceberg_write::txn::OUTCOME_UNKNOWN;
+    use std::time::Duration;
+
+    let env = Env::new().await;
+    let (original, name) = env.table(FormatVersion::V3, "append_identity").await;
+    let (replacement, other_name) = env.table(FormatVersion::V3, "replacement").await;
+    let parked = TableIdent::new(
+        original.namespace().clone(),
+        format!("{}_parked", original.name()),
+    );
+    let port = Arc::new(FaultyPort::new(env.rest().await));
+    let c = Arc::new(env.coordinator(port.clone(), "append-identity").await);
+
+    // A later commit on the same table can rebase an append.
+    let mut rebase = c.begin(&name, "append").await.unwrap();
+    let original_uuid = rebase.base.metadata().uuid().to_string();
+    let change = append_change(&c, &rebase, 1..2).await;
+    append(&c, &name, 0..1).await;
+    let report = c.commit(&mut rebase, change).await.unwrap();
+    assert_eq!(report.table_uuid.as_deref(), Some(original_uuid.as_str()));
+    assert_eq!(rows(&c, &original).await, base(0..2));
+
+    let mut stale = c.begin(&name, "append").await.unwrap();
+    let stale_change = append_change(&c, &stale, 3..4).await;
+    append(&c, &other_name, 20..22).await;
+    let before = c.load(&replacement).await.unwrap();
+    let replacement_uuid = before.metadata().uuid();
+    let replacement_snapshot = before.metadata().current_snapshot_id();
+
+    // The catalog accepts this append, but the caller crashes before the
+    // response. Recovery must keep its outcome unresolved on the replacement.
+    let mut interrupted = c.begin(&name, "append").await.unwrap();
+    let query_txn = interrupted.intent.txn_id.clone();
+    let change = append_change(&c, &interrupted, 2..3).await;
+    port.script([Some(Fault::LandThenHang)]);
+    let pending = {
+        let c = c.clone();
+        tokio::spawn(async move { c.commit(&mut interrupted, change).await })
+    };
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !port
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| call == "landed Ok(Committed), then hung")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the injected lost response landed");
+    pending.abort();
+    assert!(pending.await.unwrap_err().is_cancelled());
+    let landed = find_txn_snapshot(&c.load(&original).await.unwrap(), &query_txn).unwrap();
+
+    let offline = Coordinator {
+        port: Arc::new(OfflineCatalog),
+        store: c.store.clone(),
+        profiles: env.profiles.clone(),
+        profile: LAKE_WRITE.into(),
+    };
+    let (unresolved, before_send) = tokio::join!(
+        offline.recover(&query_txn),
+        offline.recover(&stale.intent.txn_id)
+    );
+    assert!(
+        unresolved
+            .unwrap_err()
+            .to_string()
+            .contains(OUTCOME_UNKNOWN)
+    );
+    assert!(
+        before_send
+            .unwrap_err()
+            .to_string()
+            .contains("catalog connection refused")
+    );
+    env.writer.rename_table(&original, &parked).await.unwrap();
+    let missing = c.recover(&query_txn).await.unwrap_err();
+    assert!(missing.to_string().contains(OUTCOME_UNKNOWN), "{missing}");
+    let pre_dispatch = c.recover(&stale.intent.txn_id).await.unwrap_err();
+    assert!(
+        !pre_dispatch.to_string().contains(OUTCOME_UNKNOWN),
+        "{pre_dispatch}"
+    );
+    env.writer
+        .rename_table(&replacement, &original)
         .await
         .unwrap();
-    let r = c
-        .commit(
-            &mut txn,
-            Change {
-                added_data: files,
-                ..Default::default()
-            },
-        )
+    let e = c.commit(&mut stale, stale_change).await.unwrap_err();
+    assert!(e.to_string().contains(CONFLICT), "{e}");
+    let refused = c.recover(&stale.intent.txn_id).await.unwrap();
+    assert_eq!(refused.state, TxnState::Aborted);
+    assert_eq!(refused.snapshot_id, None);
+    let e = c.recover(&query_txn).await.unwrap_err();
+    assert!(e.to_string().contains(OUTCOME_UNKNOWN), "{e}");
+    let t = c.load(&original).await.unwrap();
+    assert_eq!(t.metadata().uuid(), replacement_uuid);
+    assert_eq!(t.metadata().current_snapshot_id(), replacement_snapshot);
+    assert_eq!(t.metadata().snapshots().count(), 1);
+    assert!(find_txn_snapshot(&t, &query_txn).is_none());
+
+    env.writer
+        .rename_table(&original, &replacement)
         .await
         .unwrap();
-    assert_eq!(r.state, TxnState::Done);
+    env.writer.rename_table(&parked, &original).await.unwrap();
+    assert_eq!(rows(&c, &replacement).await, base(20..22));
+    let recovered = c.recover(&query_txn).await.unwrap();
+    assert_eq!(recovered.state, TxnState::Done);
+    assert_eq!(
+        recovered.table_uuid.as_deref(),
+        Some(original_uuid.as_str())
+    );
+    assert_eq!(recovered.snapshot_id, Some(landed));
+    assert_eq!(
+        c.load(&original)
+            .await
+            .unwrap()
+            .metadata()
+            .snapshots()
+            .count(),
+        3
+    );
+    assert_eq!(rows(&c, &original).await, base(0..3));
+
+    let mut legacy = c.begin(&name, "append").await.unwrap();
+    let change = append_change(&c, &legacy, 4..5).await;
+    legacy.intent.table_uuid = None;
+    let e = c.commit(&mut legacy, change).await.unwrap_err();
+    assert!(e.to_string().contains(CONFLICT), "{e}");
+    assert_eq!(rows(&c, &original).await, base(0..3));
+}
+
+#[tokio::test]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn restart_verifies_legacy_committed_records_without_dispatch() {
+    use nova_iceberg_write::producer::WriteBase;
+    use nova_iceberg_write::txn::OUTCOME_UNKNOWN;
+
+    let env = Env::new().await;
+    let (ident, name) = env.table(FormatVersion::V3, "legacy_committed").await;
+    let dir = intent_dir("legacy-committed");
+    let c = Coordinator {
+        port: Arc::new(env.rest().await),
+        store: IntentStore::open(&dir).unwrap(),
+        profiles: env.profiles.clone(),
+        profile: LAKE_WRITE.into(),
+    };
+    let mut txn = c.begin(&name, "append").await.unwrap();
+    let mut change = append_change(&c, &txn, 0..2).await;
+    change.write_base = Some(WriteBase::from_table(&txn.base));
+    let report = c.commit(&mut txn, change).await.unwrap();
+    let snapshot = report.snapshot_id.unwrap();
+    let id = txn.intent.txn_id.clone();
+    let mut legacy = c.store.get(&id).await.unwrap();
+    legacy.table_uuid = None;
+    legacy.state = TxnState::Committed;
+    c.store.put(&mut legacy).await.unwrap();
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join(format!("{id}.json"))).unwrap()).unwrap();
+    assert!(json.get("table_uuid").is_none());
+
+    let (replacement, other_name) = env.table(FormatVersion::V3, "legacy_replacement").await;
+    append(&c, &other_name, 9..10).await;
+    let before = c.load(&replacement).await.unwrap();
+    let replacement_uuid = before.metadata().uuid();
+    let replacement_snapshot = before.metadata().current_snapshot_id();
+    let parked = TableIdent::new(
+        ident.namespace().clone(),
+        format!("{}_parked", ident.name()),
+    );
+    env.writer.rename_table(&ident, &parked).await.unwrap();
+    env.writer.rename_table(&replacement, &ident).await.unwrap();
+    drop(c);
+    let port = Arc::new(FaultyPort::new(env.rest().await));
+    let reopened = Coordinator {
+        port: port.clone(),
+        store: IntentStore::open(dir).unwrap(),
+        profiles: env.profiles.clone(),
+        profile: LAKE_WRITE.into(),
+    };
+    let e = reopened.recover(&id).await.unwrap_err();
+    assert!(e.to_string().contains(OUTCOME_UNKNOWN), "{e}");
+    assert_eq!(reopened.store.get(&id).await.unwrap(), legacy);
+    let replacement_table = reopened.load(&ident).await.unwrap();
+    assert_eq!(replacement_table.metadata().uuid(), replacement_uuid);
+    assert_eq!(
+        replacement_table.metadata().current_snapshot_id(),
+        replacement_snapshot
+    );
+    assert_eq!(replacement_table.metadata().snapshots().count(), 1);
+    env.writer.rename_table(&ident, &replacement).await.unwrap();
+    env.writer.rename_table(&parked, &ident).await.unwrap();
+    assert_eq!(rows(&reopened, &replacement).await, base(9..10));
+    let recovered = reopened.recover(&id).await.unwrap();
+    assert_eq!(recovered.table_uuid, report.table_uuid);
+    assert_eq!(recovered.snapshot_id, Some(snapshot));
+    assert_eq!(recovered.state, TxnState::Done);
+
+    // Plain pre-upgrade appends have only the transaction marker for identity.
+    let mut legacy = reopened.store.get(&id).await.unwrap();
+    legacy.table_uuid = None;
+    legacy.change_json = None;
+    legacy.state = TxnState::Committed;
+    legacy.committed_snapshot_id = None;
+    reopened.store.put(&mut legacy).await.unwrap();
+    let recovered = reopened.recover(&id).await.unwrap();
+    assert_eq!(recovered.table_uuid, report.table_uuid);
+    assert_eq!(recovered.snapshot_id, Some(snapshot));
+
+    let mut contradictory = reopened.store.get(&id).await.unwrap();
+    contradictory.table_uuid = None;
+    contradictory.committed_snapshot_id = Some(-1);
+    contradictory.state = TxnState::Committed;
+    reopened.store.put(&mut contradictory).await.unwrap();
+    let e = reopened.recover(&id).await.unwrap_err();
+    assert!(e.to_string().contains(OUTCOME_UNKNOWN), "{e}");
+    assert_eq!(reopened.store.get(&id).await.unwrap(), contradictory);
+    assert_eq!(
+        reopened
+            .load(&ident)
+            .await
+            .unwrap()
+            .metadata()
+            .snapshots()
+            .count(),
+        1
+    );
+    assert_eq!(rows(&reopened, &ident).await, base(0..2));
+    assert!(port.calls.lock().unwrap().is_empty());
 }
 
 type Stmt = Arc<
@@ -202,24 +488,7 @@ fn is_conflict(r: &iceberg::Result<CommitReport>) -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 #[ignore = "needs the catalog stack (engine/catalog-stack)"]
 async fn concurrent_statements_conflict_or_both_apply() {
-    let stack = CatalogStack::load();
-    let writer = catalog::connect(&stack.catalog_config(WRITER))
-        .await
-        .unwrap();
-    let ns = NamespaceIdent::new(WRITE_NS.into());
-    if !writer.namespace_exists(&ns).await.unwrap() {
-        writer
-            .create_namespace(&ns, Default::default())
-            .await
-            .unwrap();
-    }
-    let profiles =
-        StorageProfiles::new().with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None));
-    let env = Env {
-        stack,
-        writer,
-        profiles,
-    };
+    let env = Env::new().await;
     let plain = env
         .coordinator(Arc::new(env.rest().await), "conflicts-setup")
         .await;
@@ -364,6 +633,7 @@ async fn concurrent_statements_conflict_or_both_apply() {
                     nova_iceberg_write::rest::CommitOutcome::Committed
                 ));
                 Ok(CommitReport {
+                    table_uuid: None,
                     txn_id: String::new(),
                     state: TxnState::Done,
                     snapshot_id: None,

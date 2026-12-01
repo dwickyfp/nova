@@ -29,13 +29,14 @@ use uuid::Uuid;
 
 use crate::audit::AuditRecord;
 use crate::queries::{Begin, Closed, Liveness, Outcome, QueryLog};
+use crate::query_history::{Receipts, Snapshot};
 use crate::sessions::Sessions;
 
 /// How finished records older than this are removed, at start and daily.
 const PURGE_EVERY: Duration = Duration::from_secs(24 * 3600);
 
 enum Write {
-    Finish(Uuid, Outcome),
+    Finish(Uuid, Outcome, Receipts),
     Flush(oneshot::Sender<()>),
 }
 
@@ -250,13 +251,29 @@ impl Coordinator {
         Ok(Open {
             coordinator: self.clone(),
             query_id: b.query_id,
+            receipts: Receipts::new(),
             done: false,
         })
     }
 
-    fn finish(&self, query_id: Uuid, outcome: Outcome) {
+    pub(crate) fn has_records(&self) -> bool {
+        self.log.is_some()
+    }
+
+    pub(crate) async fn snapshot(
+        &self,
+        id: Uuid,
+        table_uuid: &str,
+        user: Option<&str>,
+    ) -> Result<Snapshot> {
+        let log = self.log.as_ref().ok_or_else(no_records)?;
+        self.flush().await;
+        log.snapshot(id, table_uuid, user).await
+    }
+
+    fn finish(&self, query_id: Uuid, outcome: Outcome, receipts: Receipts) {
         if let Some(w) = &self.writes {
-            let _ = w.send(Write::Finish(query_id, outcome));
+            let _ = w.send(Write::Finish(query_id, outcome, receipts));
         }
     }
 
@@ -319,9 +336,13 @@ impl Coordinator {
 async fn writer(log: Arc<QueryLog>, mut rx: mpsc::UnboundedReceiver<Write>) {
     while let Some(w) = rx.recv().await {
         match w {
-            Write::Finish(id, outcome) => {
+            Write::Finish(id, outcome, receipts) => {
                 // A record left open is closed by the next stop or start.
-                if log.finish(id, outcome).await.is_err() {
+                if log
+                    .finish_with_snapshots(id, outcome, receipts)
+                    .await
+                    .is_err()
+                {
                     log::warn!("a query record could not be closed");
                 }
             }
@@ -338,6 +359,7 @@ async fn writer(log: Arc<QueryLog>, mut rx: mpsc::UnboundedReceiver<Write>) {
 pub struct Open {
     coordinator: Arc<Coordinator>,
     query_id: Uuid,
+    pub(crate) receipts: Receipts,
     done: bool,
 }
 
@@ -349,7 +371,8 @@ impl Open {
     /// Records how the statement ended.
     pub fn finish(mut self, outcome: Outcome) {
         self.done = true;
-        self.coordinator.finish(self.query_id, outcome);
+        self.coordinator
+            .finish(self.query_id, outcome, std::mem::take(&mut self.receipts));
     }
 }
 
@@ -359,6 +382,7 @@ impl Drop for Open {
             self.coordinator.finish(
                 self.query_id,
                 Outcome::Cancelled(crate::cancel::DISCONNECTED),
+                Receipts::new(),
             );
         }
     }
