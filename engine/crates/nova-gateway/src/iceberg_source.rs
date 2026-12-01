@@ -39,11 +39,17 @@ use nova_iceberg::catalog::{self, RestCatalogConfig};
 use nova_iceberg::{BindOptions, NovaIcebergTableProvider, StorageProfile, StorageProfiles};
 use nova_iceberg_write::alter::{INVALID_ALTER, SchemaChange, alter_schema};
 use nova_iceberg_write::intent::IntentStore;
+use nova_iceberg_write::maintenance::{self as upkeep, Action, Maintenance, Submitted};
+use nova_iceberg_write::policy::{SafetyFloors, Strategy};
 use nova_iceberg_write::rest::RestCommitPort;
+use nova_iceberg_write::scheduler::MaintenanceScheduler;
 use nova_iceberg_write::txn::Coordinator;
 use nova_sql::error::{ErrorCode, NovaError, Result as NovaResult};
 use nova_sql::plan::ddl::{NewColumn, NewTable, Partition, TableChange, TableDdl};
 use nova_sql::plan::engine_error;
+use nova_sql::plan::maintenance::{
+    HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy, TableMaintenance,
+};
 use nova_sql::plan::travel::{TimeTravel, TravelPoint};
 use nova_sql::types::NovaType;
 
@@ -155,6 +161,7 @@ pub struct IcebergSource {
     profile: String,
     pins: Arc<Pins>,
     writer: Option<Writer>,
+    maintenance: Option<Arc<Maintenance>>,
 }
 
 impl fmt::Debug for IcebergSource {
@@ -237,6 +244,17 @@ impl IcebergSource {
             }
             _ => None,
         };
+        let maintenance = match (
+            &config.iceberg.maintenance_credential,
+            &config.iceberg.engine_db,
+        ) {
+            (Some(credential), Some(db)) => Some(Arc::new(
+                maintenance_service(config, credential, db)
+                    .await
+                    .map_err(|e| e.unwrap_or_else(refused))?,
+            )),
+            _ => None,
+        };
         Ok(IcebergSource {
             database: config.name.clone(),
             catalog,
@@ -244,6 +262,7 @@ impl IcebergSource {
             profile: profile_name(&config.name),
             pins,
             writer,
+            maintenance,
         })
     }
 
@@ -618,6 +637,244 @@ impl IcebergDdl {
                 table.table().to_owned(),
             ),
         ))
+    }
+}
+
+/// Jobs each database's maintenance pool leases at once.
+const MAINTENANCE_MAX_RUNNING: i32 = 2;
+/// How long an idle maintenance worker waits before looking for jobs again.
+const MAINTENANCE_POLL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The maintenance service of one database, as its maintenance principal.
+/// `Err(None)` when the catalog refuses; `Err(Some(_))` for the engine
+/// database. Errors never quote a credential.
+async fn maintenance_service(
+    config: &DatabaseConfig,
+    credential: &str,
+    db: &str,
+) -> std::result::Result<Maintenance, Option<String>> {
+    let engine_db = || {
+        Some(format!(
+            "the engine database of database {} cannot be reached",
+            config.name
+        ))
+    };
+    let rest = rest(config, credential);
+    let port = Arc::new(RestCommitPort::connect(&rest).await.map_err(|_| None)?);
+    let store = IntentStore::postgres(db).await.map_err(|_| engine_db())?;
+    let scheduler = MaintenanceScheduler::connect(db)
+        .await
+        .map_err(|_| engine_db())?;
+    let pool = format!("gateway.{}", config.name);
+    scheduler
+        .set_pool(&pool, MAINTENANCE_MAX_RUNNING)
+        .await
+        .map_err(|_| engine_db())?;
+    let mut profile = StorageProfile::vended(config.iceberg.lake_root.clone(), rest);
+    for (k, v) in &config.iceberg.storage {
+        profile = profile.with_private_prop(k.clone(), v.clone());
+    }
+    let name = profile_name(&config.name);
+    Ok(Maintenance {
+        pins: store.snapshot_pins().map_err(|_| engine_db())?,
+        coordinator: Coordinator {
+            port: port.clone(),
+            store,
+            profiles: StorageProfiles::new().with_profile(&name, profile),
+            profile: name,
+        },
+        policies: port,
+        floors: SafetyFloors::default(),
+        scheduler: Arc::new(scheduler),
+        pool,
+    })
+}
+
+/// Serves table maintenance and `SHOW TABLE HEALTH` for the catalog
+/// databases with a maintenance principal, after Nova's `OPERATE` check.
+/// Jobs go to each database's durable queue; [`IcebergMaintenance::run_workers`]
+/// runs them in this process.
+#[derive(Debug)]
+pub struct IcebergMaintenance {
+    sources: BTreeMap<String, Arc<IcebergSource>>,
+}
+
+impl IcebergMaintenance {
+    /// `None` when no database has a maintenance principal.
+    pub fn new(sources: &BTreeMap<String, Arc<IcebergSource>>) -> Option<Self> {
+        let sources: BTreeMap<_, _> = sources
+            .iter()
+            .filter(|(_, s)| s.maintenance.is_some())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        (!sources.is_empty()).then_some(IcebergMaintenance { sources })
+    }
+
+    /// The service of the table's database, the table's engine name
+    /// (`schema.table`) and its identifier.
+    fn service(&self, table: &TableReference) -> NovaResult<(&Maintenance, String, TableIdent)> {
+        let (Some(database), Some(schema)) = (table.catalog(), table.schema()) else {
+            return Err(NovaError::new(
+                ErrorCode::SyntaxError,
+                "a table needs a database and schema",
+            ));
+        };
+        let m = self
+            .sources
+            .get(database)
+            .and_then(|s| s.maintenance.as_deref())
+            .ok_or_else(|| {
+                NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    format!("database {database} does not take maintenance"),
+                )
+            })?;
+        Ok((
+            m,
+            format!("{schema}.{}", table.table()),
+            TableIdent::new(
+                NamespaceIdent::new(schema.to_owned()),
+                table.table().to_owned(),
+            ),
+        ))
+    }
+
+    /// Runs `per_database` workers for each database until the process
+    /// ends. A worker leases ready jobs one at a time and waits a moment
+    /// when there are none.
+    pub fn run_workers(&self, per_database: impl Fn(&str) -> u32) {
+        for (database, source) in &self.sources {
+            let Some(m) = &source.maintenance else {
+                continue;
+            };
+            for i in 0..per_database(database) {
+                let (m, owner) = (
+                    m.clone(),
+                    format!(
+                        "nova-gateway-{}-{database}-{i}",
+                        uuid::Uuid::now_v7().simple()
+                    ),
+                );
+                tokio::spawn(async move {
+                    loop {
+                        if let Err(e) = upkeep::drain(&m, &owner).await {
+                            log_warn(&format!("maintenance worker {owner}: {e}"));
+                        }
+                        tokio::time::sleep(MAINTENANCE_POLL).await;
+                    }
+                });
+            }
+        }
+    }
+}
+
+fn log_warn(msg: &str) {
+    eprintln!("nova-gateway: {msg}");
+}
+
+fn action(a: &MaintenanceAction) -> Action {
+    match a {
+        MaintenanceAction::Optimize {
+            strategy,
+            target_file_size,
+        } => Action::Optimize {
+            strategy: strategy.map(|s| match s {
+                OptimizeStrategy::BinPack => Strategy::BinPack,
+                OptimizeStrategy::Sort => Strategy::Sort,
+            }),
+            target_file_size: *target_file_size,
+        },
+        MaintenanceAction::ExpireSnapshots {
+            older_than,
+            retain_last,
+        } => Action::ExpireSnapshots {
+            older_than: *older_than,
+            retain_last: retain_last.map(|n| usize::try_from(n).unwrap_or(usize::MAX)),
+        },
+        MaintenanceAction::RemoveOrphanFiles { older_than } => Action::RemoveOrphanFiles {
+            older_than: *older_than,
+        },
+        MaintenanceAction::RewriteManifests => Action::RewriteManifests,
+    }
+}
+
+fn maintenance_failed(table: &TableReference, what: &str) -> NovaError {
+    NovaError::new(
+        ErrorCode::Internal,
+        format!("table {table}: {what} failed; try again"),
+    )
+}
+
+#[async_trait]
+impl TableMaintenance for IcebergMaintenance {
+    async fn maintain(
+        &self,
+        table: &TableReference,
+        a: &MaintenanceAction,
+        dry_run: bool,
+    ) -> NovaResult<MaintenanceOutcome> {
+        let (m, name, ident) = self.service(table)?;
+        // A job for a table that does not exist is refused, not queued.
+        if let Err(e) = m.coordinator.load(&ident).await {
+            return Err(match e.kind() {
+                ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound => not_found(table),
+                _ => maintenance_failed(table, "reading the table"),
+            });
+        }
+        let submitted = m.submit(&name, &action(a), dry_run).await.map_err(|e| {
+            if e.kind() == ErrorKind::DataInvalid {
+                NovaError::new(ErrorCode::InvalidProperty, format!("table {table}: {e}"))
+            } else {
+                maintenance_failed(table, "maintenance")
+            }
+        })?;
+        Ok(match submitted {
+            Submitted::Job { job_id, duplicate } => MaintenanceOutcome {
+                status: if duplicate {
+                    "ALREADY_QUEUED"
+                } else {
+                    "QUEUED"
+                }
+                .into(),
+                job_id: Some(job_id),
+                detail: None,
+            },
+            Submitted::DryRun { report, .. } => MaintenanceOutcome {
+                status: "DRY_RUN".into(),
+                job_id: None,
+                detail: Some(report.to_string()),
+            },
+            Submitted::Skipped { reason } => MaintenanceOutcome {
+                status: "SKIPPED".into(),
+                job_id: None,
+                detail: Some(reason),
+            },
+        })
+    }
+
+    async fn table_health(&self, tables: &[TableReference]) -> NovaResult<Vec<HealthRow>> {
+        let mut rows = Vec::new();
+        for table in tables {
+            let Ok((m, name, _)) = self.service(table) else {
+                continue;
+            };
+            match m.health(&name).await {
+                Ok((h, _)) => rows.push(HealthRow {
+                    table: table.clone(),
+                    snapshot_count: h.snapshot_count as i64,
+                    data_file_count: h.data_file_count as i64,
+                    small_file_ratio: h.small_file_ratio,
+                    delete_vector_ratio: h.delete_vector_ratio,
+                    oldest_snapshot_at_ms: h.oldest_snapshot_at_ms,
+                    last_optimize_at_ms: h.last_optimize_at_ms,
+                    recommended_action: h.recommended_action,
+                }),
+                // A table that cannot be measured now is left out, not
+                // reported with made-up numbers.
+                Err(e) => log_warn(&format!("health of {table} not collected: {}", e.kind())),
+            }
+        }
+        Ok(rows)
     }
 }
 

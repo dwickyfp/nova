@@ -38,7 +38,8 @@ use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
 use crate::auth::{Authenticator, Principal};
 use crate::config::{GatewayConfig, hex};
 use crate::iceberg_source::{
-    IcebergDatabase, IcebergDdl, IcebergHistory, IcebergSource, Pins, profile_name, read_profile,
+    IcebergDatabase, IcebergDdl, IcebergHistory, IcebergMaintenance, IcebergSource, Pins,
+    profile_name, read_profile,
 };
 use crate::sessions::SessionFactory;
 
@@ -398,6 +399,15 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         .collect();
 
     let ddl = (!sources.is_empty()).then(|| Arc::new(IcebergDdl::new(sources.clone())));
+    let maintenance = IcebergMaintenance::new(&sources).map(Arc::new);
+    if let Some(m) = &maintenance {
+        let workers: BTreeMap<String, u32> = config
+            .databases
+            .iter()
+            .map(|d| (d.name.clone(), d.iceberg.maintenance_workers))
+            .collect();
+        m.run_workers(|database| workers.get(database).copied().unwrap_or(0));
+    }
     let open: Arc<dyn Fn() -> NovaSession + Send + Sync> = Arc::new(move || {
         let mut session = NovaSession::new();
         let ctx = session.context();
@@ -436,6 +446,9 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         session.set_time_travel(Arc::new(IcebergHistory));
         if let Some(ddl) = &ddl {
             session.set_table_ddl(ddl.clone());
+        }
+        if let Some(m) = &maintenance {
+            session.set_table_maintenance(m.clone());
         }
         session
     });

@@ -123,6 +123,20 @@ pub struct IcebergConfig {
     /// printed.
     #[serde(default)]
     pub engine_db: Option<String>,
+    /// `client_id:client_secret` of the principal table maintenance runs as
+    /// (compaction, snapshot expiry, orphan removal). With `engine_db`, the
+    /// database takes maintenance statements and `SHOW TABLE HEALTH`. Never
+    /// printed.
+    #[serde(default)]
+    pub maintenance_credential: Option<String>,
+    /// Maintenance jobs this process runs at once for the database (0: it
+    /// queues jobs but another process runs them).
+    #[serde(default = "default_maintenance_workers")]
+    pub maintenance_workers: u32,
+}
+
+fn default_maintenance_workers() -> u32 {
+    1
 }
 
 fn default_scope() -> String {
@@ -181,7 +195,9 @@ pub struct RoleConfig {
 }
 
 /// A DDL privilege: `create` on a schema (`database.schema`), or `alter`,
-/// `drop` or `ownership` on a table (`database.schema.table`).
+/// `drop` or `ownership` on a table (`database.schema.table`). Table
+/// maintenance needs `alter`, and `ownership` when destructive; `OPERATE`
+/// is not grantable on a table.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrivilegeConfig {
@@ -250,15 +266,28 @@ impl GatewayConfig {
                 c.split_once(':')
                     .is_some_and(|(id, secret)| !id.is_empty() && !secret.is_empty())
             };
-            if !pair(&i.credential) || !i.ddl_credential.as_deref().is_none_or(pair) {
+            if !pair(&i.credential)
+                || !i.ddl_credential.as_deref().is_none_or(pair)
+                || !i.maintenance_credential.as_deref().is_none_or(pair)
+            {
                 return Err(format!(
                     "database {}: iceberg credentials must be client_id:client_secret",
                     d.name
                 ));
             }
-            if i.ddl_credential.is_some() != i.engine_db.is_some() {
+            if i.maintenance_credential.is_some() && i.engine_db.is_none() {
                 return Err(format!(
-                    "database {}: ddl_credential and engine_db go together",
+                    "database {}: maintenance_credential needs engine_db",
+                    d.name
+                ));
+            }
+            if i.ddl_credential.is_some() && i.engine_db.is_none()
+                || i.engine_db.is_some()
+                    && i.ddl_credential.is_none()
+                    && i.maintenance_credential.is_none()
+            {
+                return Err(format!(
+                    "database {}: ddl_credential (or maintenance_credential) and engine_db go together",
                     d.name
                 ));
             }
@@ -497,6 +526,47 @@ mod tests {
         let c = GatewayConfig::parse(&ok).unwrap();
         assert_eq!(c.databases[0].iceberg.scope, "PRINCIPAL_ROLE:ALL");
         assert_eq!(c.roles[0].privileges.len(), 2);
+        assert_eq!(c.databases[0].iceberg.maintenance_workers, 1);
+
+        // Maintenance: its own principal with the engine database; a role
+        // maintains a table with `alter` (or `ownership`).
+        let maintained = with_privileges(
+            config(
+                "127.0.0.1:0",
+                &database(
+                    "",
+                    r#", "maintenance_credential": "mid:msecret", "engine_db": "host=db password=p",
+                       "maintenance_workers": 0"#,
+                ),
+            ),
+            r#"{"privilege": "alter", "on": "lake.sales.later"}"#,
+        );
+        let c = GatewayConfig::parse(&maintained).unwrap();
+        assert_eq!(c.databases[0].iceberg.maintenance_workers, 0);
+        assert_eq!(c.roles[0].privileges[0].privilege, "alter");
+        for (bad, says) in [
+            (
+                maintained.replacen(r#", "engine_db": "host=db password=p""#, "", 1),
+                "needs engine_db",
+            ),
+            (
+                maintained.replacen("mid:msecret", "msecret", 1),
+                "client_id:client_secret",
+            ),
+            (
+                maintained.replacen(r#""on": "lake.sales.later""#, r#""on": "lake.sales""#, 1),
+                "not on",
+            ),
+            // `OPERATE` is not grantable on a table (governance.md).
+            (
+                maintained.replacen(r#""privilege": "alter""#, r#""privilege": "operate""#, 1),
+                "is not create, alter, drop or ownership",
+            ),
+        ] {
+            let e = GatewayConfig::parse(&bad).err().unwrap();
+            assert!(e.contains(says), "{e}");
+            assert!(!e.contains("msecret") && !e.contains("password"), "{e}");
+        }
 
         for (bad, says) in [
             (
