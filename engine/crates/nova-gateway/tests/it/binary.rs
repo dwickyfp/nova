@@ -3238,6 +3238,10 @@ mod iceberg_stack {
         let script_path = path.with_extension("sql");
         std::fs::write(&script_path, script).unwrap();
         governed["governance"] = serde_json::json!(script_path);
+        governed["roles"] = serde_json::json!([]);
+        for user in governed["users"].as_array_mut().unwrap() {
+            user["roles"] = serde_json::json!([]);
+        }
         let (gateway, mut owner, mut reader) = clients(path, &governed).await;
         assert_eq!(query(&mut owner, &parent_read).await.unwrap(), ["25"]);
         assert!(query(&mut owner, &read).await.unwrap().is_empty());

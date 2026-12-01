@@ -369,6 +369,20 @@ impl IcebergSource {
         Ok(object.is_some_and(|o| o.kind == nova_objects::Kind::Table))
     }
 
+    /// Governance binds policies to field IDs even when the table has no readable snapshot yet.
+    pub(crate) async fn policy_schema(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> Result<Option<SchemaRef>> {
+        let Some(table) = self.load(namespace, name).await? else {
+            return Ok(None);
+        };
+        iceberg::arrow::schema_to_arrow_schema(table.metadata().current_schema())
+            .map(|schema| Some(Arc::new(schema)))
+            .map_err(|_| nova(unavailable("read the policy binding schema")))
+    }
+
     /// The table `namespace.name` as it is now; `None` if it does not exist.
     async fn open(
         self: &Arc<Self>,

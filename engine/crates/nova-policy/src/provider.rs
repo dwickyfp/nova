@@ -30,6 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
+use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::common::tree_node::{Transformed, TreeNode};
 use datafusion::common::{Column, TableReference};
 use datafusion::logical_expr::{Expr, LogicalPlan};
@@ -177,19 +178,43 @@ impl NovaPolicy {
     /// Compiles every policy against the tables `session` can read. The
     /// session plans only; it needs the tables, not a policy provider.
     pub async fn compile(governance: Governance, session: &NovaSession) -> Result<NovaPolicy> {
+        let mut schemas = BTreeMap::new();
+        for table in governance.governed_tables() {
+            let reference =
+                TableReference::full(table.0.as_str(), table.1.as_str(), table.2.as_str());
+            let provider = session
+                .context()
+                .table_provider(reference)
+                .await
+                .map_err(|_| {
+                    invalid(format!(
+                        "policy does not compile on table {}.{}.{}: the table cannot be read",
+                        table.0, table.1, table.2
+                    ))
+                })?;
+            schemas.insert(table, provider.schema());
+        }
+        Self::compile_schemas(governance, &schemas).await
+    }
+
+    /// Compiles against metadata supplied by the catalog, including a target with no published rows.
+    pub async fn compile_schemas(
+        governance: Governance,
+        schemas: &BTreeMap<TableName, SchemaRef>,
+    ) -> Result<Self> {
         let mut rows = BTreeMap::new();
         for (table, binding) in &governance.row_access {
             let policy = &governance.row_policies[&binding.policy];
             rows.insert(
                 table.clone(),
-                compile_policy(session, table, binding, policy, false).await?,
+                compile_policy(schemas, table, binding, policy, false).await?,
             );
         }
         let mut masks: BTreeMap<TableName, Vec<(String, Compiled)>> = BTreeMap::new();
         for (table, columns) in &governance.masks {
             for (column, binding) in columns {
                 let policy = &governance.masking_policies[&binding.policy];
-                let compiled = compile_policy(session, table, binding, policy, true).await?;
+                let compiled = compile_policy(schemas, table, binding, policy, true).await?;
                 masks
                     .entry(table.clone())
                     .or_default()
@@ -209,7 +234,7 @@ impl NovaPolicy {
 }
 
 async fn compile_policy(
-    session: &NovaSession,
+    schemas: &BTreeMap<TableName, SchemaRef>,
     table: &TableName,
     binding: &Binding,
     policy: &Policy,
@@ -235,18 +260,12 @@ async fn compile_policy(
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let reference = TableReference::full(table.0.as_str(), table.1.as_str(), table.2.as_str());
-    let schema = session
-        .context()
-        .table_provider(reference)
-        .await
-        .map_err(|_| {
-            invalid(format!(
-                "policy {} does not compile on table {}.{}.{}: the table cannot be read",
-                binding.policy, table.0, table.1, table.2
-            ))
-        })?
-        .schema();
+    let schema = schemas.get(table).ok_or_else(|| {
+        invalid(format!(
+            "policy {} does not compile on table {}.{}.{}: no schema",
+            binding.policy, table.0, table.1, table.2
+        ))
+    })?;
     // Compile over field IDs and types only. Startup has no reader identity or data grant.
     let compiler = NovaSession::new();
     compiler
@@ -285,7 +304,7 @@ async fn compile_policy(
     let mut compiled = Compiled {
         branches: vec![],
         otherwise: compile(body.otherwise.clone()).await?,
-        bound: bound_columns(&schema, table, binding)?,
+        bound: bound_columns(schema, table, binding)?,
     };
     for branch in &body.branches {
         let expr = compile(branch.result.clone()).await?;

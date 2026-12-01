@@ -433,18 +433,33 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         );
         sources.insert(d.name.clone(), source);
     }
-    // Catalog tables with a policy that exist now are seen now, so a policy
-    // that does not compile stops the start.
-    for table in grants.values().flat_map(|g| g.keys()) {
-        let parts: Vec<&str> = table.split('.').collect();
-        if let (true, Some(source)) = (readable.governs(table), sources.get(parts[0])) {
-            let catalog = IcebergDatabase(source.clone());
-            if let Some(schema) = catalog.schema(parts[1]) {
-                schema
-                    .table(parts[2])
-                    .await
-                    .map_err(|_| format!("table {table} cannot be opened"))?;
-            }
+    let mut bindings = governance
+        .as_ref()
+        .map(Governance::governed_tables)
+        .unwrap_or_default();
+    for name in grants
+        .values()
+        .flat_map(|g| g.keys())
+        .filter(|name| readable.governs(name))
+    {
+        if let [d, s, t] = name.split('.').collect::<Vec<_>>().as_slice() {
+            bindings.insert(((*d).to_owned(), (*s).to_owned(), (*t).to_owned()));
+        }
+    }
+    let mut policy_schemas = BTreeMap::new();
+    for (db, schema, table) in bindings {
+        let name = format!("{db}.{schema}.{table}");
+        let columns = if let Some(source) = sources.get(&db) {
+            source
+                .policy_schema(&schema, &table)
+                .await
+                .map_err(|_| format!("table {name} cannot be opened"))?
+        } else {
+            readable.columns(&name)
+        };
+        if let Some(columns) = columns {
+            readable.see(&name, &columns);
+            policy_schemas.insert((db, schema, table), columns);
         }
     }
 
@@ -570,7 +585,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
 
     let provider: Arc<dyn PolicyProvider> = match governance {
         Some(g) => {
-            let compiled = NovaPolicy::compile(g, &open())
+            let compiled = NovaPolicy::compile_schemas(g, &policy_schemas)
                 .await
                 .map_err(|e| format!("the governance policies do not compile: {}", e.message))?;
             for u in config.users.iter().filter(|u| u.enabled) {
