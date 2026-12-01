@@ -66,6 +66,7 @@ pub(crate) struct Dml {
     pub update: Option<RowUpdate>,
     /// New rows for the same commit, computed after every file was split.
     pub after: Option<AfterRewrite>,
+    pub write_base: Option<crate::producer::WriteBase>,
 }
 
 impl Dml {
@@ -75,6 +76,7 @@ impl Dml {
             pred,
             update,
             after: None,
+            write_base: None,
         }
     }
 }
@@ -165,8 +167,13 @@ async fn begin(
     table: &str,
     op: &str,
     mode: RowLevelMode,
+    base: Option<&crate::producer::WriteBase>,
 ) -> Result<(Txn, Vec<LiveEntry>, Vec<LiveEntry>)> {
     let mut txn = c.begin(table, op).await?;
+    if let Some(base) = base {
+        let checked = base.verify(&txn.base);
+        or_abort(c, &mut txn, checked).await?;
+    }
     let live = live_files(&txn.base).await;
     let live = or_abort(c, &mut txn, live).await?;
     let ok = row_level::check(txn.base.metadata(), mode, &live.deletes);
@@ -188,8 +195,14 @@ pub async fn insert_overwrite(
     table: &str,
     batches: Vec<RecordBatch>,
 ) -> Result<CommitReport> {
-    let (mut txn, data, deletes) =
-        begin(c, table, "insert-overwrite", RowLevelMode::CopyOnWrite).await?;
+    let (mut txn, data, deletes) = begin(
+        c,
+        table,
+        "insert-overwrite",
+        RowLevelMode::CopyOnWrite,
+        None,
+    )
+    .await?;
     overwrite(
         c,
         &mut txn,
@@ -266,10 +279,10 @@ async fn overwrite(
     data: Vec<LiveEntry>,
     deletes: Vec<LiveEntry>,
     batches: impl Stream<Item = Result<RecordBatch>> + Send,
-    refresh_base: Option<crate::producer::RefreshBase>,
+    write_base: Option<crate::producer::WriteBase>,
 ) -> Result<CommitReport> {
     let mut change = base_change(txn, Operation::Overwrite);
-    change.refresh_base = refresh_base;
+    change.write_base = write_base;
     let written = async {
         let mut events = ChangeSet::for_table(txn.base.metadata())?;
         if let Some(events) = &mut events {
@@ -344,9 +357,17 @@ fn record_matched(
 
 /// Copy-on-write DELETE (`update` = None) or UPDATE.
 async fn rewrite_cow(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitReport> {
-    let (mut txn, data, deletes) = begin(c, table, dml.op, RowLevelMode::CopyOnWrite).await?;
+    let (mut txn, data, deletes) = begin(
+        c,
+        table,
+        dml.op,
+        RowLevelMode::CopyOnWrite,
+        dml.write_base.as_ref(),
+    )
+    .await?;
     let lineage = is_v3(&txn);
     let mut change = base_change(&txn, Operation::Overwrite);
+    change.write_base = dml.write_base;
     let events = ChangeSet::for_table(txn.base.metadata());
     let mut events = or_abort(c, &mut txn, events).await?;
     let Dml {
@@ -403,7 +424,7 @@ async fn rewrite_cow(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRep
         return Err(Error::new(ErrorKind::DataInvalid, NO_ROWS_MATCHED));
     }
     publish(c, &mut txn, events, &mut change).await?;
-    c.commit(&mut txn, change).await
+    commit_dml(c, &mut txn, change).await
 }
 
 /// DELETE in the mode the table's `write.delete.mode` selects.
@@ -457,7 +478,14 @@ pub async fn update_cow(
 /// Merge-on-read DELETE (`update` = None) or UPDATE: v3 deletion vectors, or
 /// v2 position-delete files.
 async fn row_delta(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitReport> {
-    let (mut txn, data, deletes) = begin(c, table, dml.op, RowLevelMode::MergeOnRead).await?;
+    let (mut txn, data, deletes) = begin(
+        c,
+        table,
+        dml.op,
+        RowLevelMode::MergeOnRead,
+        dml.write_base.as_ref(),
+    )
+    .await?;
     let Dml {
         pred,
         update,
@@ -477,6 +505,7 @@ async fn row_delta(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRepor
             Operation::Delete
         },
     );
+    change.write_base = dml.write_base;
     let events = ChangeSet::for_table(txn.base.metadata());
     let mut events = or_abort(c, &mut txn, events).await?;
     let mut dvs = Vec::new();
@@ -588,7 +617,7 @@ async fn row_delta(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRepor
             .extend(c.write_local(&txn, "insert", false, inserted).await?);
     }
     publish(c, &mut txn, events, &mut change).await?;
-    c.commit(&mut txn, change).await
+    commit_dml(c, &mut txn, change).await
 }
 
 pub async fn delete_mor(c: &Coordinator, table: &str, pred: RowPredicate) -> Result<CommitReport> {
@@ -602,6 +631,29 @@ pub async fn update_mor(
     update: RowUpdate,
 ) -> Result<CommitReport> {
     row_delta(c, table, Dml::plain("update-mor", pred, Some(update))).await
+}
+
+async fn commit_dml(c: &Coordinator, txn: &mut Txn, change: Change) -> Result<CommitReport> {
+    let bound_merge = change.write_base.is_some();
+    let result = c.commit(txn, change).await;
+    let Err(error) = result else { return result };
+    if !bound_merge || txn.intent.state == crate::intent::TxnState::Open {
+        return Err(error);
+    }
+    // A failed metadata write can have committed. Classify the durable
+    // intent, including a known commit whose final cleanup failed.
+    use crate::intent::TxnState;
+    match c.store.get(&txn.intent.txn_id).await {
+        Ok(intent) if matches!(intent.state, TxnState::Done | TxnState::Committed) => {
+            Ok(crate::txn::report(&intent, 0))
+        }
+        Ok(intent) if matches!(intent.state, TxnState::Aborted | TxnState::Open) => Err(error),
+        _ => Err(err(format!(
+            "{}: {}",
+            crate::merge::OUTCOME_UNKNOWN,
+            txn.intent.txn_id
+        ))),
+    }
 }
 
 /// Runs a row-level change copy-on-write or merge-on-read.
@@ -620,7 +672,8 @@ pub(crate) async fn run_dml(
 
 /// Rewrites every live row into new files, keeping row lineage unchanged.
 pub async fn compact(c: &Coordinator, table: &str) -> Result<CommitReport> {
-    let (mut txn, data, deletes) = begin(c, table, "compact", RowLevelMode::CopyOnWrite).await?;
+    let (mut txn, data, deletes) =
+        begin(c, table, "compact", RowLevelMode::CopyOnWrite, None).await?;
     let lineage = is_v3(&txn);
     let mut rows = Vec::new();
     for entry in &data {

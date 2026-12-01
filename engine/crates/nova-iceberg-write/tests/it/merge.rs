@@ -15,6 +15,8 @@
 //! Run with `cargo test -p nova-iceberg-write --test it -- --ignored merge::`
 //! after setting up `engine/catalog-stack/`.
 
+mod recovery;
+
 use std::sync::Arc;
 
 use datafusion::arrow::array::{Array, AsArray, Int32Array, Int64Array, StringArray};

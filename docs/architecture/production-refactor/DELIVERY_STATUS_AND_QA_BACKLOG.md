@@ -66,6 +66,11 @@ The four read features already have native implementations.
 The [dialect research and acceptance cases](../native-engine/analytical-sql.md)
 identify the source revision, relevant PRs, example rows and error codes.
 
+The [MERGE writer acceptance tests](../../../engine/crates/nova-iceberg-write/tests/it/merge/recovery.rs)
+exercise an absent-key race, dropped requests, lost replies and recovery after
+another writer advances the table. The remaining gateway checks include
+resolving an uncertain outcome by query ID and mapping conflicts to SQLSTATE.
+
 W4/W5 below is the proposed integration and verification window. The
 [conformance registry](../../../engine/crates/nova-sql/conformance/registry.tsv)
 assigns closure of NSQL-DML-008/009/010 to B-W2 and NSQL-TT-008 to A-W3.
