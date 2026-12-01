@@ -40,6 +40,7 @@ in one JSON file, kept outside Git with the deployment's other files:
       "credential": "<client_id>:<client_secret>", "lake_root": "s3://lake/warehouse",
       "storage": {"s3.region": "us-east-1"},
       "ddl_credential": "<client_id>:<client_secret>",
+      "maintenance_credential": "<client_id>:<client_secret>",
       "engine_db": "host=pg dbname=nova_engine user=nova_engine password=<secret>"}}],
   "assertion_keys": {"app-2026-12": "<standard base64 Ed25519 public key>"},
   "users": [{"name": "alice", "roles": ["analyst"]},
@@ -48,7 +49,9 @@ in one JSON file, kept outside Git with the deployment's other files:
              "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}]},
             {"name": "builder", "grants": [{"table": "lake.sales.orders"}],
              "privileges": [{"privilege": "create", "on": "lake.sales"},
-                            {"privilege": "ownership", "on": "lake.sales.orders"}]}]
+                            {"privilege": "ownership", "on": "lake.sales.orders"}]},
+            {"name": "operator", "grants": [{"table": "lake.sales.orders"}],
+             "privileges": [{"privilege": "alter", "on": "lake.sales.orders"}]}]
 }
 ```
 
@@ -122,6 +125,19 @@ in one JSON file, kept outside Git with the deployment's other files:
   `ownership` on a table, which may not exist yet. Everything else is
   refused (`NOVA_PERMISSION_DENIED`) before the catalog is contacted. A
   database without `ddl_credential` takes no DDL.
+- Table maintenance (`ALTER TABLE t OPTIMIZE | EXPIRE SNAPSHOTS | REMOVE
+  ORPHAN FILES | REWRITE MANIFESTS [DRY RUN]` and `SHOW TABLE HEALTH`) needs
+  `maintenance_credential`, the catalog principal maintenance commits as,
+  and `engine_db`, which holds the durable job queue. A role needs `alter`
+  on the table for `OPTIMIZE`, `REWRITE MANIFESTS` and any `DRY RUN`, and
+  `ownership` for `EXPIRE SNAPSHOTS` and `REMOVE ORPHAN FILES` (destructive
+  actions need `OPERATE`, which is not grantable on a table). An action returns one row: a
+  queued job's ID (`QUEUED`, or `ALREADY_QUEUED` for an open job of the
+  same action), or a `DRY_RUN` report that changes nothing.
+  `maintenance_workers` (default 1) runs that many workers per database in
+  the gateway process; each applies the table's maintenance policy and the
+  safety floors. A database without `maintenance_credential` takes no
+  maintenance.
 - This static policy and principal list stand in for the Nova policy store
   and user store (W3).
 - The process prints `nova-gateway listening on <address>` once it accepts

@@ -790,8 +790,9 @@ mod iceberg_stack {
     use nova_iceberg_write::intent::{IntentStore, TxnState};
     use nova_iceberg_write::producer::Change;
     use nova_iceberg_write::rest::RestCommitPort;
+    use nova_iceberg_write::scheduler::{JobKind, JobState, MaintenanceScheduler};
     use nova_iceberg_write::txn::Coordinator;
-    use nova_testkit::catalog_stack::{CatalogStack, PLANNER, WRITER};
+    use nova_testkit::catalog_stack::{CatalogStack, MAINTENANCE, PLANNER, WRITER};
     use nova_testkit::write_support::{WRITE_NS, fresh_table, orders};
 
     const LAKE_WRITE: &str = "lake_write";
@@ -1076,6 +1077,118 @@ mod iceberg_stack {
         );
     }
 
+    /// Table maintenance through the gateway as `dee` (role operator, with
+    /// `ALTER` on `t`), on the engine table `table` (NSQL-MNT-001,
+    /// NSQL-MNT-004, NSQL-MNT-009): a role without the privilege is refused,
+    /// so is a destructive action without `OPERATE`; a dry run reports and
+    /// changes nothing, an action queues one job that the gateway's worker
+    /// runs, and `SHOW TABLE HEALTH` lists the table.
+    async fn maintenance(
+        dee: &mut FlightSqlServiceClient<Channel>,
+        bob: &mut FlightSqlServiceClient<Channel>,
+        jobs: &MaintenanceScheduler,
+        t: &str,
+        table: &str,
+    ) {
+        dee.handshake("dee", "dee-pw").await.unwrap();
+        let rewrite = format!("alter table {t} rewrite manifests");
+        assert_eq!(nova_code(bob, &rewrite).await, "NOVA_PERMISSION_DENIED");
+        // A role that reads nothing sees no health rows.
+        assert_eq!(query(bob, "show table health").await, Ok(vec![]));
+        assert!(jobs.jobs(table).await.unwrap().is_empty());
+
+        // Destructive maintenance needs OPERATE, which only the owner holds.
+        assert_eq!(
+            nova_code(
+                dee,
+                &format!("alter table {t} expire snapshots retain last 1")
+            )
+            .await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        // A dry run reports and queues nothing.
+        let dry = query(
+            dee,
+            &format!("alter table {t} expire snapshots retain last 1 dry run"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(dry.len(), 1);
+        assert!(dry[0].starts_with("DRY_RUN|NULL|{"), "{dry:?}");
+        assert!(jobs.jobs(table).await.unwrap().is_empty());
+
+        // An action queues one job; the same action while it is open is
+        // the same job.
+        let queued = query(dee, &rewrite).await.unwrap();
+        let fields: Vec<&str> = queued[0].split('|').collect();
+        assert_eq!((fields[0], fields[2]), ("QUEUED", "NULL"), "{queued:?}");
+        let job_id = fields[1].to_owned();
+        let open = jobs.jobs(table).await.unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(
+            (open[0].job_id.as_str(), open[0].kind),
+            (job_id.as_str(), JobKind::RewriteManifests)
+        );
+        if open[0].state == JobState::Pending {
+            let again = query(dee, &rewrite).await.unwrap();
+            assert!(
+                again[0] == format!("ALREADY_QUEUED|{job_id}|NULL")
+                    || again[0].starts_with("QUEUED|"),
+                "{again:?}"
+            );
+        }
+        // The gateway's worker runs it.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+        let done = loop {
+            let job = jobs
+                .jobs(table)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|j| j.job_id == job_id)
+                .unwrap();
+            if job.state.is_terminal() {
+                break job;
+            }
+            assert!(std::time::Instant::now() < deadline, "{job:?}");
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        };
+        assert_eq!(done.state, JobState::Succeeded, "{done:?}");
+        assert!(done.run_id.is_some(), "{done:?}");
+
+        // Health of the table the operator reads, in its database.
+        let (database, schema, name) = {
+            let mut parts = t.splitn(3, '.');
+            (
+                parts.next().unwrap(),
+                parts.next().unwrap(),
+                parts.next().unwrap(),
+            )
+        };
+        let health = query(dee, &format!("show table health in database {database}"))
+            .await
+            .unwrap();
+        assert_eq!(health.len(), 1, "{health:?}");
+        let h: Vec<&str> = health[0].split('|').collect();
+        assert_eq!((h[0], h[1], h[2]), (name, database, schema));
+        assert!(h[3].parse::<i64>().unwrap() > 0, "{health:?}");
+        assert!(h[4].parse::<i64>().unwrap() > 0, "{health:?}");
+        assert_eq!(
+            query(
+                dee,
+                &format!("show table health like '{name}' in schema {database}.{schema}")
+            )
+            .await
+            .map(|r| r.len()),
+            Ok(1)
+        );
+        // OPTIMIZE WHERE is refused before any job.
+        assert_eq!(
+            nova_code(dee, &format!("alter table {t} optimize where id > 0")).await,
+            "NOVA_FEATURE_UNSUPPORTED"
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore = "needs the catalog stack (engine/catalog-stack)"]
     async fn the_gateway_reads_iceberg_tables_with_vended_credentials() {
@@ -1122,6 +1235,7 @@ mod iceberg_stack {
             format!("lake.{WRITE_NS}.{parted}"),
         );
         let write = stack.catalog_config(WRITER);
+        let upkeep = stack.catalog_config(MAINTENANCE);
         let text = serde_json::json!({
             "listen": "127.0.0.1:0",
             "databases": [{"name": "lake", "iceberg": {
@@ -1130,6 +1244,7 @@ mod iceberg_stack {
                 "lake_root": stack.lake_root(),
                 "storage": {"s3.region": "us-east-1", "s3.path-style-access": "true"},
                 "ddl_credential": write.credential,
+                "maintenance_credential": upkeep.credential,
                 "engine_db": stack.engine_db_config()}}],
             "users": [
                 {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
@@ -1137,7 +1252,9 @@ mod iceberg_stack {
                 {"name": "bob", "salt": "0c0d", "password_sha256": password_hash("0c0d", "bob-pw"),
                  "default_role": "reader", "roles": ["reader"]},
                 {"name": "cy", "salt": "0e0f", "password_sha256": password_hash("0e0f", "cy-pw"),
-                 "default_role": "builder", "roles": ["builder"]}
+                 "default_role": "builder", "roles": ["builder"]},
+                {"name": "dee", "salt": "1a1b", "password_sha256": password_hash("1a1b", "dee-pw"),
+                 "default_role": "operator", "roles": ["operator"]}
             ],
             "roles": [
                 {"name": "analyst", "grants": [{"table": t,
@@ -1146,7 +1263,9 @@ mod iceberg_stack {
                 {"name": "builder", "grants": [{"table": m}],
                  "privileges": [{"privilege": "create", "on": format!("lake.{WRITE_NS}")},
                                 {"privilege": "ownership", "on": m},
-                                {"privilege": "ownership", "on": p}]}
+                                {"privilege": "ownership", "on": p}]},
+                {"name": "operator", "grants": [{"table": t}],
+                 "privileges": [{"privilege": "alter", "on": t}]}
             ]
         });
         let path = dir.join("gateway.json");
@@ -1328,6 +1447,17 @@ mod iceberg_stack {
             &writer,
             &m,
             &p,
+        )
+        .await;
+
+        maintenance(
+            &mut FlightSqlServiceClient::new(channel.clone()),
+            &mut bob,
+            &MaintenanceScheduler::connect(&stack.engine_db_config())
+                .await
+                .unwrap(),
+            &t,
+            &table,
         )
         .await;
 
