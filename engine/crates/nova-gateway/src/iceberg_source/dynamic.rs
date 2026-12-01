@@ -368,13 +368,12 @@ impl IcebergDdl {
                 .map_err(|_| unverifiable())?,
         );
         let fields = session.dynamic_output_fields(&prepared.plan)?;
+        let declared = columns.as_array().ok_or_else(unverifiable)?;
         if output.fields().len() != fields.len()
-            || columns.as_array().map(Vec::len) != Some(output.fields().len())
-            || output
-                .fields()
-                .iter()
-                .zip(&fields)
-                .any(|(target, value)| target.data_type() != value.data_type())
+            || declared.len() != fields.len()
+            || declared.iter().zip(&fields).any(|(column, field)| {
+                column["type"].as_str() != Some(&nova_sql::plan::types::type_name(field))
+            })
         {
             return Err(NovaError::new(
                 ErrorCode::TypeMismatch,
@@ -443,7 +442,28 @@ impl IcebergDdl {
                 return Err(invalid("refresh policy changed during execution"));
             }
             let batch = batch.map_err(|_| invalid("refresh source stream failed"))?;
-            arrow::record_batch::RecordBatch::try_new(output.clone(), batch.columns().to_vec())
+            // The declared column list binds by position. Iceberg and DataFusion
+            // can represent the same SQL type with different Arrow arrays.
+            if batch.num_columns() != fields.len() {
+                return Err(invalid("refresh result column count changed"));
+            }
+            let columns = batch
+                .columns()
+                .iter()
+                .zip(output.fields())
+                .map(|(column, field)| {
+                    arrow::compute::cast_with_options(
+                        column,
+                        field.data_type(),
+                        &arrow::compute::CastOptions {
+                            safe: false,
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(|_| invalid("refresh result column cannot be stored"))
+                })
+                .collect::<iceberg::Result<Vec<_>>>()?;
+            arrow::record_batch::RecordBatch::try_new(output.clone(), columns)
                 .map_err(|_| invalid("refresh result batch did not match target schema"))
         });
         let occurrence = uuid::Uuid::parse_str(&claim.id).map_err(|_| unverifiable())?;

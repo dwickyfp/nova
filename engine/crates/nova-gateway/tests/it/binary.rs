@@ -3195,8 +3195,17 @@ mod iceberg_stack {
             .unwrap();
         query(&mut owner,&format!("CREATE DYNAMIC TABLE {parent} TARGET_LAG = DOWNSTREAM AS SELECT SUM(amount) AS total FROM {source}")).await.unwrap();
         visible(&mut reader, &parent_read, "25").await;
-        query(&mut owner,&format!("CREATE DYNAMIC TABLE {nested} TARGET_LAG = DOWNSTREAM AS SELECT total FROM {parent}")).await.unwrap();
+        let create_nested = format!(
+            "CREATE DYNAMIC TABLE {nested} (total, label) TARGET_LAG = DOWNSTREAM AS SELECT total, CAST(total AS VARCHAR) AS formatted FROM {parent}"
+        );
+        query(&mut owner, &create_nested).await.unwrap();
         visible(&mut reader, &read, "25").await;
+        assert_eq!(
+            query(&mut reader, &format!("SELECT label FROM {nested}"))
+                .await
+                .unwrap(),
+            ["25"]
+        );
         drop(gateway);
 
         let mut revoked = settings.clone();
