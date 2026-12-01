@@ -28,6 +28,8 @@ name = "nova-dr"
 path = "src/main.rs"
 
 [dev-dependencies]
+datafusion = { workspace = true }
+tempfile = "3"
 nova-testkit = { path = "../nova-testkit" }
 
 [lints]
