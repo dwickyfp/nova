@@ -279,3 +279,13 @@ Print coverage per family with:
 ```sh
 cargo test -p nova-sql --test it conformance_registry::coverage_report -- --nocapture
 ```
+
+The registry has no reason column, so these IDs record why they stay open
+here:
+
+- NSQL-NAME-003 (`A-W5`): creating a database is control-plane
+  provisioning, which does not exist yet.
+- NSQL-FN-006 (`A-W5`): the engine has no result cache, so there is no
+  reuse for a volatile function to disable. The case closes with the cache.
+- NSQL-VAL-007 (`frontend`, `A-W4`): the `AT`/`BEFORE` and `SAMPLE` halves
+  are checked on the plan; the `CHANGES` half waits for streams.

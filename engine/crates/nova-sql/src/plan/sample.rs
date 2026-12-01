@@ -170,8 +170,11 @@ impl VisitorMut for Lower {
             ));
             return ControlFlow::Break(());
         };
-        // The outer alias keeps the name the query uses for the table.
-        let outer = match user_alias.take() {
+        // The outer alias keeps the name the query uses for the table. The
+        // table keeps it too, so nothing above its scan names the scan
+        // itself: a per-statement table (time travel, information_schema)
+        // gets its own name back after planning.
+        let outer = match user_alias.clone() {
             Some(a) => a,
             None => {
                 let last = match name.0.last() {
@@ -186,6 +189,10 @@ impl VisitorMut for Lower {
                 }
             }
         };
+        *user_alias = Some(TableAlias {
+            columns: vec![],
+            ..outer.clone()
+        });
         let n = self.samples.len();
         self.samples.push(spec);
         let table = std::mem::replace(
