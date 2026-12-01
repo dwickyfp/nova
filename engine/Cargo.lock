@@ -3523,6 +3523,7 @@ version = "0.0.0"
 dependencies = [
  "futures",
  "iceberg",
+ "nova-gateway",
  "nova-iceberg",
  "nova-iceberg-write",
  "nova-testkit",

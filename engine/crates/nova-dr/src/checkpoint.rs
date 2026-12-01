@@ -12,7 +12,7 @@ use crate::stack::{POLARIS_DB, Stack};
 use crate::{Result, fail, sha256, sha256_file};
 
 /// The manifest's format.
-pub const FORMAT: &str = "nova-dr-checkpoint/1";
+pub const FORMAT: &str = "nova-dr-checkpoint/2";
 pub const MANIFEST: &str = "manifest.json";
 pub const MANIFEST_DIGEST: &str = "manifest.sha256";
 pub(crate) const ENGINE_DUMP: &str = "engine.dump";
@@ -138,10 +138,18 @@ pub(crate) struct EngineState {
     pub(crate) leased: Vec<(String, String)>,
     /// (transaction ID, table, state) of unfinished write intents.
     pub(crate) unresolved: Vec<(String, String, String)>,
-    pub(crate) migrations: Vec<String>,
     pub(crate) counts: BTreeMap<String, i64>,
     /// (stream ID, source table UUID, offset snapshot ID).
     pub(crate) streams: Vec<(String, String, Option<i64>)>,
+}
+
+pub(crate) async fn migrations(reader: &Reader<'_>) -> Result<Vec<String>> {
+    Ok(reader
+        .rows("SELECT name FROM nova_engine.schema_migrations ORDER BY name")
+        .await?
+        .into_iter()
+        .map(|mut row| row.remove(0))
+        .collect())
 }
 
 pub(crate) async fn engine_state(r: &Reader<'_>, scope: &Scope) -> Result<EngineState> {
@@ -177,9 +185,6 @@ pub(crate) async fn engine_state(r: &Reader<'_>, scope: &Scope) -> Result<Engine
         .filter(|row| scope.contains(&row[1]))
         .map(|row| (row[0].clone(), row[1].clone(), row[2].clone()))
         .collect();
-    let migrations = one(r
-        .rows("SELECT name FROM nova_engine.schema_migrations ORDER BY 1")
-        .await?);
     let streams = r
         .rows(
             "SELECT stream_id::text, source_table_uuid::text, offset_snapshot_id::text
@@ -193,7 +198,6 @@ pub(crate) async fn engine_state(r: &Reader<'_>, scope: &Scope) -> Result<Engine
         live_instances,
         leased,
         unresolved,
-        migrations,
         counts: row_counts(r).await?,
         streams,
     })
@@ -276,7 +280,7 @@ pub(crate) fn stream_findings(
         .collect()
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -316,9 +320,16 @@ pub async fn checkpoint(stack: &Stack, scope: &Scope, out: &Path) -> Result<Valu
     // are exactly what the dumps hold.
     let engine = stack.engine_owner().await?;
     let polaris = stack.polaris_owner().await?;
+    let recovery_point_ms = now_ms();
     let engine_snapshot = exported(&engine).await?;
     let catalog_snapshot = exported(&polaris).await?;
-    let state = engine_state(&Reader::Tcp(&engine), scope).await?;
+    let reader = Reader::Tcp(&engine);
+    let applied = migrations(&reader).await?;
+    let unknown = nova_gateway::schema_version::unknown(&applied);
+    if !unknown.is_empty() {
+        return Err(fail(nova_gateway::schema_version::refusal(&unknown)));
+    }
+    let state = engine_state(&reader, scope).await?;
     if state.live_instances > 0 {
         return Err(fail(format!(
             "not quiesced: {} gateway instance(s) are live; stop them first",
@@ -353,7 +364,7 @@ pub async fn checkpoint(stack: &Stack, scope: &Scope, out: &Path) -> Result<Valu
     // The scoped tables as of the snapshot, walked from that metadata.
     let catalog = nova_iceberg::catalog::connect_vending(&stack.catalog()?)
         .await
-        .map_err(|e| fail(format!("the catalog cannot be reached: {e}")))?;
+        .map_err(|_| fail("the catalog reader could not connect"))?;
     let mut tables = Vec::new();
     let mut lines = Vec::new();
     let mut by_uuid = BTreeMap::new();
@@ -369,7 +380,7 @@ pub async fn checkpoint(stack: &Stack, scope: &Scope, out: &Path) -> Result<Valu
                         checked.wrong_size.len()
                     ));
                 }
-                lines.extend(files.lines());
+                lines.extend(files.lines(&checked));
                 by_uuid.insert(files.uuid.clone(), files.snapshot_ids.clone());
                 tables.push(files.summary(&checked));
             }
@@ -406,6 +417,8 @@ pub async fn checkpoint(stack: &Stack, scope: &Scope, out: &Path) -> Result<Valu
         "format": FORMAT,
         "checkpoint_id": uuid::Uuid::now_v7().to_string(),
         "created_at_ms": now_ms(),
+        "recovery_point_ms": recovery_point_ms,
+        "keys": stack.key_inventory(),
         "mode": "quiesced",
         "tool_version": env!("CARGO_PKG_VERSION"),
         "scope": scope.to_json(),
@@ -418,7 +431,7 @@ pub async fn checkpoint(stack: &Stack, scope: &Scope, out: &Path) -> Result<Valu
             "sha256": sha256_file(&engine_dump).await?,
             "bytes": size(&engine_dump),
             "entries": engine_entries,
-            "schema_migrations": state.migrations,
+            "schema_migrations": applied,
             "row_counts": state.counts,
         },
         "catalog_db": {

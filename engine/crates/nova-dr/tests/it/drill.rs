@@ -70,6 +70,7 @@ async fn owner(stack: &CatalogStack) -> tokio_postgres::Client {
 async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
     let stack = CatalogStack::load();
     let dr = Stack::load(&CatalogStack::dir(), None).await.unwrap();
+    let container = dr.database_container();
     let writer = catalog::connect(&stack.catalog_config(WRITER))
         .await
         .unwrap();
@@ -79,12 +80,6 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
             .create_namespace(&ns, Default::default())
             .await
             .unwrap();
-    }
-    // Tables an interrupted run of this test left behind.
-    for t in writer.list_tables(&ns).await.unwrap() {
-        if t.name().starts_with("dr_") {
-            let _ = writer.drop_table(&t).await;
-        }
     }
     let id = uuid::Uuid::now_v7().simple().to_string();
     let name = format!("dr_{id}");
@@ -156,7 +151,29 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
     );
 
     // DR-003/DR-004/INTEG-003: the restore is VERIFIED into scratch DBs.
-    let r = nova_dr::restore(&dr, &dir, drill).await.unwrap();
+    let before = m["recovery_point_ms"].as_u64().unwrap() - 1;
+    assert!(
+        nova_dr::restore::restore_at(&dr, &dir, drill, before)
+            .await
+            .unwrap_err()
+            .0
+            .contains("precedes")
+    );
+    assert!(!dr_exists(&dr, drill).await);
+    let incident = m["recovery_point_ms"].as_u64().unwrap() + 7000;
+    let r = nova_dr::restore::restore_at(&dr, &dir, drill, incident)
+        .await
+        .unwrap();
+    assert_eq!(r["rpo_ms"], 7000);
+    assert_eq!(r["confirmed_snapshots"][&table], t["current_snapshot"]);
+    assert!(t["current_snapshot"]["id"].is_i64());
+    assert!(
+        m["keys"]["credential_references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "NOVA_PLANNER_CLIENT_SECRET")
+    );
     let cleanup = nova_dr::discard(&dr, drill);
     assert_eq!(r["status"], "VERIFIED", "{r:#}");
     assert_eq!(
@@ -184,7 +201,101 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
             .0
             .contains("already exists")
     );
+    // Upgrade this restored copy only. Capture the incompatible schema in
+    // a dump and prove the older verifier holds before reading changed tables.
+    let upgraded_dir = scratch("upgrade");
+    std::fs::create_dir(&upgraded_dir).unwrap();
+    for file in ["polaris.dump", "inventory.tsv"] {
+        std::fs::copy(dir.join(file), upgraded_dir.join(file)).unwrap();
+    }
+    let engine_db = r["databases"]["engine"].as_str().unwrap();
+    let pg = |args: &[&str]| {
+        std::process::Command::new("docker")
+            .arg("exec")
+            .arg(container)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let migrated = pg(&[
+        "psql",
+        "-U",
+        "catalog_admin",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-d",
+        engine_db,
+        "-c",
+        "BEGIN; INSERT INTO nova_engine.schema_migrations(name) VALUES ('nova-gateway/9999_future.sql'); ALTER TABLE nova_engine.gateway_instances RENAME TO future_instances; COMMIT",
+    ]);
+    assert!(migrated.status.success());
+    let dump = pg(&["pg_dump", "-U", "catalog_admin", "-Fc", "-d", engine_db]);
+    assert!(dump.status.success());
+    use sha2::{Digest, Sha256};
+    let digest = |data: &[u8]| format!("{:x}", Sha256::digest(data));
+    let mut upgraded = m.clone();
+    let ledger = upgraded["engine_db"]["schema_migrations"]
+        .as_array_mut()
+        .unwrap();
+    ledger.push("nova-gateway/9999_future.sql".into());
+    ledger.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    let num_migrations = ledger.len();
+    let counts = upgraded["engine_db"]["row_counts"].as_object_mut().unwrap();
+    counts.insert(
+        "nova_engine.schema_migrations".into(),
+        num_migrations.into(),
+    );
+    let instances = counts.remove("nova_engine.gateway_instances").unwrap();
+    counts.insert("nova_engine.future_instances".into(), instances);
+    upgraded["engine_db"]["bytes"] = dump.stdout.len().into();
+    upgraded["engine_db"]["sha256"] = digest(&dump.stdout).into();
+    std::fs::write(upgraded_dir.join("engine.dump"), dump.stdout).unwrap();
+    let text = serde_json::to_vec(&upgraded).unwrap();
+    std::fs::write(upgraded_dir.join("manifest.sha256"), digest(&text)).unwrap();
+    std::fs::write(upgraded_dir.join("manifest.json"), text).unwrap();
     cleanup.await.unwrap();
+    let newer = nova_dr::restore(&dr, &upgraded_dir, drill).await.unwrap();
+    assert_eq!(newer["status"], "SAFE_HOLD");
+    assert_eq!(check(&newer, "engine migrations")["ok"], true);
+    assert_eq!(
+        check(&newer, "gateway schema compatibility")["detail"],
+        serde_json::json!(["nova-gateway/9999_future.sql"])
+    );
+    nova_dr::discard(&dr, drill).await.unwrap();
+    let recovered = nova_dr::restore(&dr, &dir, drill).await.unwrap();
+    assert_eq!(recovered["status"], "VERIFIED");
+    nova_dr::discard(&dr, drill).await.unwrap();
+    // A v1 checkpoint has a valid inventory but no content digests.
+    let legacy = std::fs::read_to_string(dir.join("inventory.tsv"))
+        .unwrap()
+        .lines()
+        .map(|line| line.rsplit_once('\t').unwrap().0)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut v1 = m.clone();
+    v1["format"] = "nova-dr-checkpoint/1".into();
+    v1.as_object_mut().unwrap().remove("recovery_point_ms");
+    v1["catalog"]["inventory_sha256"] = digest(legacy.as_bytes()).into();
+    let text = serde_json::to_vec(&v1).unwrap();
+    std::fs::copy(dir.join("engine.dump"), upgraded_dir.join("engine.dump")).unwrap();
+    std::fs::write(upgraded_dir.join("inventory.tsv"), legacy).unwrap();
+    std::fs::write(upgraded_dir.join("manifest.sha256"), digest(&text)).unwrap();
+    std::fs::write(upgraded_dir.join("manifest.json"), text).unwrap();
+    let held = nova_dr::restore(&dr, &upgraded_dir, drill).await.unwrap();
+    assert_eq!(held["status"], "SAFE_HOLD");
+    assert_eq!(check(&held, "checkpoint content digests")["ok"], false);
+    nova_dr::discard(&dr, drill).await.unwrap();
+    std::fs::remove_dir_all(upgraded_dir).unwrap();
+
+    let rotation = std::process::Command::new("python3")
+        .arg("-I")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/it/rotation.py"))
+        .arg(env!("CARGO_BIN_EXE_nova-dr"))
+        .arg(CatalogStack::dir())
+        .arg(&dir)
+        .status()
+        .unwrap();
+    assert!(rotation.success(), "Polaris rotation drill failed");
     // A name that is not a scratch name is refused before anything runs.
     for bad in ["../x", "Nova_Engine", ""] {
         assert!(nova_dr::restore(&dr, &dir, bad).await.is_err(), "{bad}");
@@ -199,16 +310,37 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
             path.ends_with(".parquet").then(|| path.to_owned())
         })
         .unwrap();
-    catalog::connect_vending(&stack.catalog_config(WRITER))
+    let table_io = catalog::connect_vending(&stack.catalog_config(WRITER))
         .await
         .unwrap()
         .load_table(&ident)
         .await
         .unwrap()
         .file_io()
-        .delete(&lost)
+        .clone();
+    let mut corrupt = table_io
+        .new_input(&lost)
+        .unwrap()
+        .read()
+        .await
+        .unwrap()
+        .to_vec();
+    corrupt[0] ^= 1;
+    table_io
+        .new_output(&lost)
+        .unwrap()
+        .write(corrupt.into())
         .await
         .unwrap();
+    let damaged = nova_dr::restore(&dr, &dir, drill).await.unwrap();
+    nova_dr::discard(&dr, drill).await.unwrap();
+    assert_eq!(damaged["status"], "SAFE_HOLD");
+    assert!(damaged["rpo_ms"].is_null());
+    assert_eq!(
+        check(&damaged, "storage reachability")["detail"]["unreachable"],
+        serde_json::json!([format!("{table}: content digest mismatch {lost}")])
+    );
+    table_io.delete(&lost).await.unwrap();
     let diverged = nova_dr::restore(&dr, &dir, drill).await;
     nova_dr::discard(&dr, drill).await.unwrap();
     let diverged = diverged.unwrap();
@@ -217,7 +349,7 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
     assert_eq!(storage["ok"], false);
     assert_eq!(
         storage["detail"]["unreachable"],
-        serde_json::json!([format!("{table}: missing {lost}")])
+        serde_json::json!([format!("{table}: missing or unreadable {lost}")])
     );
     assert_eq!(check(&diverged, "catalog table metadata")["ok"], true);
 

@@ -11,6 +11,7 @@ autotests = false
 
 [dependencies]
 iceberg = { workspace = true }
+nova-gateway = { path = "../nova-gateway" }
 nova-iceberg = { path = "../nova-iceberg" }
 # Change-record artifacts a retained snapshot needs (changes::referenced_artifacts).
 nova-iceberg-write = { path = "../nova-iceberg-write" }
