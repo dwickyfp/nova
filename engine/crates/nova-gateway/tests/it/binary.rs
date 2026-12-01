@@ -13,8 +13,10 @@ use arrow::datatypes::{DataType, Field, Schema};
 use arrow::util::display::{ArrayFormatter, FormatOptions};
 use arrow_flight::sql::client::FlightSqlServiceClient;
 use arrow_flight::sql::{CommandGetDbSchemas, CommandGetTables};
+use arrow_flight::{Action, CancelFlightInfoRequest, CancelFlightInfoResult, CancelStatus};
 use datafusion::parquet::arrow::ArrowWriter;
 use futures::TryStreamExt;
+use prost::Message;
 use sha2::{Digest, Sha256};
 use tonic::Code;
 use tonic::transport::Channel;
@@ -2583,6 +2585,21 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
         query(&mut alice, "select name from emp").await.unwrap();
         query(&mut alice, "select name from emp").await.unwrap();
         assert!(query(&mut alice, "select nope from emp").await.is_err());
+        // A result cancelled before it is read.
+        let info = alice
+            .execute("select name from emp".into(), None)
+            .await
+            .unwrap();
+        let cancel = CancelFlightInfoRequest { info: Some(info) };
+        let results: Vec<_> = alice
+            .do_action(Action::new("CancelFlightInfo", cancel.encode_to_vec()))
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        let result = CancelFlightInfoResult::decode(results[0].body.clone()).unwrap();
+        assert_eq!(result.status, CancelStatus::Cancelled as i32);
         let mut bob = FlightSqlServiceClient::new(channel.clone());
         bob.handshake("bob", "bob-pw").await.unwrap();
         assert_eq!(
@@ -2596,12 +2613,13 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
     let (status, body) = http_get(&metrics, "/metrics");
     assert_eq!(status, "HTTP/1.1 200 OK");
     for line in [
-        "nova_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 2",
+        "nova_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 3",
         "nova_gateway_statements_total{role=\"analyst\",outcome=\"error\"} 1",
         "nova_gateway_statements_total{role=\"reader\",outcome=\"error\"} 1",
         "nova_gateway_statement_errors_total{role=\"reader\",code=\"NOVA_PERMISSION_DENIED\"} 1",
-        "nova_gateway_statement_seconds_count{role=\"analyst\"} 3",
-        "nova_gateway_statement_seconds_bucket{role=\"analyst\",le=\"+Inf\"} 3",
+        "nova_gateway_statement_seconds_count{role=\"analyst\"} 4",
+        "nova_gateway_statement_seconds_bucket{role=\"analyst\",le=\"+Inf\"} 4",
+        "nova_gateway_statements_cancelled_total{reason=\"client\"} 1",
         "nova_gateway_sign_ins_total{method=\"basic\",outcome=\"ok\"} 2",
         "nova_gateway_sign_ins_total{method=\"basic\",outcome=\"refused\"} 1",
         "nova_gateway_sessions_active 2",
@@ -2635,7 +2653,16 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
             .count()
     };
     assert_eq!((of("sign_in", "ok"), of("sign_in", "refused")), (2, 1));
-    assert_eq!((of("statement", "ok"), of("statement", "error")), (2, 2));
+    assert_eq!((of("statement", "ok"), of("statement", "error")), (3, 2));
+    let cancelled = records
+        .iter()
+        .find(|r| r["event"] == "statement" && r["outcome"] == "cancelled")
+        .unwrap();
+    assert_eq!(cancelled["principal"], "alice");
+    assert_eq!(cancelled["reason"], "client");
+    assert_eq!(cancelled["pool"], "default");
+    assert_eq!(cancelled["query_id"].as_str().unwrap().len(), 36);
+    assert_eq!(of("statement", "cancelled"), 1);
     let denied = records
         .iter()
         .find(|r| r["event"] == "statement" && r["principal"] == "bob")

@@ -85,7 +85,8 @@ in one JSON file, kept outside Git with the deployment's other files:
   audit record.
 - Audit: one JSON object per line on stderr after `nova-gateway audit: `,
   for each sign-in, statement and session close. Fields: `ts_ms`, `event`
-  (`sign_in`, `statement`, `session_closed`), `outcome`, and where they
+  (`sign_in`, `statement`, `session_closed`), `outcome` (a statement stopped
+  before its rows were read is `cancelled`, with its `reason`), and where they
   apply `principal`, `role`, `session` (a random session ID, not the
   token), `nova_session`, `scv` and `purpose` (from the assertion),
   `method` (`basic` or `assertion`), `query_id`, `code` and `sqlstate` of a
@@ -98,7 +99,8 @@ in one JSON file, kept outside Git with the deployment's other files:
   `nova_gateway_statement_errors_total{role,code}`, the latency histogram
   `nova_gateway_statement_seconds{role}` (until the result is ready to
   read), `nova_gateway_sign_ins_total{method,outcome}` and
-  `nova_gateway_sessions_active`, and per workload pool
+  `nova_gateway_sessions_active`,
+  `nova_gateway_statements_cancelled_total{reason}`, and per workload pool
   `nova_gateway_pool_running{pool}`, `nova_gateway_pool_queued{pool}`,
   `nova_gateway_pool_rejected_total{pool,reason}` (`queue_full`,
   `queue_timeout`), `nova_gateway_pool_timeouts_total{pool}`,
@@ -195,6 +197,18 @@ in one JSON file, kept outside Git with the deployment's other files:
   statement of one session waits for that session's previous one, so a
   session whose unread result holds the pool's only place cannot run
   another until it reads or drops it.
+- Cancelling: Flight SQL `CancelFlightInfo` (and the older `CancelQuery`
+  action) with a statement's `FlightInfo` cancels it from any session of
+  the same principal while its rows are kept or being read. Kept rows are
+  dropped at once; rows being read end at the next read with
+  `NOVA_QUERY_CANCELLED`; either way the statement's pool place is freed.
+  A statement of another principal, or one whose rows are all read, is
+  `NOT_FOUND`, so a handle reveals nothing. Closing a session cancels its
+  statements, and a client that goes away while its statement waits,
+  plans or streams stops it too. Each is audited as `statement` /
+  `cancelled` and counted, with the reason `client`, `session_closed`,
+  `timeout`, `evicted` (a session keeping more than 8 unread results) or
+  `disconnected`.
 - This static policy and principal list stand in for the Nova policy store
   and user store (W3).
 - The process prints `nova-gateway listening on <address>` once it accepts

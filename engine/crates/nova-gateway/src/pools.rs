@@ -36,6 +36,7 @@ use nova_sql::error::{ErrorCode, NovaError, Result};
 use nova_sql::plan::RowStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use crate::cancel::Cancel;
 use crate::config::PoolConfig;
 
 /// The pool every user without a configured pool is in.
@@ -203,13 +204,29 @@ impl Admission {
         timed_out()
     }
 
-    /// `rows`, holding this place until they end, fail or are dropped, and
+    /// `rows`, holding this place until they end or are dropped, and
     /// stopped at `deadline`.
     pub fn hold(self, rows: RowStream, deadline: Option<tokio::time::Instant>) -> RowStream {
+        self.hold_with(rows, deadline, Arc::default(), |_| {})
+    }
+
+    /// [`Admission::hold`], also stopped when `cancel` is cancelled.
+    /// `stopped` is called once with the reason (see [`crate::cancel`]) if
+    /// the rows stop before their end: cancelled, timed out, or dropped
+    /// unread.
+    pub fn hold_with(
+        self,
+        rows: RowStream,
+        deadline: Option<tokio::time::Instant>,
+        cancel: Arc<Cancel>,
+        stopped: impl FnOnce(&'static str) + Send + 'static,
+    ) -> RowStream {
         Box::pin(Held {
             rows: Some(rows),
             admission: Some(self),
             deadline: deadline.map(|d| Box::pin(tokio::time::sleep_until(d))),
+            cancel,
+            stopped: Some(Box::new(stopped)),
         })
     }
 }
@@ -221,10 +238,35 @@ fn timed_out() -> NovaError {
     )
 }
 
+type Stopped = Box<dyn FnOnce(&'static str) + Send>;
+
 struct Held {
     rows: Option<RowStream>,
     admission: Option<Admission>,
     deadline: Option<Pin<Box<tokio::time::Sleep>>>,
+    cancel: Arc<Cancel>,
+    stopped: Option<Stopped>,
+}
+
+impl Held {
+    /// Stops the plan, frees the place and reports why.
+    fn stop(&mut self, reason: &'static str) {
+        self.rows = None;
+        self.admission = None;
+        if let Some(stopped) = self.stopped.take() {
+            stopped(reason);
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // Dropped before the end: cancelled while kept, or the client left.
+        if self.rows.is_some() {
+            let reason = self.cancel.reason().unwrap_or(crate::cancel::DISCONNECTED);
+            self.stop(reason);
+        }
+    }
 }
 
 impl Stream for Held {
@@ -234,27 +276,33 @@ impl Stream for Held {
         if self.rows.is_none() {
             return Poll::Ready(None);
         }
-        // The deadline first, so a statement that keeps producing rows is
-        // stopped too.
+        // Cancellation and the deadline first, so a statement that keeps
+        // producing rows is stopped too.
+        if let Some(reason) = self.cancel.poll(cx) {
+            self.stop(reason);
+            return Poll::Ready(Some(Err(crate::cancel::cancelled())));
+        }
         if let Some(deadline) = self.deadline.as_mut()
             && deadline.as_mut().poll(cx).is_ready()
         {
-            // Stop the plan and free the place; report it once.
-            self.rows = None;
+            self.cancel.cancel(crate::cancel::TIMEOUT);
             let err = self
                 .admission
-                .take()
+                .as_ref()
                 .map_or_else(timed_out, |a| a.timed_out());
+            self.stop(crate::cancel::TIMEOUT);
             return Poll::Ready(Some(Err(err)));
         }
         let Some(rows) = self.rows.as_mut() else {
             return Poll::Ready(None);
         };
         if let Poll::Ready(item) = rows.as_mut().poll_next(cx) {
-            if item.is_none() {
-                // Done: free the place and the plan at once.
+            if !matches!(item, Some(Ok(_))) {
+                // Done or failed, which ends the statement: free the place
+                // and the plan at once.
                 self.rows = None;
                 self.admission = None;
+                self.stopped = None;
             }
             return Poll::Ready(item);
         }
@@ -513,6 +561,140 @@ mod tests {
         let rows: RowStream = Box::pin(futures::stream::pending());
         drop(p.admit().await.unwrap().hold(rows, None));
         p.admit().await.unwrap();
+    }
+
+    /// Reasons reported by held rows, in order.
+    fn recorder() -> (
+        Arc<std::sync::Mutex<Vec<&'static str>>>,
+        impl FnOnce(&'static str) + Send + 'static,
+    ) {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = {
+            let seen = seen.clone();
+            move |r| seen.lock().unwrap().push(r)
+        };
+        (seen, record)
+    }
+
+    fn one_row() -> arrow::array::RecordBatch {
+        arrow::array::RecordBatch::try_from_iter([(
+            "v",
+            Arc::new(arrow::array::Int32Array::from(vec![1])) as arrow::array::ArrayRef,
+        )])
+        .unwrap()
+    }
+
+    /// Cancelled rows end with `NOVA_QUERY_CANCELLED` at the next read, once,
+    /// free the place and report the reason; rows read to the end or ending
+    /// in an error report nothing; rows dropped unread report why.
+    #[tokio::test]
+    async fn held_rows_stop_and_say_why() {
+        use crate::cancel::{CLIENT, DISCONNECTED, EVICTED, TIMEOUT};
+        let p = pool(1, 0, 0);
+        // Cancelled while being read: rows keep coming until then.
+        let (seen, record) = recorder();
+        let cancel = Arc::new(Cancel::default());
+        let endless: RowStream = Box::pin(futures::stream::repeat_with(|| Ok(one_row())));
+        let mut held = p
+            .admit()
+            .await
+            .unwrap()
+            .hold_with(endless, None, cancel.clone(), record);
+        held.next().await.unwrap().unwrap();
+        let reader = tokio::spawn(async move {
+            loop {
+                match held.next().await {
+                    Some(Ok(_)) => tokio::task::yield_now().await,
+                    Some(Err(e)) => return (e.code, held.next().await.is_none()),
+                    None => panic!("ended without the cancellation"),
+                }
+            }
+        });
+        tokio::task::yield_now().await;
+        assert!(cancel.cancel(CLIENT));
+        assert!(!cancel.cancel(TIMEOUT), "the first reason stands");
+        assert_eq!(reader.await.unwrap(), (ErrorCode::QueryCancelled, true));
+        assert_eq!(*seen.lock().unwrap(), [CLIENT]);
+        assert_eq!(p.running.load(Ordering::SeqCst), 0);
+
+        // A pending read is woken by the cancellation.
+        let (seen, record) = recorder();
+        let cancel = Arc::new(Cancel::default());
+        let pending: RowStream = Box::pin(futures::stream::pending());
+        let mut held = p
+            .admit()
+            .await
+            .unwrap()
+            .hold_with(pending, None, cancel.clone(), record);
+        let reader = tokio::spawn(async move { held.next().await.unwrap().unwrap_err().code });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        cancel.cancel(CLIENT);
+        assert_eq!(reader.await.unwrap(), ErrorCode::QueryCancelled);
+        assert_eq!(*seen.lock().unwrap(), [CLIENT]);
+
+        // Dropped unread: cancelled first (kept, then cancelled or evicted),
+        // or not (the client left).
+        for (reason, expected) in [(Some(EVICTED), EVICTED), (None, DISCONNECTED)] {
+            let (seen, record) = recorder();
+            let cancel = Arc::new(Cancel::default());
+            let rows: RowStream = Box::pin(futures::stream::pending());
+            let held = p
+                .admit()
+                .await
+                .unwrap()
+                .hold_with(rows, None, cancel.clone(), record);
+            if let Some(r) = reason {
+                cancel.cancel(r);
+            }
+            drop(held);
+            assert_eq!(*seen.lock().unwrap(), [expected]);
+            assert_eq!(p.running.load(Ordering::SeqCst), 0);
+        }
+
+        // The deadline reports a timeout.
+        let (seen, record) = recorder();
+        let rows: RowStream = Box::pin(futures::stream::pending());
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(10);
+        let mut held =
+            p.admit()
+                .await
+                .unwrap()
+                .hold_with(rows, Some(deadline), Arc::default(), record);
+        assert_eq!(
+            held.next().await.unwrap().unwrap_err().code,
+            ErrorCode::QueryCancelled
+        );
+        drop(held);
+        assert_eq!(*seen.lock().unwrap(), [TIMEOUT]);
+
+        // Read to the end, or ended by an error: nothing to report.
+        let (seen, record) = recorder();
+        let two: RowStream = Box::pin(futures::stream::iter([Ok(one_row()), Ok(one_row())]));
+        let held = p
+            .admit()
+            .await
+            .unwrap()
+            .hold_with(two, None, Arc::default(), record);
+        assert_eq!(held.collect::<Vec<_>>().await.len(), 2);
+        let (failed_seen, record) = recorder();
+        let failing: RowStream = Box::pin(futures::stream::iter([
+            Err(NovaError::new(
+                ErrorCode::DivisionByZero,
+                "division by zero",
+            )),
+            Ok(one_row()),
+        ]));
+        let mut held = p
+            .admit()
+            .await
+            .unwrap()
+            .hold_with(failing, None, Arc::default(), record);
+        assert!(held.next().await.unwrap().is_err());
+        assert!(held.next().await.is_none(), "an error ends the rows");
+        drop(held);
+        assert!(seen.lock().unwrap().is_empty());
+        assert!(failed_seen.lock().unwrap().is_empty());
+        assert_eq!(p.running.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
