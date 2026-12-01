@@ -430,14 +430,9 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     epoch = str(uuid4())
     await environment.admin.execute(
         "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,))
-    web = MetadataDatabase(environment.role_config("nova_meta_web"))
-    await web.open(schema_version=65, metadata_epoch=epoch)
-    try:
-        async with web.transaction(ADMIN) as connection:
-            await NovaUserRepository(connection, ADMIN).create_user(
-                "alice", roles=["analyst"], default_role="analyst", password=PASSWORD)
-    finally:
-        await web.close()
+    async with environment.actor_transaction("nova_meta_web", ADMIN) as connection:
+        await NovaUserRepository(connection, ADMIN).create_user(
+            "alice", roles=["analyst"], default_role="analyst", password=PASSWORD)
 
     async def inspect(sql):
         cursor = await environment.admin.execute(sql)
