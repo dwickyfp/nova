@@ -15,7 +15,7 @@ NSQL-NAME-004	v1	frontend	tests/it/views.rs	A-W3
 NSQL-NAME-005	v1	pass	tests/it/parameters.rs	-
 NSQL-NAME-006	v1	pass	tests/it/frontend.rs	-
 NSQL-DDL-001	v1	frontend	tests/it/ddl.rs	A-W3
-NSQL-DDL-002	v1	pending	-	A-W3
+NSQL-DDL-002	v1	frontend	tests/it/views.rs	A-W3
 NSQL-DDL-003	v1	pass	tests/it/ddl.rs	-
 NSQL-DDL-004	v1	pass	tests/it/frontend.rs	-
 NSQL-DDL-005	v1	frontend	tests/it/ddl.rs	A-W3

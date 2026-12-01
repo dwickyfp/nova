@@ -2,7 +2,8 @@
 //! object ID (NSQL-NAME-004), fixed columns that invalidate rather than
 //! retype (NSQL-DDL-019), and dependent views on DROP (the session half of
 //! NSQL-DDL-007 and NSQL-DDL-008; the gateway's catalog-stack test checks
-//! the catalog half). The hook here keeps views in memory.
+//! the catalog half), and `CREATE OR REPLACE VIEW` in place (the session
+//! half of NSQL-DDL-002). The hook here keeps views in memory.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -26,7 +27,8 @@ const EMP: &str = "nova.public.emp";
 /// `owner` reads everything and may create and drop; `analyst` reads `emp`
 /// through a row filter and a mask, and the views; `noview` reads `emp`
 /// but no view; `nosource` reads the views but not `emp`; `masked` has a
-/// mask on a view.
+/// mask on a view; `builder` reads everything and may create, but owns
+/// nothing.
 #[derive(Debug)]
 struct Grants;
 
@@ -40,7 +42,7 @@ impl PolicyProvider for Grants {
         };
         let source = matches!(table.table(), "emp" | "staff");
         match (role, source) {
-            ("owner", _) => Ok(TablePolicy::default()),
+            ("owner" | "builder", _) => Ok(TablePolicy::default()),
             ("analyst", true) => Ok(TablePolicy {
                 row_filter: Some(col("dept").eq(lit("eng"))),
                 column_masks: vec![("salary".into(), lit(ScalarValue::Null))],
@@ -67,7 +69,14 @@ impl PolicyProvider for Grants {
     }
 
     fn may(&self, role: &str, privilege: Privilege, _: &Securable) -> Result<bool> {
-        Ok(role == "owner" && matches!(privilege, Privilege::Create | Privilege::Drop))
+        Ok(match role {
+            "owner" => matches!(
+                privilege,
+                Privilege::Create | Privilege::Drop | Privilege::Ownership
+            ),
+            "builder" => privilege == Privilege::Create,
+            _ => false,
+        })
     }
 }
 
@@ -206,6 +215,17 @@ impl TableDdl for Store {
                 invalid: None,
             },
         );
+        Ok(())
+    }
+
+    async fn replace_view(&self, view: &TableReference, new: &NewView) -> Result<()> {
+        let mut c = self.0.lock().unwrap();
+        let Some(v) = c.views.get_mut(&view.to_string()) else {
+            return Err(NovaError::new(ErrorCode::ObjectNotFound, "no view"));
+        };
+        // In place: the same ID, so readers and grants stay bound.
+        v.new = new.clone();
+        v.invalid = None;
         Ok(())
     }
 
@@ -591,10 +611,6 @@ fn create_view_refusals() {
             ErrorCode::FeatureUnsupported,
         ),
         (
-            "create or replace view v as select name from emp",
-            ErrorCode::FeatureUnsupported,
-        ),
-        (
             "create view s as select * from emp at (snapshot => 1)",
             ErrorCode::FeatureUnsupported,
         ),
@@ -633,6 +649,89 @@ fn create_view_refusals() {
         "create view if not exists v as select 1 as a",
     );
     assert_eq!(store.view_names(), ["nova.public.v"]);
+}
+
+/// NSQL-DDL-002 (session half): `CREATE OR REPLACE VIEW` replaces the view
+/// in place, keeping its object ID, so views that read it stay bound; it
+/// needs `OWNERSHIP` of the view, creates one that does not exist, and
+/// clears an invalid mark. The catalog-stack test checks that a concurrent
+/// reader sees the old or the new view.
+#[test]
+fn create_or_replace_view_replaces_in_place() {
+    let store = with_view();
+    ok(&store, "owner", "create view top as select who from v");
+    let replace = "create or replace view v (who, pay) as \
+                   select name, salary * 2 from emp where dept = 'eng'";
+    // A role without OWNERSHIP of v changes nothing, even with CREATE.
+    assert_eq!(
+        code(run(&store, Tables::Created, "builder", replace)),
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(
+        ok(&store, "owner", "select pay from v order by pay"),
+        ["100", "200", "300"]
+    );
+    ok(&store, "owner", replace);
+    {
+        let c = store.0.lock().unwrap();
+        let v = &c.views["nova.public.v"];
+        assert_eq!(v.id, "v1");
+        assert_eq!(v.new.comment, None);
+        // top still reads v by its ID.
+        assert_eq!(c.views["nova.public.top"].new.sources, ["v1"]);
+    }
+    assert_eq!(
+        ok(&store, "owner", "select pay from v order by pay"),
+        ["400", "600"]
+    );
+    assert_eq!(
+        ok(&store, "owner", "select who from top order by who"),
+        ["ana", "bo"]
+    );
+    // An invalid view is valid again once replaced with a query that fits.
+    assert_eq!(
+        code(run(&store, Tables::Narrowed, "owner", "select * from v")),
+        ErrorCode::TypeMismatch
+    );
+    assert!(store.invalid("nova.public.v").is_some());
+    ok(
+        &store,
+        "owner",
+        "create or replace view v (who, pay) as select name, salary from emp",
+    );
+    assert_eq!(store.invalid("nova.public.v"), None);
+    // Without a view of the name it creates one, with CREATE alone.
+    run(
+        &store,
+        Tables::Created,
+        "builder",
+        "create or replace view fresh as select name from emp",
+    )
+    .unwrap();
+    assert_eq!(
+        store.0.lock().unwrap().views["nova.public.fresh"]
+            .new
+            .owner_role
+            .as_deref(),
+        Some("builder")
+    );
+    for (sql, expected) in [
+        // A table holds the name.
+        (
+            "create or replace view emp as select 1 as a",
+            ErrorCode::ObjectExists,
+        ),
+        (
+            "create or replace view if not exists v as select 1 as a",
+            ErrorCode::PropertyConflict,
+        ),
+    ] {
+        assert_eq!(
+            code(run(&store, Tables::Created, "owner", sql)),
+            expected,
+            "{sql}"
+        );
+    }
 }
 
 #[test]

@@ -14,6 +14,8 @@
 //!   by a new view;
 //! - UNDROP restores an object, under a new name when its own is taken;
 //! - a view created while its source is dropped never survives the drop;
+//! - CREATE OR REPLACE VIEW replaces a view in place: same ID, new sources,
+//!   no cycle;
 //! - a schema record has its own name space; DROP SCHEMA is RESTRICT by
 //!   default and CASCADE drops the schema's objects, the views elsewhere
 //!   that read them and the record in one transaction, keeping each
@@ -495,6 +497,109 @@ async fn drop_schema_restricts_cascades_and_keeps_what_undrop_needs() {
                 .unwrap()
                 .is_empty()
         );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn replace_view_keeps_the_id_and_swaps_its_sources() {
+    with_schema(|stack, schema| async move {
+        let c = app(&stack, &schema).await;
+        let a = c.create(&table("a")).await.unwrap();
+        let b = c.create(&table("b")).await.unwrap();
+        let v = c.create(&view("v", &[&a.id])).await.unwrap();
+        let top = c.create(&view("top", &[&v.id])).await.unwrap();
+        c.update(
+            &v.id,
+            v.revision,
+            &Change {
+                invalid_reason: Some(Some("a column changed".into())),
+                ..Change::default()
+            },
+        )
+        .await
+        .unwrap();
+        let v = c.by_id(&v.id).await.unwrap().unwrap();
+        let columns = serde_json::json!([{"name": "two", "type": "BIGINT"}]);
+
+        // Same ID; new definition, columns and sources; valid again.
+        let before = c.change_counter().await.unwrap();
+        let r = c
+            .replace_view(
+                &v.id,
+                v.revision,
+                "select 2 as two",
+                &columns,
+                std::slice::from_ref(&b.id),
+                Some("new"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(c.change_counter().await.unwrap(), before + 1);
+        assert_eq!((r.id.as_str(), r.revision), (v.id.as_str(), v.revision + 1));
+        assert_eq!(r.definition.as_deref(), Some("select 2 as two"));
+        assert_eq!(r.columns.as_ref(), Some(&columns));
+        assert_eq!(
+            (r.comment.as_deref(), r.invalid_reason.as_deref()),
+            (Some("new"), None)
+        );
+        let sources: Vec<String> = c
+            .sources(&v.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|o| o.id)
+            .collect();
+        assert_eq!(sources, std::slice::from_ref(&b.id));
+        // a is no longer read by v; b is, and top still reads v.
+        assert!(c.dependents(&a.id).await.unwrap().is_empty());
+        assert_eq!(c.dependents(&b.id).await.unwrap()[0].id, v.id);
+        assert_eq!(c.dependents(&v.id).await.unwrap()[0].id, top.id);
+
+        // A view cannot read itself, or a view that reads it.
+        for cycle in [&v.id, &top.id] {
+            let e = c
+                .replace_view(
+                    &v.id,
+                    r.revision,
+                    "select 1",
+                    &columns,
+                    std::slice::from_ref(cycle),
+                    None,
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(e.code, ErrorCode::DependentObjects, "{e}");
+        }
+        // A stale revision, a dropped source and a table are refused; v is
+        // unchanged.
+        let e = c
+            .replace_view(&v.id, v.revision, "select 1", &columns, &[], None)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::CatalogConflict, "{e}");
+        c.drop_object(&a.id, a.revision, false, Some("s3://lake/a.json"))
+            .await
+            .unwrap();
+        let e = c
+            .replace_view(
+                &v.id,
+                r.revision,
+                "select 1",
+                &columns,
+                std::slice::from_ref(&a.id),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::ObjectNotFound, "{e}");
+        let e = c
+            .replace_view(&b.id, b.revision, "select 1", &columns, &[], None)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::CatalogConflict, "{e}");
+        assert_eq!(c.by_id(&v.id).await.unwrap().unwrap(), r);
     })
     .await;
 }

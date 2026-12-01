@@ -388,7 +388,10 @@ Rules:
   `NOVA_DEPENDENT_OBJECTS` while a view reads the object; `CASCADE` drops
   the views that read it, directly or through other views, in the same
   metadata commit. `UNDROP TABLE` does not bring back views dropped by
-  `CASCADE`. `OR REPLACE`, column comments, other properties, views of
+  `CASCADE`. `CREATE OR REPLACE VIEW` (NSQL-DDL-002) replaces the view in
+  place, in one metadata commit, and keeps its object ID, so grants, owner
+  and dependent views stay bound (unlike Snowflake, by design); it needs
+  `OWNERSHIP` of the view. Column comments, other properties, views of
   another database or of `information_schema`, and `AT`/`BEFORE` in a view
   are `NOVA_FEATURE_UNSUPPORTED`; views read views at most 16 deep.
 - **Schemas**: `CREATE SCHEMA [IF NOT EXISTS] [database.]schema [COMMENT =

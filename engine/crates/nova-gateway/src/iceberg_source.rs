@@ -1531,6 +1531,39 @@ impl TableDdl for IcebergDdl {
             .map(|_| ())
     }
 
+    async fn replace_view(&self, view: &TableReference, new: &NewView) -> NovaResult<()> {
+        let (writer, _) = self.writer(view)?;
+        let current = writer
+            .objects
+            .get(&object_name(view))
+            .await?
+            .filter(|o| o.kind == Kind::View)
+            .ok_or_else(|| {
+                NovaError::new(
+                    ErrorCode::ObjectNotFound,
+                    format!("view {view} does not exist"),
+                )
+            })?;
+        let columns = serde_json::Value::Array(
+            new.columns
+                .iter()
+                .map(|c| serde_json::json!({"name": c.name, "type": c.data_type}))
+                .collect(),
+        );
+        writer
+            .objects
+            .replace_view(
+                &current.id,
+                current.revision,
+                &new.definition,
+                &columns,
+                &new.sources,
+                new.comment.as_deref(),
+            )
+            .await
+            .map(|_| ())
+    }
+
     async fn view(&self, name: &TableReference) -> NovaResult<Option<ViewDefinition>> {
         let (Some(database), Some(_)) = (name.catalog(), name.schema()) else {
             return Ok(None);
