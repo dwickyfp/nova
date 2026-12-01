@@ -62,13 +62,12 @@ impl Runner {
                             if let Err(e) = store.schedule_tasks(&database).await {
                                 log::warn!("task schedule: {}", e.code);
                             }
-                            if let Some(ddl) = &runner.refresh {
-                                if let Err(e) = runner
+                            if let Some(ddl) = &runner.refresh
+                                && let Err(e) = runner
                                     .refresh_tick(&database, &store, ddl, &mut active)
                                     .await
-                                {
-                                    log::warn!("dynamic refresh scheduling: {}", e.code);
-                                }
+                            {
+                                log::warn!("dynamic refresh scheduling: {}", e.code);
                             }
                             while active.len() < MAX_IN_FLIGHT {
                                 match store.claim_task(&database, &worker, LEASE_SECONDS).await {

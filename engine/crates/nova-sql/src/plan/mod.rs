@@ -406,9 +406,23 @@ impl NovaSession {
         stmt: &ParsedStatement,
         params: &Parameters,
     ) -> Result<LogicalPlan> {
+        Ok(self.prepare_read(stmt, params).await?.0)
+    }
+
+    async fn prepare_read(
+        &self,
+        stmt: &ParsedStatement,
+        params: &Parameters,
+    ) -> Result<(LogicalPlan, Option<result_cache::Access>)> {
         let plan = self.plan_ungoverned(stmt, params).await?;
+        let access = materialized::contains_published(&plan)?
+            .then(|| self.materialized_access())
+            .transpose()?;
         let (plan, _) = self.govern(plan)?;
-        self.in_session_zone(plan)
+        if let Some(check) = &access {
+            check.check()?;
+        }
+        Ok((self.in_session_zone(plan)?, access))
     }
 
     /// The query's plan before the role's policies apply. Never run: only
@@ -1056,6 +1070,30 @@ impl NovaSession {
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
             }
+            Statement::Show(show) if show.kind == ["DYNAMIC", "TABLES"] => {
+                Ok(rows_of(self.dynamic_rows(Some(show), None).await?))
+            }
+            Statement::Describe(Describe::Object(crate::ast::ObjectKind::DynamicTable, name)) => {
+                Ok(rows_of(self.dynamic_rows(None, Some(name)).await?))
+            }
+            Statement::Alter(a) if a.kind == crate::ast::ObjectKind::DynamicTable => {
+                let change = match &a.action {
+                    crate::ast::AlterAction::Refresh(None) => dynamic::DynamicChange::Refresh,
+                    crate::ast::AlterAction::Suspend => dynamic::DynamicChange::Suspend(true),
+                    crate::ast::AlterAction::Resume => dynamic::DynamicChange::Suspend(false),
+                    _ => return Err(ddl::unsupported("this ALTER DYNAMIC TABLE action")),
+                };
+                self.change_dynamic(&a.name, change, a.if_exists).await?;
+                Ok(Output::Done)
+            }
+            Statement::Drop(d) if d.kind == crate::ast::ObjectKind::DynamicTable => {
+                if matches!(d.behavior, Some(crate::ast::DropBehavior::Cascade)) {
+                    return Err(ddl::unsupported("DROP DYNAMIC TABLE CASCADE"));
+                }
+                self.change_dynamic(&d.name, dynamic::DynamicChange::Drop, d.if_exists)
+                    .await?;
+                Ok(Output::Done)
+            }
             Statement::Show(show) if show.kind == ["TASKS"] => {
                 let batch = self
                     .show_tasks(show)
@@ -1236,7 +1274,9 @@ impl NovaSession {
                 } else {
                     None
                 };
-                let plan = self.plan_with(stmt, params).await?;
+                let (plan, access) = self.prepare_read(stmt, params).await?;
+                let plan = params::bind_values(plan, params)
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 let candidate = if before.is_some() {
                     self.candidate(&plan, before.as_deref(), &query.to_string())?
                 } else {
@@ -1246,6 +1286,10 @@ impl NovaSession {
                 if let (Some(candidate), Some((schema, stream))) = (&candidate, hit) {
                     // Keep the access guard with the rows until Flight fetches them.
                     let stream = candidate.rows(stream, schema.clone(), true);
+                    let stream = match access {
+                        Some(a) => a.guard(stream),
+                        None => stream,
+                    };
                     return Ok(Output::Rows { schema, stream });
                 }
                 let plan = candidate.as_ref().map_or(plan, |q| q.plan.clone());
@@ -1264,6 +1308,10 @@ impl NovaSession {
                 );
                 let stream = match candidate {
                     Some(c) => c.rows(stream, schema.clone(), false),
+                    None => stream,
+                };
+                let stream = match access {
+                    Some(a) => a.guard(stream),
                     None => stream,
                 };
                 Ok(Output::Rows { schema, stream })

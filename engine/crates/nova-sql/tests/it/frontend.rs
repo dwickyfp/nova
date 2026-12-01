@@ -984,15 +984,17 @@ fn release_gate() {
         false,
     )
     .unwrap();
-    for sql in [
-        "copy into t from @st",
+    run(
         "create dynamic table dt target_lag = 5 minutes as select 1",
-    ] {
-        let e = run(sql, Phase::V1, false).expect_err(sql);
-        assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{sql}");
-        assert!(e.feature_id.is_some(), "{sql}");
-        run(sql, Phase::V1x, false).unwrap_or_else(|e| panic!("{sql}: {e}"));
-    }
+        Phase::V1,
+        false,
+    )
+    .unwrap();
+    let sql = "copy into t from @st";
+    let e = run(sql, Phase::V1, false).expect_err(sql);
+    assert_eq!(e.code, ErrorCode::FeatureUnsupported);
+    assert!(e.feature_id.is_some());
+    run(sql, Phase::V1x, false).unwrap();
 }
 
 // ---------------------------------------------------------------------------

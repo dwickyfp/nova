@@ -209,7 +209,7 @@ pub(super) struct Candidate {
 }
 
 #[derive(Clone)]
-struct Access {
+pub(super) struct Access {
     epoch: Arc<AtomicU64>,
     at: u64,
     provider: Arc<dyn PolicyProvider>,
@@ -219,7 +219,17 @@ struct Access {
 }
 
 impl Access {
-    fn check(&self) -> Result<()> {
+    pub(super) fn guard(self, rows: RowStream) -> RowStream {
+        Box::pin(futures::stream::unfold(Some((self, rows)), |state| async {
+            let (access, mut rows) = state?;
+            let row = rows.next().await?;
+            match access.check() {
+                Ok(()) => Some((row, Some((access, rows)))),
+                Err(e) => Some((Err(e), None)),
+            }
+        }))
+    }
+    pub(super) fn check(&self) -> Result<()> {
         if self.epoch.load(Ordering::Acquire) == self.at
             && self.provider.revision()? == self.revision
             && self.provider.may_activate(&self.user, &self.role)?
@@ -283,6 +293,23 @@ impl Candidate {
 }
 
 impl NovaSession {
+    pub(super) fn materialized_access(&self) -> Result<Access> {
+        let (user, role, revision) = self.refresh_context()?;
+        Ok(Access {
+            epoch: self.access_epoch.clone(),
+            at: self.access_epoch.load(Ordering::Acquire),
+            provider: self.policy.clone().ok_or_else(|| {
+                NovaError::new(
+                    ErrorCode::PermissionDenied,
+                    "missing materialization policy",
+                )
+            })?,
+            revision,
+            user,
+            role,
+        })
+    }
+
     /// Installs the gateway's process-local cache for this signed-in session.
     pub fn set_result_cache(&mut self, cache: Arc<ResultCache>, session_id: String) {
         self.access_epoch.fetch_add(1, Ordering::Release);

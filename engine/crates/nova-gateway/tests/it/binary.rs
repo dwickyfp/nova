@@ -2885,6 +2885,16 @@ mod iceberg_stack {
         ] {
             grants.push(serde_json::json!({"kind":"task","privilege":"ownership","on":format!("{schema}.{task}")}));
         }
+        let suffix = uuid::Uuid::now_v7().simple().to_string();
+        let source = format!("{schema}.events_{suffix}");
+        let dynamic = format!("{schema}.total_{suffix}");
+        grants.extend([
+            serde_json::json!({"privilege":"create","on":schema}),
+            serde_json::json!({"privilege":"create dynamic table","on":schema}),
+            serde_json::json!({"privilege":"ownership","on":source}),
+            serde_json::json!({"kind":"dynamic_table","privilege":"ownership","on":dynamic}),
+            serde_json::json!({"kind":"dynamic_table","privilege":"select","on":dynamic}),
+        ]);
         let settings = serde_json::json!({
             "listen":"127.0.0.1:0",
             "databases":[{"name":db,"iceberg":{"uri":read.uri,"warehouse":read.warehouse,"credential":read.credential,
@@ -2892,8 +2902,8 @@ mod iceberg_stack {
                 "ddl_credential":write.credential,"engine_db":stack.engine_db_config()}}],
             "users":[{"name":"owner","salt":"0a0b","password_sha256":password_hash("0a0b","owner-pw"),"default_role":"builder","roles":["builder"]},
                 {"name":"operator","salt":"0e0f","password_sha256":password_hash("0e0f","operator-pw"),"default_role":"ops","roles":["ops"]}],
-            "roles":[{"name":"builder","grants":[],"privileges":grants},
-                {"name":"ops","grants":[],"privileges":[{"kind":"task","privilege":"operate","on":name}]}]
+            "roles":[{"name":"builder","grants":[{"table":source}],"privileges":grants},
+                {"name":"ops","grants":[{"table":source,"row_filter":"amount > 10"}],"privileges":[{"kind":"dynamic_table","privilege":"select","on":dynamic},{"kind":"task","privilege":"operate","on":name}]}]
         });
         let dir = dir();
         let path = dir.join("gateway.json");
@@ -2908,6 +2918,7 @@ mod iceberg_stack {
         owner.handshake("owner", "owner-pw").await.unwrap();
         let mut operator = FlightSqlServiceClient::new(channel);
         operator.handshake("operator", "operator-pw").await.unwrap();
+        dynamic_lifecycle(&mut owner, &mut operator, &source, &dynamic).await;
         query(&mut owner, &format!("CREATE TASK {name} SCHEDULE = EVERY 10 SECONDS AS BEGIN SELECT CAST(CASE WHEN CURRENT_USER() = 'owner' AND CURRENT_ROLE() = 'builder' THEN '1' ELSE 'wrong identity' END AS INT); SELECT 2; END")).await.unwrap();
         let listed = query(
             &mut operator,
@@ -3016,6 +3027,65 @@ mod iceberg_stack {
         );
         drop(child);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    async fn dynamic_lifecycle(
+        owner: &mut FlightSqlServiceClient<Channel>,
+        other: &mut FlightSqlServiceClient<Channel>,
+        source: &str,
+        target: &str,
+    ) {
+        query(owner, &format!("CREATE TABLE {source} (amount BIGINT)"))
+            .await
+            .unwrap();
+        query(owner, &format!("INSERT INTO {source} VALUES (10),(20)"))
+            .await
+            .unwrap();
+        query(owner,&format!("CREATE DYNAMIC TABLE {target} TARGET_LAG = 1 DAY AS SELECT SUM(amount) AS total FROM {source}")).await.unwrap();
+        let read = format!("SELECT total FROM {target}");
+        async fn visible(client: &mut FlightSqlServiceClient<Channel>, sql: &str, total: &str) {
+            tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                loop {
+                    if query(client, sql).await.is_ok_and(|rows| rows == [total]) {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                }
+            })
+            .await
+            .expect("refresh did not publish its expected total");
+        }
+        visible(owner, &read, "30").await;
+        assert!(query(other, &read).await.is_err());
+        assert!(
+            query(owner, &format!("INSERT INTO {target} VALUES (90)"))
+                .await
+                .is_err()
+        );
+        query(owner, &format!("ALTER DYNAMIC TABLE {target} SUSPEND"))
+            .await
+            .unwrap();
+        query(owner, &format!("INSERT INTO {source} VALUES (12)"))
+            .await
+            .unwrap();
+        assert_eq!(query(owner, &read).await.unwrap(), ["30"]);
+        query(owner, &format!("ALTER DYNAMIC TABLE {target} REFRESH"))
+            .await
+            .unwrap();
+        visible(owner, &read, "42").await;
+        let status = query(owner, &format!("DESCRIBE DYNAMIC TABLE {target}"))
+            .await
+            .unwrap();
+        assert_eq!(status.len(), 1);
+        assert!(status[0].contains("full"), "{status:?}");
+        query(owner, &format!("ALTER DYNAMIC TABLE {target} RESUME"))
+            .await
+            .unwrap();
+        query(owner, &format!("DROP DYNAMIC TABLE {target}"))
+            .await
+            .unwrap();
+        assert!(query(owner, &read).await.is_err());
+        query(owner, &format!("DROP TABLE {source}")).await.unwrap();
     }
 
     async fn task_graph(

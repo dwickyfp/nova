@@ -164,3 +164,160 @@ impl NovaSession {
         .await
     }
 }
+
+pub enum DynamicChange {
+    Refresh,
+    Suspend(bool),
+    Drop,
+}
+
+pub struct DynamicStatus {
+    pub id: String,
+    pub name: TableReference,
+    pub lifecycle: String,
+    pub suspended: bool,
+    pub requested: String,
+    pub chosen: String,
+    pub target_lag: Option<i64>,
+    pub visible: Option<i64>,
+    pub effective_lag: Option<i64>,
+    pub breaches: i64,
+    pub last_state: Option<String>,
+    pub last_reason: Option<String>,
+}
+
+impl NovaSession {
+    pub(super) async fn change_dynamic(
+        &self,
+        name: &sqlparser::ast::ObjectName,
+        change: DynamicChange,
+        if_exists: bool,
+    ) -> Result<()> {
+        let target = self.full_name(name)?;
+        let (actor, _, revision) = self.refresh_context()?;
+        let privilege = match change {
+            DynamicChange::Drop => policy::Privilege::Ownership,
+            _ => policy::Privilege::Operate,
+        };
+        self.authorize(privilege, &policy::Securable::DynamicTable(target.clone()))
+            .await?;
+        let hook = self
+            .table_ddl
+            .as_ref()
+            .ok_or_else(|| ddl::unsupported("ALTER DYNAMIC TABLE"))?;
+        let current = hook
+            .dynamic_status(target.catalog().unwrap_or_default(), Some(&target))
+            .await?;
+        let Some(row) = current.first() else {
+            if if_exists {
+                return Ok(());
+            }
+            return Err(NovaError::new(
+                ErrorCode::ObjectNotFound,
+                format!("dynamic table {target} does not exist"),
+            ));
+        };
+        hook.change_dynamic(&target, &row.id, change, &actor, &revision)
+            .await
+    }
+
+    pub(super) async fn dynamic_rows(
+        &self,
+        show: Option<&crate::ast::Show>,
+        name: Option<&sqlparser::ast::ObjectName>,
+    ) -> Result<arrow::record_batch::RecordBatch> {
+        use super::discovery::Within;
+        use arrow::array::{Array, ArrayRef, BooleanArray, Int64Array, StringArray};
+        let (db, namespace) = self.current();
+        let name = name.map(|n| self.full_name(n)).transpose()?;
+        let scope = match show {
+            Some(s) => super::discovery::object_scope(s, (&db, &namespace))?,
+            None => Within::Database(
+                name.as_ref()
+                    .and_then(|n| n.catalog())
+                    .unwrap_or(&db)
+                    .to_owned(),
+            ),
+        };
+        let databases = match &scope {
+            Within::Account => self.ctx.catalog_names(),
+            Within::Database(db) | Within::Schema(db, _) | Within::Table(db, _, _) => {
+                vec![db.clone()]
+            }
+        };
+        let mut rows = vec![];
+        if let Some(hook) = &self.table_ddl {
+            for db in databases {
+                for row in hook.dynamic_status(&db, name.as_ref()).await? {
+                    if matches!(&scope,Within::Schema(_,s) if row.name.schema()!=Some(s.as_str())) {
+                        continue;
+                    }
+                    let object = policy::Securable::DynamicTable(row.name.clone());
+                    let mut visible = false;
+                    for p in [policy::Privilege::Monitor, policy::Privilege::Operate] {
+                        match self.authorize(p, &object).await {
+                            Ok(()) => {
+                                visible = true;
+                                break;
+                            }
+                            Err(e) if e.code == ErrorCode::PermissionDenied => {}
+                            Err(e) => return Err(e),
+                        }
+                    }
+                    if visible {
+                        rows.push(row);
+                    }
+                }
+            }
+        }
+        if name.is_some() && rows.is_empty() {
+            return Err(NovaError::new(
+                ErrorCode::ObjectNotFound,
+                "the dynamic table is not visible",
+            ));
+        }
+        rows.sort_by(|a, b| a.name.cmp(&b.name));
+        if let Some(pattern) = show.and_then(|s| s.like.as_ref()) {
+            let names = StringArray::from_iter_values(rows.iter().map(|r| r.name.table()));
+            let matched = arrow::compute::kernels::comparison::ilike(
+                &names,
+                &StringArray::new_scalar(pattern.as_str()),
+            )
+            .map_err(|e| super::engine_error(e.into()))?;
+            let mut i = 0;
+            rows.retain(|_| {
+                let ok = matched.is_valid(i) && matched.value(i);
+                i += 1;
+                ok
+            });
+        }
+        let text = |f: fn(&DynamicStatus) -> Option<&str>| -> ArrayRef {
+            std::sync::Arc::new(StringArray::from_iter(rows.iter().map(f)))
+        };
+        let number = |f: fn(&DynamicStatus) -> Option<i64>| -> ArrayRef {
+            std::sync::Arc::new(Int64Array::from_iter(rows.iter().map(f)))
+        };
+        let batch = arrow::record_batch::RecordBatch::try_from_iter([
+            ("name", text(|r| Some(r.name.table()))),
+            ("database_name", text(|r| r.name.catalog())),
+            ("schema_name", text(|r| r.name.schema())),
+            ("state", text(|r| Some(&r.lifecycle))),
+            (
+                "suspended",
+                std::sync::Arc::new(BooleanArray::from_iter(
+                    rows.iter().map(|r| Some(r.suspended)),
+                )) as ArrayRef,
+            ),
+            ("requested_mode", text(|r| Some(&r.requested))),
+            ("refresh_mode", text(|r| Some(&r.chosen))),
+            ("target_lag_seconds", number(|r| r.target_lag)),
+            ("visible_snapshot", number(|r| r.visible)),
+            ("effective_lag_seconds", number(|r| r.effective_lag)),
+            ("sla_breach_count", number(|r| Some(r.breaches))),
+            ("last_state", text(|r| r.last_state.as_deref())),
+            ("refresh_reason", text(|r| r.last_reason.as_deref())),
+        ])
+        .map_err(|e| super::engine_error(e.into()))?;
+        super::discovery::limited(batch, show.and_then(|s| s.limit), self.show_limit)
+    }
+}

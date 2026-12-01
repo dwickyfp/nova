@@ -84,6 +84,89 @@ impl ObjectCatalog {
         format!("{}.engine_dynamic_tables", self.schema)
     }
 
+    pub async fn dynamic_status(
+        &self,
+        database: &str,
+        name: Option<&ObjectName>,
+    ) -> Result<Vec<nova_sql::plan::dynamic::DynamicStatus>> {
+        let sql=format!("SELECT o.object_id::text,o.schema_name,o.object_name,d.lifecycle,d.suspended,d.requested_mode,d.chosen_mode,
+            d.target_lag_seconds,d.visible_snapshot,CASE WHEN d.source_changed_at IS NULL THEN 0 ELSE greatest(0,extract(epoch FROM clock_timestamp()-d.source_changed_at)::bigint) END,
+            d.sla_breach_count,last.state,last.reason FROM {definitions} d JOIN {objects} o ON o.object_id=d.object_id
+            LEFT JOIN LATERAL (SELECT state,reason FROM {runs} r WHERE r.object_id=d.object_id ORDER BY created_at DESC,run_id DESC LIMIT 1) last ON true
+            WHERE o.database_name=$1 AND o.dropped_at IS NULL AND ($2::text IS NULL OR (o.schema_name=$2 AND o.object_name=$3)) ORDER BY o.schema_name,o.object_name",
+            definitions=self.dynamic_tables(),objects=self.objects(),runs=self.refreshes());
+        let client = self.client.lock().await;
+        Ok(client
+            .query(
+                &sql,
+                &[
+                    &database,
+                    &name.map(|n| n.schema.as_str()),
+                    &name.map(|n| n.name.as_str()),
+                ],
+            )
+            .await
+            .map_err(pg)?
+            .into_iter()
+            .map(|r| nova_sql::plan::dynamic::DynamicStatus {
+                id: r.get(0),
+                name: datafusion::common::TableReference::full(
+                    database,
+                    r.get::<_, String>(1),
+                    r.get::<_, String>(2),
+                ),
+                lifecycle: r.get(3),
+                suspended: r.get(4),
+                requested: r.get(5),
+                chosen: r.get(6),
+                target_lag: r.get(7),
+                visible: r.get(8),
+                effective_lag: r.get(9),
+                breaches: r.get(10),
+                last_state: r.get(11),
+                last_reason: r.get(12),
+            })
+            .collect())
+    }
+
+    pub async fn suspend_dynamic(&self, object: &Object, suspend: bool) -> Result<()> {
+        let sql=format!("UPDATE {definitions} d SET suspended=$2,next_check_at=CASE WHEN NOT $2 AND target_lag_seconds IS NOT NULL THEN clock_timestamp() END
+            FROM {objects} o WHERE o.object_id=$1::text::uuid AND d.object_id=o.object_id AND o.dropped_at IS NULL AND o.revision=$3 AND d.lifecycle IN ('provisioning','active')",
+            definitions=self.dynamic_tables(),objects=self.objects());
+        let client = self.client.lock().await;
+        if client
+            .execute(&sql, &[&object.id, &suspend, &object.revision])
+            .await
+            .map_err(pg)?
+            != 1
+        {
+            return Err(conflict());
+        }
+        Ok(())
+    }
+
+    pub async fn reserve_dynamic_drop(&self, object: &Object) -> Result<Option<String>> {
+        let schema = self.schema.clone();
+        let object = object.clone();
+        self.serializable(|tx|{
+            let (schema,object)=(schema.clone(),object.clone());
+            Box::pin(async move{
+                let current=locked_live(tx,&format!("{schema}.engine_objects"),&object.id).await?;
+                if current.kind!=Kind::DynamicTable || current.revision!=object.revision{return Err(conflict());}
+                let sql=format!("SELECT 1 FROM {schema}.engine_dynamic_sources s JOIN {schema}.engine_objects o ON o.object_id=s.object_id
+                      WHERE s.source_id=$1::text::uuid AND o.dropped_at IS NULL
+                    UNION ALL SELECT 1 FROM {schema}.engine_view_dependencies v JOIN {schema}.engine_objects o ON o.object_id=v.view_id WHERE v.source_id=$1::text::uuid AND o.dropped_at IS NULL LIMIT 1");
+                if tx.query_opt(&sql,&[&object.id]).await.map_err(pg)?.is_some(){return Err(NovaError::new(ErrorCode::DependentObjects,"another object reads the dynamic table"));}
+                let sql=format!("UPDATE {schema}.engine_dynamic_tables d SET lifecycle='dropping',suspended=true,next_check_at=NULL WHERE object_id=$1::text::uuid
+                     AND NOT EXISTS(SELECT 1 FROM {schema}.engine_dynamic_refreshes r WHERE r.object_id=d.object_id AND r.state IN ('running','reconciling')) RETURNING target_uuid::text");
+                let uuid=tx.query_opt(&sql,&[&object.id]).await.map_err(pg)?.ok_or_else(conflict)?.get(0);
+                let cancel=format!("UPDATE {schema}.engine_dynamic_refreshes SET state='cancelled',finished_at=clock_timestamp() WHERE object_id=$1::text::uuid AND state='pending'");
+                tx.execute(&cancel,&[&object.id]).await.map_err(pg)?;
+                Ok(uuid)
+            })
+        }).await
+    }
+
     /// Selects the proof written by the occurrence that published this
     /// snapshot. Nested reads name the historical source snapshot explicitly.
     pub async fn publication(

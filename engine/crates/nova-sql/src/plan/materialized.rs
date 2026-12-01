@@ -84,6 +84,23 @@ impl TableProvider for PublishedTable {
     }
 }
 
+pub(super) fn contains_published(plan: &datafusion::logical_expr::LogicalPlan) -> Result<bool> {
+    use datafusion::common::tree_node::TreeNodeRecursion;
+    let mut found = false;
+    plan.apply_with_subqueries(|node| {
+        if let datafusion::logical_expr::LogicalPlan::TableScan(scan) = node
+            && datafusion::datasource::source_as_provider(&scan.source)
+                .is_ok_and(|p| p.downcast_ref::<PublishedTable>().is_some())
+        {
+            found = true;
+            return Ok(TreeNodeRecursion::Stop);
+        }
+        Ok(TreeNodeRecursion::Continue)
+    })
+    .map_err(super::engine_error)?;
+    Ok(found)
+}
+
 impl NovaSession {
     pub fn source_policy_digest(
         &self,

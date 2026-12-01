@@ -314,6 +314,24 @@ pub trait TableDdl: Debug + Send + Sync {
         Err(unsupported("ALTER STREAM"))
     }
 
+    async fn dynamic_status(
+        &self,
+        _database: &str,
+        _name: Option<&TableReference>,
+    ) -> Result<Vec<super::dynamic::DynamicStatus>> {
+        Ok(vec![])
+    }
+    async fn change_dynamic(
+        &self,
+        _name: &TableReference,
+        _id: &str,
+        _change: super::dynamic::DynamicChange,
+        _actor: &str,
+        _revision: &str,
+    ) -> Result<()> {
+        Err(unsupported("changing a dynamic table"))
+    }
+
     async fn create_dynamic(
         &self,
         _name: &TableReference,

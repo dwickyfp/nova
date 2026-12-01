@@ -1475,6 +1475,81 @@ fn creation(
 
 #[async_trait]
 impl TableDdl for IcebergDdl {
+    async fn dynamic_status(
+        &self,
+        database: &str,
+        name: Option<&TableReference>,
+    ) -> NovaResult<Vec<nova_sql::plan::dynamic::DynamicStatus>> {
+        match self.sources.get(database).and_then(|s| s.writer.as_ref()) {
+            Some(w) => {
+                w.objects
+                    .dynamic_status(database, name.map(object_name).as_ref())
+                    .await
+            }
+            None => Ok(vec![]),
+        }
+    }
+
+    async fn change_dynamic(
+        &self,
+        name: &TableReference,
+        id: &str,
+        change: nova_sql::plan::dynamic::DynamicChange,
+        actor: &str,
+        revision: &str,
+    ) -> NovaResult<()> {
+        use nova_sql::plan::dynamic::DynamicChange;
+        let (writer, ident) = self.writer(name)?;
+        let o = writer
+            .objects
+            .get(&object_name(name))
+            .await?
+            .filter(|o| o.id == id && o.kind == Kind::DynamicTable)
+            .ok_or_else(|| not_found(name))?;
+        match change {
+            DynamicChange::Refresh => {
+                writer
+                    .objects
+                    .request_refresh(&o, Some(actor), "manual", revision)
+                    .await?;
+            }
+            DynamicChange::Suspend(pause) => writer.objects.suspend_dynamic(&o, pause).await?,
+            DynamicChange::Drop => {
+                let uuid = writer.objects.reserve_dynamic_drop(&o).await?;
+                match writer.catalog.load_table(&ident).await {
+                    Ok(t)
+                        if t.metadata()
+                            .properties()
+                            .get(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+                            == Some(&o.id)
+                            && uuid
+                                .as_ref()
+                                .is_none_or(|u| *u == t.metadata().uuid().to_string()) =>
+                    {
+                        writer
+                            .catalog
+                            .drop_table(&ident)
+                            .await
+                            .map_err(|_| unavailable("drop the verified dynamic table"))?;
+                    }
+                    Ok(_) => return Err(crate::dynamic_refresh::unverifiable()),
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound
+                        ) => {}
+                    Err(_) => {
+                        return Err(unavailable("verify the dynamic table before dropping it"));
+                    }
+                }
+                writer
+                    .objects
+                    .drop_object(&o.id, o.revision, false, None)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
     async fn create_dynamic(
         &self,
         target: &TableReference,
