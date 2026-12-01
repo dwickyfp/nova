@@ -54,13 +54,18 @@ def catalog_config(directory: Path) -> dict:
 
 
 @pytest.fixture
-def warehouse(tmp_path, monkeypatch):
+def warehouse(tmp_path, monkeypatch, request):
     stack = os.environ.get("NOVA_INSPECT_TEST_CATALOG")
     if not stack:
         pytest.skip("requires the disposable dataset inspection catalog")
     namespace = "inspect_" + uuid4().hex
     schema = "lake." + namespace
     table = schema + ".staff"
+    # The engine protects a masked table from replacement. Race cases exercise
+    # ordinary SELECT grants on a table the builder can actually replace.
+    grant = {"table": table}
+    if getattr(request, "param", "masked") == "masked":
+        grant["masks"] = {"salary": "NULL"}
     config = {
         "listen": "127.0.0.1:0",
         "assertion_keys": {KEY.kid: base64.b64encode(
@@ -74,7 +79,7 @@ def warehouse(tmp_path, monkeypatch):
                 {"privilege": "create", "on": "lake"}, {"privilege": "create", "on": schema},
                 {"privilege": "ownership", "on": schema}, {"privilege": "ownership", "on": table},
             ]},
-            {"name": "analyst", "grants": [{"table": table, "masks": {"salary": "NULL"}}]},
+            {"name": "analyst", "grants": [grant]},
             {"name": "reader", "grants": []},
         ],
     }
@@ -163,6 +168,7 @@ async def test_endpoint_hides_private_tables(warehouse, api):
     assert refusals.await_count == 2
 
 
+@pytest.mark.parametrize("warehouse", ["plain"], indirect=True)
 @pytest.mark.parametrize("change", ["replace", "alter"])
 async def test_endpoint_rejects_catalog_change_during_projection(
     warehouse, api, monkeypatch, change
