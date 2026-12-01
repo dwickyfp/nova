@@ -2995,7 +2995,8 @@ mod iceberg_stack {
                 .await
                 .unwrap();
         tokio::spawn(connection);
-        dynamic_lifecycle(&mut owner, &mut operator, &source, &dynamic, &pg).await;
+        dynamic_lifecycle(&mut owner, &mut operator, &source, &dynamic).await;
+        incremental_lifecycle(&mut owner, &pg, &source, &dynamic).await;
         query(&mut owner, &format!("CREATE TASK {name} SCHEDULE = EVERY 10 SECONDS AS BEGIN SELECT CAST(CASE WHEN CURRENT_USER() = 'owner' AND CURRENT_ROLE() = 'builder' THEN '1' ELSE 'wrong identity' END AS INT); SELECT 2; END")).await.unwrap();
         let listed = query(
             &mut operator,
@@ -3146,7 +3147,6 @@ mod iceberg_stack {
         other: &mut FlightSqlServiceClient<Channel>,
         source: &str,
         target: &str,
-        pg: &tokio_postgres::Client,
     ) {
         query(owner, &format!("CREATE TABLE {source} (amount BIGINT)"))
             .await
@@ -3216,7 +3216,6 @@ mod iceberg_stack {
             .await
             .unwrap();
         assert!(query(owner, &read).await.is_err());
-        incremental_lifecycle(owner, pg, source, target).await;
         query(owner, &format!("DROP TABLE {source}")).await.unwrap();
     }
 
@@ -3359,6 +3358,12 @@ mod iceberg_stack {
         source: &str,
         target: &str,
     ) {
+        query(owner, &format!("CREATE TABLE {source} (amount BIGINT)"))
+            .await
+            .unwrap();
+        query(owner, &format!("INSERT INTO {source} VALUES (2),(12)"))
+            .await
+            .unwrap();
         let invalid = format!(
             "CREATE DYNAMIC TABLE {target} TARGET_LAG = DOWNSTREAM REFRESH_MODE = INCREMENTAL AS SELECT SUM(amount) AS value FROM {source}"
         );
@@ -3421,6 +3426,7 @@ mod iceberg_stack {
                 "SELECT amount * 2 AS value FROM {source} AT (SNAPSHOT => {id}) WHERE amount > 10 ORDER BY value"
             );
             let expected = query(owner, &reference).await.unwrap();
+            assert_eq!(expected, ["22", "22", "24"]);
             assert_eq!(query(owner, &read).await.unwrap(), expected);
             query(owner, &format!("DELETE FROM {source} WHERE amount=11"))
                 .await
@@ -3446,6 +3452,7 @@ mod iceberg_stack {
                 .await
                 .unwrap();
         }
+        query(owner, &format!("DROP TABLE {source}")).await.unwrap();
     }
 
     async fn task_graph(
