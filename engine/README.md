@@ -413,9 +413,12 @@ uploading any objects.
 
 Recovery uploads the read-only backup and compares every downloaded file on
 the replacement with the copy. A verified scratch restore must confirm both
-table heads. Native SQL reads each table by name, checks its UUID, metadata
-location and snapshot ID, and compares all 40 historical and 80 current rows
-per table. The source MinIO stays stopped through those reads. PostgreSQL,
+table heads. For each table, Nova’s Iceberg provider resolves its name through
+Polaris and binds the requested snapshot. The test checks the binding’s table
+UUID, metadata location and snapshot ID, then registers it as `recovered_orders`
+in DataFusion. A `SELECT * FROM recovered_orders` must return all 40 expected
+historical rows or all 80 expected current rows for that table.
+The source MinIO stays stopped through those reads. PostgreSQL,
 the checkpoint, runner disk, images, configuration and credentials survive.
 Polaris restarts against its existing catalog. Off-host retention, host loss,
 and historical key recovery remain open.
