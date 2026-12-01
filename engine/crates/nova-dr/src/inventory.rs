@@ -24,6 +24,7 @@ pub(crate) struct TableFiles {
     pub(crate) uuid: String,
     pub(crate) metadata_location: String,
     pub(crate) snapshot_ids: Vec<i64>,
+    pub(crate) stream_history: crate::streams::History,
     /// (snapshot ID, commit time in milliseconds) at the checkpoint.
     pub(crate) current_snapshot: Option<(i64, i64)>,
     /// Path → size recorded in the table's metadata, when it records one.
@@ -157,6 +158,7 @@ pub(crate) async fn walk(
             uuid: md.uuid().to_string(),
             metadata_location: metadata_location.to_owned(),
             snapshot_ids,
+            stream_history: crate::streams::History::from_metadata(md)?,
             current_snapshot: md
                 .current_snapshot()
                 .map(|s| (s.snapshot_id(), s.timestamp_ms())),
@@ -233,6 +235,7 @@ mod tests {
             uuid: String::new(),
             metadata_location: String::new(),
             snapshot_ids: vec![],
+            stream_history: Default::default(),
             current_snapshot: None,
             files: [("s3://b/z".into(), Some(3)), ("s3://b/a".into(), None)]
                 .into_iter()

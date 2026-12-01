@@ -16,6 +16,7 @@ nova-iceberg = { path = "../nova-iceberg" }
 # Change-record artifacts a retained snapshot needs (changes::referenced_artifacts).
 nova-iceberg-write = { path = "../nova-iceberg-write" }
 futures = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 tokio = { workspace = true }

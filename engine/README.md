@@ -316,13 +316,24 @@ nova-dr discard --stack-dir catalog-stack --name d1
   `engine.dump`, `polaris.dump`, `inventory.tsv`, `manifest.json` and
   `manifest.sha256`. Status: `VERIFIED`, `UNRESOLVED` (an unfinished write in
   scope) or `BROKEN` (a missing or wrong-size file, or a stream offset that
-  is not a retained snapshot of its source).
+  is absent from its source’s retained main branch, or a stream range and
+  its sink commit disagree).
 - `restore` loads into new databases `nova_dr_<name>_engine` and
   `nova_dr_<name>_polaris` (names are 1 to 32 of `a-z0-9_`). It refuses a
   live database name or an existing target and checks every digest first. It
   reports `VERIFIED` or `SAFE_HOLD` with the failed checks, the tables an
   unfinished write blocks and the elapsed restore time (`rto_ms`), and writes `restore-<name>.json` next
   to the manifest. The scratch databases are kept for inspection.
+- For a consuming stream, include its source and sinks in the checkpoint scope.
+  The verifier compares the saved cursor revision and offset with completed
+  batch ranges, then verifies their batch and transaction markers on the sink's
+  retained main branch. A zero-row consumption can end with an undispatched,
+  aborted write intent. A missing marker, unclaimed sink effect or interrupted
+  claim leaves the scratch restore in `SAFE_HOLD`. Inspect the stream and batch
+  IDs in the `stream offsets` check. Preserve both sides and use the gateway's
+  existing recovery path on a coherent copy, or select an earlier verified
+  checkpoint. The verifier never advances a cursor or replays an INSERT.
+  Older checkpoints with live streams lack the receipt inventory and stay held.
 - The restore report lists the confirmed current snapshot and commit time for
   each verified table. `rpo_ms` measures the window from the start of the
   checkpoint snapshots to the incident. A drill uses restore start as the

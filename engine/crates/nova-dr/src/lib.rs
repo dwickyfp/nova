@@ -25,6 +25,7 @@
 
 mod inventory;
 mod stack;
+mod streams;
 
 pub mod checkpoint;
 pub mod restore;
