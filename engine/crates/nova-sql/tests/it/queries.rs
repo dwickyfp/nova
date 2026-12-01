@@ -175,10 +175,13 @@ fn show_queries_columns_and_values() {
 #[test]
 fn accountadmin_sees_everyone_and_other_users_do_not() {
     for sql in ["show queries", "show queries in account"] {
-        let (out, calls) = run("root", "ACCOUNTADMIN", sql);
+        let (out, calls) = run("root", "accountadmin", sql);
         assert_eq!(ids(&out.unwrap()), [ALICE_2, BOB_1, ALICE_1], "{sql}");
         assert_eq!(calls, ["queries Everyone 10001"], "{sql}");
     }
+    let (out, calls) = run("alice", "ACCOUNTADMIN", "show queries in account");
+    assert_eq!(out.unwrap_err(), ErrorCode::PermissionDenied);
+    assert!(calls.is_empty());
     let (out, _) = run("root", "accountadmin", "show queries in user bob");
     assert_eq!(ids(&out.unwrap()), [BOB_1]);
     for sql in ["show queries in user bob", "show queries in account"] {

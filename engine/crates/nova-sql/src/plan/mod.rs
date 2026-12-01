@@ -1665,10 +1665,7 @@ impl NovaSession {
                 "the session has no signed-in user",
             )
         })?;
-        let admin = self
-            .role
-            .as_deref()
-            .is_some_and(|r| r.eq_ignore_ascii_case(queries::ACCOUNTADMIN));
+        let admin = self.role.as_deref() == Some(queries::ACCOUNTADMIN);
         Ok((user, admin))
     }
 
