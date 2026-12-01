@@ -3398,8 +3398,9 @@ mod iceberg_stack {
         };
         let refresh = format!("ALTER DYNAMIC TABLE {target} REFRESH");
         let read = format!("SELECT value FROM {target} ORDER BY value");
-        let receipt="SELECT r.run_id::text,r.state,r.refresh_mode,r.published_snapshot,r.source_snapshots
+        let receipt="SELECT r.run_id::text,r.state,r.refresh_mode,r.published_snapshot,r.source_snapshots,r.error_code,d.visible_snapshot
             FROM nova_engine.engine_dynamic_refreshes r JOIN nova_engine.engine_objects o ON r.object_id=o.object_id
+            JOIN nova_engine.engine_dynamic_tables d ON d.object_id=o.object_id
             WHERE o.database_name||'.'||o.schema_name||'.'||o.object_name=$1 AND o.dropped_at IS NULL
             ORDER BY r.created_at DESC,r.run_id DESC LIMIT 1";
 
@@ -3475,6 +3476,9 @@ mod iceberg_stack {
             let changed = finished(pg, receipt, target, delta.get(0)).await;
             if mode == "INCREMENTAL" {
                 assert_eq!(changed.get::<_, &str>(1), "failed");
+                assert_eq!(changed.get::<_, &str>(5), "NOVA_FEATURE_UNSUPPORTED");
+                assert_eq!(changed.get::<_, Option<i64>>(3), None);
+                assert_eq!(changed.get::<_, i64>(6), delta.get::<_, i64>(3));
                 assert_eq!(query(owner, &read).await.unwrap(), expected);
             } else {
                 assert_eq!(
