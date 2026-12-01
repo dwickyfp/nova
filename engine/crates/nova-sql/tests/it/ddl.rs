@@ -29,7 +29,9 @@ use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 use nova_sql::plan::{NovaSession, Output};
 use nova_sql::types::NovaType;
 
-/// `builder` may create in `nova.public` and owns `nova.public.t`;
+/// `builder` may create in `nova.public` and owns `nova.public.t` and
+/// `nova.public.g`, whose column `n` a policy reads; `maker` may only
+/// create in `nova.public`;
 /// `janitor` may drop `nova.public.t`; `operator` holds `ALTER` and
 /// `OPERATE` on the tables of `nova.public`, `tuner` only `ALTER`; `reader`
 /// holds no DDL privilege.
@@ -56,13 +58,24 @@ impl PolicyProvider for Grants {
         };
         let t = Securable::Table(TableReference::full("nova", "public", "t"));
         Ok(match (role, privilege) {
-            ("builder", Privilege::Create) => object == &schema,
-            ("builder", Privilege::Ownership) => object == &t,
+            ("builder" | "maker", Privilege::Create) => object == &schema,
+            ("builder", Privilege::Ownership) => {
+                object == &t
+                    || object == &Securable::Table(TableReference::full("nova", "public", "g"))
+            }
             ("janitor", Privilege::Drop) => object == &t,
             ("operator", Privilege::Alter | Privilege::Operate) | ("tuner", Privilege::Alter) => {
                 matches!(object, Securable::Table(r) if r.schema() == Some("public"))
             }
             _ => false,
+        })
+    }
+
+    fn bound_columns(&self, table: &TableReference) -> Result<Vec<String>> {
+        Ok(if table.table() == "g" {
+            vec!["n".into()]
+        } else {
+            vec![]
         })
     }
 }
@@ -83,6 +96,14 @@ impl TableDdl for Recorder {
         if table.table() == "t" {
             return Err(NovaError::new(ErrorCode::ObjectExists, "exists"));
         }
+        Ok(())
+    }
+
+    async fn replace_table(&self, table: &TableReference, d: &NewTable) -> Result<()> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("replace {table} {d:?}"));
         Ok(())
     }
 
@@ -130,17 +151,19 @@ impl TableDdl for Recorder {
     }
 }
 
-fn session(role: &str, hook: Arc<Recorder>) -> NovaSession {
+fn session(role: &str, hook: Arc<Recorder>, tables: &[&str]) -> NovaSession {
     let mut s = NovaSession::new();
     let schema = Arc::new(Schema::new(vec![Field::new("n", DataType::Int32, true)]));
     let cols: Vec<ArrayRef> = vec![Arc::new(Int32Array::from(vec![1]))];
     let batch = RecordBatch::try_new(schema.clone(), cols).unwrap();
-    s.context()
-        .register_table(
-            "t",
-            Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap()),
-        )
-        .unwrap();
+    for &name in tables {
+        s.context()
+            .register_table(
+                name,
+                Arc::new(MemTable::try_new(schema.clone(), vec![vec![batch.clone()]]).unwrap()),
+            )
+            .unwrap();
+    }
     s.set_policy_provider(Arc::new(Grants));
     s.set_role(role);
     s.set_table_ddl(hook);
@@ -149,6 +172,15 @@ fn session(role: &str, hook: Arc<Recorder>) -> NovaSession {
 
 /// Runs `sql` as `role`; returns the outcome, the notice and the hook calls.
 fn run(role: &str, sql: &str) -> (Result<()>, Option<String>, Vec<String>) {
+    run_with(role, sql, &["t"])
+}
+
+/// [`run`] in a session with the tables `tables`.
+fn run_with(
+    role: &str,
+    sql: &str,
+    tables: &'static [&'static str],
+) -> (Result<()>, Option<String>, Vec<String>) {
     let (role, sql) = (role.to_owned(), sql.to_owned());
     std::thread::Builder::new()
         .stack_size(16 << 20)
@@ -158,7 +190,7 @@ fn run(role: &str, sql: &str) -> (Result<()>, Option<String>, Vec<String>) {
                 .build()
                 .unwrap();
             let hook = Arc::new(Recorder::default());
-            let mut s = session(&role, hook.clone());
+            let mut s = session(&role, hook.clone(), tables);
             let out = rt.block_on(s.execute_stream(&sql)).map(|o| match o {
                 Output::Done => (),
                 Output::Rows { .. } => panic!("DDL returns no rows"),
@@ -354,7 +386,6 @@ fn nsql_ddl_012_only_in_place_promotions_change_a_type() {
 #[test]
 fn what_the_table_cannot_keep_is_refused() {
     for sql in [
-        "create or replace table x (n INT)",
         "create table x (n INT DEFAULT 1)",
         "create table x (n INT, primary key (n))",
         "create table x (n INT) cluster by (n)",
@@ -483,7 +514,7 @@ fn maintain_in(
                 .build()
                 .unwrap();
             let upkeep = Arc::new(Upkeep::default());
-            let mut s = session(&role, Arc::new(Recorder::default()));
+            let mut s = session(&role, Arc::new(Recorder::default()), &["t"]);
             for t in &more {
                 let schema = Arc::new(Schema::new(vec![Field::new("n", DataType::Int32, true)]));
                 s.context()
@@ -810,7 +841,7 @@ fn show_tables_reads_what_the_object_catalog_recorded() {
                 .enable_all()
                 .build()
                 .unwrap();
-            let mut s = session("builder", Arc::new(Recorder::default()));
+            let mut s = session("builder", Arc::new(Recorder::default()), &["t"]);
             rt.block_on(s.execute("show tables")).unwrap().remove(0)
         })
         .unwrap()
@@ -859,4 +890,54 @@ fn undrop_needs_create_on_its_schema_and_stays_in_it() {
         assert_eq!(code(&out), Some(ErrorCode::FeatureUnsupported), "{sql}");
         assert!(calls.is_empty(), "{sql}");
     }
+}
+
+/// NSQL-DDL-002, table half (ddl.md §3): `CREATE OR REPLACE TABLE` on an
+/// existing table needs `CREATE` on the schema and `OWNERSHIP` of the
+/// table, and the new table is owned by the role that replaced it; on a
+/// missing table it is a plain `CREATE`. A table a row access or masking
+/// policy reads is not replaced, so no policy is left on a dropped column.
+#[test]
+fn nsql_ddl_002_create_or_replace_table() {
+    let (out, notice, calls) = run("builder", "create or replace table t (m VARCHAR)");
+    out.unwrap();
+    assert_eq!(notice, None);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0].starts_with("replace nova.public.t NewTable"),
+        "{calls:?}"
+    );
+    assert!(calls[0].contains(r#"name: "m""#), "{calls:?}");
+    assert!(
+        calls[0].contains(r#"owner_role: Some("builder")"#),
+        "{calls:?}"
+    );
+
+    // CREATE alone is not enough to replace a table someone owns.
+    let (out, _, calls) = run("maker", "create or replace table t (m VARCHAR)");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert!(calls.is_empty(), "{calls:?}");
+    // Nor OWNERSHIP without CREATE on the schema.
+    let (out, _, calls) = run("reader", "create or replace table t (m VARCHAR)");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert!(calls.is_empty(), "{calls:?}");
+
+    // A missing table is created.
+    let (out, _, calls) = run("maker", "create or replace table fresh (m VARCHAR)");
+    out.unwrap();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0].starts_with("create nova.public.fresh"),
+        "{calls:?}"
+    );
+
+    // A table a policy reads stays.
+    let (out, _, calls) = run_with(
+        "builder",
+        "create or replace table g (m VARCHAR)",
+        &["t", "g"],
+    );
+    let e = out.unwrap_err();
+    assert_eq!(e.code, ErrorCode::DependentObjects, "{e}");
+    assert!(calls.is_empty(), "{calls:?}");
 }

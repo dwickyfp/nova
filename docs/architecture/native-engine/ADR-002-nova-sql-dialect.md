@@ -334,7 +334,7 @@ Rules:
   `comment` are `NULL` until the Nova object store records them. The other
   `SHOW` and `DESCRIBE` kinds are `NOVA_FEATURE_UNSUPPORTED` until their
   objects exist.
-- **Table DDL** (NSQL-DDL-001, -003, -005, -009, -010, -011, -012, -014): `CREATE TABLE`
+- **Table DDL** (NSQL-DDL-001, -002, -003, -005, -009, -010, -011, -012, -014): `CREATE TABLE`
   with columns, `NOT NULL`, `COMMENT`, `PARTITION BY` (identity, `YEAR`,
   `MONTH`, `DAY`, `HOUR`, `BUCKET`, `TRUNCATE`) and the table properties
   `COMMENT` and `RETENTION` (whole days); `ALTER TABLE ... SET | UNSET` of
@@ -359,8 +359,16 @@ Rules:
   (or `ALTER`/`DROP`) to change its own table until the Nova policy store
   grants ownership to the creator.
   `IF [NOT] EXISTS` on an object that does (not) exist does
-  nothing and returns a `nova.warning`. Forms that need more of the object
-  store or the grammar (`OR REPLACE`, `AS query`, `DEFAULT`,
+  nothing and returns a `nova.warning`. `CREATE OR REPLACE TABLE`
+  (NSQL-DDL-002) makes a new, empty table with its own object ID and
+  location and drops the old one in the same metadata commit, restorable
+  with `UNDROP TABLE ... RENAME TO` within its retention; a concurrent
+  reader reads the old or the new table. It needs `CREATE` on the schema
+  and `OWNERSHIP` of the existing table, the replacing role owns the new
+  one, and grants on the old table do not carry over (`COPY GRANTS` is a
+  follow-up). A table a view reads, or one whose columns a row access or
+  masking policy reads, is `NOVA_DEPENDENT_OBJECTS`. Forms that need more
+  of the object store or the grammar (`AS query`, `DEFAULT`,
   `PRIMARY KEY`, `CLUSTER BY`, other properties, masking policies,
   `UNDROP` of other kinds, `DATE` to `TIMESTAMP`) are
   `NOVA_FEATURE_UNSUPPORTED`.

@@ -606,6 +606,79 @@ async fn replace_view_keeps_the_id_and_swaps_its_sources() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn replace_table_drops_the_old_record_and_records_a_new_table() {
+    with_schema(|stack, schema| async move {
+        let c = app(&stack, &schema).await;
+        let t = c.create(&table("t")).await.unwrap();
+        let mut next = table("t");
+        next.owner_role = Some("replacer".into());
+        next.comment = Some("new".into());
+
+        // In one commit: the old record is dropped with its metadata file,
+        // and the name belongs to a new table with its own object ID.
+        let before = c.change_counter().await.unwrap();
+        let (old, new) = c
+            .replace_table(&t.id, t.revision, Some("s3://lake/t.json"), &next)
+            .await
+            .unwrap();
+        assert_eq!(c.change_counter().await.unwrap(), before + 1);
+        assert_eq!(old.id, t.id);
+        assert!(old.dropped_at.is_some());
+        assert_ne!(new.id, t.id);
+        let NewKind::Table { table_uuid } = &next.kind else {
+            unreachable!()
+        };
+        assert_eq!(new.table_uuid.as_ref(), Some(table_uuid));
+        assert_eq!(
+            (new.owner_role.as_deref(), new.comment.as_deref()),
+            (Some("replacer"), Some("new"))
+        );
+        assert_eq!(c.get(&name("t")).await.unwrap().unwrap().id, new.id);
+        let gone = c.dropped(&name("t")).await.unwrap();
+        assert_eq!(gone[0].id, t.id);
+        assert_eq!(
+            gone[0].metadata_location.as_deref(),
+            Some("s3://lake/t.json")
+        );
+        // The old table is restorable under another name.
+        let back = c
+            .undrop(&t.id, gone[0].revision, Some("t_old"))
+            .await
+            .unwrap();
+        assert_eq!(back.name, name("t_old"));
+        assert_eq!(c.get(&name("t")).await.unwrap().unwrap().id, new.id);
+
+        // A stale revision, a view, or another name is a conflict; a table
+        // a live view reads is not replaced.
+        let e = c
+            .replace_table(&new.id, new.revision - 1, None, &table("t"))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::CatalogConflict, "{e}");
+        let e = c
+            .replace_table(&new.id, new.revision, None, &table("u"))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::CatalogConflict, "{e}");
+        let v = c.create(&view("v", &[&new.id])).await.unwrap();
+        let e = c
+            .replace_table(&v.id, v.revision, None, &table("v"))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::CatalogConflict, "{e}");
+        let e = c
+            .replace_table(&new.id, new.revision, None, &table("t"))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::DependentObjects, "{e}");
+        assert!(e.message.contains("lake.sales.v"), "{e}");
+        assert_eq!(c.by_id(&new.id).await.unwrap().unwrap(), new);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
 async fn the_change_counter_counts_commits_and_a_scan_reads_every_object() {
     with_schema(|stack, schema| async move {
         let c = app(&stack, &schema).await;
