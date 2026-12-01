@@ -10,6 +10,13 @@ struct TargetTemplate {
     properties: HashMap<String, String>,
 }
 
+fn incremental_unsupported() -> NovaError {
+    NovaError::new(
+        ErrorCode::FeatureUnsupported,
+        "incremental refresh needs a row-local query over one base table and a verified append-only source range",
+    )
+}
+
 impl IcebergSource {
     pub(super) async fn published(
         &self,
@@ -212,7 +219,18 @@ impl IcebergDdl {
             ));
         }
         let (sources, expected) = self.refresh_bindings(&new.sources).await?;
-        crate::dynamic_refresh::prepare(session, &new.query, &expected).await?;
+        let prepared = crate::dynamic_refresh::prepare(session, &new.query, &expected).await?;
+        let incremental = expected.len() == 1
+            && expected.values().all(|s| !s.dynamic)
+            && crate::dynamic_refresh::append_local(&prepared.plan);
+        if new.mode == "incremental" && !incremental {
+            return Err(incremental_unsupported());
+        }
+        let chosen = if incremental && new.mode != "full" {
+            "incremental"
+        } else {
+            "full"
+        };
         let physical = creation(writer, &ident, ident.name(), &new.table)?;
         let columns = new
             .table
@@ -246,7 +264,7 @@ impl IcebergDdl {
                     sources,
                     lag_seconds: new.lag,
                     requested_mode: new.mode,
-                    chosen_mode: "full".into(),
+                    chosen_mode: chosen.into(),
                     initialize: new.initialize,
                 })),
                 owner_role: Some(new.role.clone()),
@@ -329,7 +347,8 @@ impl IcebergDdl {
         );
         session.authorize_refresh_owner(&target).await?;
         let (writer, ident) = self.writer(&target)?;
-        let (query, columns, bindings) = writer.objects.refresh_definition(claim).await?;
+        let definition = writer.objects.refresh_definition(claim).await?;
+        let bindings = definition.sources;
         let mut current = BTreeMap::new();
         for (written, id) in &bindings {
             let o = writer
@@ -347,9 +366,11 @@ impl IcebergDdl {
         if actual != bindings {
             return Err(unverifiable());
         }
-        let query =
-            nova_sql::plan::tasks::render_statement(&query, &current.into_iter().collect())?;
-        let prepared = crate::dynamic_refresh::prepare(session, &query, &expected).await?;
+        let query = nova_sql::plan::tasks::render_statement(
+            &definition.query,
+            &current.into_iter().collect(),
+        )?;
+        let mut prepared = crate::dynamic_refresh::prepare(session, &query, &expected).await?;
         let table = writer
             .coordinator
             .load(&ident)
@@ -368,7 +389,7 @@ impl IcebergDdl {
                 .map_err(|_| unverifiable())?,
         );
         let fields = session.dynamic_output_fields(&prepared.plan)?;
-        let declared = columns.as_array().ok_or_else(unverifiable)?;
+        let declared = definition.columns.as_array().ok_or_else(unverifiable)?;
         if output.fields().len() != fields.len()
             || declared.len() != fields.len()
             || declared.iter().zip(&fields).any(|(column, field)| {
@@ -388,6 +409,12 @@ impl IcebergDdl {
             .previous_inputs(&claim.object_id)
             .await?
             .unwrap_or_default();
+        let try_delta = base.snapshot_id.is_some()
+            && definition.requested != "full"
+            && expected.len() == 1
+            && expected.values().all(|s| !s.dynamic)
+            && crate::dynamic_refresh::append_local(&prepared.plan);
+        let mut files = None;
         let mut oldest = None;
         for (name, source) in &expected {
             let stamp = prepared
@@ -395,7 +422,15 @@ impl IcebergDdl {
                 .get(&source.object_id)
                 .ok_or_else(unverifiable)?;
             let prior = previous.get(&source.object_id).and_then(|s| s.snapshot_id);
+            let equivalent = previous.get(&source.object_id).is_some_and(|old| {
+                old.table_uuid == stamp.table_uuid
+                    && old.schema_id == stamp.schema_id
+                    && old.policy_digest == stamp.policy_digest
+            });
             if stamp.snapshot_id == prior {
+                if try_delta && equivalent {
+                    files = Some(Vec::new());
+                }
                 continue;
             }
             let (_, id) = self.writer(name)?;
@@ -407,6 +442,14 @@ impl IcebergDdl {
             let metadata = input.metadata();
             if metadata.uuid().to_string() != stamp.table_uuid {
                 return Err(unverifiable());
+            }
+            if try_delta
+                && equivalent
+                && let Some(end) = stamp.snapshot_id
+            {
+                files = changes::appended_data_files(&input, prior, end)
+                    .await
+                    .map_err(|_| unavailable("verify the incremental source manifests"))?;
             }
             let mut cursor = stamp.snapshot_id;
             while let Some(id) = cursor.filter(|id| Some(*id) != prior) {
@@ -423,9 +466,18 @@ impl IcebergDdl {
         if let Some(ms) = oldest {
             writer.objects.observe_change(claim, ms).await?;
         }
+        use nova_iceberg_write::actions::RefreshWrite;
+        let mode = if let Some(files) = files {
+            prepared.plan = crate::dynamic_refresh::restrict_to_appends(prepared.plan, files)?;
+            RefreshWrite::Append
+        } else if definition.requested == "incremental" && base.snapshot_id.is_some() {
+            return Err(incremental_unsupported());
+        } else {
+            RefreshWrite::Overwrite
+        };
         writer
             .objects
-            .prepare_refresh_write(claim, &prepared, &base)
+            .prepare_refresh_write(claim, &prepared, &base, mode)
             .await?;
         let ctx = prepared.context;
         let stream = session
@@ -467,12 +519,13 @@ impl IcebergDdl {
                 .map_err(|_| invalid("refresh result batch did not match target schema"))
         });
         let occurrence = uuid::Uuid::parse_str(&claim.id).map_err(|_| unverifiable())?;
-        let report = nova_iceberg_write::actions::refresh_overwrite(
+        let report = nova_iceberg_write::actions::refresh_write(
             &writer.coordinator,
             &format!("{}.{}", ident.namespace().join("."), ident.name()),
             base,
             occurrence,
             rows,
+            mode,
         )
         .await
         .map_err(|e| write_failed(&e))?;

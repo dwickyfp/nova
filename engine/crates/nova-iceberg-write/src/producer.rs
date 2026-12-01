@@ -25,7 +25,7 @@ pub const TXN_PROPERTY: &str = "nova.txn-id";
 pub const CONFLICT: &str = "NOVA_WRITE_CONFLICT";
 
 /// One live manifest entry of the current snapshot.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveEntry {
     pub file: DataFile,
     /// `DataFile` keeps its spec id private; the manifest's spec is the file's spec.
@@ -63,8 +63,15 @@ pub fn delete_key(f: &DataFile) -> String {
 }
 
 pub async fn live_files(table: &Table) -> Result<LiveFiles> {
+    live_files_at(table, table.metadata().snapshot_for_ref(MAIN_BRANCH)).await
+}
+
+pub(crate) async fn live_files_at(
+    table: &Table,
+    snapshot: Option<&iceberg::spec::SnapshotRef>,
+) -> Result<LiveFiles> {
     let mut live = LiveFiles::default();
-    let Some(snapshot) = table.metadata().snapshot_for_ref(MAIN_BRANCH) else {
+    let Some(snapshot) = snapshot else {
         return Ok(live);
     };
     let list = table.manifest_list_reader(snapshot).load().await?;
