@@ -7,7 +7,7 @@
 //! same session can read them.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use arrow::datatypes::SchemaRef;
@@ -16,6 +16,7 @@ use nova_sql::plan::{NovaSession, Parameters, RowStream};
 
 use crate::assertion::AssertedIdentity;
 use crate::auth::Principal;
+use crate::cancel::{self, Cancel};
 use crate::pools::{Pool, Pools};
 
 /// Results a session keeps unread at most; keeping another drops the
@@ -40,6 +41,9 @@ pub struct GatewaySession {
     /// The workload pool the session's statements run in.
     pub pool: Arc<Pool>,
     results: Mutex<VecDeque<(String, SchemaRef, RowStream)>>,
+    /// The cancellation of each statement whose rows are kept or being
+    /// read, by handle; gone once its rows are.
+    running: Mutex<HashMap<String, Weak<Cancel>>>,
     prepared: Mutex<HashMap<String, Prepared>>,
     expires: Instant,
 }
@@ -55,12 +59,64 @@ impl GatewaySession {
     /// Keeps a query's rows until they are read; beyond
     /// [`MAX_KEPT_RESULTS`], the oldest unread result is dropped.
     pub fn keep(&self, handle: String, schema: SchemaRef, rows: RowStream) {
-        if let Ok(mut r) = self.results.lock() {
-            r.retain(|(h, _, _)| *h != handle);
-            while r.len() >= MAX_KEPT_RESULTS {
-                r.pop_front();
+        let evicted = {
+            let Ok(mut r) = self.results.lock() else {
+                return;
+            };
+            let mut out = Vec::new();
+            if let Some(at) = r.iter().position(|(h, _, _)| *h == handle) {
+                out.extend(r.remove(at));
             }
-            r.push_back((handle, schema, rows));
+            while r.len() >= MAX_KEPT_RESULTS {
+                out.extend(r.pop_front());
+            }
+            r.push_back((handle.clone(), schema, rows));
+            out
+        };
+        // Dropped outside the lock: dropping rows reports their stop.
+        for (h, _, rows) in evicted {
+            // A result replaced under its own handle is not evicted.
+            if h != handle
+                && let Some(c) = self.cancel_of(&h)
+            {
+                c.cancel(cancel::EVICTED);
+            }
+            drop(rows);
+        }
+    }
+
+    /// Tracks the cancellation of the statement of `handle`.
+    pub fn track(&self, handle: String, cancel: &Arc<Cancel>) {
+        if let Ok(mut r) = self.running.lock() {
+            r.retain(|_, c| c.strong_count() > 0);
+            r.insert(handle, Arc::downgrade(cancel));
+        }
+    }
+
+    fn cancel_of(&self, handle: &str) -> Option<Arc<Cancel>> {
+        self.running.lock().ok()?.get(handle)?.upgrade()
+    }
+
+    /// Cancels the statement of `handle` for `reason`, whether its rows are
+    /// kept or being read; false if it has none left to read.
+    pub fn cancel(&self, handle: &str, reason: &'static str) -> bool {
+        let Some(c) = self.cancel_of(handle) else {
+            return false;
+        };
+        c.cancel(reason);
+        // Kept rows are dropped at once, which frees their place.
+        drop(self.take(handle));
+        true
+    }
+
+    /// Cancels every statement of the session that has rows left.
+    pub fn cancel_all(&self, reason: &'static str) {
+        let handles: Vec<String> = match self.running.lock() {
+            Ok(r) => r.keys().cloned().collect(),
+            Err(_) => return,
+        };
+        for h in handles {
+            self.cancel(&h, reason);
         }
     }
 
@@ -198,6 +254,7 @@ impl Sessions {
             nova: tokio::sync::Mutex::new(nova),
             pool,
             results: Mutex::new(VecDeque::new()),
+            running: Mutex::new(HashMap::new()),
             prepared: Mutex::new(HashMap::new()),
             expires: Instant::now() + self.ttl,
         });
@@ -227,7 +284,23 @@ impl Sessions {
     /// Closes a session; its unread results are dropped. Returns the
     /// session that was open.
     pub fn close(&self, token: &str) -> Option<Arc<GatewaySession>> {
-        self.open.lock().ok()?.remove(token)
+        let session = self.open.lock().ok()?.remove(token)?;
+        session.cancel_all(cancel::SESSION_CLOSED);
+        Some(session)
+    }
+
+    /// Cancels the statement of `handle` in any open session of `user`;
+    /// false if no such session has it with rows left.
+    pub fn cancel(&self, user: &str, handle: &str) -> bool {
+        let mine: Vec<Arc<GatewaySession>> = match self.open.lock() {
+            Ok(open) => open
+                .values()
+                .filter(|s| s.principal.user == user && s.expires > Instant::now())
+                .cloned()
+                .collect(),
+            Err(_) => return false,
+        };
+        mine.iter().any(|s| s.cancel(handle, cancel::CLIENT))
     }
 
     /// How many sessions have not expired.
@@ -343,6 +416,58 @@ mod tests {
         for i in 1..=super::MAX_KEPT_RESULTS {
             assert!(s.take(&format!("q{i}")).is_some(), "q{i}");
         }
+    }
+
+    /// Rows that report why they stopped, for the cancellation tests.
+    fn tracked(
+        s: &super::GatewaySession,
+        handle: &str,
+        seen: &Arc<std::sync::Mutex<Vec<(String, &'static str)>>>,
+    ) {
+        let cancel = Arc::new(crate::cancel::Cancel::default());
+        s.track(handle.to_owned(), &cancel);
+        let admission = futures::executor::block_on(s.pool.admit()).unwrap();
+        let record = {
+            let (seen, handle) = (seen.clone(), handle.to_owned());
+            move |r| seen.lock().unwrap().push((handle, r))
+        };
+        let rows = admission.hold_with(Box::pin(futures::stream::pending()), None, cancel, record);
+        s.keep(handle.to_owned(), Arc::new(Schema::empty()), rows);
+    }
+
+    /// A kept result is cancelled by its handle, only by its own principal,
+    /// and closing a session cancels what it kept; an evicted one says so.
+    #[test]
+    fn kept_results_are_cancelled_by_handle_close_and_eviction() {
+        use crate::cancel::{CLIENT, EVICTED, SESSION_CLOSED};
+        let live = Sessions::new(Duration::from_secs(60));
+        let token = live.open(alice(), NovaSession::new());
+        let s = live.find(&token).unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        tracked(&s, "q1", &seen);
+        tracked(&s, "q2", &seen);
+        // Bob cannot cancel alice's statement, nor learn it exists.
+        assert!(!live.cancel("bob", "q1"));
+        assert!(!live.cancel("alice", "nope"));
+        // Another session of alice can.
+        let other = live.open(alice(), NovaSession::new());
+        assert!(live.find(&other).is_some());
+        assert!(live.cancel("alice", "q1"));
+        assert!(s.take("q1").is_none(), "cancelled rows are dropped");
+        assert!(!live.cancel("alice", "q1"), "only once");
+        for i in 0..super::MAX_KEPT_RESULTS {
+            tracked(&s, &format!("e{i}"), &seen);
+        }
+        live.close(&token).unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen[0], ("q1".into(), CLIENT));
+        assert_eq!(seen[1], ("q2".into(), EVICTED));
+        assert_eq!(seen.len(), 2 + super::MAX_KEPT_RESULTS);
+        assert!(
+            seen[2..].iter().all(|(_, r)| *r == SESSION_CLOSED),
+            "{seen:?}"
+        );
+        assert_eq!(s.pool.name, "default");
     }
 
     /// A session runs on its user's pool runtime.

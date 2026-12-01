@@ -12,6 +12,8 @@
 //!   `assertion`, `ok` or `refused`;
 //! - `nova_gateway_ownership_repairs_total{action}`: ownership reconciler
 //!   repairs, `granted`, `retired` or a `failed` pass;
+//! - `nova_gateway_statements_cancelled_total{reason}`: statements stopped
+//!   before their rows were read (reasons in [`crate::cancel`]);
 //! - `nova_gateway_sessions_active`: sessions that have not expired;
 //! - `nova_gateway_pool_{running,queued}{pool}`: statements running and
 //!   waiting, by workload pool; `nova_gateway_pool_rejected_total{pool,reason}`
@@ -55,6 +57,7 @@ struct Counts {
     latency: BTreeMap<String, Histogram>,
     sign_ins: BTreeMap<(&'static str, &'static str), u64>,
     ownership_repairs: BTreeMap<&'static str, u64>,
+    cancelled: BTreeMap<&'static str, u64>,
 }
 
 /// The gateway's counters; cheap to share.
@@ -91,6 +94,14 @@ impl Metrics {
         if let Ok(mut c) = self.counts.lock() {
             let outcome = if ok { "ok" } else { "refused" };
             *c.sign_ins.entry((method, outcome)).or_default() += 1;
+        }
+    }
+
+    /// One statement stopped before its rows were all read, for `reason`
+    /// (see [`crate::cancel`]).
+    pub fn cancelled(&self, reason: &'static str) {
+        if let Ok(mut c) = self.counts.lock() {
+            *c.cancelled.entry(reason).or_default() += 1;
         }
     }
 
@@ -170,6 +181,16 @@ impl Metrics {
             let _ = writeln!(
                 out,
                 "nova_gateway_ownership_repairs_total{{action=\"{action}\"}} {n}"
+            );
+        }
+        out.push_str(
+            "# HELP nova_gateway_statements_cancelled_total Statements stopped before their rows were read, by reason.\n\
+             # TYPE nova_gateway_statements_cancelled_total counter\n",
+        );
+        for (reason, n) in &c.cancelled {
+            let _ = writeln!(
+                out,
+                "nova_gateway_statements_cancelled_total{{reason=\"{reason}\"}} {n}"
             );
         }
         let _ = writeln!(
@@ -256,6 +277,7 @@ mod tests {
         m.sign_in("assertion", false);
         m.ownership_repair("granted");
         m.ownership_repair("granted");
+        m.cancelled("client");
         let text = m.render(4);
         let has = |line: &str| assert!(text.lines().any(|l| l == line), "{line} in\n{text}");
         has("nova_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 2");
@@ -268,6 +290,7 @@ mod tests {
         has("nova_gateway_statement_seconds_count{role=\"analyst\"} 3");
         has("nova_gateway_sign_ins_total{method=\"assertion\",outcome=\"refused\"} 1");
         has("nova_gateway_ownership_repairs_total{action=\"granted\"} 2");
+        has("nova_gateway_statements_cancelled_total{reason=\"client\"} 1");
         has("nova_gateway_sessions_active 4");
         // Label values are escaped as the text format requires.
         has("nova_gateway_statements_total{role=\"we\\\"ird\\\\\\n\",outcome=\"ok\"} 1");
@@ -278,6 +301,7 @@ mod tests {
             "statement_seconds",
             "sign_ins_total",
             "ownership_repairs_total",
+            "statements_cancelled_total",
             "sessions_active",
         ] {
             assert!(
