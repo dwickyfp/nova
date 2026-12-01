@@ -425,22 +425,32 @@ fn nsql_qry_015_positional_table_function_arguments() {
 /// NSQL-QRY-018: phase 2 query forms are rejected before P2.
 #[test]
 fn nsql_qry_018_phase_2_query_forms() {
-    for (sql, feature) in [
-        (
-            "select * from t asof join s match_condition (t.a >= s.a)",
-            "query.asof_join",
-        ),
-        (
-            "select * from t pivot (sum(a) for b in (1, 2))",
-            "query.pivot",
-        ),
-        (
-            "select * from t unpivot (a for b in (c, d))",
-            "query.unpivot",
-        ),
+    let e = rejects(
+        "select * from t asof join s match_condition (t.a >= s.a)",
+        ErrorCode::FeatureUnsupported,
+    );
+    assert_eq!(e.feature_id.as_deref(), Some("query.asof_join"));
+}
+
+/// NSQL-QRY-017 (frontend): the PIVOT and UNPIVOT forms of query.md §2.4
+/// validate; the forms outside it are syntax errors.
+#[test]
+fn nsql_qry_017_pivot_forms() {
+    ok("select * from t pivot (sum(a) for b in (1, 2 as two)) as p");
+    ok("select * from t pivot (count(*) for b in (any))");
+    ok("select * from t pivot (max(a) for b in (any order by b desc))");
+    ok("select * from t pivot (avg(a) for b in (select b from s))");
+    ok("select * from t unpivot (v for k in (c, d as dd)) u");
+    ok("select * from t unpivot include nulls (v for k in (c, d))");
+    ok("select * from t unpivot exclude nulls (v for k in (c, d))");
+    for sql in [
+        "select * from t pivot (sum(a), max(a) for b in (1))",
+        "select * from t pivot (a + 1 for b in (1))",
+        "select * from t pivot (sum(a) for (b, c) in ((1, 2)))",
+        "select * from t pivot (sum(a) for b in (1) default on null (0))",
+        "select * from t unpivot (v for k in (c + 1))",
     ] {
-        let e = rejects(sql, ErrorCode::FeatureUnsupported);
-        assert_eq!(e.feature_id.as_deref(), Some(feature), "{sql}");
+        rejects(sql, ErrorCode::SyntaxError);
     }
 }
 

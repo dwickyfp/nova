@@ -29,6 +29,7 @@ mod lower;
 pub mod maintenance;
 mod object;
 mod params;
+mod pivot;
 pub mod policy;
 pub mod queries;
 mod sample;
@@ -635,6 +636,10 @@ impl NovaSession {
             flatten::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         lower::lower_expressions(&mut query, &stmt.type_refs)
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        if pivot::find(&query).is_some() {
+            // Boxed: most queries have no pivot and keep a small future.
+            query = Box::pin(self.lower_pivots(stmt, query)).await?;
+        }
         while let Some(probe) = lower::find_expansion(&query) {
             let columns = self.plan_query(probe).await?;
             lower::apply_expansion(&mut query, columns.schema())
@@ -643,6 +648,85 @@ impl NovaSession {
         let plan = self.plan_query(query).await?;
         let plan = sample::apply(plan, &samples).map_err(engine_error)?;
         flatten::apply(plan, flattens).map_err(engine_error)
+    }
+
+    /// Lowers every `PIVOT` and `UNPIVOT`, innermost first ([`pivot`]).
+    async fn lower_pivots(&self, stmt: &ParsedStatement, mut query: Query) -> Result<Query> {
+        while let Some(job) = pivot::find(&query) {
+            let job = job.map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+            let input = self.plan_query(job.probe).await?;
+            let values = match job.values {
+                Some(q) => Some(self.pivot_values(q, job.ordered).await?),
+                None => None,
+            };
+            pivot::apply(&mut query, input.schema(), values)
+                .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        }
+        Ok(query)
+    }
+
+    /// The values `PIVOT ... IN (ANY ...)` or a subquery gives: the first
+    /// column of `query`, run under the role's policies, without NULLs or
+    /// duplicates, in the query's order or else ascending.
+    async fn pivot_values(
+        &self,
+        query: Query,
+        ordered: bool,
+    ) -> Result<Vec<datafusion::common::ScalarValue>> {
+        use datafusion::common::ScalarValue;
+        let plan = self.plan_query(query).await?;
+        if !plan
+            .get_parameter_fields()
+            .map_err(engine_error)?
+            .is_empty()
+        {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                "PIVOT values from a query with parameters are not served yet",
+            )
+            .with_hint("list the values: PIVOT (... IN (v1, v2, ...))"));
+        }
+        if plan.schema().fields().len() != 1 {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                "a PIVOT values subquery returns one column",
+            ));
+        }
+        let (plan, _) = self.govern(plan)?;
+        let plan = self.in_session_zone(plan)?;
+        let batches = self
+            .ctx
+            .execute_logical_plan(plan)
+            .await
+            .map_err(engine_error)?
+            .collect()
+            .await
+            .map_err(engine_error)?;
+        let mut seen = std::collections::HashSet::new();
+        let mut values: Vec<ScalarValue> = vec![];
+        for batch in &batches {
+            for row in 0..batch.num_rows() {
+                let v = ScalarValue::try_from_array(batch.column(0), row).map_err(engine_error)?;
+                if v.is_null() || !seen.insert(v.clone()) {
+                    continue;
+                }
+                values.push(v);
+                if values.len() > pivot::MAX_VALUES {
+                    return Err(NovaError::new(
+                        ErrorCode::FeatureUnsupported,
+                        format!(
+                            "PIVOT takes at most {} values; the input has more",
+                            pivot::MAX_VALUES
+                        ),
+                    )
+                    .with_hint("list the values, or filter the input first"));
+                }
+            }
+        }
+        if !ordered {
+            values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        }
+        Ok(values)
     }
 
     /// Applies the active role's policies; returns the plan and the tables

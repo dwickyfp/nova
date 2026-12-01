@@ -35,9 +35,9 @@ ddl.alter_session_set	ERR:sql parser error: Expected: one of VIEW or TYPE or COL
 ddl.alter_session_unset	ERR:sql parser error: Expected: one of VIEW or TYPE or COLLATION or TABLE or INDEX or FUNCTION or AGGREGATE or ROLE or POLICY or CONNECTOR or ICEBERG or SCHEMA or USER or OPERATOR, found: SESSION at Line: 1, Column: 7	-	-	OK:alter session
 ddl.identifier_fn	OK:Query	SELECT * FROM IDENTIFIER('db.s.t')	66429c61b2125fff	ERR:NOVA_SYNTAX_ERROR
 q.qualify	OK:Query	SELECT a, ROW_NUMBER() OVER (PARTITION BY a ORDER BY b) AS rn FROM t QUALIFY rn = 1	127070e371bb2100	OK:query
-q.pivot	OK:Query	SELECT * FROM sales PIVOT(SUM(amount) FOR quarter IN ('Q1', 'Q2')) AS p	2899388aca417cd6	ERR:NOVA_FEATURE_UNSUPPORTED
-q.pivot_any	OK:Query	SELECT * FROM sales PIVOT(SUM(amount) FOR quarter IN (ANY ORDER BY quarter))	d8711bf8383673ec	ERR:NOVA_FEATURE_UNSUPPORTED
-q.unpivot	OK:Query	SELECT * FROM m UNPIVOT INCLUDE NULLS (sales FOR month IN (jan, feb))	0600f962eddcfa1e	ERR:NOVA_FEATURE_UNSUPPORTED
+q.pivot	OK:Query	SELECT * FROM sales PIVOT(SUM(amount) FOR quarter IN ('Q1', 'Q2')) AS p	2899388aca417cd6	OK:query
+q.pivot_any	OK:Query	SELECT * FROM sales PIVOT(SUM(amount) FOR quarter IN (ANY ORDER BY quarter))	d8711bf8383673ec	OK:query
+q.unpivot	OK:Query	SELECT * FROM m UNPIVOT INCLUDE NULLS (sales FOR month IN (jan, feb))	0600f962eddcfa1e	OK:query
 q.match_recognize	OK:Query	SELECT * FROM stock MATCH_RECOGNIZE(PARTITION BY sym ORDER BY ts MEASURES MATCH_NUMBER() AS m ONE ROW PER MATCH AFTER MATCH SKIP PAST LAST ROW PATTERN (a b+) DEFINE b AS price > LAG(price))	c0b67fb1f98bee2a	ERR:NOVA_FEATURE_UNSUPPORTED
 q.lateral_flatten	OK:Query	SELECT f.value:name::STRING AS n FROM t, LATERAL FLATTEN(INPUT => t.src:items, OUTER => true) f	ac93a841d5a10aed	ERR:NOVA_SYNONYM_NOT_ALLOWED
 q.table_flatten	OK:Query	SELECT * FROM TABLE(FLATTEN(INPUT => PARSE_JSON('[1,2]')))	e16c5e992baa378d	OK:query

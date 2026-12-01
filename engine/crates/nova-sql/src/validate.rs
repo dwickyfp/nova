@@ -24,13 +24,14 @@ use sqlparser::ast::{
     IlikeSelectItem, Insert, Join, JoinConstraint, JoinOperator, LimitClause, Merge, MergeAction,
     MergeClause, MergeClauseKind, MergeInsertExpr, MergeInsertKind, MergeUpdateExpr,
     MergeUpdateKind, NamedWindowDefinition, NamedWindowExpr, ObjectName, ObjectNamePart, Offset,
-    OrderBy, OrderByExpr, OrderByKind, Query, RenameSelectItem, ReplaceSelectElement,
-    ReplaceSelectItem, Select, SelectFlavor, SelectItem, SelectItemQualifiedWildcardKind, SetExpr,
-    SetOperator, Spanned, TableAlias, TableAliasColumnDef, TableFactor, TableFunctionArgs,
-    TableObject, TableSample, TableSampleKind, TableSampleModifier, TableSampleQuantity,
-    TableSampleSeed, TableSampleSeedModifier, TableSampleUnit, TableVersion, TableWithJoins,
-    UnaryOperator, Update, UpdateTableFromKind, Value, ValueWithSpan, Values,
-    WildcardAdditionalOptions, WindowFrame, WindowFrameBound, WindowSpec, WindowType, With,
+    OrderBy, OrderByExpr, OrderByKind, PivotValueSource, Query, RenameSelectItem,
+    ReplaceSelectElement, ReplaceSelectItem, Select, SelectFlavor, SelectItem,
+    SelectItemQualifiedWildcardKind, SetExpr, SetOperator, Spanned, TableAlias,
+    TableAliasColumnDef, TableFactor, TableFunctionArgs, TableObject, TableSample, TableSampleKind,
+    TableSampleModifier, TableSampleQuantity, TableSampleSeed, TableSampleSeedModifier,
+    TableSampleUnit, TableVersion, TableWithJoins, UnaryOperator, Update, UpdateTableFromKind,
+    Value, ValueWithSpan, Values, WildcardAdditionalOptions, WindowFrame, WindowFrameBound,
+    WindowSpec, WindowType, With,
 };
 use sqlparser::tokenizer::Span;
 
@@ -1278,10 +1279,9 @@ impl Validator<'_> {
                 self.table_with_joins(table_with_joins)?;
                 self.opt_alias(alias)
             }
-            TableFactor::Pivot { .. } => Err(reserved_at("query.pivot", span)),
-            TableFactor::Unpivot { .. } | TableFactor::UnpivotExpr { .. } => {
-                Err(reserved_at("query.unpivot", span))
-            }
+            TableFactor::Pivot { .. } => self.pivot(t),
+            TableFactor::Unpivot { .. } => self.unpivot(t),
+            TableFactor::UnpivotExpr { .. } => Err(not_nova(span, "UNPIVOT of an expression")),
             TableFactor::MatchRecognize { .. } => Err(reserved_at("query.match_recognize", span)),
             TableFactor::SemanticView { .. } => Err(reserved_at("query.semantic_view", span)),
             TableFactor::UNNEST { .. } => {
@@ -1291,6 +1291,96 @@ impl Validator<'_> {
             | TableFactor::OpenJsonTable { .. }
             | TableFactor::XmlTable { .. } => Err(not_nova(span, "this table function")),
         }
+    }
+
+    /// `PIVOT` (query.md §2.4). Kept out of [`Self::table_factor`], which
+    /// recurses, so its stack frame stays small.
+    #[inline(never)]
+    fn pivot(&mut self, t: &TableFactor) -> Result<()> {
+        let span = t.span();
+        let TableFactor::Pivot {
+            table,
+            aggregate_functions,
+            value_column,
+            value_source,
+            default_on_null,
+            alias,
+        } = t
+        else {
+            return Ok(());
+        };
+        gate("query.pivot", self.release, pos(span))?;
+        self.table_factor(table)?;
+        let one_call = matches!(
+            aggregate_functions.as_slice(),
+            [a] if a.alias.is_none() && matches!(&a.expr, Expr::Function(f) if f.over.is_none())
+        );
+        if !one_call {
+            return Err(not_nova(span, "this PIVOT aggregate")
+                .with_hint("PIVOT takes one aggregate call: PIVOT (SUM(x) FOR k IN (...))"));
+        }
+        self.expr(&aggregate_functions[0].expr)?;
+        if !matches!(
+            value_column.as_slice(),
+            [Expr::Identifier(_) | Expr::CompoundIdentifier(_)]
+        ) {
+            return Err(
+                not_nova(span, "a PIVOT on several columns or an expression")
+                    .with_hint("pivot on one column of the input"),
+            );
+        }
+        if default_on_null.is_some() {
+            return Err(
+                not_nova(span, "DEFAULT ON NULL").with_hint("use COALESCE on the pivoted columns")
+            );
+        }
+        match value_source {
+            PivotValueSource::List(values) => {
+                if values.is_empty() {
+                    return Err(not_nova(span, "an empty PIVOT value list"));
+                }
+                for v in values {
+                    self.expr(&v.expr)?;
+                }
+            }
+            PivotValueSource::Any(order_by) => {
+                for o in order_by {
+                    self.order_by_expr(o)?;
+                }
+            }
+            PivotValueSource::Subquery(q) => self.query(q)?,
+        }
+        self.opt_alias(alias)
+    }
+
+    /// `UNPIVOT` (query.md §2.4), out of line like [`Self::pivot`].
+    #[inline(never)]
+    fn unpivot(&mut self, t: &TableFactor) -> Result<()> {
+        let span = t.span();
+        let TableFactor::Unpivot {
+            table,
+            value,
+            columns,
+            alias,
+            ..
+        } = t
+        else {
+            return Ok(());
+        };
+        gate("query.unpivot", self.release, pos(span))?;
+        self.table_factor(table)?;
+        if !matches!(value, Expr::Identifier(_)) {
+            return Err(not_nova(span, "an UNPIVOT value that is not a name"));
+        }
+        if columns.is_empty()
+            || !columns
+                .iter()
+                .all(|c| matches!(c.expr, Expr::Identifier(_) | Expr::CompoundIdentifier(_)))
+        {
+            return Err(not_nova(span, "an UNPIVOT list that is not columns")
+                .with_hint("list columns of the input: UNPIVOT (v FOR k IN (c1, c2))"));
+        }
+        self.opt_alias(alias)
     }
 
     /// The only v1 table function is `FLATTEN`; its synonyms get a hint.

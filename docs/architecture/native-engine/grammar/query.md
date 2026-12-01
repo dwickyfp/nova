@@ -73,8 +73,8 @@ from_item    ::= table_ref
                    ( ON expr | USING '(' list(column_name) ')' )          -- [P2]
                | from_item ',' LATERAL flatten_call [ alias ]            -- [v1]
                | from_item ',' LATERAL '(' query ')' alias              -- [v1]
-               | from_item pivot_clause                                  -- [P2]
-               | from_item unpivot_clause                                -- [P2]
+               | from_item pivot_clause                                  -- [v1]
+               | from_item unpivot_clause                                -- [v1]
 join_type    ::= [ INNER ] | LEFT [ OUTER ] | RIGHT [ OUTER ] | FULL [ OUTER ]
 join_condition ::= ON expr | USING '(' list(column_name) ')'
 asof_op      ::= '>=' | '>' | '<=' | '<'
@@ -156,7 +156,7 @@ output columns are `seq BIGINT`, `key VARCHAR`, `path VARCHAR`,
 empty or NULL input produces one row of NULLs. It is used as
 `, LATERAL FLATTEN(...)` or `TABLE(FLATTEN(...))`.
 
-### 2.4 Pivot and unpivot `[P2]`
+### 2.4 Pivot and unpivot `[v1]`
 
 ```ebnf
 pivot_clause   ::= PIVOT '(' aggregate_call FOR column_name IN '(' pivot_values ')' ')'
@@ -164,7 +164,7 @@ pivot_clause   ::= PIVOT '(' aggregate_call FOR column_name IN '(' pivot_values 
 pivot_values   ::= list(expr [ AS identifier ])
                  | ANY [ ORDER BY list(expr [ ASC | DESC ]) ]
                  | query
-unpivot_clause ::= UNPIVOT [ INCLUDE NULLS ]
+unpivot_clause ::= UNPIVOT [ INCLUDE NULLS | EXCLUDE NULLS ]
                    '(' identifier FOR identifier IN '(' list(column_name [ AS identifier ]) ')' ')'
                    [ alias ]
 ```
@@ -172,6 +172,28 @@ unpivot_clause ::= UNPIVOT [ INCLUDE NULLS ]
 `ANY` and subquery value lists fix the output columns at bind time on the
 snapshot being read. If the values change later, a stored view over the pivot
 is invalidated instead of changing shape.
+
+- `PIVOT` takes one aggregate call and one pivot column of its input. The
+  output is the input's other columns, those the aggregate does not read,
+  which group the rows, then one column per value: the aggregate over the
+  rows whose pivot column equals the value, `NULL` (or `0` for `COUNT`)
+  where none do. A value with an alias names its column; one without is
+  named by its SQL text, so `'JAN'` names the column `'JAN'` and `1` the
+  column `1`. `AS p (c1, c2, ...)` renames the output columns.
+- `ANY` takes every non-`NULL` value of the pivot column, in ascending
+  order or in its `ORDER BY`. A subquery's first and only column gives the
+  values, in its `ORDER BY` or else ascending, without `NULL`s or
+  duplicates. Both read under the active role's row filters and masks, so a
+  value the role cannot see never names a column. They take at most 1000
+  values and cannot read query parameters (`NOVA_FEATURE_UNSUPPORTED`).
+- `UNPIVOT (v FOR k IN (c1 [AS a1], ...))` keeps the input's other
+  columns, then `k`, the column's name or alias as a string, then `v`, its
+  value in the columns' common type. Rows whose value is `NULL` are left
+  out unless `INCLUDE NULLS` is given; `EXCLUDE NULLS` is the default.
+- A column the clause names that its input lacks is `NOVA_COLUMN_NOT_FOUND`;
+  two output columns with one name are `NOVA_AMBIGUOUS_NAME`. More than one
+  aggregate, an expression as the pivot column or an unpivoted column, and
+  `DEFAULT ON NULL` are `NOVA_SYNTAX_ERROR`.
 
 ### 2.5 Window specification `[v1]`
 
