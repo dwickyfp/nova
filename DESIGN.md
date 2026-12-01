@@ -3,6 +3,92 @@
 > Sumber kebenaran tunggal untuk warna, permukaan, dan ikon di frontend Nova.
 > Setiap aturan di sini punya gate yang menjalankannya. Melanggar aturan yang
 > punya gate berarti `pnpm lint` gagal, bukan sekadar catatan review.
+>
+> **Target: LakeSpace.** Sistem desain yang dituju adalah LakeSpace (bagian 0).
+> Bagian 1 sampai 6 menjelaskan tema Nova yang **masih berjalan** sampai cutover.
+
+---
+
+## 0. LakeSpace: sistem desain target
+
+LakeSpace adalah desain baru untuk seluruh frontend: Console (LakeSpace),
+Studio (LakeStudio) dan asisten (Astro, sebelumnya Neva). Desainnya digambar di
+FigCraft dari kode generator, jadi nilainya pasti, bukan perkiraan dari gambar.
+
+### 0.1 Di mana desainnya
+
+| Sumber | Isi |
+| --- | --- |
+| [`docs/design/lakespace/`](docs/design/lakespace/README.md) | Seluruh aset FigCraft, hasil generate: panduan agent (`AGENTS.md`), `tokens.json`, `tokens.css`, `RULES.md`, `INVENTORY.md`, `STATES.md`, gambar light dan dark tiap frame (`screens/INDEX.md`), file desain `.figcraft` dan kode generatornya (`source/`). Jangan diedit di sini. |
+| Folder desain FigCraft di mesin desain | Sumber asli. `handoff.py` di sana membangun ulang lalu menyalin semuanya ke folder di atas. |
+| Skill Claude Code `lakespace-design` | Mengarahkan agent ke folder di atas. |
+
+Urutan otoritas: `tokens.json` untuk nilai, `RULES.md` untuk perilaku dan
+pemakaian token, kode generator dan file `.figcraft` untuk geometri, gambar
+untuk komposisi. Kalau dua sumber bertentangan, laporkan, jangan memilih diam-diam.
+
+### 0.2 Aturan LakeSpace yang paling sering dilanggar
+
+Detail lengkap ada di `RULES.md`; nomor bagian dikutip apa adanya.
+
+- **Huruf:** Geist untuk UI, Geist Mono hanya untuk kode dan identifier. Bobot
+  hanya 400 dan 500. Body 12px, tidak ada teks di bawah 11px. Sentence case,
+  tanpa label huruf besar. Satu elemen Medium per baris. (§1–3)
+- **Warna:** komponen menulis peran (`text/muted`, `bg/selected`,
+  `status/danger`), bukan hex. Satu aksen: Lake `#1A66CC`. Status selalu titik
+  dan label. Satu tombol primer per tampilan. (§4)
+- **Permukaan:** kanvas abu-abu, satu permukaan konten putih per layar, kartu
+  dengan border 1px tanpa bayangan. Bayangan hanya untuk lapisan mengambang.
+  Tanpa glass, gradien atau glow. (§5)
+- **Dark mode:** set token yang berganti, bukan warna pilihan per komponen.
+  Laporan dashboard dan konten pengguna mempertahankan warnanya. (§5a)
+- **Responsif:** Compact < 640, Medium 640–1023, Expanded 1024–1279,
+  Wide ≥ 1280; tiap keadaan adalah layout sendiri. Target sentuh 44px. Halaman
+  tidak pernah scroll ke samping. (§5b)
+- **Ukuran:** kontrol 26 (kecil 22, field 28), baris list 52, baris tabel 34,
+  nav 26, menu 28. Radius 8 / 10 / 12 / 16. Grid 4px. (§6)
+
+### 0.3 Status dan cutover
+
+**Belum diterapkan.** `frontend/src/styles/theme.css` masih berisi tema Nova
+yang dijelaskan di bagian 1 sampai 6. Sampai cutover, bagian itu tetap berlaku
+dan gate A1 sampai A3 tetap aktif. Cutover LakeSpace adalah satu-satunya jalan
+mengganti tema itu; prinsip 3 di bagian 1 berlaku untuk semua perubahan lain.
+
+Cutover adalah **satu perubahan**, bukan tema paralel:
+
+1. Nilai `tokens.css` masuk ke `theme.css`. Nama variabel yang sudah dipakai
+   komponen tetap, nilainya diarahkan ke token LakeSpace. Tidak ada flag atau
+   mode lama/baru.
+2. Prinsip 3 di bagian 1 serta bagian token, permukaan dan tipografi Nova diganti
+   isi LakeSpace dalam perubahan yang sama. Gate A1 sampai A3 dipertahankan.
+3. Halaman dicocokkan ke layar desainnya lewat ID (`02h`, `D12b`, `P5`), dalam
+   light dan dark, plus keadaan terbuka di `STATES.md`.
+
+Pemetaan awal variabel. PR cutover yang memastikan sisanya.
+
+| Variabel Nova | Token LakeSpace |
+| --- | --- |
+| `--background` | `bg/canvas` |
+| `--card`, `--popover`, `--surface-1` | `bg/surface` |
+| `--surface-2`, `--surface-3` | `bg/subtle`, `bg/muted` |
+| `--foreground`, `--card-foreground` | `text/primary` |
+| `--muted`, `--secondary` | `bg/muted` |
+| `--muted-foreground` | `text/muted` |
+| `--accent` | `bg/selected` |
+| `--border` / `--input` | `border/default` / `border/strong` |
+| `--sidebar` | `bg/canvas` (shell tanpa panel) |
+| `--primary`, `--ring` | `action/primary`, `accent/lake` |
+| `--primary-foreground` | `text/inverse` |
+| `--destructive`, `--danger` | `status/danger` |
+| `--success-strong`, `--warning-strong`, `--info-strong` | `status/success`, `status/warning`, `status/info` |
+| `--chart-1` … `--chart-7` | `chart/1` … `chart/7` |
+| `--code-*` | `code/*` |
+| `--font-sans`, `--font-mono` | Geist, Geist Mono |
+| `--weight-medium`, `--weight-semibold` | 500, 500 (tidak ada 600) |
+
+Mengganti nama produk di UI (Nova → LakeSpace, Neva → Astro) adalah keputusan
+terpisah dari pemilik repo; cutover warna dan tipe tidak otomatis mengganti nama.
 
 ---
 

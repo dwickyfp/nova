@@ -62,6 +62,31 @@ Read [DESIGN.md](../DESIGN.md) first. Its Nova tokens, surfaces, icon meanings,
 and lint gates take precedence over generic design-quality advice. Reuse the
 existing theme; do not add a parallel palette, theme, or component system.
 
+LakeSpace is the target design (DESIGN.md section 0). Every FigCraft asset of
+it is in [docs/design/lakespace/](../docs/design/lakespace/README.md):
+
+- the agent guide (`AGENTS.md`);
+- tokens, rules, inventory and states audit;
+- a light and a dark image of every frame (`screens/INDEX.md`);
+- the `.figcraft` file and its generator source.
+
+- **Until cutover,** `theme.css` keeps the Nova values and the gates still
+  apply. Do not restyle one page in LakeSpace colours ahead of the rest.
+- **The cutover** is a single change: `theme.css`, DESIGN.md and the affected
+  gates move together, with no flag and no old/new mode.
+- **Building or changing a screen that LakeSpace draws:**
+  - Load the `lakespace-design` skill when it is available.
+  - Start at `docs/design/lakespace/AGENTS.md`.
+  - Find the screen by its ID in `screens/INDEX.md` and open its light and dark images.
+  - Follow `RULES.md` for its area.
+  - Build every open state listed in `STATES.md`.
+  - Take values from `tokens.json`, never from an image.
+- **Verifying a screen:** compare the built page with the design frame in light
+  and dark, at the frame size. At Compact width, compare it with the
+  `Responsive ·` frames.
+- Renaming the product in the UI (Nova to LakeSpace, Neva to Astro) is a
+  separate owner decision.
+
 For route/page-shell/scroll changes, read the
 [Nova page-layout skill](../skills/nova-page-layout/SKILL.md). Console pages
 retain a visible header and viewport-bounded content. Use the established
