@@ -3,7 +3,7 @@
 //! original checkpoint. PostgreSQL, Polaris and MinIO remain available.
 
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::Arc;
@@ -33,8 +33,10 @@ fn restore(dir: &Path, name: &str) -> Output {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs the disposable catalog stack and Linux /dev/shm"]
 async fn restores_checkpoint_and_warehouse_objects_from_an_independent_copy() {
-    let original = tempfile::tempdir_in("/dev/shm").unwrap();
-    let backup = tempfile::tempdir().unwrap();
+    let mut dirs = tempfile::Builder::new();
+    dirs.permissions(fs::Permissions::from_mode(0o700));
+    let original = dirs.tempdir_in("/dev/shm").unwrap();
+    let backup = dirs.tempdir().unwrap();
     assert_ne!(
         fs::metadata(original.path()).unwrap().dev(),
         fs::metadata(backup.path()).unwrap().dev(),
