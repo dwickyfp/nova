@@ -2,18 +2,70 @@
 //! object catalog as the reconciler reads it, and where repairs are
 //! reported (an audit record and a metric each).
 //!
-//! The policy store client, the `CREATE` path's grant and starting the
-//! reconciler with the gateway follow once migration 0066 is installed.
+//! [`open`] makes the policy store client from the configuration and
+//! [`start`] runs the reconciler for the gateway's object catalog.
 
 use std::sync::Arc;
 
+use std::time::Duration;
+
 use async_trait::async_trait;
-use nova_policy::ownership::{CatalogObject, CatalogObjects, RepairSink};
+use nova_policy::ownership::{
+    CatalogObject, CatalogObjects, OwnershipStore, Reconciler, RepairSink,
+};
 use nova_sql::error::{NovaError, Result};
 
 use crate::audit::AuditRecord;
+use crate::config::GatewayConfig;
 use crate::metrics::Metrics;
 use crate::objects::ObjectCatalog;
+use crate::policy_store::PgOwnership;
+
+/// The policy store's ownership, when `policy_store` is configured. Nothing
+/// connects yet; a bad setting fails the start.
+pub fn open(
+    config: &GatewayConfig,
+) -> std::result::Result<Option<Arc<dyn OwnershipStore>>, String> {
+    let Some(store) = &config.policy_store else {
+        return Ok(None);
+    };
+    let client = PgOwnership::new(&store.db, &store.epoch)
+        .map_err(|e| format!("policy_store: {}", e.message))?;
+    Ok(Some(Arc::new(client)))
+}
+
+/// Starts the ownership reconciler over the configured object catalog: a
+/// pass now, then every `reconcile_secs`. Without a policy store or an
+/// object catalog there is nothing to reconcile. A catalog that cannot be
+/// reached fails the start, as it does for DDL.
+pub async fn start(
+    config: &GatewayConfig,
+    store: Option<Arc<dyn OwnershipStore>>,
+    metrics: Arc<Metrics>,
+) -> std::result::Result<Option<tokio::task::JoinHandle<()>>, String> {
+    let (Some(settings), Some(store)) = (&config.policy_store, store) else {
+        return Ok(None);
+    };
+    // GatewayConfig::check allows one object catalog with a policy store.
+    let Some(db) = config
+        .databases
+        .iter()
+        .find_map(|d| d.iceberg.engine_db.as_deref())
+    else {
+        return Ok(None);
+    };
+    let catalog = ObjectCatalog::connect(db)
+        .await
+        .map_err(|_| "the object catalog cannot be reached for ownership".to_owned())?;
+    let reconciler = Reconciler::new(
+        store,
+        Arc::new(catalog),
+        Arc::new(AuditedRepairs::new(metrics)),
+    );
+    Ok(Some(
+        Arc::new(reconciler).spawn(Duration::from_secs(settings.reconcile_secs)),
+    ))
+}
 
 #[async_trait]
 impl CatalogObjects for ObjectCatalog {

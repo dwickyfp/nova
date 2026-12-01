@@ -56,6 +56,31 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   - Any other actor on that login, and every other login, is refused.
 - **Transfers:** `transfer_ownership` is granted to no login yet.
 
+## Engine side
+
+- `nova_policy::ownership` holds the store interface, `grant_on_create`
+  (a failed grant leaves the `CREATE` with the pending warning) and the
+  `Reconciler`. One pass grants every catalog object with a recorded
+  owner that the store lacks (source `reconcile`; live and dropped objects,
+  so `UNDROP` keeps its owner) and retires the owners of objects the
+  catalog no longer has (the `DROP ... CASCADE` purge). A failed pass is
+  reported and retried at the next one.
+- `nova_gateway::policy_store::PgOwnership` is the PostgreSQL client. Each
+  call is one transaction under the metadata transaction protocol: the
+  server's logging must keep statements private, the actor is the SERVICE
+  `nova-object-ownership`, the shared deployment lock is held, and the
+  deployment state must carry the configured epoch and schema version 66
+  or later; writes wait while the store is in maintenance. It connects with
+  verified TLS (`sslmode=verify-full`). A commit with an unknown outcome is
+  not replayed: the next reconciler pass reads the store again.
+  Its PostgreSQL 17 tests (`nova-gateway` `tests/it/policy_store.rs`) run
+  through `engine/scripts/policy-store-pg17.py` on a disposable deployment.
+- The gateway runs the reconciler when `policy_store` is configured
+  (engine README), at start and on an interval. Each repair is an
+  `ownership_repair` audit record and a
+  `nova_gateway_ownership_repairs_total{action}` count (`granted`,
+  `retired`, `failed`).
+
 ## Open until W5
 
 - **A dedicated engine login (`nova_meta_engine`).**
@@ -68,5 +93,5 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   - The login then takes the reconciler grants from `nova_meta_maintenance`,
     and `EXECUTE` on `transfer_ownership` for `GRANT OWNERSHIP`.
 - **The rest of D1.1:** roles, the role hierarchy and object privileges.
-- **The engine side:** the store client, the `CREATE` call and the
-  reconciler in `nova-policy` and `nova-gateway`.
+- **The `CREATE` call:** CREATE TABLE and CREATE SCHEMA calling
+  `grant_on_create` with the gateway's store (Lane A).

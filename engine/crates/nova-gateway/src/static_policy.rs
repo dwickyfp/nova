@@ -292,6 +292,9 @@ pub struct Built {
     pub policy: Arc<dyn PolicyProvider>,
     /// The configured principals: kind, purposes and whether enabled.
     pub principals: Arc<dyn PrincipalStore>,
+    /// The policy store's object ownership, with `policy_store`; `None`
+    /// without a policy database.
+    pub ownership: Option<Arc<dyn nova_policy::ownership::OwnershipStore>>,
 }
 
 /// Opens the Parquet tables, connects to the catalog databases and
@@ -553,6 +556,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         factory,
         policy: provider,
         principals: policy,
+        ownership: crate::ownership::open(config)?,
     })
 }
 

@@ -43,6 +43,8 @@ in one JSON file, kept outside Git with the deployment's other files:
       "maintenance_credential": "<client_id>:<client_secret>",
       "engine_db": "host=pg dbname=nova_engine user=nova_engine password=<secret>"}}],
   "assertion_keys": {"app-2026-12": "<standard base64 Ed25519 public key>"},
+  "policy_store": {"db": "host=meta dbname=nova_control user=nova_meta_maintenance password=<secret> sslmode=verify-full sslrootcert=/run/nova/meta-ca.crt",
+                   "epoch": "<metadata epoch>", "reconcile_secs": 60},
   "users": [{"name": "alice", "roles": ["analyst"]},
             {"name": "refresher", "kind": "service", "purposes": ["refresh"], "roles": ["analyst"]}],
   "roles": [{"name": "analyst", "grants": [{"table": "nova.public.emp",
@@ -144,6 +146,16 @@ in one JSON file, kept outside Git with the deployment's other files:
   the gateway process; each applies the table's maintenance policy and the
   safety floors. A database without `maintenance_credential` takes no
   maintenance.
+- `policy_store` (optional) is the Nova policy store's object ownership
+  ([POLICY_STORE.md](../docs/architecture/native-engine/POLICY_STORE.md)):
+  `db` reaches the metadata database as the ownership service on the
+  `nova_meta_maintenance` login, with `sslmode=verify-full` and
+  `sslrootcert`, and `epoch` is the deployment's active metadata epoch;
+  the store refuses any other epoch, and ownership changes wait while it is
+  in maintenance. With it, the gateway runs the ownership reconciler over
+  the object catalog at start and every `reconcile_secs` (default 60, 5 to
+  86400). Every database's `engine_db` must then be the same object
+  catalog.
 - This static policy and principal list stand in for the Nova policy store
   and user store (W3).
 - The process prints `nova-gateway listening on <address>` once it accepts

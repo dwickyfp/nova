@@ -5,3 +5,4 @@ mod assertion_vectors;
 mod binary;
 mod flight_sql;
 mod objects;
+mod policy_store;

@@ -53,6 +53,10 @@ async-trait = "0.1"
 log = "0.4"
 # The engine's PostgreSQL store (write intents; NOVA-TXN-002 §5).
 tokio-postgres = { version = "0.7", default-features = false, features = ["runtime", "with-serde_json-1"] }
+# Verified TLS (sslmode=verify-full) to the Nova metadata store, on the
+# rustls/aws-lc stack tonic and iceberg-rust already bring in.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 # Pinned to the version DataFusion 56 uses (ADR-002 §6.1). An upgrade reruns
 # the parser corpus and the validator inventory (NSQL-PARSE-004).
 sqlparser = { version = "=0.63.0", default-features = false, features = ["std"] }
