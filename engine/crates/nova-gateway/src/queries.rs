@@ -45,6 +45,8 @@ impl Kind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Succeeded,
+    /// A write may have committed before its result was observed.
+    Interrupted(&'static str),
     /// Failed with this Nova error code.
     Failed(ErrorCode),
     /// Stopped before its rows were read (see [`crate::cancel`]).
@@ -379,6 +381,11 @@ impl QueryLog {
         };
         let (state, code, reason) = match outcome {
             Outcome::Succeeded => ("succeeded", None, None),
+            Outcome::Interrupted(reason) => (
+                "interrupted",
+                Some(ErrorCode::CommitOutcomeUnknown.as_str()),
+                Some(reason),
+            ),
             Outcome::Failed(code) => ("failed", Some(code.as_str()), None),
             Outcome::Cancelled(reason) => ("cancelled", None, Some(reason)),
         };
@@ -419,6 +426,121 @@ impl QueryLog {
             )),
             Some(json) => serde_json::from_str(json).map_err(|_| unavailable()),
         }
+    }
+
+    /// Only an admitted query on this still-live instance may acquire an intent.
+    pub(crate) async fn record_merge(
+        &self,
+        id: Uuid,
+        catalog: &str,
+        table: &str,
+        txn: &str,
+    ) -> Result<()> {
+        let sources = serde_json::to_string(&crate::query_history::pinned_sources()?)
+            .map_err(|_| unavailable())?;
+        let sql =
+            format!(
+            "INSERT INTO {schema}.merge_query_receipts (query_id, catalog_name, table_uuid, txn_id, source_snapshots)
+             SELECT q.query_id, $3, $4::text::uuid, $5::text::uuid, $6::text::jsonb
+             FROM {queries} q JOIN {instances} i USING (instance_id)
+             WHERE q.query_id = $1::text::uuid AND i.instance_id = $2::text::uuid
+               AND q.state = 'running' AND i.state IN ('running', 'draining')
+             FOR SHARE OF q, i",
+            schema = self.schema, queries = self.queries(), instances = self.instances(),
+        );
+        let n = self
+            .client()
+            .await?
+            .execute(
+                &sql,
+                &[
+                    &id.to_string(),
+                    &self.instance.to_string(),
+                    &catalog,
+                    &table,
+                    &txn,
+                    &sources,
+                ],
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        if n == 1 { Ok(()) } else { Err(fenced()) }
+    }
+
+    pub(crate) async fn resolve_merge(
+        &self,
+        mut row: QueryRow,
+        tables: &dyn nova_sql::plan::dml::TableWrite,
+    ) -> Result<QueryRow> {
+        use nova_sql::plan::dml::MergeOutcome;
+        // Serialize observers across gateway instances through cleanup and publication.
+        let mut client = connect(&self.settings).await?;
+        let tx = client.transaction().await.map_err(|_| unavailable())?;
+        let sql =
+            format!(
+            "SELECT r.catalog_name, r.table_uuid::text, r.txn_id::text, r.source_snapshots::text,
+                    q.state, q.reason, q.error_code
+             FROM {}.merge_query_receipts r JOIN {} q USING (query_id)
+             WHERE r.query_id = $1::text::uuid FOR UPDATE OF q", self.schema, self.queries()
+        );
+        let Some(receipt) = tx
+            .query_opt(&sql, &[&row.query_id])
+            .await
+            .map_err(|_| unavailable())?
+        else {
+            return Ok(row);
+        };
+        row.state = receipt.try_get(4).map_err(|_| unavailable())?;
+        row.reason = receipt.try_get(5).map_err(|_| unavailable())?;
+        row.error_code = receipt.try_get(6).map_err(|_| unavailable())?;
+        if row.state != "interrupted" {
+            return Ok(row);
+        }
+        let catalog: String = receipt.try_get(0).map_err(|_| unavailable())?;
+        let table: String = receipt.try_get(1).map_err(|_| unavailable())?;
+        let txn: String = receipt.try_get(2).map_err(|_| unavailable())?;
+        let proof = tables.observed_merge(&catalog, &table, &txn).await;
+        let (state, reason, pins) = match proof {
+            Ok(Some(MergeOutcome::Committed {
+                table_uuid,
+                snapshot_id,
+                txn_id,
+            })) if table_uuid == table && txn_id == txn => {
+                let sources: &str = receipt.try_get(3).map_err(|_| unavailable())?;
+                let mut pins: crate::query_history::Receipts =
+                    serde_json::from_str(sources).map_err(|_| unavailable())?;
+                pins.insert(
+                    table_uuid,
+                    Some(crate::query_history::Snapshot {
+                        id: snapshot_id,
+                        transaction: Some(txn_id),
+                    }),
+                );
+                (
+                    "succeeded",
+                    "merge_commit_verified",
+                    serde_json::to_string(&pins).map_err(|_| unavailable())?,
+                )
+            }
+            Ok(Some(MergeOutcome::Aborted)) => ("failed", "merge_abort_verified", "{}".into()),
+            _ => {
+                row.error_code = Some(ErrorCode::CommitOutcomeUnknown.as_str().into());
+                return Ok(row);
+            }
+        };
+        let sql = format!(
+            "UPDATE {} SET state = $2, reason = $3, error_code = NULL, snapshots = $4::text::jsonb
+             WHERE query_id = $1::text::uuid AND state = 'interrupted'",
+            self.queries()
+        );
+        tx.execute(&sql, &[&row.query_id, &state, &reason, &pins])
+            .await
+            .map_err(|_| unavailable())?;
+        tx.commit().await.map_err(|_| unavailable())?;
+        row.state = state.into();
+        row.reason = Some(reason.into());
+        row.error_code = None;
+        Ok(row)
     }
 
     /// Renews this instance's heartbeat; [`Liveness::Fenced`] once a
@@ -535,8 +657,11 @@ impl QueryLog {
             .await?
             .execute(
                 &format!(
-                    "DELETE FROM {} WHERE finished_at < now() - make_interval(secs => $1)",
-                    self.queries()
+                    "DELETE FROM {} q WHERE finished_at < now() - make_interval(secs => $1)
+                     AND (state <> 'interrupted' OR NOT EXISTS
+                       (SELECT 1 FROM {}.merge_query_receipts r WHERE r.query_id=q.query_id))",
+                    self.queries(),
+                    self.schema
                 ),
                 &[&seconds],
             )

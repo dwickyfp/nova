@@ -79,11 +79,12 @@ use nova_sql::plan::ddl::{
     Created, NewColumn, NewSchema, NewTable, ObjectInfo, Partition, PropertyChanges, RecordKind,
     TableChange, TableDdl,
 };
-use nova_sql::plan::dml::{InsertColumn, TableWrite};
+use nova_sql::plan::dml::{InsertColumn, MergeOutcome, TableWrite};
 use nova_sql::plan::engine_error;
 use nova_sql::plan::maintenance::{
     HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy, TableMaintenance,
 };
+use nova_sql::plan::merge::{BoundMerge, MatchedAction, MergeBase, MergeTarget};
 use nova_sql::plan::streams::{
     ConsumedStream, NewStream, StreamDefinition, StreamMode, StreamRows, StreamStatus,
 };
@@ -3057,9 +3058,8 @@ pub fn write_failed(e: &iceberg::Error) -> NovaError {
     unavailable("write the table")
 }
 
-#[async_trait]
-impl TableWrite for IcebergDdl {
-    async fn insert_target(&self, table: &TableReference) -> NovaResult<Option<Vec<InsertColumn>>> {
+impl IcebergDdl {
+    async fn write_target(&self, table: &TableReference) -> NovaResult<Option<MergeTarget>> {
         let (writer, ident) = self.writer(table).map_err(|e| {
             if e.code == ErrorCode::FeatureUnsupported {
                 NovaError::new(
@@ -3070,18 +3070,24 @@ impl TableWrite for IcebergDdl {
                 e
             }
         })?;
-        match record(writer, table, &ident).await {
-            Ok(_) => {}
+        let record = match record(writer, table, &ident).await {
+            Ok(record) if record.kind == Kind::Table => record,
+            Ok(_) => {
+                return Err(NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    format!("{table} is not a writable table"),
+                ));
+            }
             Err(e) if e.code == ErrorCode::ObjectNotFound => return Ok(None),
             // A view or stream holds the name.
             Err(e) if e.code == ErrorCode::ObjectExists => {
                 return Err(NovaError::new(
                     ErrorCode::FeatureUnsupported,
-                    format!("{table} is not a table; INSERT writes tables only"),
+                    format!("{table} is not a writable table"),
                 ));
             }
             Err(e) => return Err(e),
-        }
+        };
         let loaded = writer
             .coordinator
             .load(&ident)
@@ -3090,8 +3096,23 @@ impl TableWrite for IcebergDdl {
         let schema = loaded.metadata().current_schema();
         let arrow = iceberg::arrow::schema_to_arrow_schema(schema)
             .map_err(|_| unavailable("read the table's columns"))?;
-        Ok(Some(
-            schema
+        let md = loaded.metadata();
+        let uuid = md.uuid().to_string();
+        if record.table_uuid.as_deref() != Some(uuid.as_str()) {
+            return Err(NovaError::new(
+                ErrorCode::SerializationConflict,
+                "the target was replaced while binding the write",
+            ));
+        }
+        Ok(Some(MergeTarget {
+            base: MergeBase {
+                table_uuid: uuid,
+                schema_id: md.current_schema_id(),
+                snapshot_id: md
+                    .snapshot_for_ref(iceberg::spec::MAIN_BRANCH)
+                    .map(|s| s.snapshot_id()),
+            },
+            columns: schema
                 .as_struct()
                 .fields()
                 .iter()
@@ -3103,7 +3124,142 @@ impl TableWrite for IcebergDdl {
                     has_default: f.write_default.is_some(),
                 })
                 .collect(),
-        ))
+        }))
+    }
+}
+
+#[async_trait]
+impl TableWrite for IcebergDdl {
+    async fn insert_target(&self, table: &TableReference) -> NovaResult<Option<Vec<InsertColumn>>> {
+        Ok(self.write_target(table).await?.map(|t| t.columns))
+    }
+
+    async fn observed_merge(
+        &self,
+        catalog: &str,
+        table_uuid: &str,
+        txn_id: &str,
+    ) -> NovaResult<Option<MergeOutcome>> {
+        use nova_iceberg_write::intent::TxnState;
+        let report = self
+            .database_writer(catalog)?
+            .coordinator
+            .observe_merge(table_uuid, txn_id)
+            .await
+            .map_err(|_| unavailable("verify the original MERGE intent"))?;
+        let Some(report) = report else {
+            return Ok(None);
+        };
+        if report.table_uuid.as_deref() != Some(table_uuid) || report.txn_id != txn_id {
+            return Ok(None);
+        }
+        Ok(match (report.state, report.snapshot_id) {
+            (TxnState::Done, Some(snapshot_id)) => Some(MergeOutcome::Committed {
+                table_uuid: table_uuid.into(),
+                snapshot_id,
+                txn_id: report.txn_id,
+            }),
+            (TxnState::Aborted, _) => Some(MergeOutcome::Aborted),
+            _ => None,
+        })
+    }
+
+    async fn merge_target(&self, table: &TableReference) -> NovaResult<Option<MergeTarget>> {
+        self.write_target(table).await
+    }
+
+    async fn merge(&self, table: &TableReference, request: BoundMerge) -> NovaResult<u64> {
+        use nova_iceberg_write::merge::{self, Merge, WhenMatched};
+        use nova_iceberg_write::producer::{CONFLICT, WriteBase};
+        let (writer, ident) = self.writer(table)?;
+        let name = format!("{}.{}", ident.namespace().join("."), ident.name());
+        let base = WriteBase {
+            table_uuid: request.base.table_uuid,
+            schema_id: request.base.schema_id,
+            snapshot_id: request.base.snapshot_id,
+        };
+        let receipt = crate::merge_receipt::Receipt::current(
+            table.catalog().unwrap_or_default(),
+            &base.table_uuid,
+        )?;
+        let when_matched = request.matched.map(|action| match action {
+            MatchedAction::Delete => WhenMatched::Delete,
+            MatchedAction::Update(columns) => WhenMatched::Update(merge::set_from_source(
+                &columns.iter().map(String::as_str).collect::<Vec<_>>(),
+            )),
+        });
+        use nova_iceberg_write::row_level::{RowLevelMode, RowLevelOp, mode_for};
+        let loaded = writer
+            .coordinator
+            .load(&ident)
+            .await
+            .map_err(|_| unavailable("load the MERGE target"))?;
+        let mode = mode_for(loaded.metadata(), RowLevelOp::Merge).map_err(|_| {
+            NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                "the target uses an unsupported MERGE mode",
+            )
+        })?;
+        let operation = Merge {
+            on: request.keys,
+            source: request.source,
+            when_matched,
+            insert_not_matched: request.insert,
+            merge_on_read: mode == RowLevelMode::MergeOnRead,
+        };
+        let result = match &receipt {
+            Some(r) => {
+                merge::merge_recorded(&writer.coordinator, &name, base, operation, r.clone()).await
+            }
+            None => merge::merge_at(&writer.coordinator, &name, base, operation).await,
+        };
+        match result {
+            Ok((report, count)) => {
+                committed(table, report)?;
+                if let Some(r) = receipt {
+                    r.confirmed();
+                }
+                Ok(count)
+            }
+            Err(e) if e.message() == nova_iceberg_write::actions::NO_ROWS_MATCHED => Ok(0),
+            Err(e) if e.message().starts_with(merge::MERGE_CARDINALITY) => Err(NovaError::new(
+                ErrorCode::DmlNondeterministic,
+                "a target row matched multiple source rows",
+            )),
+            Err(e) if e.message().starts_with(CONFLICT) => Err(NovaError::new(
+                ErrorCode::SerializationConflict,
+                "the MERGE target changed since binding",
+            )),
+            Err(e) if e.message().starts_with(merge::OUTCOME_UNKNOWN) => {
+                let mut error = NovaError::new(
+                    ErrorCode::CommitOutcomeUnknown,
+                    "the MERGE commit could not be confirmed",
+                )
+                .with_commit_outcome(nova_sql::error::CommitOutcome::Unknown);
+                if let Some((_, txn)) = e.message().split_once(": ")
+                    && let Ok(id) = uuid::Uuid::parse_str(txn)
+                {
+                    error = error.with_hint(format!(
+                        "verify writer transaction {id} before submitting another statement"
+                    ));
+                }
+                Err(error)
+            }
+            Err(e) if e.kind() == ErrorKind::FeatureUnsupported => Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                "the table does not support this MERGE",
+            )),
+            Err(e)
+                if e.message()
+                    .ends_with("is declared as non-nullable but contains null values") =>
+            {
+                Err(NovaError::new(
+                    ErrorCode::ConstraintViolation,
+                    "a MERGE action gave a NOT NULL column a NULL value",
+                ))
+            }
+            Err(e) => Err(write_failed(&e)),
+        }
     }
 
     async fn insert(
@@ -3336,6 +3492,7 @@ fn committed(
             ErrorCode::CommitOutcomeUnknown,
             format!("whether the write to {table} committed is not known yet"),
         )
+        .with_commit_outcome(nova_sql::error::CommitOutcome::Unknown)
         .with_hint("check the table before running the statement again")),
         TxnState::Aborted | TxnState::Open => Err(NovaError::new(
             ErrorCode::CatalogConflict,

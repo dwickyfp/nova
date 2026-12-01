@@ -30,6 +30,7 @@ mod listing;
 mod lower;
 pub mod maintenance;
 pub mod materialized;
+pub mod merge;
 mod object;
 mod params;
 mod pivot;
@@ -613,6 +614,10 @@ impl NovaSession {
                     .query_history
                     .as_ref()
                     .ok_or_else(|| queries::unsupported("query-ID time travel"))?;
+                if let Some(inspector) = &self.queries {
+                    self.visible_query(inspector.as_ref(), &id.to_string())
+                        .await?;
+                }
                 history
                     .at_query(&reference, provider, id, whose, t.before)
                     .await?
@@ -1390,7 +1395,7 @@ impl NovaSession {
             }
             Statement::InsertByName { .. } | Statement::Dml(_) => {
                 let batch = self
-                    .run_insert(stmt, params)
+                    .run_dml(stmt, params)
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Rows {
@@ -1941,9 +1946,22 @@ impl NovaSession {
             .as_ref()
             .ok_or_else(|| queries::unsupported("DESCRIBE QUERY"))?;
         let id = queries::query_id(id)?;
+        queries::batch(vec![self.visible_query(hook.as_ref(), &id).await?])
+    }
+
+    async fn visible_query(
+        &self,
+        hook: &dyn queries::QueryInspector,
+        id: &str,
+    ) -> Result<queries::QueryRow> {
         let (me, admin) = self.inspector_caller()?;
-        match hook.query(&id).await? {
-            Some(row) if admin || row.user == me => queries::batch(vec![row]),
+        match hook.query(id).await? {
+            Some(row) if admin || row.user == me => match &self.table_write {
+                Some(tables) if row.state == "interrupted" => {
+                    hook.resolve_interrupted(row, tables.as_ref()).await
+                }
+                _ => Ok(row),
+            },
             _ => Err(queries::not_found()),
         }
     }

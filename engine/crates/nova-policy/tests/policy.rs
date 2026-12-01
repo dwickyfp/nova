@@ -555,6 +555,8 @@ fn table_maintenance_needs_ownership_of_the_table() {
     let g = Governance::load(script).unwrap();
     let table = |t: &str| Object::Table(("sales".into(), "public".into(), t.into()));
     let schema = Object::Schema("sales".into(), "public".into());
+    assert!(g.may_ddl("reader", "UPDATE", &table("orders")));
+    assert!(!g.may_ddl("reader", "UPDATE", &table("customers")));
     assert!(g.may_ddl("owner", "OPERATE", &table("orders")));
     assert!(g.may_ddl("heir", "OPERATE", &table("orders")), "inherited");
     assert!(

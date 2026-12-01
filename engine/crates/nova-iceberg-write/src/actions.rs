@@ -67,6 +67,7 @@ pub(crate) struct Dml {
     /// New rows for the same commit, computed after every file was split.
     pub after: Option<AfterRewrite>,
     pub write_base: Option<crate::producer::WriteBase>,
+    pub observer: Option<Arc<dyn crate::merge::BeforeMergeCommit>>,
 }
 
 impl Dml {
@@ -77,6 +78,7 @@ impl Dml {
             update,
             after: None,
             write_base: None,
+            observer: None,
         }
     }
 }
@@ -450,7 +452,7 @@ async fn rewrite_cow(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRep
         return Err(Error::new(ErrorKind::DataInvalid, NO_ROWS_MATCHED));
     }
     publish(c, &mut txn, events, &mut change).await?;
-    commit_dml(c, &mut txn, change).await
+    commit_dml(c, &mut txn, change, dml.observer).await
 }
 
 /// DELETE in the mode the table's `write.delete.mode` selects.
@@ -643,7 +645,7 @@ async fn row_delta(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRepor
             .extend(c.write_local(&txn, "insert", false, inserted).await?);
     }
     publish(c, &mut txn, events, &mut change).await?;
-    commit_dml(c, &mut txn, change).await
+    commit_dml(c, &mut txn, change, dml.observer).await
 }
 
 pub async fn delete_mor(c: &Coordinator, table: &str, pred: RowPredicate) -> Result<CommitReport> {
@@ -659,9 +661,14 @@ pub async fn update_mor(
     row_delta(c, table, Dml::plain("update-mor", pred, Some(update))).await
 }
 
-async fn commit_dml(c: &Coordinator, txn: &mut Txn, change: Change) -> Result<CommitReport> {
+async fn commit_dml(
+    c: &Coordinator,
+    txn: &mut Txn,
+    change: Change,
+    observer: Option<Arc<dyn crate::merge::BeforeMergeCommit>>,
+) -> Result<CommitReport> {
     let bound_merge = change.write_base.is_some();
-    let result = c.commit(txn, change).await;
+    let result = c.commit_recorded(txn, change, observer).await;
     let Err(error) = result else { return result };
     if !bound_merge || txn.intent.state == crate::intent::TxnState::Open {
         return Err(error);

@@ -51,6 +51,14 @@ impl QueryInspector for Inspector {
         self.coordinator.record(id).await
     }
 
+    async fn resolve_interrupted(
+        &self,
+        row: QueryRow,
+        tables: &dyn nova_sql::plan::dml::TableWrite,
+    ) -> Result<QueryRow> {
+        self.coordinator.resolve_merge(row, tables).await
+    }
+
     async fn cancel(&self, query_id: &str, whose: Whose<'_>, actor: &str) -> Result<bool> {
         Ok(self
             .sessions

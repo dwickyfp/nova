@@ -134,6 +134,42 @@ fn marked_snapshot(table: &Table, intent: &Intent) -> Option<i64> {
     }
 }
 
+// A legacy intent can acquire an identity only from its bound change or
+// from its own retained transaction marker.
+fn restore_bound_identity(intent: &mut Intent) -> Result<()> {
+    if intent.table_uuid.is_none()
+        && let Some(json) = &intent.change_json
+    {
+        let stored: StoredChange = serde_json::from_str(json).map_err(|_| unresolved_target())?;
+        intent.table_uuid = stored.write_base.map(|base| base.table_uuid);
+    }
+    Ok(())
+}
+
+fn original_table(table: &Table, intent: &mut Intent, dispatched: bool) -> bool {
+    let uuid = table.metadata().uuid().to_string();
+    if intent.table_uuid.is_none() && dispatched && marked_snapshot(table, intent).is_some() {
+        intent.table_uuid = Some(uuid.clone());
+    }
+    intent.table_uuid.as_ref() == Some(&uuid)
+}
+
+fn committed_snapshot(table: &Table, intent: &Intent) -> Result<i64> {
+    // After expiry an accepted attempt on the bound table still proves
+    // the committed snapshot, even though time travel can no longer open it.
+    marked_snapshot(table, intent)
+        .or_else(|| {
+            intent.committed_snapshot_id.filter(|id| {
+                table.metadata().snapshot_by_id(*id).is_none()
+                    && intent
+                        .attempts
+                        .iter()
+                        .any(|a| a.snapshot_id == *id && a.outcome == "COMMITTED")
+            })
+        })
+        .ok_or_else(unresolved_target)
+}
+
 impl Coordinator {
     /// Storage access to `location`, a file of `table` (`namespace.name`): the
     /// profile's key, or the table's credential vended to this process.
@@ -187,14 +223,7 @@ impl Coordinator {
             .reload(ident)
             .await
             .map_err(|e| if dispatched { unresolved_target() } else { e })?;
-        let uuid = table.metadata().uuid().to_string();
-        if intent.table_uuid.as_ref() == Some(&uuid) {
-            return Ok(table);
-        }
-        // Older unbound appends have no stored UUID. Only a retained snapshot
-        // carrying this transaction's marker can tie them to the loaded table.
-        if intent.table_uuid.is_none() && dispatched && marked_snapshot(&table, intent).is_some() {
-            intent.table_uuid = Some(uuid);
+        if original_table(&table, intent, dispatched) {
             return Ok(table);
         }
         if dispatched {
@@ -356,7 +385,16 @@ impl Coordinator {
     }
 
     /// Commits `change`. Added files must sit under the transaction prefix.
-    pub async fn commit(&self, txn: &mut Txn, mut change: Change) -> Result<CommitReport> {
+    pub async fn commit(&self, txn: &mut Txn, change: Change) -> Result<CommitReport> {
+        self.commit_recorded(txn, change, None).await
+    }
+
+    pub(crate) async fn commit_recorded(
+        &self,
+        txn: &mut Txn,
+        mut change: Change,
+        observer: Option<std::sync::Arc<dyn crate::merge::BeforeMergeCommit>>,
+    ) -> Result<CommitReport> {
         let prefix = format!("{}/", txn.intent.write_prefix);
         for f in change.added_data.iter().chain(&change.added_deletes) {
             if !f.file.file_path().starts_with(&prefix) {
@@ -390,9 +428,22 @@ impl Coordinator {
             serde_json::to_string(&StoredChange::from_change(&change, txn.base.metadata())?)
                 .map_err(err)?,
         );
+        if let Some(observer) = &observer
+            && let Err(e) = observer.record(self, &intent.txn_id).await
+        {
+            self.abort_intent(intent, "MERGE receipt unavailable")
+                .await?;
+            return Err(e);
+        }
         intent.transition(TxnState::Committing, "file set fixed");
-        self.store.put(intent).await?;
-        self.gated(&txn.ident, intent, &change).await
+        // For a recorded MERGE keep the durable intent OPEN through staging and
+        // gate acquisition. Its first attempt persists COMMITTING and SENT in
+        // one CAS. Recovery cannot send a MERGE cancelled before that boundary.
+        if observer.is_none() {
+            self.store.put(intent).await?;
+        }
+        self.gated(&txn.ident, intent, &change, observer.as_deref())
+            .await
     }
 
     /// Longest wait for another transaction's commit gate on the same table.
@@ -405,6 +456,7 @@ impl Coordinator {
         ident: &TableIdent,
         intent: &mut Intent,
         change: &Change,
+        observer: Option<&dyn crate::merge::BeforeMergeCommit>,
     ) -> Result<CommitReport> {
         let started = std::time::Instant::now();
         let mut delay = Duration::from_millis(50);
@@ -420,7 +472,9 @@ impl Coordinator {
                 Err(e) => return Err(e),
             }
         };
-        let result = self.run_attempts(ident, intent, change, lease).await;
+        let result = self
+            .run_attempts(ident, intent, change, lease, observer)
+            .await;
         // An unresolved dispatch keeps the gate frozen for recovery. A failed
         // release only lets the lease run out.
         if let Err(e) = self.store.release(&intent.table, lease).await {
@@ -519,6 +573,53 @@ impl Coordinator {
         Ok(out)
     }
 
+    /// Observes an interrupted MERGE without resending its change. A snapshot
+    /// carrying this intent's unique marker is sufficient to finish cleanup.
+    pub async fn observe_merge(
+        &self,
+        table_uuid: &str,
+        txn_id: &str,
+    ) -> Result<Option<CommitReport>> {
+        let mut intent = self.store.get(txn_id).await?;
+        if !matches!(intent.operation.as_str(), "merge-mor" | "merge-cow") {
+            return Ok(None);
+        }
+        restore_bound_identity(&mut intent)?;
+        let table = self.load(&parse_ident(&intent.table)?).await?;
+        let dispatched = matches!(
+            intent.state,
+            TxnState::Committing | TxnState::Unknown | TxnState::Committed | TxnState::Done
+        );
+        if table.metadata().uuid().to_string() != table_uuid
+            || !original_table(&table, &mut intent, dispatched)
+        {
+            return Ok(None);
+        }
+        match intent.state {
+            TxnState::Open => {
+                self.abort_intent(&mut intent, "the original MERGE stopped before commit")
+                    .await?;
+            }
+            TxnState::Committing | TxnState::Unknown => {
+                let Some(snapshot) = marked_snapshot(&table, &intent) else {
+                    return Ok(None);
+                };
+                self.mark_committed(&mut intent, snapshot, "verified for the original query")
+                    .await?;
+            }
+            TxnState::Committed => {
+                intent.committed_snapshot_id = Some(committed_snapshot(&table, &intent)?);
+                self.finish(&mut intent).await?;
+            }
+            TxnState::Done => {
+                intent.committed_snapshot_id = Some(committed_snapshot(&table, &intent)?);
+            }
+            TxnState::Aborted => {}
+        }
+        self.store.release_terminal(&intent.table, txn_id).await?;
+        Ok(Some(report(&intent, 0)))
+    }
+
     /// Resumes a transaction from its intent alone (after a coordinator crash).
     pub async fn recover(&self, txn_id: &str) -> Result<CommitReport> {
         let mut intent = self.store.get(txn_id).await?;
@@ -547,30 +648,14 @@ impl Coordinator {
                 }
                 let change = stored.to_change(table.metadata())?;
                 intent.history.push("recovering".into());
-                self.gated(&ident, &mut intent, &change).await
+                self.gated(&ident, &mut intent, &change, None).await
             }
             TxnState::Committed => {
                 let legacy = intent.table_uuid.is_none();
-                if legacy && let Some(json) = intent.change_json.as_deref() {
-                    let stored: StoredChange =
-                        serde_json::from_str(json).map_err(|_| unresolved_target())?;
-                    intent.table_uuid = stored.write_base.map(|base| base.table_uuid);
-                }
+                restore_bound_identity(&mut intent)?;
                 let table = self.reload_intent(&ident, &mut intent).await?;
                 if legacy {
-                    // After expiry, an accepted attempt on the bound table
-                    // still proves its exact committed snapshot.
-                    let accepted = intent.committed_snapshot_id.filter(|id| {
-                        table.metadata().snapshot_by_id(*id).is_none()
-                            && intent
-                                .attempts
-                                .iter()
-                                .any(|a| a.snapshot_id == *id && a.outcome == "COMMITTED")
-                    });
-                    let id = marked_snapshot(&table, &intent)
-                        .or(accepted)
-                        .ok_or_else(unresolved_target)?;
-                    intent.committed_snapshot_id = Some(id);
+                    intent.committed_snapshot_id = Some(committed_snapshot(&table, &intent)?);
                 }
                 self.finish(&mut intent).await
             }
@@ -591,6 +676,7 @@ impl Coordinator {
         intent: &mut Intent,
         change: &Change,
         lease: Lease,
+        observer: Option<&dyn crate::merge::BeforeMergeCommit>,
     ) -> Result<CommitReport> {
         let commit_uuid = Uuid::new_v4();
         let mut props = change.summary.clone();
@@ -661,6 +747,9 @@ impl Coordinator {
                 metadata_files: produced.written.clone(),
                 outcome: "SENT".into(),
             });
+            if let Some(observer) = observer {
+                observer.dispatching(&intent.txn_id);
+            }
             self.store.put(intent).await?;
             let outcome = self
                 .port

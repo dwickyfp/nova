@@ -253,11 +253,8 @@ impl Coordinator {
             query_id: b.query_id,
             receipts: Receipts::new(),
             done: false,
+            merge: Default::default(),
         })
-    }
-
-    pub(crate) fn has_records(&self) -> bool {
-        self.log.is_some()
     }
 
     pub(crate) async fn snapshot(
@@ -275,6 +272,36 @@ impl Coordinator {
         if let Some(w) = &self.writes {
             let _ = w.send(Write::Finish(query_id, outcome, receipts));
         }
+    }
+
+    pub(crate) async fn record_merge(
+        &self,
+        id: Uuid,
+        catalog: &str,
+        table: &str,
+        txn: &str,
+    ) -> Result<()> {
+        self.log
+            .as_ref()
+            .ok_or_else(no_records)?
+            .record_merge(id, catalog, table, txn)
+            .await
+    }
+
+    pub(crate) fn has_records(&self) -> bool {
+        self.log.is_some()
+    }
+
+    pub(crate) async fn resolve_merge(
+        &self,
+        row: QueryRow,
+        tables: &dyn nova_sql::plan::dml::TableWrite,
+    ) -> Result<QueryRow> {
+        self.log
+            .as_ref()
+            .ok_or_else(no_records)?
+            .resolve_merge(row, tables)
+            .await
     }
 
     /// The newest `limit` records, of `user` when given; the ends recorded
@@ -353,10 +380,11 @@ async fn writer(log: Arc<QueryLog>, mut rx: mpsc::UnboundedReceiver<Write>) {
     }
 }
 
-/// A recorded statement, closed once with its outcome; dropped without
-/// one, it is recorded cancelled (`disconnected`): its call was dropped.
+/// A recorded statement. Dropping its call closes it according to the writer
+/// phase already reached, even if the client disconnected before its response.
 #[derive(Debug)]
 pub struct Open {
+    pub(crate) merge: crate::merge_receipt::Progress,
     coordinator: Arc<Coordinator>,
     query_id: Uuid,
     pub(crate) receipts: Receipts,
@@ -371,6 +399,15 @@ impl Open {
     /// Records how the statement ended.
     pub fn finish(mut self, outcome: Outcome) {
         self.done = true;
+        let outcome = match outcome {
+            Outcome::Failed(nova_sql::ErrorCode::CommitOutcomeUnknown)
+                if self.merge.committing() =>
+            {
+                Outcome::Interrupted("commit_outcome_unknown")
+            }
+            Outcome::Cancelled(reason) => self.merge.stopped(reason, !self.receipts.is_empty()),
+            other => other,
+        };
         self.coordinator
             .finish(self.query_id, outcome, std::mem::take(&mut self.receipts));
     }
@@ -381,8 +418,9 @@ impl Drop for Open {
         if !self.done {
             self.coordinator.finish(
                 self.query_id,
-                Outcome::Cancelled(crate::cancel::DISCONNECTED),
-                Receipts::new(),
+                self.merge
+                    .stopped(crate::cancel::DISCONNECTED, !self.receipts.is_empty()),
+                std::mem::take(&mut self.receipts),
             );
         }
     }

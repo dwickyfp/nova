@@ -66,6 +66,16 @@ pub trait QueryInspector: Debug + Send + Sync {
     /// The record of `query_id`, if there is one.
     async fn query(&self, query_id: &str) -> Result<Option<QueryRow>>;
 
+    /// Refines an interrupted write using its receipt, after the session
+    /// has established the caller may inspect this query record.
+    async fn resolve_interrupted(
+        &self,
+        row: QueryRow,
+        _tables: &dyn super::dml::TableWrite,
+    ) -> Result<QueryRow> {
+        Ok(row)
+    }
+
     /// Stops the running statement `query_id` of `whose`, for `actor`;
     /// false if no such statement is running here.
     async fn cancel(&self, query_id: &str, whose: Whose<'_>, actor: &str) -> Result<bool>;
