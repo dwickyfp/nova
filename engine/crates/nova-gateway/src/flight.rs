@@ -31,6 +31,7 @@
 
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Instant;
 
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use arrow::ipc::writer::IpcWriteOptions;
@@ -58,6 +59,7 @@ use base64::prelude::BASE64_STANDARD;
 use datafusion::common::ScalarValue;
 use futures::{Stream, TryStreamExt, stream};
 use nova_sql::ast::Statement;
+use nova_sql::error::NovaError;
 use nova_sql::features::Phase;
 use nova_sql::parser::NovaParser;
 use nova_sql::plan::{ListedTable, Output, Parameters, RowStream};
@@ -66,8 +68,10 @@ use prost::Message;
 use tonic::metadata::MetadataMap;
 use tonic::{Request, Response, Status, Streaming};
 
-use crate::assertion::AssertionVerifier;
+use crate::assertion::{AssertedIdentity, AssertionVerifier};
+use crate::audit::AuditRecord;
 use crate::auth::Authenticator;
+use crate::metrics::Metrics;
 use crate::sessions::{GatewaySession, Prepared, SessionFactory, Sessions};
 use crate::status::{no_session, status, unauthenticated};
 
@@ -78,6 +82,66 @@ pub struct FlightSqlGateway {
     assertions: Option<Arc<AssertionVerifier>>,
     factory: Arc<SessionFactory>,
     sessions: Arc<Sessions>,
+    metrics: Arc<Metrics>,
+}
+
+/// The audit record of `session`: who, under which role, and the context of
+/// its identity assertion, if it was opened by one.
+fn session_record<'a>(
+    event: &'a str,
+    outcome: &'a str,
+    session: &'a GatewaySession,
+    role: &'a str,
+) -> AuditRecord<'a> {
+    let asserted: Option<&AssertedIdentity> = session.asserted.as_ref();
+    AuditRecord {
+        event,
+        outcome,
+        principal: Some(&session.principal.user),
+        role: Some(role),
+        session: Some(&session.id),
+        nova_session: asserted.map(|a| a.sid.as_str()),
+        scv: asserted.map(|a| a.scv),
+        purpose: asserted.and_then(|a| a.purpose.as_deref()),
+        ..AuditRecord::default()
+    }
+}
+
+/// Counts and audits one statement of `session`, run under `role`.
+fn statement_done(
+    metrics: &Metrics,
+    session: &GatewaySession,
+    role: &str,
+    query_id: Option<&str>,
+    started: Instant,
+    error: Option<&NovaError>,
+) {
+    let elapsed = started.elapsed();
+    metrics.statement(role, elapsed, error.map(|e| e.code.as_str()));
+    AuditRecord {
+        query_id,
+        code: error.map(|e| e.code.as_str()),
+        sqlstate: error.map(|e| e.sqlstate()),
+        duration_ms: Some(elapsed.as_millis() as u64),
+        ..session_record(
+            "statement",
+            if error.is_some() { "error" } else { "ok" },
+            session,
+            role,
+        )
+    }
+    .emit();
+}
+
+/// The active role of a Nova session, for metrics and audit.
+async fn active_role(session: &GatewaySession) -> String {
+    session
+        .nova
+        .lock()
+        .await
+        .role()
+        .unwrap_or(&session.principal.role)
+        .to_owned()
 }
 
 impl FlightSqlGateway {
@@ -91,6 +155,24 @@ impl FlightSqlGateway {
             assertions: None,
             factory,
             sessions,
+            metrics: Arc::new(Metrics::default()),
+        }
+    }
+
+    /// The gateway's counters, for the metrics endpoint.
+    pub fn metrics(&self) -> Arc<Metrics> {
+        self.metrics.clone()
+    }
+
+    /// Counts and audits a sign-in that opened the session of `token`.
+    fn signed_in(&self, method: &'static str, token: &str) {
+        self.metrics.sign_in(method, true);
+        if let Some(session) = self.sessions.find(token) {
+            AuditRecord {
+                method: Some(method),
+                ..session_record("sign_in", "ok", &session, &session.principal.role)
+            }
+            .emit();
         }
     }
 
@@ -114,17 +196,24 @@ impl FlightSqlGateway {
         match verifier.verify(token, now) {
             Ok(identity) => {
                 let session = (self.factory)(&identity.principal);
-                Ok(self.sessions.open_asserted(identity, session))
+                let token = self.sessions.open_asserted(identity, session);
+                self.signed_in("assertion", &token);
+                Ok(token)
             }
             Err((reason, c)) => {
-                eprintln!(
-                    "nova-gateway audit: identity assertion refused reason={} kid={} sub={} jti={} sid={}",
-                    reason.as_str(),
-                    c.kid.as_deref().unwrap_or("-"),
-                    c.sub.as_deref().unwrap_or("-"),
-                    c.jti.as_deref().unwrap_or("-"),
-                    c.sid.as_deref().unwrap_or("-"),
-                );
+                self.metrics.sign_in("assertion", false);
+                AuditRecord {
+                    event: "sign_in",
+                    outcome: "refused",
+                    method: Some("assertion"),
+                    reason: Some(reason.as_str()),
+                    kid: c.kid.as_deref(),
+                    principal: c.sub.as_deref(),
+                    jti: c.jti.as_deref(),
+                    nova_session: c.sid.as_deref(),
+                    ..AuditRecord::default()
+                }
+                .emit();
                 Err(refused())
             }
         }
@@ -173,19 +262,27 @@ type BoxStream<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send + 'stati
 
 /// Runs a statement in `session` and keeps its rows for one `DoGet`.
 async fn run(
+    metrics: &Metrics,
     session: &GatewaySession,
     sql: &str,
     parameters: &Parameters,
     descriptor: FlightDescriptor,
 ) -> Result<FlightInfo, Status> {
+    let started = Instant::now();
     let (output, query_id, notice) = {
         let mut nova = session.nova.lock().await;
+        let role = nova.role().unwrap_or(&session.principal.role).to_owned();
         let output = nova.execute_stream_with(sql, parameters).await;
-        (
-            output.map_err(|e| status(&e))?,
-            nova.query_id(),
-            nova.notice(),
-        )
+        let query_id = nova.query_id();
+        statement_done(
+            metrics,
+            session,
+            &role,
+            query_id.as_deref(),
+            started,
+            output.as_ref().err(),
+        );
+        (output.map_err(|e| status(&e))?, query_id, nova.notice())
     };
     let query_id = query_id.unwrap_or_default();
     let (schema, rows): (SchemaRef, RowStream) = match output {
@@ -301,13 +398,23 @@ impl FlightSqlService for FlightSqlGateway {
                         "sign in with authorization: Basic <user:password> or Nova-Assertion <jws>",
                     )
                 })?;
-                let principal = self
-                    .auth
-                    .authenticate(&user, &password)
-                    .await
-                    .ok_or_else(unauthenticated)?;
+                let Some(principal) = self.auth.authenticate(&user, &password).await else {
+                    self.metrics.sign_in("basic", false);
+                    AuditRecord {
+                        event: "sign_in",
+                        outcome: "refused",
+                        method: Some("basic"),
+                        principal: Some(&user),
+                        reason: Some("invalid_credentials"),
+                        ..AuditRecord::default()
+                    }
+                    .emit();
+                    return Err(unauthenticated());
+                };
                 let session = (self.factory)(&principal);
-                self.sessions.open(principal, session)
+                let token = self.sessions.open(principal, session);
+                self.signed_in("basic", &token);
+                token
             }
         };
         let output: BoxStream<HandshakeResponse> =
@@ -330,6 +437,7 @@ impl FlightSqlService for FlightSqlGateway {
     ) -> Result<Response<FlightInfo>, Status> {
         let session = self.session(request.metadata())?;
         let info = run(
+            &self.metrics,
             &session,
             &query.query,
             &Parameters::default(),
@@ -347,6 +455,7 @@ impl FlightSqlService for FlightSqlGateway {
         let session = self.session(request.metadata())?;
         let prepared = prepared(&session, &query.prepared_statement_handle)?;
         let info = run(
+            &self.metrics,
             &session,
             &prepared.sql,
             &prepared.parameters,
@@ -431,11 +540,20 @@ impl FlightSqlService for FlightSqlGateway {
         if !values.values.is_empty() {
             prepared.parameters = values;
         }
+        let started = Instant::now();
         let mut nova = session.nova.lock().await;
-        let batches = nova
-            .execute_with(&prepared.sql, &prepared.parameters)
-            .await
-            .map_err(|e| status(&e))?;
+        let role = nova.role().unwrap_or(&session.principal.role).to_owned();
+        let result = nova.execute_with(&prepared.sql, &prepared.parameters).await;
+        let query_id = nova.query_id();
+        statement_done(
+            &self.metrics,
+            &session,
+            &role,
+            query_id.as_deref(),
+            started,
+            result.as_ref().err(),
+        );
+        let batches = result.map_err(|e| status(&e))?;
         Ok(batches.iter().map(|b| b.num_rows() as i64).sum())
     }
 
@@ -474,8 +592,20 @@ impl FlightSqlService for FlightSqlGateway {
         request: Request<PeekableFlightDataStream>,
     ) -> Result<i64, Status> {
         let session = self.session(request.metadata())?;
+        let started = Instant::now();
         let mut nova = session.nova.lock().await;
-        let batches = nova.execute(&update.query).await.map_err(|e| status(&e))?;
+        let role = nova.role().unwrap_or(&session.principal.role).to_owned();
+        let result = nova.execute(&update.query).await;
+        let query_id = nova.query_id();
+        statement_done(
+            &self.metrics,
+            &session,
+            &role,
+            query_id.as_deref(),
+            started,
+            result.as_ref().err(),
+        );
+        let batches = result.map_err(|e| status(&e))?;
         // Statements without rows report no count; DML is not served yet.
         Ok(batches.iter().map(|b| b.num_rows() as i64).sum())
     }
@@ -582,7 +712,10 @@ impl FlightSqlService for FlightSqlGateway {
             )));
         }
         let (_, token) = self.session_token(request.metadata())?;
-        self.sessions.close(token);
+        if let Some(session) = self.sessions.close(token) {
+            let role = active_role(&session).await;
+            session_record("session_closed", "ok", &session, &role).emit();
+        }
         let output: <Self as FlightService>::DoActionStream =
             Box::pin(stream::iter([Ok(arrow_flight::Result {
                 body: CLOSED.to_vec().into(),

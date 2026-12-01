@@ -31,6 +31,11 @@ pub struct GatewayConfig {
     /// The TLS identity. Required unless `listen` is a loopback address.
     #[serde(default)]
     pub tls: Option<TlsConfig>,
+    /// Where to serve `GET /metrics` (Prometheus text format). Plain HTTP
+    /// without authentication, so only a loopback address is accepted.
+    /// Without it, no metrics endpoint listens.
+    #[serde(default)]
+    pub metrics_listen: Option<SocketAddr>,
     /// How long a session lives after sign-in.
     #[serde(default = "default_ttl")]
     pub session_ttl_secs: u64,
@@ -212,6 +217,14 @@ impl GatewayConfig {
             return Err(format!(
                 "listening on {} needs TLS; set tls, or listen on a loopback address",
                 self.listen
+            ));
+        }
+        if let Some(metrics) = self.metrics_listen
+            && !metrics.ip().is_loopback()
+        {
+            return Err(format!(
+                "metrics_listen {metrics} is not a loopback address; the metrics \
+                 endpoint has no authentication, so scrape it through the host"
             ));
         }
         let mut databases = BTreeSet::new();

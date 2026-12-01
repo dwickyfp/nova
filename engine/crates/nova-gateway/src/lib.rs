@@ -13,6 +13,9 @@
 //! - [`flight`]: the Flight SQL endpoint.
 //! - [`status`]: Nova errors as gRPC statuses, with the structured fields in
 //!   metadata.
+//! - [`metrics`] and [`audit`]: Prometheus counters on a loopback endpoint,
+//!   and one structured audit record per sign-in, statement and session
+//!   close.
 //! - [`config`] and [`static_policy`]: the `nova-gateway` process's
 //!   configuration file and the static policy it serves until the Nova
 //!   policy store (W3).
@@ -20,10 +23,12 @@
 //! [`NovaSession`]: nova_sql::plan::NovaSession
 
 pub mod assertion;
+pub mod audit;
 pub mod auth;
 pub mod config;
 pub mod flight;
 pub mod iceberg_source;
+pub mod metrics;
 pub mod sessions;
 pub mod static_policy;
 pub mod status;

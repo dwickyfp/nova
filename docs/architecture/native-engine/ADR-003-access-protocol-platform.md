@@ -271,10 +271,17 @@ to 1105.
   started, `jti` spent until `exp`, enabled principal of the asserted kind
   and purpose, then the role grant. Every refusal is the same
   `Unauthenticated` "invalid identity assertion"; the reason goes to the
-  audit line with `kid`, and with `sub`, `jti` and `sid` only once the
-  signature holds, never the token. It passes the shared vectors
+  structured audit record (a `sign_in` record with outcome `refused`) with
+  `kid`, and with `sub` (as `principal`), `jti` and `sid` (as
+  `nova_session`) only once the signature holds, never the token. It passes the shared vectors
   (`backend/tests/fixtures/identity_assertion/vectors.json`) and the
   process accepts assertions when its configuration has `assertion_keys`.
+- **Metrics and audit (M6)**: with `metrics_listen` (loopback only) the
+  gateway serves Prometheus metrics: statements and failed statements by
+  active role and error code, statement latency by role, sign-ins by method
+  and outcome, and active sessions. Every sign-in, statement and session
+  close writes one JSON audit record (`engine/README.md`). Neither carries a
+  credential, a token or statement text.
 - **Catalog listings**: Flight SQL `GetCatalogs`, `GetDbSchemas` and
   `GetTables` (with `include_schema`) list what the session's active role
   may read, computed when the ticket is read. A table the policy refuses is
