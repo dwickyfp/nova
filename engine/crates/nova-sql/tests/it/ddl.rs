@@ -97,8 +97,12 @@ impl TableDdl for Recorder {
         Ok(())
     }
 
-    async fn drop_table(&self, table: &TableReference) -> Result<()> {
-        self.calls.lock().unwrap().push(format!("drop {table}"));
+    async fn drop_table(&self, table: &TableReference, cascade: bool) -> Result<()> {
+        let cascade = if cascade { " cascade" } else { "" };
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("drop {table}{cascade}"));
         if table.table() != "t" {
             return Err(NovaError::new(ErrorCode::ObjectNotFound, "missing"));
         }
@@ -121,6 +125,7 @@ impl TableDdl for Recorder {
             owner_role: Some("builder".into()),
             created_at: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
             comment: Some("one row".into()),
+            view: false,
         }])
     }
 }
@@ -266,6 +271,15 @@ fn the_privilege_is_checked_before_the_hook_is_asked() {
         .unwrap();
     run("builder", "drop table t").0.unwrap();
     run("janitor", "drop table t").0.unwrap();
+    // RESTRICT is the default; CASCADE reaches the hook (views.rs).
+    for (sql, call) in [
+        ("drop table t restrict", "drop nova.public.t"),
+        ("drop table t cascade", "drop nova.public.t cascade"),
+    ] {
+        let (out, _, calls) = run("janitor", sql);
+        out.unwrap();
+        assert_eq!(calls, [call], "{sql}");
+    }
 }
 
 #[test]
@@ -349,7 +363,6 @@ fn what_the_table_cannot_keep_is_refused() {
         "alter table t add column m INT NOT NULL",
         "alter table t alter column n set not null",
         "alter table t rename to u",
-        "drop table t cascade",
     ] {
         let (out, _, calls) = run("builder", sql);
         assert_eq!(code(&out), Some(ErrorCode::FeatureUnsupported), "{sql}");

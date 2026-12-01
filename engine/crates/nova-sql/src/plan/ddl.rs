@@ -93,6 +93,8 @@ pub struct ObjectInfo {
     pub owner_role: Option<String>,
     pub created_at: Option<SystemTime>,
     pub comment: Option<String>,
+    /// A view rather than a table.
+    pub view: bool,
 }
 
 /// One `ALTER TABLE` change.
@@ -126,8 +128,41 @@ pub trait TableDdl: Debug + Send + Sync {
     /// `NOVA_COLUMN_NOT_FOUND` for a column it does not have.
     async fn alter_table(&self, table: &TableReference, change: &TableChange) -> Result<()>;
 
-    /// Drops `table`; `NOVA_OBJECT_NOT_FOUND` if it does not exist.
-    async fn drop_table(&self, table: &TableReference) -> Result<()>;
+    /// Drops `table`; `NOVA_OBJECT_NOT_FOUND` if it does not exist. Views
+    /// that read it are `NOVA_DEPENDENT_OBJECTS` unless `cascade`, which
+    /// drops them in the same metadata commit.
+    async fn drop_table(&self, table: &TableReference, cascade: bool) -> Result<()>;
+
+    /// The object IDs of `objects` (tables or views), recording a table that
+    /// has no record yet. `NOVA_OBJECT_NOT_FOUND` for one that does not exist.
+    async fn object_ids(&self, objects: &[TableReference]) -> Result<Vec<String>> {
+        let _ = objects;
+        Err(unsupported("CREATE VIEW"))
+    }
+
+    /// Records the view `view`; `NOVA_OBJECT_EXISTS` if the name is taken.
+    async fn create_view(&self, view: &TableReference, new: &super::views::NewView) -> Result<()> {
+        let _ = (view, new);
+        Err(unsupported("CREATE VIEW"))
+    }
+
+    /// The view named `name`, if there is one.
+    async fn view(&self, name: &TableReference) -> Result<Option<super::views::ViewDefinition>> {
+        let _ = name;
+        Ok(None)
+    }
+
+    /// Drops `view` (`cascade`: and the views that read it).
+    async fn drop_view(&self, view: &TableReference, cascade: bool) -> Result<()> {
+        let _ = (view, cascade);
+        Err(unsupported("DROP VIEW"))
+    }
+
+    /// Marks the view with object ID `id` invalid, for `reason`.
+    async fn invalidate_view(&self, id: &str, reason: &str) -> Result<()> {
+        let _ = (id, reason);
+        Ok(())
+    }
 
     /// Restores the most recently dropped table named `table` as `target`
     /// (`table` itself without `RENAME TO`) while it is inside its retention
@@ -159,6 +194,8 @@ pub(crate) enum Planned {
     },
     Drop {
         if_exists: bool,
+        cascade: bool,
+        view: bool,
     },
 }
 
@@ -420,20 +457,17 @@ fn promotable(column: &str, from: &NovaType, to: &NovaType) -> Result<()> {
     .with_hint("only INT to BIGINT, REAL to DOUBLE and wider DECIMAL precision change in place; use CREATE TABLE ... AS SELECT for others"))
 }
 
-/// Checks `DROP TABLE`.
+/// Checks `DROP TABLE | VIEW [CASCADE | RESTRICT]`; RESTRICT is the default.
 pub(crate) fn plan_drop(d: &Drop) -> Result<Planned> {
-    if d.kind != ObjectKind::Table {
+    if !matches!(d.kind, ObjectKind::Table | ObjectKind::View) {
         return Err(unsupported(&format!(
             "DROP {}",
             d.kind.keywords().join(" ")
         )));
     }
-    if d.behavior == Some(DropBehavior::Cascade) {
-        // No object depends on a table yet, but CASCADE must drop
-        // dependents in the same commit; it waits for views.
-        return Err(unsupported("DROP TABLE ... CASCADE"));
-    }
     Ok(Planned::Drop {
         if_exists: d.if_exists,
+        cascade: d.behavior == Some(DropBehavior::Cascade),
+        view: d.kind == ObjectKind::View,
     })
 }

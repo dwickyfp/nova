@@ -162,6 +162,25 @@ A view stores its bound query. Column types are fixed at `CREATE`; a source
 change that breaks the view makes the view invalid (visible in `DESCRIBE`)
 instead of silently changing its result type.
 
+- A plain view has invoker rights: the reader needs a grant on the view and
+  on every object it reads, and the row filters and masks of those objects
+  apply to the reader's role. A view never widens access. `SECURE VIEW`
+  (phase 2) is the future owner-rights form.
+- Implemented now (ADR-002 "Views"): `CREATE VIEW [IF NOT EXISTS]` with
+  column names and `COMMENT`, reading, `DESCRIBE VIEW`, `SHOW VIEWS`, and
+  `DROP VIEW`. Sources are bound by object ID, so renaming a source keeps
+  the view. A view that no longer returns its recorded types fails with
+  `NOVA_TYPE_MISMATCH` and is marked invalid. `DROP` of an object a view
+  reads is `NOVA_DEPENDENT_OBJECTS` unless `CASCADE`, which drops those
+  views too. `OR REPLACE`, `SECURE`, column comments, views of another
+  database or of `information_schema`, and `AT`/`BEFORE` in a view are
+  `NOVA_FEATURE_UNSUPPORTED`.
+- Known limits: `UNDROP TABLE` restores the table only; views that `DROP
+  ... CASCADE` dropped with it stay dropped and must be created again. An
+  invalid view is reported as `NOVA_TYPE_MISMATCH` (or
+  `NOVA_OBJECT_NOT_FOUND` for a dropped source); a dedicated error code is
+  a follow-up.
+
 ## 5. Connection `[v1.x]`
 
 ```ebnf

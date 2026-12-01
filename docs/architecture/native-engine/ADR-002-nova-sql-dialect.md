@@ -361,9 +361,36 @@ Rules:
   `IF [NOT] EXISTS` on an object that does (not) exist does
   nothing and returns a `nova.warning`. Forms that need more of the object
   store or the grammar (`OR REPLACE`, `AS query`, `DEFAULT`,
-  `PRIMARY KEY`, `CLUSTER BY`, other properties, masking policies, views,
-  `UNDROP` of other kinds, `CASCADE`, `DATE` to `TIMESTAMP`) are
+  `PRIMARY KEY`, `CLUSTER BY`, other properties, masking policies,
+  `UNDROP` of other kinds, `DATE` to `TIMESTAMP`) are
   `NOVA_FEATURE_UNSUPPORTED`.
+- **Views** (NSQL-DDL-007, -008, -019, NSQL-NAME-004): `CREATE VIEW [IF NOT
+  EXISTS] v [(columns)] [COMMENT = '...'] AS query`, reading a view,
+  `DESCRIBE VIEW`, `SHOW VIEWS` and `DROP VIEW [IF EXISTS]`. A plain view has
+  **invoker rights**: reading it needs a grant on the view and on every
+  object it reads, and those objects' row filters and masks apply to the
+  reader's role exactly as in a direct query, so a view never widens
+  access. A row filter or mask on the view itself is
+  `NOVA_FEATURE_UNSUPPORTED` (put it on the objects the view reads).
+  Owner-rights sharing is `SECURE VIEW`, a phase-2 feature; until then
+  `CREATE SECURE VIEW` is refused. `CREATE VIEW` needs `CREATE` on the
+  schema and is planned as the creating role, so a role that cannot read a
+  source cannot create a view of it. The gateway records a view only in the
+  engine object catalog, with its query stored with each source written as
+  its object ID (`"nova$object"."<id>"."s"`): a renamed source keeps the
+  view working and a table re-created under a dropped source's name is
+  never read. The view's column names and types are fixed at `CREATE`.
+  When its query no longer returns those types, or a column it reads is
+  gone, reading or describing it fails with `NOVA_TYPE_MISMATCH` (a dropped
+  source: `NOVA_OBJECT_NOT_FOUND`) and the view is marked invalid; it is
+  never retyped. There is no dedicated invalid-view error code yet. `DROP
+  TABLE` and `DROP VIEW` are `RESTRICT` by default and fail with
+  `NOVA_DEPENDENT_OBJECTS` while a view reads the object; `CASCADE` drops
+  the views that read it, directly or through other views, in the same
+  metadata commit. `UNDROP TABLE` does not bring back views dropped by
+  `CASCADE`. `OR REPLACE`, column comments, other properties, views of
+  another database or of `information_schema`, and `AT`/`BEFORE` in a view
+  are `NOVA_FEATURE_UNSUPPORTED`; views read views at most 16 deep.
 - **Unsigned integers** are not Nova types. External unsigned columns read as
   the next wider signed type, or `DECIMAL(20,0)` for 64-bit.
 

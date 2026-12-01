@@ -494,6 +494,25 @@ impl ObjectCatalog {
         rows.iter().map(read).collect()
     }
 
+    /// The objects the view `id` reads, live or dropped.
+    pub async fn sources(&self, id: &str) -> Result<Vec<Object>> {
+        let client = self.client.lock().await;
+        let rows = client
+            .query(
+                &format!(
+                    "SELECT {COLUMNS} FROM {o} o JOIN {d} d ON d.source_id = o.object_id \
+                     WHERE d.view_id = $1::text::uuid \
+                     ORDER BY o.database_name, o.schema_name, o.object_name",
+                    o = self.objects(),
+                    d = self.dependencies(),
+                ),
+                &[&id],
+            )
+            .await
+            .map_err(pg)?;
+        rows.iter().map(read).collect()
+    }
+
     /// Records a new object. A live object of the same name, or a table
     /// already recorded under another name, is `NOVA_OBJECT_EXISTS`; a view
     /// source that is not live is `NOVA_OBJECT_NOT_FOUND`.
