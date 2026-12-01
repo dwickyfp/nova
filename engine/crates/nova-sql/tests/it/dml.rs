@@ -22,6 +22,8 @@ use nova_sql::plan::dml::{InsertColumn, ROWS_AFFECTED, ROWS_INSERTED, TableWrite
 use nova_sql::plan::merge::{BoundMerge, MatchedAction, MergeBase, MergeTarget};
 use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 
+mod merge_authorization;
+
 /// `owner` owns `t`; `writer` may insert into `t` and reads `src`;
 /// `analyst` reads `src` through a row filter and a mask, may insert into
 /// and delete from `t`, and reads `t` through a row filter; `overwriter` may
@@ -42,6 +44,10 @@ impl PolicyProvider for Grants {
                 row_filter: Some(col("id").gt(lit(0i64))),
                 column_masks: vec![],
                 bound: vec![],
+            }),
+            ("masked_reader" | "masked_updater", "t") => Ok(TablePolicy {
+                column_masks: vec![("name".into(), lit("***"))],
+                ..TablePolicy::default()
             }),
             ("owner" | "writer" | "reader", "src") | ("owner" | "overwriter" | "merger", "t") => {
                 Ok(TablePolicy::default())
@@ -65,6 +71,7 @@ impl PolicyProvider for Grants {
         Ok(match role {
             "owner" => privilege == Privilege::Ownership,
             "writer" => privilege == Privilege::Insert,
+            "masked_updater" => privilege == Privilege::Update,
             "merger" => matches!(privilege, Privilege::Insert | Privilege::Update),
             "analyst" | "overwriter" => matches!(privilege, Privilege::Insert | Privilege::Delete),
             _ => false,
