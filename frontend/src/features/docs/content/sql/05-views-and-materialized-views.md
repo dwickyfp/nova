@@ -143,3 +143,7 @@ Use `DESCRIBE DYNAMIC TABLE` to see the chosen refresh mode, the last refresh
 state and the published snapshot. An operator can request a refresh with
 `ALTER DYNAMIC TABLE … REFRESH`. Suspending the schedule keeps the published
 snapshot available to authorized readers.
+
+Time travel with `AT` or `BEFORE`, including by query ID, returns
+`NOVA_FEATURE_UNSUPPORTED` on dynamic tables. Read the current publication
+with a regular `SELECT`.

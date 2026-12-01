@@ -51,6 +51,16 @@ impl PublishedTable {
         role: &str,
         zone: &str,
     ) -> Result<Arc<dyn TableProvider>> {
+        self.check_sources(provider, role, zone)?;
+        Ok(self.inner.clone())
+    }
+
+    pub(super) fn check_sources(
+        &self,
+        provider: &dyn PolicyProvider,
+        role: &str,
+        zone: &str,
+    ) -> Result<()> {
         for source in &self.sources {
             let policy = if source.dynamic {
                 provider.dynamic_table_policy(&source.name, role)
@@ -61,7 +71,7 @@ impl PublishedTable {
                 return Err(denied());
             }
         }
-        Ok(self.inner.clone())
+        Ok(())
     }
 }
 
