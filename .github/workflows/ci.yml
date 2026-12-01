@@ -444,6 +444,17 @@ jobs:
           docker compose up -d --wait
           ./bootstrap.sh
 
+      - name: Build the gateway for dataset inspection
+        run: cargo build --locked -p nova-gateway --bin nova-gateway
+
+      - uses: astral-sh/setup-uv@v5
+      - name: Inspect governed Iceberg tables through the Dataviz HTTP endpoint
+        working-directory: backend
+        env:
+          NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          NOVA_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
+        run: uv run --locked pytest tests/integration/test_nova_dataset_inspection.py -m gateway -v
+
       - name: Recover the Iceberg warehouse after object store loss
         run: bash scripts/warehouse-service-loss.sh
 

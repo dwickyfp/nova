@@ -22,6 +22,8 @@ the Nova engine inside the test only.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
@@ -245,6 +247,9 @@ class NovaSession:
     async def _query(self, sql: str) -> GatewayResult:
         return await self._run(partial(GatewaySession.query, sql=sql))
 
+    async def describe(self, sql: str) -> pa.Schema:
+        return await self._run(partial(GatewaySession.describe, sql=sql))
+
     async def _tables(
         self, database: str | None, schema: str | None, table: str
     ) -> list[GatewayTable]:
@@ -402,6 +407,15 @@ def open_nova_session(
 # ── the engine ────────────────────────────────────────────────────────
 
 
+def _bound_columns(schema: pa.Schema) -> tuple[BoundColumn, ...]:
+    from app.sql_frontend.binding.models import BoundColumn
+
+    return tuple(
+        BoundColumn(field.name, _column_type(field), index, field.nullable)
+        for index, field in enumerate(schema, 1)
+    )
+
+
 class NovaCatalogProvider:
     """The binder's catalog on Nova, read through the caller's own session.
 
@@ -428,9 +442,13 @@ class NovaCatalogProvider:
         return self._context.database, self._context.schema, name.table
 
     async def _listed(self, name: TableName) -> GatewayTable | None:
+        return await self._exact_table(*self._parts(name))
+
+    async def _exact_table(
+        self, database: str | None, schema: str | None, table: str
+    ) -> GatewayTable | None:
         from app.sql_frontend.errors import BindingError
 
-        database, schema, table = self._parts(name)
         async with self._engine.connect_as_caller(self._context.username, "") as session:
             listed = await session._tables(database, schema, table)
         # Patterns match ``_`` and ``%`` too; only the exact name counts.
@@ -445,20 +463,36 @@ class NovaCatalogProvider:
         return matches[0] if matches else None
 
     async def _columns(self, name: TableName) -> tuple[BoundColumn, ...] | None:
-        from app.sql_frontend.binding.models import BoundColumn
-
         listed = await self._listed(name)
-        if listed is None:
-            return None
-        return tuple(
-            BoundColumn(
-                name=field.name,
-                data_type=_column_type(field),
-                ordinal=position,
-                nullable=field.nullable,
-            )
-            for position, field in enumerate(listed.columns, 1)
-        )
+        return _bound_columns(listed.columns) if listed else None
+
+    async def get_source_schema(self, name: TableName) -> BoundTable:
+        from app.sql_frontend.binding.models import BoundTable
+        from app.sql_frontend.errors import SemanticError
+
+        # Dataset requests name a database and schema explicitly, unlike parser names.
+        if name.catalog != "default_catalog" or not name.database:
+            raise SemanticError("Source identity is unavailable")
+        listed = await self._exact_table(name.database, name.schema, name.table)
+        if listed is None or listed.table_type != "TABLE":
+            raise SemanticError("Source is unavailable")
+        metadata = listed.columns.metadata or {}
+        try:
+            physical_id = str(uuid.UUID(metadata[b"nova.table_uuid"].decode("ascii")))
+            revision = int(metadata[b"nova.schema_id"])
+        except (ValueError, KeyError):
+            raise SemanticError("Source identity is unavailable") from None
+        columns = _bound_columns(listed.columns)
+        if revision < 0 or not columns or len({c.name.casefold() for c in columns}) != len(columns):
+            raise SemanticError("Source schema is unavailable")
+        # Include the policy-visible schema: a mask can change its nullability
+        # without advancing Iceberg's physical schema revision.
+        version = hashlib.sha256(json.dumps(
+            [physical_id, revision, [(c.name, c.data_type, c.nullable) for c in columns]],
+            separators=(",", ":"),
+        ).encode()).hexdigest()
+        return BoundTable(name, "TABLE", columns=columns, physical_id=physical_id,
+                          schema_version=version)
 
     async def resolve_table(self, name: TableName) -> BoundTable | None:
         from app.sql_frontend.binding.models import BoundTable
@@ -573,6 +607,26 @@ class NovaEngine:
     ) -> NovaCatalogProvider:
         del password
         return NovaCatalogProvider(self, context)
+
+    async def describe_table_projection(
+        self, table: BoundTable, columns: tuple[str, ...], context: ExecutionContext
+    ) -> tuple[BoundColumn, ...]:
+        from app.sql_frontend.errors import SemanticError
+
+        name = table.name
+        if (not name.database or not columns or name.catalog != "default_catalog"
+                or not set(columns) <= {c.name for c in table.columns}):
+            raise SemanticError("Invalid catalog projection")
+
+        def quoted(part: str) -> str:
+            return '"' + part.replace('"', '""') + '"'
+
+        relation = ".".join(map(quoted, (name.database, name.schema, name.table)))
+        projection = ", ".join(map(quoted, columns))
+        sql = f"SELECT {projection} FROM {relation} LIMIT 0"
+        async with self.connect_as_caller(context.username, "") as session:
+            schema = await session.describe(sql)
+        return _bound_columns(schema)
 
     def output_schema(self, result: QueryResult) -> tuple[BoundColumn, ...]:
         from app.sql_frontend.binding.models import BoundColumn

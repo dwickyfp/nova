@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from app.modules.access_control.role_activation import RoleAssignments
     from app.modules.access_control.security_context import SecurityContext
     from app.modules.query.repository import QueryResult, RowSink
-    from app.sql_frontend.binding.models import BoundColumn
+    from app.sql_frontend.binding.models import BoundColumn, BoundTable
     from app.sql_frontend.capabilities.starrocks import EngineCapabilities
     from app.sql_frontend.context import ExecutionContext
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
@@ -189,6 +189,10 @@ class Engine(Protocol):
     def catalog(
         self, context: ExecutionContext, password: Callable[[], str]
     ) -> Any: ...
+
+    async def describe_table_projection(
+        self, table: BoundTable, columns: tuple[str, ...], context: ExecutionContext
+    ) -> tuple[BoundColumn, ...]: ...
 
     def output_schema(self, result: QueryResult) -> tuple[BoundColumn, ...]: ...
 

@@ -56,6 +56,7 @@ use arrow_flight::{
 use arrow_flight::{FlightData, IpcMessage, SchemaAsIpc};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
+use datafusion::catalog::TableProvider;
 use datafusion::common::ScalarValue;
 use futures::{Stream, StreamExt, TryStreamExt, stream};
 use nova_sql::ast::Statement;
@@ -1042,7 +1043,14 @@ impl FlightSqlService for FlightSqlGateway {
     ) -> Result<Response<<Self as FlightService>::DoGetStream>, Status> {
         let session = self.session(request.metadata())?;
         let mut builder = query.into_builder();
-        for t in readable(&session).await? {
+        let tables = session
+            .nova
+            .lock()
+            .await
+            .readable_tables_with_schema(listing_schema)
+            .await
+            .map_err(|e| status(&e))?;
+        for t in tables {
             builder
                 .append(&t.database, &t.schema, &t.name, t.table_type, &t.columns)
                 .map_err(|_| Status::internal("a table schema could not be encoded"))?;
@@ -1126,6 +1134,26 @@ impl FlightSqlService for FlightSqlGateway {
     }
 
     async fn register_sql_info(&self, _id: i32, _result: &SqlInfo) {}
+}
+
+/// Only native catalog bindings can attest to an object's identity. Never trust
+/// these reserved metadata keys in a source file or return them for a view.
+fn listing_schema(provider: Option<&dyn TableProvider>, columns: &SchemaRef) -> SchemaRef {
+    const UUID: &str = "nova.table_uuid";
+    const VERSION: &str = "nova.schema_id";
+    let mut metadata = columns.metadata().clone();
+    metadata.remove(UUID);
+    metadata.remove(VERSION);
+    if let Some(table) =
+        provider.and_then(|p| p.downcast_ref::<crate::iceberg_source::IcebergTable>())
+    {
+        metadata.insert(UUID.into(), table.table_uuid().into());
+        metadata.insert(VERSION.into(), table.schema_id().to_string());
+    }
+    Arc::new(Schema::new_with_metadata(
+        columns.fields().clone(),
+        metadata,
+    ))
 }
 
 /// The tables the session's active role may read, sorted by name.

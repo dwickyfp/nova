@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::time::SystemTime;
 
 use arrow::datatypes::SchemaRef;
+use datafusion::catalog::TableProvider;
 use datafusion::common::TableReference;
 use datafusion::datasource::provider_as_source;
 use datafusion::logical_expr::{LogicalPlanBuilder, TableType};
@@ -46,6 +47,15 @@ pub struct ListedTable {
 impl NovaSession {
     /// The tables the active role may read, in name order.
     pub async fn readable_tables(&self) -> Result<Vec<ListedTable>> {
+        self.readable_tables_with_schema(|_, schema| schema.clone())
+            .await
+    }
+
+    /// Derive listing metadata from the same provider whose schema the active role sees.
+    pub async fn readable_tables_with_schema(
+        &self,
+        describe: fn(Option<&dyn TableProvider>, &SchemaRef) -> SchemaRef,
+    ) -> Result<Vec<ListedTable>> {
         let role = match (&self.policy, &self.role) {
             (Some(_), None) => {
                 return Err(NovaError::new(
@@ -100,7 +110,7 @@ impl NovaSession {
                     };
                     let plan = LogicalPlanBuilder::scan(
                         reference.clone(),
-                        provider_as_source(table),
+                        provider_as_source(table.clone()),
                         None,
                     )
                     .and_then(|b| b.build())
@@ -127,7 +137,7 @@ impl NovaSession {
                         schema: schema_name.clone(),
                         name,
                         table_type,
-                        columns: plan.schema().inner().clone(),
+                        columns: describe(Some(table.as_ref()), plan.schema().inner()),
                         owner_role: info.as_ref().and_then(|i| i.owner_role.clone()),
                         created_at: info.as_ref().and_then(|i| i.created_at),
                         comment: info.and_then(|i| i.comment),
@@ -164,7 +174,7 @@ impl NovaSession {
                     schema: info.schema,
                     name: info.name,
                     table_type: "VIEW",
-                    columns,
+                    columns: describe(None, &columns),
                     owner_role: info.owner_role,
                     created_at: info.created_at,
                     comment: info.comment,

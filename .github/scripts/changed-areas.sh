@@ -31,6 +31,9 @@ while IFS= read -r f; do
     docs/architecture/native-engine/ADR-002-nova-sql-dialect.md \
       | docs/architecture/native-engine/grammar/*) engine=true ;;
     docker/notebook-runtime/*) notebook=true ;;
+    backend/app/modules/viz/dataset_service.py | backend/app/sql_frontend/engine/* \
+      | backend/tests/integration/test_nova_dataset_inspection.py)
+      backend=true engine_stack=true ;;
     backend/* | docker/* | docker-compose* | patches/* | dev.sh) backend=true ;;
     # The assistant loads these at process start.
     docs/sql_docs/*) backend=true ;;
