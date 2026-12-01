@@ -33,6 +33,7 @@ pub mod objects;
 pub mod ownership;
 pub mod pg_tls;
 pub mod policy_store;
+pub mod pools;
 pub mod sessions;
 pub mod static_policy;
 pub mod status;

@@ -2552,6 +2552,14 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
     let mut text: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     text["metrics_listen"] = "127.0.0.1:0".into();
+    // Bob's statements run in a pool of their own.
+    text["pools"] = serde_json::json!([
+        {"name": "default", "max_concurrent": 4, "memory_bytes": 67108864},
+        {"name": "small", "max_concurrent": 1, "memory_bytes": 16777216}
+    ]);
+    let users = text["users"].as_array_mut().unwrap();
+    let bob = users.iter_mut().find(|u| u["name"] == "bob").unwrap();
+    bob["pool"] = "small".into();
     std::fs::write(&path, text.to_string()).unwrap();
     let (mut child, address, before) = start_lines(&path);
     let metrics = before
@@ -2597,6 +2605,10 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
         "nova_gateway_sign_ins_total{method=\"basic\",outcome=\"ok\"} 2",
         "nova_gateway_sign_ins_total{method=\"basic\",outcome=\"refused\"} 1",
         "nova_gateway_sessions_active 2",
+        "nova_gateway_pool_running{pool=\"default\"} 0",
+        "nova_gateway_pool_running{pool=\"small\"} 0",
+        "nova_gateway_pool_rejected_total{pool=\"small\",reason=\"queue_full\"} 0",
+        "nova_gateway_pool_timeouts_total{pool=\"default\"} 0",
     ] {
         assert!(body.lines().any(|l| l == line), "{line} not in:\n{body}");
     }
@@ -2629,7 +2641,13 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
         .find(|r| r["event"] == "statement" && r["principal"] == "bob")
         .unwrap();
     assert_eq!(denied["role"], "reader");
+    assert_eq!(denied["pool"], "small");
     assert_eq!(denied["code"], "NOVA_PERMISSION_DENIED");
+    let alices = records
+        .iter()
+        .find(|r| r["event"] == "statement" && r["principal"] == "alice")
+        .unwrap();
+    assert_eq!(alices["pool"], "default");
     assert_eq!(denied["session"].as_str().unwrap().len(), 32);
     assert!(denied["ts_ms"].as_u64().unwrap() > 0);
     assert!(denied["duration_ms"].is_u64());

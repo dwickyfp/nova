@@ -72,6 +72,7 @@ use crate::assertion::{AssertedIdentity, AssertionVerifier};
 use crate::audit::AuditRecord;
 use crate::auth::Authenticator;
 use crate::metrics::Metrics;
+use crate::pools::Admission;
 use crate::sessions::{GatewaySession, Prepared, SessionFactory, Sessions};
 use crate::status::{no_session, status, unauthenticated};
 
@@ -103,6 +104,7 @@ fn session_record<'a>(
         nova_session: asserted.map(|a| a.sid.as_str()),
         scv: asserted.map(|a| a.scv),
         purpose: asserted.and_then(|a| a.purpose.as_deref()),
+        pool: Some(&session.pool.name),
         ..AuditRecord::default()
     }
 }
@@ -131,6 +133,27 @@ fn statement_done(
         )
     }
     .emit();
+}
+
+/// Runs `work` in the workload pool of `session`: it waits for a place,
+/// then runs within the pool's statement timeout, counted from admission.
+/// Returns the place, to hold while rows are read, and the deadline.
+async fn in_pool<T>(
+    session: &GatewaySession,
+    work: impl std::future::Future<Output = Result<T, NovaError>>,
+) -> Result<(T, Admission, Option<tokio::time::Instant>), NovaError> {
+    let admission = session.pool.admit().await?;
+    let deadline = session
+        .pool
+        .statement_timeout()
+        .map(|t| tokio::time::Instant::now() + t);
+    let out = match deadline {
+        Some(at) => tokio::time::timeout_at(at, work)
+            .await
+            .map_err(|_| admission.timed_out())?,
+        None => work.await,
+    }?;
+    Ok((out, admission, deadline))
 }
 
 /// The active role of a Nova session, for metrics and audit.
@@ -276,7 +299,7 @@ async fn run(
     let (output, query_id, notice) = {
         let mut nova = session.nova.lock().await;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
-        let output = nova.execute_stream_with(sql, parameters).await;
+        let output = in_pool(session, nova.execute_stream_with(sql, parameters)).await;
         let query_id = nova.query_id();
         statement_done(
             metrics,
@@ -289,8 +312,10 @@ async fn run(
         (output.map_err(|e| status(&e))?, query_id, nova.notice())
     };
     let query_id = query_id.unwrap_or_default();
+    let (output, admission, deadline) = output;
     let (schema, rows): (SchemaRef, RowStream) = match output {
-        Output::Rows { schema, stream } => (schema, stream),
+        // The rows hold the statement's place until they are read.
+        Output::Rows { schema, stream } => (schema, admission.hold(stream, deadline)),
         // A statement without rows carries its notice, if any, as a
         // warning in the result metadata.
         Output::Done => {
@@ -569,7 +594,12 @@ impl FlightSqlService for FlightSqlGateway {
         let started = Instant::now();
         let mut nova = session.nova.lock().await;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
-        let result = nova.execute_with(&prepared.sql, &prepared.parameters).await;
+        let result = in_pool(
+            &session,
+            nova.execute_with(&prepared.sql, &prepared.parameters),
+        )
+        .await
+        .map(|(batches, _, _)| batches);
         let query_id = nova.query_id();
         statement_done(
             &self.metrics,
@@ -621,7 +651,9 @@ impl FlightSqlService for FlightSqlGateway {
         let started = Instant::now();
         let mut nova = session.nova.lock().await;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
-        let result = nova.execute(&update.query).await;
+        let result = in_pool(&session, nova.execute(&update.query))
+            .await
+            .map(|(batches, _, _)| batches);
         let query_id = nova.query_id();
         statement_done(
             &self.metrics,

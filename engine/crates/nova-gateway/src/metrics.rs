@@ -12,9 +12,15 @@
 //!   `assertion`, `ok` or `refused`;
 //! - `nova_gateway_ownership_repairs_total{action}`: ownership reconciler
 //!   repairs, `granted`, `retired` or a `failed` pass;
-//! - `nova_gateway_sessions_active`: sessions that have not expired.
+//! - `nova_gateway_sessions_active`: sessions that have not expired;
+//! - `nova_gateway_pool_{running,queued}{pool}`: statements running and
+//!   waiting, by workload pool; `nova_gateway_pool_rejected_total{pool,reason}`
+//!   (`queue_full` or `queue_timeout`) and
+//!   `nova_gateway_pool_timeouts_total{pool}`: refusals and statement
+//!   timeouts; `nova_gateway_pool_{memory,spill}_bytes{pool}`: memory
+//!   reserved and spill space in use.
 //!
-//! Labels are bounded: roles, error codes, methods and outcomes. A user name,
+//! Labels are bounded: roles, error codes, methods, outcomes and pools. A user name,
 //! a statement or a token is never a label. The endpoint is plain HTTP
 //! without authentication, so it listens only on a loopback address
 //! (configuration refuses any other); scrape it through the host.
@@ -213,7 +219,11 @@ pub async fn serve(listener: TcpListener, metrics: Arc<Metrics>, sessions: Arc<S
             let mut parts = line.split(|b| *b == b' ');
             let response = match (parts.next(), parts.next()) {
                 (Some(b"GET"), Some(b"/metrics")) => {
-                    let body = metrics.render(sessions.active());
+                    let mut body = metrics.render(sessions.active());
+                    if !body.ends_with('\n') {
+                        body.push('\n');
+                    }
+                    sessions.pools().render(&mut body);
                     format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: text/plain; version=0.0.4\r\n\
                          content-length: {}\r\nconnection: close\r\n\r\n{body}",

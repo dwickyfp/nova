@@ -1815,6 +1815,7 @@ pub fn engine_error(e: DataFusionError) -> NovaError {
             .with_hint("give each column a distinct alias"),
         },
         DataFusionError::ArrowError(a, _) => arrow_error(a),
+        DataFusionError::IoError(io) if spill_limit(io) => out_of_spill_space(),
         // A table's files cannot be read: missing, unreachable or refused by
         // the store. Never quotes paths or store details.
         DataFusionError::ObjectStore(_) | DataFusionError::IoError(_) => storage_unavailable(),
@@ -1941,8 +1942,24 @@ fn storage_unavailable() -> NovaError {
     .with_hint("try again; if it keeps failing, the table's files are missing or unreachable")
 }
 
+/// Whether an I/O error is DataFusion's spill files reaching the runtime's
+/// `max_temp_directory_size`, which it reports as a failed write.
+fn spill_limit(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::Other
+        && e.to_string()
+            .contains("used disk space during the spilling process has exceeded")
+}
+
+fn out_of_spill_space() -> NovaError {
+    NovaError::new(
+        ErrorCode::ResourceExhausted,
+        "the query ran out of spill space",
+    )
+}
+
 fn arrow_error(a: &ArrowError) -> NovaError {
     match a {
+        ArrowError::IoError(_, io) if spill_limit(io) => out_of_spill_space(),
         ArrowError::IoError(..) => storage_unavailable(),
         // A numeric value that does not fit its target type: Arrow reports
         // it as a cast error with this wording.
@@ -2035,5 +2052,34 @@ mod tests {
         assert_eq!(closest("salry", cols.into_iter()), Some("salary"));
         assert_eq!(closest("NAEM", cols.into_iter()), Some("name"));
         assert_eq!(closest("zzz", cols.into_iter()), None);
+    }
+
+    /// Spill files reaching their cap are the query running out of a
+    /// resource, not storage being unavailable; other I/O stays storage.
+    #[test]
+    fn the_spill_cap_is_resource_exhaustion() {
+        use crate::error::ErrorCode;
+        use arrow::error::ArrowError;
+        use datafusion::error::DataFusionError;
+        let cap = || {
+            std::io::Error::other(
+                "The used disk space during the spilling process has exceeded the allowable \
+                 limit of 64.0 KB. Please try increasing the config",
+            )
+        };
+        for e in [
+            DataFusionError::IoError(cap()),
+            DataFusionError::ArrowError(Box::new(ArrowError::IoError("w".into(), cap())), None),
+            DataFusionError::Context("spill".into(), Box::new(DataFusionError::IoError(cap()))),
+        ] {
+            let n = super::engine_error(e);
+            assert_eq!(n.code, ErrorCode::ResourceExhausted, "{n}");
+            assert!(n.message.contains("spill space"), "{n}");
+        }
+        let other = DataFusionError::IoError(std::io::Error::other("connection reset"));
+        assert_eq!(
+            super::engine_error(other).code,
+            ErrorCode::StorageUnavailable
+        );
     }
 }

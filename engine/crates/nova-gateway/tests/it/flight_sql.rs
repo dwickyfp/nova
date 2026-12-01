@@ -15,7 +15,10 @@ use arrow_flight::sql::{CommandStatementQuery, ProstMessageExt};
 use arrow_flight::{FlightDescriptor, FlightInfo, Ticket};
 use async_trait::async_trait;
 use datafusion::datasource::MemTable;
+use datafusion::execution::session_state::SessionStateBuilder;
 use futures::TryStreamExt;
+use nova_gateway::config::PoolConfig;
+use nova_gateway::pools::{Pools, builtin_default};
 use nova_gateway::{Authenticator, FlightSqlGateway, Principal, Sessions};
 use nova_sql::ErrorCode;
 use nova_sql::plan::NovaSession;
@@ -66,6 +69,15 @@ where
     F: FnOnce(Channel) -> Fut + Send + 'static,
     Fut: Future<Output = ()>,
 {
+    with_gateway_on(Sessions::new(Duration::from_secs(60)), factory, body)
+}
+
+/// [`with_gateway`] with the given sessions, e.g. in workload pools.
+fn with_gateway_on<F, Fut>(sessions: Sessions, factory: fn(&Principal) -> NovaSession, body: F)
+where
+    F: FnOnce(Channel) -> Fut + Send + 'static,
+    Fut: Future<Output = ()>,
+{
     std::thread::Builder::new()
         .stack_size(16 << 20)
         .spawn(move || {
@@ -78,8 +90,8 @@ where
                 let addr = listener.local_addr().unwrap();
                 let gateway = FlightSqlGateway::new(
                     Arc::new(Users),
-                    Arc::new(factory),
-                    Arc::new(Sessions::new(Duration::from_secs(60))),
+                    Arc::new(move |p: &Principal| factory(p)),
+                    Arc::new(sessions),
                 );
                 tokio::spawn(
                     tonic::transport::Server::builder()
@@ -611,4 +623,175 @@ fn a_prepared_session_statement_runs_as_an_update() {
             ["2024-07-01T19:00:00+07:00"]
         );
     });
+}
+
+/// Sessions of alice and bob in one pool `p` (and an idle `default`).
+fn pooled(p: PoolConfig) -> Sessions {
+    let pools = Pools::new(
+        &[builtin_default(), p],
+        ["alice", "bob"].map(|u| (u.to_owned(), "p".to_owned())),
+    )
+    .unwrap();
+    Sessions::with_pools(Duration::from_secs(60), Arc::new(pools))
+}
+
+fn pool(max_concurrent: u32, queue_len: u32, queue_timeout_ms: u64) -> PoolConfig {
+    PoolConfig {
+        name: "p".into(),
+        max_concurrent,
+        queue_len,
+        queue_timeout_ms,
+        ..builtin_default()
+    }
+}
+
+fn nova_code(status: &tonic::Status) -> String {
+    let code = status.metadata().get("nova-code");
+    code.map(|c| c.to_str().unwrap().to_owned())
+        .unwrap_or_default()
+}
+
+/// A statement holds its place until its rows are read: another waits in
+/// the queue and runs once the place is free; past the queue timeout, or
+/// with the queue full, it is refused as retryable.
+#[test]
+fn a_full_pool_queues_then_refuses_as_retryable() {
+    with_gateway_on(pooled(pool(1, 1, 1000)), factory, |channel| async move {
+        let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+        let bob = signed_in(&channel, "bob", "bob-pw").await;
+        let bob_token = bob.token().unwrap().clone();
+        let held = alice.execute("select v from t".into(), None).await.unwrap();
+        let e = raw_info(&channel, Some(&bob_token), "select 1")
+            .await
+            .unwrap_err();
+        // Retryable Nova errors are gRPC UNAVAILABLE.
+        assert_eq!(e.code(), Code::Unavailable);
+        assert_eq!(nova_code(&e), ErrorCode::ResourceExhausted.as_str());
+        assert_eq!(
+            e.metadata()
+                .get("nova-retryable")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            ErrorCode::ResourceExhausted.retry().as_str()
+        );
+        assert!(
+            e.message().contains("no place came free"),
+            "{}",
+            e.message()
+        );
+        // Bob waits; alice reading her rows frees the place for him.
+        let waiting = tokio::spawn({
+            let channel = channel.clone();
+            let token = bob_token.clone();
+            async move { raw_info(&channel, Some(&token), "select 2").await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // The queue (one) is taken. Another session: statements of one
+        // session run one at a time.
+        let other = signed_in(&channel, "bob", "bob-pw").await;
+        let full = raw_info(&channel, Some(other.token().unwrap()), "select 3")
+            .await
+            .unwrap_err();
+        assert!(
+            full.message().contains("queue is full"),
+            "{}",
+            full.message()
+        );
+        assert_eq!(rows(&read(&mut alice, &held).await), ["1", "2", "3"]);
+        waiting.await.unwrap().unwrap();
+    });
+}
+
+/// Rows not read by the statement timeout stop with
+/// `NOVA_QUERY_CANCELLED`, and free the place.
+#[test]
+fn the_statement_timeout_cancels_and_frees_the_place() {
+    let p = PoolConfig {
+        statement_timeout_ms: 200,
+        ..pool(1, 0, 0)
+    };
+    with_gateway_on(pooled(p), factory, |channel| async move {
+        let mut c = signed_in(&channel, "alice", "alice-pw").await;
+        let info = c.execute("select v from t".into(), None).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let ticket = info.endpoint[0].ticket.clone().unwrap();
+        let result: Result<Vec<RecordBatch>, _> = match c.do_get(ticket).await {
+            Ok(stream) => stream.try_collect().await,
+            Err(e) => Err(e),
+        };
+        let arrow_flight::error::FlightError::Tonic(status) = result.unwrap_err() else {
+            panic!("not a status");
+        };
+        assert_eq!(nova_code(&status), ErrorCode::QueryCancelled.as_str());
+        assert_eq!(query(&mut c, "select v from t").await, ["1", "2", "3"]);
+    });
+}
+
+/// [`factory`] planning two partitions. DataFusion's final merge of sorted
+/// partitions cannot spill; with two, a 16 MiB pool holds it.
+fn two_partitions(p: &Principal) -> NovaSession {
+    let mut s = factory(p);
+    s.with_state(|state| {
+        let config = state.config().clone().with_target_partitions(2);
+        Ok(SessionStateBuilder::new_from_existing(state)
+            .with_config(config)
+            .build())
+    })
+    .unwrap();
+    s
+}
+
+/// 3^12 rows of 12 columns, about 25 MiB, sorted on one key: more than a
+/// 16 MiB pool holds, so the sort spills.
+const BIG_SORT: &str = "select a.v, b.v, c.v, d.v, e.v, f.v, g.v, h.v, i.v, j.v, k.v, l.v \
+     from t a, t b, t c, t d, t e, t f, t g, t h, t i, t j, t k, t l \
+     order by a.v * 177147 + b.v * 59049 + c.v * 19683 + d.v * 6561 + e.v * 2187 \
+     + f.v * 729 + g.v * 243 + h.v * 81 + i.v * 27 + j.v * 9 + k.v * 3 + l.v desc";
+
+async fn run_to_end(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> Result<usize, String> {
+    let info = c
+        .execute(sql.into(), None)
+        .await
+        .map_err(|e| e.to_string())?;
+    let ticket = info.endpoint[0].ticket.clone().unwrap();
+    let batches: Vec<RecordBatch> = match c.do_get(ticket).await {
+        Ok(stream) => stream.try_collect().await,
+        Err(e) => Err(e),
+    }
+    .map_err(|e| match e {
+        arrow_flight::error::FlightError::Tonic(s) => nova_code(&s),
+        e => e.to_string(),
+    })?;
+    Ok(batches.iter().map(|b| b.num_rows()).sum())
+}
+
+/// A sort larger than the pool's memory spills within the spill cap and
+/// finishes; without spill space, or past the cap, it fails as
+/// `NOVA_RESOURCE_EXHAUSTED` and the gateway keeps serving.
+#[test]
+fn memory_spills_within_the_cap_or_fails_structured() {
+    for (spill_bytes, expected) in [
+        (1u64 << 30, Ok(531_441)),
+        (0, Err(ErrorCode::ResourceExhausted.as_str().to_owned())),
+        (
+            64 << 10,
+            Err(ErrorCode::ResourceExhausted.as_str().to_owned()),
+        ),
+    ] {
+        let p = PoolConfig {
+            memory_bytes: 16 << 20,
+            spill_bytes,
+            ..pool(1, 0, 0)
+        };
+        with_gateway_on(pooled(p), two_partitions, move |channel| async move {
+            let mut c = signed_in(&channel, "alice", "alice-pw").await;
+            assert_eq!(
+                run_to_end(&mut c, BIG_SORT).await,
+                expected,
+                "spill {spill_bytes}"
+            );
+            assert_eq!(query(&mut c, "select v from t").await, ["1", "2", "3"]);
+        });
+    }
 }
