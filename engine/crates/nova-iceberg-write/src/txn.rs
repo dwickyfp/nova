@@ -99,6 +99,9 @@ pub struct Txn {
     pub base: Table,
 }
 
+/// A dispatched write must be reconciled against its original table.
+pub const OUTCOME_UNKNOWN: &str = "NOVA_COMMIT_OUTCOME_UNKNOWN";
+
 pub struct Coordinator {
     pub port: Arc<dyn CommitPort>,
     pub store: IntentStore,
@@ -153,6 +156,41 @@ impl Coordinator {
             delay *= 2;
         }
         Err(last.unwrap())
+    }
+
+    /// Mutations and recovery may follow newer snapshots of the original
+    /// table, but the catalog name can now identify a different table.
+    async fn reload_intent(&self, ident: &TableIdent, intent: &mut Intent) -> Result<Table> {
+        let table = self.reload(ident).await?;
+        if intent.table_uuid.as_deref() == Some(table.metadata().uuid().to_string().as_str()) {
+            return Ok(table);
+        }
+
+        if intent.state == TxnState::Committed {
+            return Err(err("the committed table is unavailable for cleanup"));
+        }
+        if intent.state == TxnState::Unknown
+            || intent
+                .attempts
+                .iter()
+                .any(|a| a.outcome == "SENT" || a.outcome.starts_with("UNKNOWN"))
+        {
+            // Absence of the marker on another table says nothing about
+            // dispatches to the original. Keep their intent and gate.
+            return Err(err(format!(
+                "{OUTCOME_UNKNOWN}: the original table is unavailable for reconciliation"
+            )));
+        }
+        // No dispatch can have landed. Leave cleanup of the old write
+        // prefix to orphan collection; the name now vends different access.
+        intent.transition(
+            TxnState::Aborted,
+            "original table identity is missing or has changed",
+        );
+        self.store.put(intent).await?;
+        Err(err(format!(
+            "{CONFLICT}: the bound write target is missing or has changed identity"
+        )))
     }
 
     pub async fn begin(&self, table: &str, operation: &str) -> Result<Txn> {
@@ -464,17 +502,26 @@ impl Coordinator {
         let ident = parse_ident(&intent.table)?;
         match intent.state {
             TxnState::Committing | TxnState::Unknown => {
-                let table = self.reload(&ident).await?;
                 let stored: StoredChange =
                     serde_json::from_str(intent.change_json.as_deref().unwrap_or("null"))
                         .map_err(err)?;
+                // Older bound writes persisted the original UUID with the
+                // change. Plain legacy appends provide no equivalent proof.
+                if intent.table_uuid.is_none() {
+                    intent.table_uuid = stored.write_base.as_ref().map(|b| b.table_uuid.clone());
+                }
+                let table = self.reload_intent(&ident, &mut intent).await?;
                 let change = stored.to_change(table.metadata())?;
                 intent.history.push("recovering".into());
                 self.gated(&ident, &mut intent, &change).await
             }
-            TxnState::Committed => self.finish(&mut intent).await,
+            TxnState::Committed => {
+                self.reload_intent(&ident, &mut intent).await?;
+                self.finish(&mut intent).await
+            }
             TxnState::Open => {
-                // Nothing was ever sent to the catalog: abort is always safe.
+                // Check identity before using the catalog name to clean old files.
+                self.reload_intent(&ident, &mut intent).await?;
                 self.abort_intent(&mut intent, "recovered an OPEN transaction")
                     .await?;
                 Ok(report(&intent, 0))
@@ -494,7 +541,7 @@ impl Coordinator {
         let mut props = change.summary.clone();
         props.insert(TXN_PROPERTY.to_string(), intent.txn_id.clone());
         loop {
-            let table = self.reload(ident).await?;
+            let table = self.reload_intent(ident, intent).await?;
             if let Some(base) = &change.write_base {
                 base.verify_table(&table)?;
             }
@@ -581,7 +628,7 @@ impl Coordinator {
                     self.store.put(intent).await?;
                     // Reconcile: the next loop iteration reloads and looks for the
                     // marker before producing anything new.
-                    let t = self.reload(ident).await?;
+                    let t = self.reload_intent(ident, intent).await?;
                     if let Some(base) = &change.write_base {
                         base.verify_table(&t)?;
                     }
@@ -598,7 +645,7 @@ impl Coordinator {
                 Err(e) => {
                     attempt.outcome = format!("REJECTED {e}");
                     // A rejected request was not applied.
-                    let t = self.reload(ident).await?;
+                    let t = self.reload_intent(ident, intent).await?;
                     if let Some(base) = &change.write_base {
                         base.verify_table(&t)?;
                     }

@@ -321,7 +321,10 @@ Rules:
   table's snapshots and snapshot log (`BEFORE (SNAPSHOT => n)` reads `n`'s
   parent). For `QUERY => id`, the gateway looks up the exact snapshot of
   the table in the caller-visible query record by its Iceberg table UUID.
-  A write receipt also verifies the committed transaction marker.
+  The writer binds its intent to that UUID at begin. Append may rebase on a
+  later snapshot of the same table. A replacement fences the writer, and
+  a dispatched attempt stays unresolved until the original table can prove
+  its outcome. A write receipt also verifies the committed transaction marker.
   [Query points and retention](grammar/query.md#21-time-travel-and-change-queries).
 - **Discovery** (NSQL-SHOW-001, -002, -003, -005): `information_schema`
   serves `databases`, `schemata`, `tables`, `views` and `columns`, and

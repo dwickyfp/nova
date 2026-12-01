@@ -2826,7 +2826,16 @@ const INSERT_BUFFER_BYTES: usize = 64 << 20;
 /// store being unavailable. Never quotes paths or store details.
 fn write_failed(e: &iceberg::Error) -> NovaError {
     let text = e.to_string();
-    if text.contains(nova_iceberg_write::scheduler::RETRYABLE) || text.contains("conflict") {
+    if text.contains(nova_iceberg_write::txn::OUTCOME_UNKNOWN) {
+        return NovaError::new(
+            ErrorCode::CommitOutcomeUnknown,
+            "the original write target is unavailable for reconciliation",
+        );
+    }
+    if text.contains(nova_iceberg_write::producer::CONFLICT)
+        || text.contains(nova_iceberg_write::scheduler::RETRYABLE)
+        || text.contains("conflict")
+    {
         return NovaError::new(
             ErrorCode::CatalogConflict,
             "another commit changed the table while the statement wrote it",
