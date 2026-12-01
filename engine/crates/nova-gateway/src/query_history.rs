@@ -69,7 +69,9 @@ impl nova_sql::plan::travel::QueryHistory for Coordinator {
                 let LogicalPlan::TableScan(mut scan) = node else {
                     return Ok(Transformed::no(node));
                 };
-                let provider = source_as_provider(&scan.source)?;
+                let Ok(provider) = source_as_provider(&scan.source) else {
+                    return Ok(Transformed::no(LogicalPlan::TableScan(scan)));
+                };
                 let Some(pinned) = pinned_provider(provider, partitions) else {
                     return Ok(Transformed::no(LogicalPlan::TableScan(scan)));
                 };

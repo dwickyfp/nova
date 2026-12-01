@@ -902,6 +902,17 @@ mod iceberg_stack {
         }
     }
 
+    // These long-lived gateway fixtures emit an audit event per statement.
+    // Drain while they run so a full stderr pipe cannot block a query.
+    fn audit_output(child: &mut Child) -> std::thread::JoinHandle<String> {
+        let mut stderr = child.stderr.take().unwrap();
+        std::thread::spawn(move || {
+            let mut logs = String::new();
+            std::io::Read::read_to_string(&mut stderr, &mut logs).unwrap();
+            logs
+        })
+    }
+
     async fn recorded(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> (String, Vec<String>) {
         let info = c.execute(sql.into(), None).await.unwrap();
         let id = String::from_utf8(info.app_metadata.to_vec()).unwrap();
@@ -1916,6 +1927,7 @@ mod iceberg_stack {
         let path = dir.join("gateway.json");
         std::fs::write(&path, text.to_string()).unwrap();
         let (mut child, address, startup) = start_lines(&path);
+        let audit = audit_output(&mut child);
         let metrics = startup
             .iter()
             .find_map(|line| line.strip_prefix("nova-gateway metrics on http://"))
@@ -2239,8 +2251,7 @@ mod iceberg_stack {
 
         child.kill().ok();
         child.wait().ok();
-        let mut logs = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut logs).unwrap();
+        let logs = audit.join().unwrap();
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
@@ -2740,6 +2751,7 @@ mod iceberg_stack {
         let path = dir.join("gateway.json");
         std::fs::write(&path, text.to_string()).unwrap();
         let (mut child, address) = start(&path);
+        let audit = audit_output(&mut child);
         let channel = Channel::from_shared(format!("http://{address}"))
             .unwrap()
             .connect()
@@ -2920,8 +2932,7 @@ mod iceberg_stack {
 
         child.kill().ok();
         child.wait().ok();
-        let mut logs = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut logs).unwrap();
+        let logs = audit.join().unwrap();
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
