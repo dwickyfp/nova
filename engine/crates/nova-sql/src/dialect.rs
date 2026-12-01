@@ -110,6 +110,16 @@ impl Dialect for NovaDialect {
         false
     }
 
+    /// WINDOW and QUALIFY can follow the select list without a FROM clause.
+    fn is_column_alias(&self, kw: &Keyword, parser: &mut Parser) -> bool {
+        !matches!(kw, Keyword::WINDOW | Keyword::QUALIFY) && self.inner.is_column_alias(kw, parser)
+    }
+
+    /// A named WINDOW can follow the last table directly.
+    fn is_table_alias(&self, kw: &Keyword, parser: &mut Parser) -> bool {
+        *kw != Keyword::WINDOW && self.inner.is_table_alias(kw, parser)
+    }
+
     /// Nova parses its own statements in `NovaParser`; the upstream path only
     /// sees queries and DML, so Snowflake's statement hook is not used.
     fn parse_statement(&self, _parser: &mut Parser) -> Option<Result<Statement, ParserError>> {
@@ -191,14 +201,6 @@ impl Dialect for NovaDialect {
 
     fn is_reserved_for_identifier(&self, kw: Keyword) -> bool {
         self.inner.is_reserved_for_identifier(kw)
-    }
-
-    fn is_column_alias(&self, kw: &Keyword, parser: &mut Parser) -> bool {
-        self.inner.is_column_alias(kw, parser)
-    }
-
-    fn is_table_alias(&self, kw: &Keyword, parser: &mut Parser) -> bool {
-        self.inner.is_table_alias(kw, parser)
     }
 
     fn is_table_factor(&self, kw: &Keyword, parser: &mut Parser) -> bool {
