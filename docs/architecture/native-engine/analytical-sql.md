@@ -80,7 +80,8 @@ retained snapshots 81 and 82 holding v=10 and v=11, respectively,
 `SELECT v FROM prices BEFORE (SNAPSHOT=>82)` should return 10 when 81
 is its parent. For an expired point expect `NOVA_SNAPSHOT_EXPIRED` and for
 a denied table expect `NOVA_PERMISSION_DENIED` before history lookup. Query-ID
-travel is still held (TT-004 is frontend). TT-008 must prove that a `MERGE`
+travel uses the recorded Iceberg snapshot of a successful, visible query
+(TT-004). TT-008 must prove that a `MERGE`
 with `USING prices AT (SNAPSHOT=>81)` consumes 10 even after 82 lands.
 [Travel implementation](../../../engine/crates/nova-sql/src/plan/travel.rs), [travel tests](../../../engine/crates/nova-sql/tests/it/travel.rs),
 [Snowflake](https://docs.snowflake.com/en/sql-reference/constructs/at-before), [Databricks](https://docs.databricks.com/aws/en/tables/history), [BigQuery](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/query-syntax#for_system_time_as_of)

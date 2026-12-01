@@ -22,6 +22,8 @@ use tonic::Code;
 use tonic::transport::Channel;
 
 mod dynamic_incremental_policy;
+mod merge_authorization;
+mod merge_recovery;
 
 fn dir() -> PathBuf {
     let d = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -888,7 +890,7 @@ mod iceberg_stack {
 
     const LAKE_WRITE: &str = "lake_write";
 
-    async fn append(c: &Coordinator, table: &str, ids: std::ops::Range<i64>) -> i64 {
+    pub(super) async fn append(c: &Coordinator, table: &str, ids: std::ops::Range<i64>) -> i64 {
         let mut txn = c.begin(table, "append").await.unwrap();
         let files = c
             .write_local(&txn, "a", false, vec![orders(ids)])
@@ -918,6 +920,20 @@ mod iceberg_stack {
                 .unwrap_or_default(),
             other => panic!("{sql}: expected a Nova error, got {other:?}"),
         }
+    }
+
+    async fn recorded(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> (String, Vec<String>) {
+        let info = c.execute(sql.into(), None).await.unwrap();
+        let id = String::from_utf8(info.app_metadata.to_vec()).unwrap();
+        let ticket = info.endpoint[0].ticket.clone().unwrap();
+        let batches = c
+            .do_get(ticket)
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await
+            .unwrap();
+        (id, rows(&batches))
     }
 
     /// A `TIMESTAMPTZ` literal for UTC milliseconds.
@@ -1923,6 +1939,7 @@ mod iceberg_stack {
         let text = serde_json::json!({
             "listen": "127.0.0.1:0",
             "metrics_listen": "127.0.0.1:0",
+            "coordinator": {"name": name, "db": stack.engine_db_config()},
             "databases": [{"name": "lake", "iceberg": {
                 "uri": read.uri, "warehouse": read.warehouse,
                 "credential": read.credential, "scope": read.scope,
@@ -1939,7 +1956,7 @@ mod iceberg_stack {
                 {"name": "cy", "salt": "0e0f", "password_sha256": password_hash("0e0f", "cy-pw"),
                  "default_role": "builder", "roles": ["builder"]},
                 {"name": "dee", "salt": "1a1b", "password_sha256": password_hash("1a1b", "dee-pw"),
-                 "default_role": "operator", "roles": ["operator"]},
+                 "default_role": "operator", "roles": ["operator", "ACCOUNTADMIN", "accountadmin"]},
                 {"name": "gus", "salt": "2a2b", "password_sha256": password_hash("2a2b", "gus-pw"),
                  "default_role": "viewonly", "roles": ["viewonly"]}
             ],
@@ -1949,6 +1966,8 @@ mod iceberg_stack {
                   {"table": r, "row_filter": "region = 'north'", "masks": {"qty": "NULL"}},
                   {"table": vt}]},
                 {"name": "reader", "grants": []},
+                {"name": "ACCOUNTADMIN", "grants": [{"table": t}]},
+                {"name": "accountadmin", "grants": [{"table": t}]},
                 {"name": "builder", "grants": [{"table": m}, {"table": q}, {"table": v},
                                                {"table": v2}, {"table": w}, {"table": r},
                                                {"table": vt}, {"table": sa}, {"table": sv}, {"table": rv}],
@@ -2006,10 +2025,8 @@ mod iceberg_stack {
             Ok(vec!["25|0|north|north".into()])
         );
         assert_eq!(hits(), 0);
-        assert_eq!(
-            query(&mut alice, totals).await,
-            Ok(vec!["25|0|north|north".into()])
-        );
+        let (cached_read, result) = recorded(&mut alice, totals).await;
+        assert_eq!(result, ["25|0|north|north"]);
         assert_eq!(hits(), 1);
         // The next query binds the latest commit.
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -2058,6 +2075,67 @@ mod iceberg_stack {
             )
             .await,
             first
+        );
+        assert_eq!(
+            query(&mut alice, &at(format!("query => '{cached_read}'"))).await,
+            first
+        );
+        let mut prepared = alice
+            .prepare(at(format!("query => '{cached_read}'")), None)
+            .await
+            .unwrap();
+        let info = prepared.execute().await.unwrap();
+        let ticket = info.endpoint[0].ticket.clone().unwrap();
+        let batches = alice
+            .do_get(ticket)
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await
+            .unwrap();
+        assert_eq!(rows(&batches), ["25|0|north|north"]);
+        let (read_at_two, result) = recorded(&mut alice, &at(format!("snapshot => {s2}"))).await;
+        assert_eq!(result, ["50|0|north|north"]);
+        assert_eq!(
+            query(
+                &mut alice,
+                &at(format!("query => '{read_at_two}'")).replace(" at (", " before (")
+            )
+            .await,
+            first
+        );
+        assert_eq!(
+            nova_code(&mut bob, &at(format!("query => '{read_at_two}'"))).await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        let mut operator = FlightSqlServiceClient::new(channel.clone());
+        operator.handshake("dee", "dee-pw").await.unwrap();
+        assert_eq!(
+            nova_code(&mut operator, &at(format!("query => '{read_at_two}'"))).await,
+            "NOVA_OBJECT_NOT_FOUND"
+        );
+        assert_eq!(
+            nova_code(
+                &mut operator,
+                &at(format!("query => '{}'", uuid::Uuid::now_v7()))
+            )
+            .await,
+            "NOVA_OBJECT_NOT_FOUND"
+        );
+        let foreign_read = format!("select count(*) from {t} at (query => '{cached_read}')");
+        query(&mut operator, r#"use role "ACCOUNTADMIN""#)
+            .await
+            .unwrap();
+        assert_eq!(
+            nova_code(&mut operator, &foreign_read).await,
+            "NOVA_OBJECT_NOT_FOUND"
+        );
+        query(&mut operator, "use role accountadmin").await.unwrap();
+        assert_eq!(query(&mut operator, &foreign_read).await.unwrap(), ["100"]);
+        let (two_points, _) = recorded(&mut alice, &format!("select count(*) from {t} at (snapshot => {s1}) a cross join {t} at (snapshot => {s2}) b")).await;
+        assert_eq!(
+            nova_code(&mut alice, &at(format!("query => '{two_points}'"))).await,
+            "NOVA_AMBIGUOUS_NAME"
         );
         let history = writer
             .load_table(&::iceberg::TableIdent::from_strs(table.split('.')).unwrap())
@@ -2710,6 +2788,9 @@ mod iceberg_stack {
             format!("lake.{WRITE_NS}.{dst_name}"),
         );
         let feed = format!("{dst}_feed");
+        let history = format!("{dst}_history");
+        let restored = format!("{history}_restored");
+        let published = format!("{src}_published");
 
         let dir = dir();
         let read = stack.catalog_config(PLANNER);
@@ -2718,6 +2799,7 @@ mod iceberg_stack {
         let north = |t: &str| serde_json::json!({"table": t, "row_filter": "region = 'north'", "masks": {"qty": "NULL"}});
         let text = serde_json::json!({
             "listen": "127.0.0.1:0",
+            "coordinator": {"db": stack.engine_db_config(), "name": base, "heartbeat_secs": 1},
             "databases": [{"name": "lake", "iceberg": {
                 "uri": read.uri, "warehouse": read.warehouse,
                 "credential": read.credential, "scope": read.scope,
@@ -2728,7 +2810,7 @@ mod iceberg_stack {
                 "engine_db": stack.engine_db_config()}}],
             "users": [
                 {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
-                 "default_role": "analyst", "roles": ["analyst"]},
+                 "default_role": "analyst", "roles": ["analyst", "masked_merger"]},
                 {"name": "bob", "salt": "0c0d", "password_sha256": password_hash("0c0d", "bob-pw"),
                  "default_role": "reader", "roles": ["reader"]},
                 {"name": "cy", "salt": "0e0f", "password_sha256": password_hash("0e0f", "cy-pw"),
@@ -2738,13 +2820,22 @@ mod iceberg_stack {
                 {"name": "analyst", "grants": [north(&src), north(&dst)],
                  "privileges": [{"privilege": "insert", "on": dst},
                                 {"privilege": "delete", "on": dst}]},
+                {"name": "masked_merger", "grants": [{"table": src, "masks": {"id": "9"}}, {"table": dst}, {"table": published}],
+                 "privileges": [{"privilege": "update", "on": dst},
+                                {"kind": "dynamic_table", "privilege": "select", "on": published}]},
                 {"name": "reader", "grants": [{"table": dst}]},
-                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}],
+                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}, {"table": history}, {"table": restored}, {"table": published}],
                  "privileges": [{"privilege": "insert", "on": dst},
                                 {"privilege": "delete", "on": dst},
                                 {"privilege": "create", "on": format!("lake.{WRITE_NS}")},
                                 {"privilege": "ownership", "on": dst},
-                                {"privilege": "ownership", "on": feed}]}
+                                {"privilege": "ownership", "on": feed},
+                                {"privilege": "ownership", "on": history},
+                                {"privilege": "insert", "on": history},
+                                {"privilege": "create dynamic table", "on": format!("lake.{WRITE_NS}")},
+                                {"kind": "dynamic_table", "privilege": "ownership", "on": published},
+                                {"kind": "dynamic_table", "privilege": "select", "on": published},
+                                {"privilege": "update", "on": published}]}
             ]
         });
         let path = dir.join("gateway.json");
@@ -2773,14 +2864,12 @@ mod iceberg_stack {
         let all = format!("select id, region, qty from {dst} order by id");
 
         // DML-001: VALUES and SELECT each commit one snapshot.
-        assert_eq!(
-            query(
-                &mut cy,
-                &format!("insert into {dst} values (1, 'north', 5), (2, 'south', null)")
-            )
-            .await,
-            Ok(vec!["2".into()])
-        );
+        let (first_write, result) = recorded(
+            &mut cy,
+            &format!("insert into {dst} values (1, 'north', 5), (2, 'south', null)"),
+        )
+        .await;
+        assert_eq!(result, ["2"]);
         assert_eq!(snapshots().await, 1);
         assert_eq!(
             query(&mut cy, &all).await,
@@ -2797,6 +2886,31 @@ mod iceberg_stack {
             Ok(vec!["3".into()])
         );
         assert_eq!(snapshots().await, 2);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id from {dst} at (query => '{first_write}') order by id")
+            )
+            .await
+            .unwrap(),
+            ["1", "2"]
+        );
+        assert_eq!(
+            nova_code(
+                &mut cy,
+                &format!("select id from {src} at (query => '{first_write}')")
+            )
+            .await,
+            "NOVA_SNAPSHOT_EXPIRED"
+        );
+        assert_eq!(
+            nova_code(
+                &mut cy,
+                &format!("select id from {dst} before (query => '{first_write}')")
+            )
+            .await,
+            "NOVA_SNAPSHOT_EXPIRED"
+        );
         assert_eq!(
             query(
                 &mut cy,
@@ -2901,9 +3015,182 @@ mod iceberg_stack {
             "overwrite"
         );
         assert_eq!(query(&mut cy, &all).await, Ok(vec!["9|west|9".into()]));
+
+        // NSQL-TT-008: the historical source stays pinned after a newer snapshot lands.
+        let src_ident = ::iceberg::TableIdent::new(ns.clone(), src_name.clone());
+        let old = writer
+            .load_table(&src_ident)
+            .await
+            .unwrap()
+            .metadata()
+            .current_snapshot_id()
+            .unwrap();
+        append(&c, &format!("{WRITE_NS}.{src_name}"), 8..10).await;
+        let insert =
+            "when not matched then insert (id, region, qty) values (s.id, s.region, s.qty)";
+        let (source_query, source_count) = recorded(
+            &mut cy,
+            &format!("select count(*) from {src} at (snapshot => {old})"),
+        )
+        .await;
+        assert_eq!(source_count, ["8"]);
+        let pinned = format!(
+            "merge into {dst} d using {src} at (query => '{source_query}') s on d.id = s.id {insert}"
+        );
+        let (merge_query, inserted) = recorded(&mut cy, &pinned).await;
+        assert_eq!(inserted, ["8"]);
+        for (table, expected) in [(&src, "8"), (&dst, "9")] {
+            let (_, count) = recorded(
+                &mut cy,
+                &format!("select count(*) from {table} at (query => '{merge_query}')"),
+            )
+            .await;
+            assert_eq!(count, [expected]);
+        }
+        assert_eq!(snapshots().await, 7);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id from {dst} where id >= 8 order by id")
+            )
+            .await,
+            Ok(vec!["9".into()])
+        );
+
+        let merge = format!(
+            "merge into {dst} d using (select id, region, qty + cast(1000 as int) as qty from {src}) s on d.id = s.id when matched then update set qty = s.qty {insert}"
+        );
+        let mut prepared = cy.prepare(merge, None).await.unwrap();
+        assert_eq!(prepared.execute_update().await.unwrap(), 10);
+        prepared.close().await.unwrap();
+        assert_eq!(snapshots().await, 8);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id, qty from {dst} where id >= 8 order by id")
+            )
+            .await,
+            Ok(vec!["8|1008".into(), "9|1009".into()])
+        );
+        let noop = format!("merge into {dst} d using {src} s on d.id = s.id {insert}");
+        assert_eq!(cy.execute_update(noop, None).await.unwrap(), 0);
+        let rows_before = query(&mut cy, &all).await.unwrap();
+        let null_key = format!(
+            "merge into {dst} d using (select cast(null as bigint) as id, region, qty from {src}) s on d.id = s.id {insert}"
+        );
+        assert_eq!(
+            nova_code(&mut cy, &null_key).await,
+            "NOVA_CONSTRAINT_VIOLATION"
+        );
+        // NSQL-DML-009: many-to-one matching fails without a new snapshot.
+        let duplicate = format!(
+            "merge into {dst} d using (select id from {src} union all select id from {src}) s on d.id = s.id when matched then delete"
+        );
+        let Err(arrow_flight::error::FlightError::Tonic(status)) =
+            cy.execute(duplicate.clone(), None).await
+        else {
+            panic!("expected a cardinality refusal");
+        };
+        assert_eq!(
+            status.metadata().get("nova-code").unwrap(),
+            "NOVA_DML_NONDETERMINISTIC"
+        );
+        assert_eq!(status.metadata().get("nova-sqlstate").unwrap(), "21000");
+        assert_eq!(
+            nova_code(&mut alice, &duplicate).await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        assert_eq!(snapshots().await, 8);
+        assert_eq!(query(&mut cy, &all).await.unwrap(), rows_before);
+
+        cy.execute_update(
+            format!("insert into {dst} values (10, 'north', null)"),
+            None,
+        )
+        .await
+        .unwrap();
+        let nullable = format!(
+            "merge into {dst} d using (select id + 1 as id, region, qty from {dst} where id = 10) s on d.qty = s.qty {insert}"
+        );
+        assert_eq!(cy.execute_update(nullable, None).await.unwrap(), 1);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id from {dst} where qty is null order by id")
+            )
+            .await,
+            Ok(vec!["10".into(), "11".into()])
+        );
+        assert_eq!(snapshots().await, 10);
+        merge_authorization::masked_source_key_updates_its_visible_match(
+            &mut alice, &mut cy, &src, &dst,
+        )
+        .await;
+        assert_eq!(snapshots().await, 11);
+        query(&mut cy, &format!(
+            "create dynamic table {published} target_lag = downstream as select id, region, qty from {src}"
+        )).await.unwrap();
+        visible(&mut cy, &format!("select count(*) from {published}"), "10").await;
+        query(&mut cy, &format!("alter dynamic table {published} suspend"))
+            .await
+            .unwrap();
+        append(&c, &format!("{WRITE_NS}.{src_name}"), 20..21).await;
+        let masked_source = format!(
+            "merge into {dst} d using {published} s on d.id=s.id when matched then update set qty=s.qty"
+        );
+        assert_eq!(
+            nova_code(&mut alice, &masked_source).await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        assert_eq!(snapshots().await, 11);
+        let from_published = format!(
+            "merge into {dst} d using (select id + 1000 as id, region, qty from {published} where id in (3, 20)) s on d.id=s.id {insert}"
+        );
+        assert_eq!(cy.execute_update(from_published, None).await.unwrap(), 1);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id from {dst} where id >= 1000 order by id")
+            )
+            .await
+            .unwrap(),
+            ["1003"]
+        );
+        assert_eq!(snapshots().await, 12);
+        let published_ident =
+            ::iceberg::TableIdent::new(ns.clone(), format!("{src_name}_published"));
+        let published_head = || async {
+            writer
+                .load_table(&published_ident)
+                .await
+                .unwrap()
+                .metadata()
+                .current_snapshot_id()
+                .unwrap()
+        };
+        let version = published_head().await;
+        let dynamic_target = format!(
+            "merge into {published} d using {src} s on d.id=s.id when matched then update set qty=s.qty"
+        );
+        assert_eq!(
+            nova_code(&mut cy, &dynamic_target).await,
+            "NOVA_FEATURE_UNSUPPORTED"
+        );
+        assert_eq!(
+            query(&mut cy, &format!("select count(*) from {published}"))
+                .await
+                .unwrap(),
+            ["10"]
+        );
+        assert_eq!(published_head().await, version);
+        query(&mut cy, &format!("drop dynamic table {published}"))
+            .await
+            .unwrap();
         query(&mut cy, &format!("drop stream {feed}"))
             .await
             .unwrap();
+
+        verify_restored_query_history(&mut cy, &stack, &c, &src, &history, &restored).await;
 
         child.kill().ok();
         child.wait().ok();
@@ -2911,8 +3198,98 @@ mod iceberg_stack {
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
+        merge_recovery::verify(&path, &c, &src, &dst).await;
         std::fs::remove_dir_all(&dir).ok();
     }
+    async fn verify_restored_query_history(
+        client: &mut FlightSqlServiceClient<Channel>,
+        stack: &CatalogStack,
+        writer: &Coordinator,
+        source: &str,
+        history: &str,
+        restored: &str,
+    ) {
+        use nova_iceberg_write::expire::{ExpireOptions, expire_snapshots};
+
+        let create = format!("create table {history} (region VARCHAR)");
+        query(client, &create).await.unwrap();
+        let (write_id, _) =
+            recorded(client, &format!("insert into {history} values ('north')")).await;
+        // Only the PIVOT value subquery scans history. Its provider disappears
+        // from the final plan once the planner knows which columns to return.
+        let (pivot_id, rows) = recorded(client, &format!(
+            "select * from (select region, qty from {source}) s pivot (count(*) for region in (select region from {history}))"
+        )).await;
+        assert!(!rows.is_empty());
+        let read =
+            |table, query_id| format!("select region from {table} at (query => '{query_id}')");
+        let read_old = read(history, &pivot_id);
+        query(client, &format!("insert into {history} values ('south')"))
+            .await
+            .unwrap();
+        assert_eq!(query(client, &read_old).await.unwrap(), ["north"]);
+        query(client, &format!("drop table {history}"))
+            .await
+            .unwrap();
+        query(client, &create).await.unwrap();
+        query(
+            client,
+            &format!("insert into {history} values ('replacement')"),
+        )
+        .await
+        .unwrap();
+        query(
+            client,
+            &format!("undrop table {history} rename to {restored}"),
+        )
+        .await
+        .unwrap();
+        for id in [&pivot_id, &write_id] {
+            assert_eq!(
+                nova_code(client, &read(history, id)).await,
+                "NOVA_SNAPSHOT_EXPIRED"
+            );
+            assert_eq!(query(client, &read(restored, id)).await.unwrap(), ["north"]);
+        }
+
+        let maintenance = Coordinator {
+            port: Arc::new(
+                RestCommitPort::connect(&stack.catalog_config(MAINTENANCE))
+                    .await
+                    .unwrap(),
+            ),
+            store: writer.store.clone(),
+            profiles: writer.profiles.clone(),
+            profile: writer.profile.clone(),
+        };
+        let ident = restored.strip_prefix("lake.").unwrap();
+        let pins = writer.store.snapshot_pins().unwrap();
+        expire_snapshots(
+            &maintenance,
+            &pins,
+            ident,
+            &ExpireOptions {
+                older_than_ms: Some(i64::MAX),
+                retain_last: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            query(client, &format!("select count(*) from {restored}"))
+                .await
+                .unwrap(),
+            ["2"]
+        );
+        for id in [&pivot_id, &write_id] {
+            assert_eq!(
+                nova_code(client, &read(restored, id)).await,
+                "NOVA_SNAPSHOT_EXPIRED"
+            );
+        }
+    }
+
     async fn await_run(pg: &tokio_postgres::Client, id: &str) -> (String, Option<String>) {
         tokio::time::timeout(std::time::Duration::from_secs(45), async {
             loop {
@@ -2971,6 +3348,7 @@ mod iceberg_stack {
         ]);
         let settings = serde_json::json!({
             "listen":"127.0.0.1:0",
+            "coordinator":{"name":db,"db":stack.engine_db_config()},
             "databases":[{"name":db,"iceberg":{"uri":read.uri,"warehouse":read.warehouse,"credential":read.credential,
                 "scope":read.scope,"lake_root":stack.lake_root(),"storage":{"s3.region":"us-east-1","s3.path-style-access":"true"},
                 "ddl_credential":write.credential,"engine_db":stack.engine_db_config()}}],
@@ -3165,6 +3543,20 @@ mod iceberg_stack {
         query(owner,&format!("CREATE DYNAMIC TABLE {target} TARGET_LAG = 20 SECONDS AS SELECT SUM(amount) AS total FROM {source}")).await.unwrap();
         let read = format!("SELECT total FROM {target}");
         visible(owner, &read, "30").await;
+        let (owned, rows) = recorded(owner, &read).await;
+        assert_eq!(rows, ["30"]);
+        let (foreign, _) = recorded(other, "select 1").await;
+        assert_eq!(
+            nova_code(owner, &format!("{read} at (snapshot => 1)")).await,
+            "NOVA_FEATURE_UNSUPPORTED"
+        );
+        for id in [owned, foreign, uuid::Uuid::new_v4().to_string()] {
+            for position in ["at", "before"] {
+                let sql = format!("{read} {position} (query => '{id}')");
+                assert_eq!(nova_code(owner, &sql).await, "NOVA_FEATURE_UNSUPPORTED");
+                assert_eq!(nova_code(other, &sql).await, "NOVA_PERMISSION_DENIED");
+            }
+        }
         assert_eq!(query(other, &read).await, Err(Code::PermissionDenied));
         assert!(
             query(owner, &format!("INSERT INTO {target} VALUES (90)"))

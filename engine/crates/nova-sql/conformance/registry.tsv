@@ -70,11 +70,11 @@ NSQL-QRY-019	P2	pending	-	A-P2
 NSQL-TT-001	v1	pass	tests/it/travel.rs	-
 NSQL-TT-002	v1	pass	tests/it/travel.rs	-
 NSQL-TT-003	v1	pass	tests/it/travel.rs	-
-NSQL-TT-004	v1	frontend	tests/it/travel.rs	A-W3
+NSQL-TT-004	v1	pass	tests/it/travel.rs	-
 NSQL-TT-005	v1	pass	tests/it/travel.rs	-
 NSQL-TT-006	v1.x	pending	-	A-W4
 NSQL-TT-007	v1.x	pending	-	A-W4
-NSQL-TT-008	v1	pending	-	A-W3
+NSQL-TT-008	v1	pass	../nova-gateway/tests/it/binary.rs	-
 NSQL-EXPR-001	v1	pass	tests/it/planner.rs	-
 NSQL-EXPR-002	v1	pass	tests/it/planner.rs	-
 NSQL-EXPR-003	v1	pass	tests/it/try_cast_errors.rs	-
@@ -114,7 +114,7 @@ NSQL-DML-005	v1	pending	-	B-W2
 NSQL-DML-006	v1	pending	-	B-W2
 NSQL-DML-007	v1	pending	-	B-W2
 NSQL-DML-008	v1	pending	-	B-W2
-NSQL-DML-009	v1	pending	-	B-W2
+NSQL-DML-009	v1	pass	../nova-gateway/tests/it/binary.rs	-
 NSQL-DML-010	v1	pending	-	B-W2
 NSQL-DML-011	v1	pass	tests/it/frontend.rs	-
 NSQL-DML-012	v1	pass	tests/it/frontend.rs	-

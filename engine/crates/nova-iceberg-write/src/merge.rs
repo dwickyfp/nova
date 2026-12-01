@@ -35,7 +35,7 @@ use crate::txn::{CommitReport, Coordinator, parse_ident};
 /// Marker: a target row matched more than one source row.
 pub const MERGE_CARDINALITY: &str = "NOVA_MERGE_CARDINALITY_VIOLATION";
 /// An interrupted MERGE can still commit. Its message carries the original transaction ID.
-pub const OUTCOME_UNKNOWN: &str = "NOVA_COMMIT_OUTCOME_UNKNOWN";
+pub use crate::txn::OUTCOME_UNKNOWN;
 
 /// Builds the new version of matched target rows from them and their source
 /// rows (aligned row by row). Returns the target rows' columns.
@@ -131,9 +131,19 @@ impl State {
     }
 }
 
+/// Records a client statement's association with the OPEN intent, before
+/// the coordinator can persist a recoverable change or dispatch a commit.
+#[async_trait::async_trait]
+pub trait BeforeMergeCommit: Send + Sync {
+    async fn record(&self, writer: &Coordinator, txn_id: &str) -> Result<()>;
+    /// The next durable write records a sendable attempt. Until then recovery
+    /// sees OPEN, which cannot publish files.
+    fn dispatching(&self, txn_id: &str);
+}
+
 /// Runs `m` against `table` as one transaction.
 pub async fn merge(c: &Coordinator, table: &str, m: Merge) -> Result<CommitReport> {
-    let (report, _) = merge_with_base(c, table, None, m).await?;
+    let (report, _) = merge_with_base(c, table, None, m, None).await?;
     Ok(report)
 }
 
@@ -145,7 +155,18 @@ pub async fn merge_at(
     base: WriteBase,
     m: Merge,
 ) -> Result<(CommitReport, u64)> {
-    merge_with_base(c, table, Some(base), m).await
+    merge_with_base(c, table, Some(base), m, None).await
+}
+
+/// A pinned MERGE associated with its client query before commit.
+pub async fn merge_recorded(
+    c: &Coordinator,
+    table: &str,
+    base: WriteBase,
+    m: Merge,
+    observer: Arc<dyn BeforeMergeCommit>,
+) -> Result<(CommitReport, u64)> {
+    merge_with_base(c, table, Some(base), m, Some(observer)).await
 }
 
 async fn merge_with_base(
@@ -153,6 +174,7 @@ async fn merge_with_base(
     table: &str,
     base: Option<WriteBase>,
     m: Merge,
+    observer: Option<Arc<dyn BeforeMergeCommit>>,
 ) -> Result<(CommitReport, u64)> {
     if m.when_matched.is_none() && !m.insert_not_matched {
         return Err(Error::new(
@@ -284,6 +306,7 @@ async fn merge_with_base(
             update,
             after,
             write_base: Some(base),
+            observer,
         },
         m.merge_on_read,
     )

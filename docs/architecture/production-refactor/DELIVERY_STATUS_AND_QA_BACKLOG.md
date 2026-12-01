@@ -68,20 +68,32 @@ identify the source revision, relevant PRs, example rows and error codes.
 
 The [MERGE writer acceptance tests](../../../engine/crates/nova-iceberg-write/tests/it/merge/recovery.rs)
 exercise an absent-key race, dropped requests, lost replies and recovery after
-another writer advances the table. The remaining gateway checks include
-resolving an uncertain outcome by query ID and mapping conflicts to SQLSTATE.
+another writer advances the table. The [Flight recovery test](../../../engine/crates/nova-gateway/tests/it/binary/merge_recovery.rs)
+holds a catalog response across the pool deadline or a dropped client connection.
+It checks cancellation before dispatch, SQLSTATE `40001` on a changed target,
+and SQLSTATE `08007` after the catalog accepts the commit. Query inspection
+after a restart verifies the original intent and snapshot count.
 
 W4/W5 below is the proposed integration and verification window. The
 [conformance registry](../../../engine/crates/nova-sql/conformance/registry.tsv)
-assigns closure of NSQL-DML-008/009/010 to B-W2 and NSQL-TT-004/008 to A-W3.
+tracks NSQL-DML-008/010 in B-W2. NSQL-DML-009 and NSQL-TT-004/008
+have Flight SQL and Iceberg snapshot evidence.
 
 | Priority and integration window | Work and prerequisite | Delivery owner and exit |
 |---|---|---|
 | P0, v1, W4/W5 | Close session `MERGE` (NSQL-DML-008/009/010 and TT-008). Start with authorization, source and target snapshots, duplicate matches and one atomic commit. General predicates, ordered actions, by-name defaults and explicit transactions need separate coverage. | A owns binding and session dispatch, B owns write actions, intent and reconciliation, C owns policy and client evidence. Close each registry case only when SQL through the gateway produces its specified rows or error and durable state. |
-| P1, v1, W4/W5 | Complete the remaining time-travel evidence for query IDs and pinned `MERGE` sources. Reuse snapshot reads and authorize historical data under the current role. | A owns query-ID resolution, B owns retained history, C verifies role isolation. Expired history must fail without a newer result. |
+| P1, v1, W4/W5 | TT-004 resolves a visible query ID to its recorded read or write snapshot. Complete TT-008 for pinned `MERGE` sources. Reuse snapshot reads and authorize historical data under the current role. | A owns query-ID resolution, B owns retained history, C verifies role isolation. Expired history must fail without a newer result. |
 | P1, v1, W5 conformance | Retain `QUALIFY`, `TRY_CAST`, star projection and both `FLATTEN` forms. Focus remaining work on role-aware window results, set-quantifier admission, distributed policy parity and the scope of `FLATTEN.SEQ`. | A owns session and Ballista parity, C owns role and client checks. Reuse the existing registry and PR evidence before adding tests. |
 | Existing M5 work, v1.x | Deliver `CHANGES` against the change reader and full refresh at a recorded source snapshot vector. Consider incremental refresh per proven operator only after full-refresh equivalence. | A owns SQL and refresh planning, B owns change ranges and sink commits, C owns caller and recovery checks. Track under M5-001 through M5-008 in the [implementation handoff](../native-engine/source/IMPLEMENTATION_HANDOFF.md). |
 | Deferred, outside W5 | Strict `UNION ALL BY NAME` would change the accepted missing-column result. Keep the existing null-filling operator. | A can revisit strict schema checking after a concrete workload and a separate ADR decision. No syntax or registry reservation. |
+
+The native SQL session binds equality-key MERGE and sends its governed source
+rows and target UUID, schema and snapshot to the Iceberg writer. The session
+suite covers projection under a mask and filter, per-action authorization and
+refusals. The gateway catalog-stack test exercises Flight affected-row counts,
+a historical source, duplicate matches, snapshot counts and unchanged rows
+after refusal. Conditional actions, general predicates, omitted/default values,
+`ALL BY NAME`, consuming streams and explicit write transactions remain open.
 
 ## Implementation order from this checkpoint
 

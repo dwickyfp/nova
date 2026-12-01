@@ -420,6 +420,86 @@ fn errors_carry_nova_fields() {
     });
 }
 
+#[test]
+fn insert_surfaces_writer_outcome_and_retry_metadata() {
+    use datafusion::common::TableReference;
+    use datafusion::execution::SendableRecordBatchStream;
+    use nova_gateway::iceberg_source::write_failed;
+    use nova_iceberg_write::{producer::CONFLICT, txn::OUTCOME_UNKNOWN};
+    use nova_sql::plan::dml::{InsertColumn, TableWrite};
+    use nova_sql::plan::streams::ConsumedStream;
+
+    #[derive(Debug)]
+    struct FailedWrite;
+
+    #[async_trait]
+    impl TableWrite for FailedWrite {
+        async fn insert_target(
+            &self,
+            _: &TableReference,
+        ) -> nova_sql::error::Result<Option<Vec<InsertColumn>>> {
+            Ok(Some(vec![InsertColumn {
+                name: "v".into(),
+                data_type: DataType::Int32,
+                nullable: true,
+                has_default: false,
+            }]))
+        }
+
+        async fn insert(
+            &self,
+            table: &TableReference,
+            _: bool,
+            _: SendableRecordBatchStream,
+            _: &[ConsumedStream],
+        ) -> nova_sql::error::Result<u64> {
+            let detail = match table.table() {
+                "unconfirmed" => OUTCOME_UNKNOWN,
+                "replaced_before_send" => CONFLICT,
+                "unreachable_before_send" => "catalog connection refused",
+                other => panic!("unexpected test target {other}"),
+            };
+            Err(write_failed(&iceberg::Error::new(
+                iceberg::ErrorKind::Unexpected,
+                detail,
+            )))
+        }
+    }
+
+    with_gateway_on(
+        Arc::new(Sessions::new(Duration::from_secs(60))),
+        |p| {
+            let mut s = factory(p);
+            s.set_table_write(Arc::new(FailedWrite));
+            s
+        },
+        |channel| async move {
+            let client = signed_in(&channel, "alice", "alice-pw").await;
+            for (table, sqlstate, outcome, retry) in [
+                ("unconfirmed", "08007", "unknown", "never_automatically"),
+                ("replaced_before_send", "40001", "none", "yes"),
+                ("unreachable_before_send", "58030", "none", "yes"),
+            ] {
+                let sql = format!("insert into {table} values (1)");
+                let status = raw_info(&channel, client.token().map(String::as_str), &sql)
+                    .await
+                    .unwrap_err();
+                for (key, expected) in [
+                    ("nova-sqlstate", sqlstate),
+                    ("nova-commit-outcome", outcome),
+                    ("nova-retryable", retry),
+                ] {
+                    assert_eq!(
+                        status.metadata().get(key).unwrap().to_str().unwrap(),
+                        expected,
+                        "{table} {key}"
+                    );
+                }
+            }
+        },
+    );
+}
+
 /// Rows run when they are read: planning succeeds, the division by zero in
 /// the rows ends the `DoGet` stream, and its status carries the Nova fields.
 #[test]

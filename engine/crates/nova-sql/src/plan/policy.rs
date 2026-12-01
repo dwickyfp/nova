@@ -152,6 +152,8 @@ pub enum Privilege {
     Ownership,
     /// Add rows to a table (`INSERT`).
     Insert,
+    /// Change matched rows of a table.
+    Update,
     /// Remove rows from a table (`INSERT OVERWRITE` removes every row).
     Delete,
 }
@@ -170,6 +172,7 @@ impl Privilege {
             Privilege::Ownership => "OWNERSHIP",
             Privilege::Insert => "INSERT",
             Privilege::Delete => "DELETE",
+            Privilege::Update => "UPDATE",
         }
     }
 }

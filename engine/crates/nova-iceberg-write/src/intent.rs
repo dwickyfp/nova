@@ -69,6 +69,9 @@ pub struct Attempt {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Intent {
     pub txn_id: String,
+    /// The identity loaded when the transaction began. Older intents lack this proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_uuid: Option<String>,
     pub table: String,
     pub operation: String,
     pub state: TxnState,
@@ -195,6 +198,27 @@ impl IntentStore {
             Self::File(_) => Ok(vec![]),
             Self::Postgres(s) => s.unfreeze_terminal().await,
         }
+    }
+
+    /// Releases a dead dispatch only after its exact intent has a terminal record.
+    pub(crate) async fn release_terminal(&self, table: &str, txn_id: &str) -> Result<()> {
+        if let Self::Postgres(s) = self {
+            let sql = format!(
+                "UPDATE {schema}.mutation_gates g
+                 SET dispatching_txn = NULL, lease_until = now(), updated_at = now()
+                 WHERE table_name = $1 AND holder_txn = $2
+                   AND (dispatching_txn = $2 OR dispatching_txn IS NULL)
+                   AND EXISTS (SELECT 1 FROM {schema}.write_intents w
+                               WHERE w.txn_id = $2 AND w.table_name = $1
+                                 AND w.state IN ('DONE', 'ABORTED'))",
+                schema = s.schema,
+            );
+            s.client
+                .execute(&sql, &[&table, &txn_id])
+                .await
+                .map_err(pg)?;
+        }
+        Ok(())
     }
 
     /// The transaction a request's idempotency key maps to, if any.
@@ -849,6 +873,7 @@ mod tests {
 
     fn intent(txn_id: &str) -> Intent {
         Intent {
+            table_uuid: None,
             txn_id: txn_id.into(),
             table: "ns.t".into(),
             operation: "append".into(),

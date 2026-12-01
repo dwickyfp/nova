@@ -29,13 +29,14 @@ use uuid::Uuid;
 
 use crate::audit::AuditRecord;
 use crate::queries::{Begin, Closed, Liveness, Outcome, QueryLog};
+use crate::query_history::{Receipts, Snapshot};
 use crate::sessions::Sessions;
 
 /// How finished records older than this are removed, at start and daily.
 const PURGE_EVERY: Duration = Duration::from_secs(24 * 3600);
 
 enum Write {
-    Finish(Uuid, Outcome),
+    Finish(Uuid, Outcome, Receipts),
     Flush(oneshot::Sender<()>),
 }
 
@@ -250,14 +251,57 @@ impl Coordinator {
         Ok(Open {
             coordinator: self.clone(),
             query_id: b.query_id,
+            receipts: Receipts::new(),
             done: false,
+            merge: Default::default(),
         })
     }
 
-    fn finish(&self, query_id: Uuid, outcome: Outcome) {
+    pub(crate) async fn snapshot(
+        &self,
+        id: Uuid,
+        table_uuid: &str,
+        user: Option<&str>,
+    ) -> Result<Snapshot> {
+        let log = self.log.as_ref().ok_or_else(no_records)?;
+        self.flush().await;
+        log.snapshot(id, table_uuid, user).await
+    }
+
+    fn finish(&self, query_id: Uuid, outcome: Outcome, receipts: Receipts) {
         if let Some(w) = &self.writes {
-            let _ = w.send(Write::Finish(query_id, outcome));
+            let _ = w.send(Write::Finish(query_id, outcome, receipts));
         }
+    }
+
+    pub(crate) async fn record_merge(
+        &self,
+        id: Uuid,
+        catalog: &str,
+        table: &str,
+        txn: &str,
+    ) -> Result<()> {
+        self.log
+            .as_ref()
+            .ok_or_else(no_records)?
+            .record_merge(id, catalog, table, txn)
+            .await
+    }
+
+    pub(crate) fn has_records(&self) -> bool {
+        self.log.is_some()
+    }
+
+    pub(crate) async fn resolve_merge(
+        &self,
+        row: QueryRow,
+        tables: &dyn nova_sql::plan::dml::TableWrite,
+    ) -> Result<QueryRow> {
+        self.log
+            .as_ref()
+            .ok_or_else(no_records)?
+            .resolve_merge(row, tables)
+            .await
     }
 
     /// The newest `limit` records, of `user` when given; the ends recorded
@@ -319,9 +363,13 @@ impl Coordinator {
 async fn writer(log: Arc<QueryLog>, mut rx: mpsc::UnboundedReceiver<Write>) {
     while let Some(w) = rx.recv().await {
         match w {
-            Write::Finish(id, outcome) => {
+            Write::Finish(id, outcome, receipts) => {
                 // A record left open is closed by the next stop or start.
-                if log.finish(id, outcome).await.is_err() {
+                if log
+                    .finish_with_snapshots(id, outcome, receipts)
+                    .await
+                    .is_err()
+                {
                     log::warn!("a query record could not be closed");
                 }
             }
@@ -332,12 +380,14 @@ async fn writer(log: Arc<QueryLog>, mut rx: mpsc::UnboundedReceiver<Write>) {
     }
 }
 
-/// A recorded statement, closed once with its outcome; dropped without
-/// one, it is recorded cancelled (`disconnected`): its call was dropped.
+/// A recorded statement. Dropping its call closes it according to the writer
+/// phase already reached, even if the client disconnected before its response.
 #[derive(Debug)]
 pub struct Open {
+    pub(crate) merge: crate::merge_receipt::Progress,
     coordinator: Arc<Coordinator>,
     query_id: Uuid,
+    pub(crate) receipts: Receipts,
     done: bool,
 }
 
@@ -349,7 +399,17 @@ impl Open {
     /// Records how the statement ended.
     pub fn finish(mut self, outcome: Outcome) {
         self.done = true;
-        self.coordinator.finish(self.query_id, outcome);
+        let outcome = match outcome {
+            Outcome::Failed(nova_sql::ErrorCode::CommitOutcomeUnknown)
+                if self.merge.committing() =>
+            {
+                Outcome::Interrupted("commit_outcome_unknown")
+            }
+            Outcome::Cancelled(reason) => self.merge.stopped(reason, !self.receipts.is_empty()),
+            other => other,
+        };
+        self.coordinator
+            .finish(self.query_id, outcome, std::mem::take(&mut self.receipts));
     }
 }
 
@@ -358,7 +418,9 @@ impl Drop for Open {
         if !self.done {
             self.coordinator.finish(
                 self.query_id,
-                Outcome::Cancelled(crate::cancel::DISCONNECTED),
+                self.merge
+                    .stopped(crate::cancel::DISCONNECTED, !self.receipts.is_empty()),
+                std::mem::take(&mut self.receipts),
             );
         }
     }
