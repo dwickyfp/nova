@@ -17,8 +17,8 @@
 //!   `SUSPEND` and `EXECUTE TASK` need `OPERATE`; `SET` and `UNSET` need
 //!   `ALTER`; `DROP` needs `DROP`. The owner holds all of them. `SHOW TASKS`
 //!   lists tasks visible through `MONITOR` or `OPERATE`.
-//! - **Not yet.** `LANGUAGE = PYTHON` (ADR-003 D3), task graphs (`AFTER`,
-//!   `FINALIZER_OF`) are `NOVA_FEATURE_UNSUPPORTED`.
+//! - Graph predecessors and the finalizer root bind to stable task IDs.
+//!   The gateway validates and snapshots the graph before running it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -96,6 +96,8 @@ pub struct NewTask {
     /// The signed-in user the task runs as.
     pub owner_principal: String,
     pub service_purpose: Option<String>,
+    pub after: Vec<String>,
+    pub finalizer_of: Option<String>,
     /// The role the task runs under: the creating session's active role.
     /// It also owns the task.
     pub run_role: String,
@@ -117,6 +119,7 @@ pub struct NewTask {
 /// Settings `ALTER TASK SET | UNSET` changes; `None` leaves one as it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TaskSettings {
+    pub finalizer_of: Option<Option<String>>,
     pub schedule: Option<Option<Schedule>>,
     pub overlap: Option<Overlap>,
     pub retries: Option<u32>,
@@ -132,6 +135,8 @@ pub enum TaskChange {
     /// Stops the schedule; a running run finishes.
     Suspend,
     Set(TaskSettings),
+    AddAfter(Vec<String>),
+    RemoveAfter(Vec<String>),
 }
 
 /// A task's definition and state, for `SHOW TASKS` and `DESCRIBE TASK`.
@@ -148,6 +153,8 @@ pub struct TaskStatus {
     /// `STREAM db.s.orders_changes HAS DATA`, with each stream's current
     /// name (`<dropped>` once it was dropped).
     pub condition: Option<String>,
+    pub after: Option<String>,
+    pub finalizer_of: Option<String>,
     pub overlap: Overlap,
     pub retries: u32,
     pub timeout_seconds: Option<u64>,
@@ -190,11 +197,6 @@ fn invalid(msg: impl Into<String>) -> NovaError {
     NovaError::new(ErrorCode::InvalidProperty, msg)
 }
 
-fn graphs() -> NovaError {
-    unsupported("a task graph (AFTER, FINALIZER_OF)")
-        .with_hint("give the task its own SCHEDULE or WHEN for now")
-}
-
 fn no_ddl(name: &TableReference) -> NovaError {
     NovaError::new(
         ErrorCode::FeatureUnsupported,
@@ -209,53 +211,60 @@ fn not_found(name: &TableReference) -> NovaError {
     )
 }
 
-/// The task settings of `properties`. `LANGUAGE = PYTHON` and
-/// `FINALIZER_OF` are refused.
-fn settings(properties: &[Property]) -> Result<TaskSettings> {
-    let mut s = TaskSettings::default();
-    for p in properties {
-        match (p.key.as_str(), &p.value) {
-            ("SCHEDULE", v) => s.schedule = Some(Some(Schedule::from_property(v)?)),
-            ("OVERLAP", PropertyValue::Name(n)) => {
-                s.overlap = Some(
-                    Overlap::parse(&n.to_string())
-                        .ok_or_else(|| invalid("OVERLAP is SKIP, QUEUE or ALLOW"))?,
-                );
-            }
-            ("RETRIES", PropertyValue::Number(n)) => {
-                let r: u32 = n
-                    .parse()
-                    .ok()
-                    .filter(|r| *r <= MAX_RETRIES)
-                    .ok_or_else(|| invalid(format!("RETRIES takes 0 to {MAX_RETRIES}")))?;
-                s.retries = Some(r);
-            }
-            ("TIMEOUT", PropertyValue::Duration(d)) => {
-                let t = super::maintenance::seconds(d, "TIMEOUT")?;
-                if i64::try_from(t.as_secs()).is_err() {
-                    return Err(invalid("TIMEOUT is too long"));
+impl NovaSession {
+    async fn settings(
+        &self,
+        task: &TableReference,
+        properties: &[Property],
+    ) -> Result<TaskSettings> {
+        let mut s = TaskSettings::default();
+        for p in properties {
+            match (p.key.as_str(), &p.value) {
+                ("SCHEDULE", v) => s.schedule = Some(Some(Schedule::from_property(v)?)),
+                ("OVERLAP", PropertyValue::Name(n)) => {
+                    s.overlap = Some(
+                        Overlap::parse(&n.to_string())
+                            .ok_or_else(|| invalid("OVERLAP is SKIP, QUEUE or ALLOW"))?,
+                    );
                 }
-                if t.is_zero() {
-                    return Err(invalid("TIMEOUT takes a positive duration"));
+                ("RETRIES", PropertyValue::Number(n)) => {
+                    let r: u32 = n
+                        .parse()
+                        .ok()
+                        .filter(|r| *r <= MAX_RETRIES)
+                        .ok_or_else(|| invalid(format!("RETRIES takes 0 to {MAX_RETRIES}")))?;
+                    s.retries = Some(r);
                 }
-                s.timeout = Some(Some(t));
-            }
-            ("COMMENT", PropertyValue::String(c)) => s.comment = Some(Some(c.clone())),
-            ("COMMENT", PropertyValue::Null) => s.comment = Some(None),
-            ("LANGUAGE", PropertyValue::Name(n)) if n.to_string().eq_ignore_ascii_case("SQL") => {}
-            ("LANGUAGE", _) => {
-                return Err(unsupported("a Python task (LANGUAGE = PYTHON)")
-                    .with_hint("write the task body in SQL"));
-            }
-            ("FINALIZER_OF", _) => return Err(graphs()),
-            (key, _) => {
-                return Err(invalid(format!(
-                    "the task property {key} is not valid here"
-                )));
+                ("TIMEOUT", PropertyValue::Duration(d)) => {
+                    let t = super::maintenance::seconds(d, "TIMEOUT")?;
+                    if i64::try_from(t.as_secs()).is_err() {
+                        return Err(invalid("TIMEOUT is too long"));
+                    }
+                    if t.is_zero() {
+                        return Err(invalid("TIMEOUT takes a positive duration"));
+                    }
+                    s.timeout = Some(Some(t));
+                }
+                ("COMMENT", PropertyValue::String(c)) => s.comment = Some(Some(c.clone())),
+                ("COMMENT", PropertyValue::Null) => s.comment = Some(None),
+                ("LANGUAGE", PropertyValue::Name(n))
+                    if n.to_string().eq_ignore_ascii_case("SQL") => {}
+                ("LANGUAGE", _) => {
+                    return Err(unsupported("a Python task (LANGUAGE = PYTHON)")
+                        .with_hint("write the task body in SQL"));
+                }
+                ("FINALIZER_OF", PropertyValue::Name(name)) => {
+                    s.finalizer_of = Some(Some(self.graph_parent(task, name).await?))
+                }
+                (key, _) => {
+                    return Err(invalid(format!(
+                        "the task property {key} is not valid here"
+                    )));
+                }
             }
         }
+        Ok(s)
     }
-    Ok(s)
 }
 
 /// Returns the relations this executable statement reads and writes.
@@ -316,6 +325,37 @@ impl NovaSession {
             .await
     }
 
+    async fn graph_parent(&self, task: &TableReference, name: &ObjectName) -> Result<String> {
+        let parent = self.full_name(name)?;
+        if task.catalog() != parent.catalog() {
+            return Err(invalid("a task graph belongs to one database"));
+        }
+        self.authorize(
+            policy::Privilege::Ownership,
+            &policy::Securable::Task(parent.clone()),
+        )
+        .await?;
+        self.task_id(&parent)
+            .await?
+            .ok_or_else(|| not_found(&parent))
+    }
+
+    async fn graph_parents(
+        &self,
+        task: &TableReference,
+        names: &[ObjectName],
+    ) -> Result<Vec<String>> {
+        let mut ids = Vec::with_capacity(names.len());
+        for name in names {
+            let id = self.graph_parent(task, name).await?;
+            if ids.contains(&id) {
+                return Err(invalid("AFTER names a predecessor twice"));
+            }
+            ids.push(id);
+        }
+        Ok(ids)
+    }
+
     async fn task_id(&self, name: &TableReference) -> Result<Option<String>> {
         let Some(hook) = &self.table_ddl else {
             return Ok(None);
@@ -360,10 +400,8 @@ impl NovaSession {
             },
         )
         .await?;
-        if !t.after.is_empty() {
-            return Err(graphs());
-        }
-        let s = settings(&t.properties)?;
+        let after = self.graph_parents(&reference, &t.after).await?;
+        let s = self.settings(&reference, &t.properties).await?;
         let body = match &t.body {
             TaskBody::Statement(stmt) => vec![stmt.to_string()],
             TaskBody::Block(stmts) => stmts.iter().map(|s| s.to_string()).collect(),
@@ -422,6 +460,8 @@ impl NovaSession {
         }
         let new = NewTask {
             service_purpose: self.service_purpose.clone(),
+            after,
+            finalizer_of: s.finalizer_of.flatten(),
             owner_principal,
             run_role,
             body,
@@ -488,9 +528,10 @@ impl NovaSession {
         let (privilege, change) = match &a.action {
             AlterAction::Resume => (policy::Privilege::Operate, TaskChange::Resume),
             AlterAction::Suspend => (policy::Privilege::Operate, TaskChange::Suspend),
-            AlterAction::Set(props) => {
-                (policy::Privilege::Alter, TaskChange::Set(settings(props)?))
-            }
+            AlterAction::Set(props) => (
+                policy::Privilege::Alter,
+                TaskChange::Set(self.settings(&reference, props).await?),
+            ),
             AlterAction::Unset(keys) => {
                 let mut s = TaskSettings::default();
                 for k in keys {
@@ -500,7 +541,7 @@ impl NovaSession {
                         "RETRIES" => s.retries = Some(0),
                         "TIMEOUT" => s.timeout = Some(None),
                         "COMMENT" => s.comment = Some(None),
-                        "FINALIZER_OF" => return Err(graphs()),
+                        "FINALIZER_OF" => s.finalizer_of = Some(None),
                         other => {
                             return Err(invalid(format!(
                                 "the task property {other} cannot be unset"
@@ -510,7 +551,14 @@ impl NovaSession {
                 }
                 (policy::Privilege::Alter, TaskChange::Set(s))
             }
-            AlterAction::AddAfter(_) | AlterAction::RemoveAfter(_) => return Err(graphs()),
+            AlterAction::AddAfter(names) => (
+                policy::Privilege::Alter,
+                TaskChange::AddAfter(self.graph_parents(&reference, names).await?),
+            ),
+            AlterAction::RemoveAfter(names) => (
+                policy::Privilege::Alter,
+                TaskChange::RemoveAfter(self.graph_parents(&reference, names).await?),
+            ),
             _ => return Err(unsupported("this ALTER TASK action")),
         };
         self.authorize(privilege, &policy::Securable::Task(reference.clone()))
@@ -679,6 +727,8 @@ fn status_schema() -> Arc<Schema> {
         time("next_run_at"),
         text("last_run_state", true),
         time("last_run_at"),
+        text("after", true),
+        text("finalizer_of", true),
     ]))
 }
 
@@ -721,6 +771,8 @@ fn status_batch(rows: &[TaskStatus]) -> Result<RecordBatch> {
         time(&|r| r.next_run_at),
         text(&|r| r.last_run_state.clone()),
         time(&|r| r.last_run_at),
+        text(&|r| r.after.clone()),
+        text(&|r| r.finalizer_of.clone()),
     ];
     RecordBatch::try_new(status_schema(), columns).map_err(|e| engine_error(e.into()))
 }

@@ -21,6 +21,7 @@ use tokio::sync::Mutex;
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, IsolationLevel, Row, Transaction};
 
+mod graphs;
 pub mod tasks;
 
 /// A transaction that loses a serialization race is run again this often
