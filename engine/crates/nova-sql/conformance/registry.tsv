@@ -104,7 +104,7 @@ NSQL-FN-002	v1	pass	tests/it/frontend.rs	-
 NSQL-FN-003	v1	pass	tests/it/frontend.rs	-
 NSQL-FN-004	v1	pass	tests/it/planner.rs	-
 NSQL-FN-005	v1	pass	tests/it/distributed.rs	-
-NSQL-FN-006	v1	pending	-	A-W5
+NSQL-FN-006	v1	pass	tests/it/policy.rs	-
 NSQL-FN-007	v1	pass	tests/it/planner.rs	-
 NSQL-DML-001	v1	frontend	tests/it/dml.rs	B-W2
 NSQL-DML-002	v1	frontend	tests/it/frontend.rs	B-W2

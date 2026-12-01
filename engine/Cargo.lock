@@ -3653,6 +3653,7 @@ dependencies = [
  "parquet-variant",
  "parquet-variant-compute",
  "prost",
+ "sha2 0.10.9",
  "sqlparser",
  "tokio",
  "uuid",

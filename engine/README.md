@@ -178,6 +178,19 @@ in one JSON file, kept outside Git with the deployment's other files:
   `ownership` on it (`alter`, `drop` and maintenance) alongside the
   configured `privileges`; DDL fails with `NOVA_STORAGE_UNAVAILABLE` when
   the store cannot answer.
+- A signed-in session can reuse a small, fully read SELECT for 60 seconds.
+  Every lookup binds the query and applies its current row filters and masks.
+  The cache key covers the session, user, active role, policy revision, bound
+  values, database, schema, session settings and each Iceberg input snapshot.
+  An append changes the binding for a current read. A role change invalidates
+  outstanding cached rows. Each fetch checks the active role and policy revision.
+  Reuse covers deterministic projections, filters, sorts and count/min/max
+  aggregates on pinned Iceberg scans or constants. Transactions, mutable file
+  sources, volatile or statement-stable functions and other plans execute normally.
+  A gateway retains at most 32 completed results, with up to eight captures in
+  progress. Each capture stops at 1 MiB or 64 batches. Results stay in memory
+  and each request still takes a workload-pool place. The metrics endpoint reports
+  completed results selected for reuse in `nova_gateway_result_cache_hits_total`.
 - `pools` (optional) are workload pools; a user's `pool` names one, and a
   user without one, or a principal signed in by assertion and not listed,
   is in `default`. Without `pools`, everyone shares a built-in `default`
@@ -453,7 +466,5 @@ here:
 
 - NSQL-NAME-003 (`A-W5`): creating a database is control-plane
   provisioning, which does not exist yet.
-- NSQL-FN-006 (`A-W5`): the engine has no result cache, so there is no
-  reuse for a volatile function to disable. The case closes with the cache.
 - NSQL-VAL-007 (`frontend`, `A-W4`): the `AT`/`BEFORE` and `SAMPLE` halves
   are checked on the plan; the `CHANGES` half waits for streams.
