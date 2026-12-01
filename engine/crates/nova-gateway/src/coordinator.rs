@@ -257,10 +257,6 @@ impl Coordinator {
         })
     }
 
-    pub(crate) fn has_records(&self) -> bool {
-        self.log.is_some()
-    }
-
     pub(crate) async fn snapshot(
         &self,
         id: Uuid,

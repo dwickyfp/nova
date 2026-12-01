@@ -3022,10 +3022,25 @@ mod iceberg_stack {
         append(&c, &format!("{WRITE_NS}.{src_name}"), 8..10).await;
         let insert =
             "when not matched then insert (id, region, qty) values (s.id, s.region, s.qty)";
+        let (source_query, source_count) = recorded(
+            &mut cy,
+            &format!("select count(*) from {src} at (snapshot => {old})"),
+        )
+        .await;
+        assert_eq!(source_count, ["8"]);
         let pinned = format!(
-            "merge into {dst} d using {src} at (snapshot => {old}) s on d.id = s.id {insert}"
+            "merge into {dst} d using {src} at (query => '{source_query}') s on d.id = s.id {insert}"
         );
-        assert_eq!(cy.execute_update(pinned, None).await.unwrap(), 8);
+        let (merge_query, inserted) = recorded(&mut cy, &pinned).await;
+        assert_eq!(inserted, ["8"]);
+        for (table, expected) in [(&src, "8"), (&dst, "9")] {
+            let (_, count) = recorded(
+                &mut cy,
+                &format!("select count(*) from {table} at (query => '{merge_query}')"),
+            )
+            .await;
+            assert_eq!(count, [expected]);
+        }
         assert_eq!(snapshots().await, 7);
         assert_eq!(
             query(
