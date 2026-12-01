@@ -306,7 +306,7 @@ pub struct RoleConfig {
 /// A DDL privilege: `create` on a catalog database (`database`, for
 /// CREATE SCHEMA) or on a schema (`database.schema`), `drop` or
 /// `ownership` on a schema or a table (`database.schema.table`), or
-/// `alter`, `insert` or `delete` on a table (`INSERT` needs `insert`, and
+/// `alter`, `insert`, `update` or `delete` on a table (`INSERT` needs `insert`, and
 /// `INSERT OVERWRITE` also `delete`). Table
 /// maintenance needs `alter`, and `ownership` when destructive; `OPERATE`
 /// is not grantable on a table.
@@ -553,7 +553,9 @@ impl GatewayConfig {
                         "drop" | "ownership" => {
                             (parts == 2 && in_database) || (parts == 3 && known_table(&p.on))
                         }
-                        "alter" | "insert" | "delete" => parts == 3 && known_table(&p.on),
+                        "alter" | "insert" | "update" | "delete" => {
+                            parts == 3 && known_table(&p.on)
+                        }
                         _ => {
                             return Err(format!(
                                 "role {}: privilege {} is not create, alter, drop, ownership, insert or delete",

@@ -2826,6 +2826,60 @@ mod iceberg_stack {
             "overwrite"
         );
         assert_eq!(query(&mut cy, &all).await, Ok(vec!["9|west|9".into()]));
+
+        // Bind the historical source after a newer snapshot has already landed.
+        let src_ident = ::iceberg::TableIdent::new(ns.clone(), src_name.clone());
+        let old = writer
+            .load_table(&src_ident)
+            .await
+            .unwrap()
+            .metadata()
+            .current_snapshot_id()
+            .unwrap();
+        append(&c, &format!("{WRITE_NS}.{src_name}"), 8..10).await;
+        let insert =
+            "when not matched then insert (id, region, qty) values (s.id, s.region, s.qty)";
+        let pinned = format!(
+            "merge into {dst} d using {src} at (snapshot => {old}) s on d.id = s.id {insert}"
+        );
+        assert_eq!(cy.execute_update(pinned, None).await.unwrap(), 8);
+        assert_eq!(snapshots().await, 7);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id from {dst} where id >= 8 order by id")
+            )
+            .await,
+            Ok(vec!["9".into()])
+        );
+
+        let merge = format!(
+            "merge into {dst} d using {src} s on d.id = s.id when matched then update set qty = s.qty {insert}"
+        );
+        assert_eq!(cy.execute_update(merge, None).await.unwrap(), 10);
+        assert_eq!(snapshots().await, 8);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id from {dst} where id >= 8 order by id")
+            )
+            .await,
+            Ok(vec!["8".into(), "9".into()])
+        );
+        let rows_before = query(&mut cy, &all).await.unwrap();
+        let duplicate = format!(
+            "merge into {dst} d using (select id from {src} union all select id from {src}) s on d.id = s.id when matched then delete"
+        );
+        assert_eq!(
+            nova_code(&mut cy, &duplicate).await,
+            "NOVA_DML_NONDETERMINISTIC"
+        );
+        assert_eq!(
+            nova_code(&mut alice, &duplicate).await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        assert_eq!(snapshots().await, 8);
+        assert_eq!(query(&mut cy, &all).await.unwrap(), rows_before);
         query(&mut cy, &format!("drop stream {feed}"))
             .await
             .unwrap();

@@ -338,6 +338,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                     "operate" => Privilege::Operate,
                     "monitor" => Privilege::Monitor,
                     "insert" => Privilege::Insert,
+                    "update" => Privilege::Update,
                     "delete" => Privilege::Delete,
                     _ => Privilege::Ownership,
                 };

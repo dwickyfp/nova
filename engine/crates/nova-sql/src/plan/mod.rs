@@ -28,6 +28,7 @@ mod functions;
 mod listing;
 mod lower;
 pub mod maintenance;
+pub mod merge;
 mod object;
 mod params;
 mod pivot;
@@ -1253,7 +1254,7 @@ impl NovaSession {
             }
             Statement::InsertByName { .. } | Statement::Dml(_) => {
                 let batch = self
-                    .run_insert(stmt, params)
+                    .run_dml(stmt, params)
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Rows {

@@ -67,6 +67,23 @@ pub struct InsertColumn {
 /// statement and shaped the rows to the target's columns.
 #[async_trait]
 pub trait TableWrite: Debug + Send + Sync {
+    /// Reads target columns and the writer fence from the same table version.
+    async fn merge_target(
+        &self,
+        _table: &TableReference,
+    ) -> Result<Option<super::merge::MergeTarget>> {
+        Err(unsupported("MERGE for this database"))
+    }
+
+    /// Matches against the bound base and commits all actions atomically.
+    async fn merge(
+        &self,
+        _table: &TableReference,
+        _merge: super::merge::BoundMerge,
+    ) -> Result<u64> {
+        Err(unsupported("MERGE for this database"))
+    }
+
     /// The columns of `table`, or `None` when there is no table of that
     /// name. A view or stream of the name is `NOVA_FEATURE_UNSUPPORTED`.
     async fn insert_target(&self, table: &TableReference) -> Result<Option<Vec<InsertColumn>>>;
@@ -222,8 +239,8 @@ fn values_defaults(source: &mut Query, target: &[InsertColumn], slots: &[usize])
 }
 
 impl NovaSession {
-    /// Runs an `INSERT`; returns its one-row result.
-    pub(crate) async fn run_insert(
+    /// Runs a supported DML statement and returns its affected-row count.
+    pub(crate) async fn run_dml(
         &self,
         stmt: &ParsedStatement,
         params: &Parameters,
@@ -231,6 +248,11 @@ impl NovaSession {
         if self.transaction.is_some() {
             return Err(unsupported("DML inside a transaction")
                 .with_hint("run it outside BEGIN ... COMMIT; each statement commits on its own"));
+        }
+        if let Statement::Dml(dml) = &stmt.statement
+            && let sqlparser::ast::Statement::Merge(merge) = dml.as_ref()
+        {
+            return self.run_merge(stmt, merge, params).await;
         }
         let insert = insert_of(stmt)?;
         let reference = self.full_name(&insert.table)?;
@@ -400,16 +422,16 @@ impl NovaSession {
                 &consumes,
             )
             .await?;
-        rows_result(rows)
+        rows_result(ROWS_INSERTED, rows)
     }
 }
 
-/// The one-row result of an `INSERT`.
-fn rows_result(rows: u64) -> Result<RecordBatch> {
+/// A Flight SQL affected-row count.
+pub(super) fn rows_result(column: &str, rows: u64) -> Result<RecordBatch> {
     let metadata: std::collections::HashMap<String, String> =
-        [(ROWS_AFFECTED.to_owned(), ROWS_INSERTED.to_owned())].into();
-    let schema = Schema::new(vec![Field::new(ROWS_INSERTED, DataType::Int64, false)])
-        .with_metadata(metadata);
+        [(ROWS_AFFECTED.to_owned(), column.to_owned())].into();
+    let schema =
+        Schema::new(vec![Field::new(column, DataType::Int64, false)]).with_metadata(metadata);
     RecordBatch::try_new(
         Arc::new(schema),
         vec![Arc::new(Int64Array::from(vec![rows as i64]))],

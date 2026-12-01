@@ -407,7 +407,7 @@ impl Governance {
     /// schema and needs `CREATE TABLE` (or `ALL`) on it, or its ownership;
     /// `ALTER`, `DROP`, `OPERATE` (table maintenance, grammar/maintenance.md)
     /// and `OWNERSHIP` are asked on a table and need its ownership: `OPERATE`
-    /// is not a grantable table privilege (grammar/governance.md). `INSERT`
+    /// is not a grantable table privilege (grammar/governance.md). `INSERT`, `UPDATE`
     /// and `DELETE` are asked on a table and need that privilege on it or on
     /// all tables of its schema, or its ownership. Anything else is refused.
     pub fn may_ddl(&self, role: &str, privilege: &str, object: &Object) -> bool {
@@ -440,7 +440,7 @@ impl Governance {
                 }
                 // Row changes: granted on the table or on all tables of its
                 // schema, or held as the table's owner.
-                ("INSERT" | "DELETE", Object::Table(_)) => {
+                ("INSERT" | "UPDATE" | "DELETE", Object::Table(_)) => {
                     self.has_privilege(role, privilege, object)
                         || self.has_privilege(
                             role,

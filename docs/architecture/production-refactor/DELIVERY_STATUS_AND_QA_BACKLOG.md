@@ -83,6 +83,14 @@ assigns closure of NSQL-DML-008/009/010 to B-W2 and NSQL-TT-004/008 to A-W3.
 | Existing M5 work, v1.x | Deliver `CHANGES` against the change reader and full refresh at a recorded source snapshot vector. Consider incremental refresh per proven operator only after full-refresh equivalence. | A owns SQL and refresh planning, B owns change ranges and sink commits, C owns caller and recovery checks. Track under M5-001 through M5-008 in the [implementation handoff](../native-engine/source/IMPLEMENTATION_HANDOFF.md). |
 | Deferred, outside W5 | Strict `UNION ALL BY NAME` would change the accepted missing-column result. Keep the existing null-filling operator. | A can revisit strict schema checking after a concrete workload and a separate ADR decision. No syntax or registry reservation. |
 
+The native SQL session binds equality-key MERGE and sends its governed source
+rows and target UUID, schema and snapshot to the Iceberg writer. The session
+suite covers projection under a mask and filter, per-action authorization and
+refusals. The gateway catalog-stack test exercises Flight affected-row counts,
+a historical source, duplicate matches, snapshot counts and unchanged rows
+after refusal. Conditional actions, general predicates, omitted/default values,
+`ALL BY NAME`, consuming streams and explicit write transactions remain open.
+
 ## Implementation order from this checkpoint
 
 1. Complete domain DDL, provenance and transaction ports against the reviewed
