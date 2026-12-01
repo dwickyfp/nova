@@ -237,6 +237,8 @@ describe("TaskDetail", () => {
         )
         .toBeVisible();
       await userEvent.keyboard("{Escape}");
+      await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+      await expect.element(sqlButton).toHaveFocus();
       await userEvent.click(screen.getByText("load", { exact: true }));
       await userEvent.click(
         screen.getByRole("button", { name: "View SQL for load" }),
