@@ -2790,6 +2790,7 @@ mod iceberg_stack {
         let feed = format!("{dst}_feed");
         let history = format!("{dst}_history");
         let restored = format!("{history}_restored");
+        let published = format!("{src}_published");
 
         let dir = dir();
         let read = stack.catalog_config(PLANNER);
@@ -2819,17 +2820,22 @@ mod iceberg_stack {
                 {"name": "analyst", "grants": [north(&src), north(&dst)],
                  "privileges": [{"privilege": "insert", "on": dst},
                                 {"privilege": "delete", "on": dst}]},
-                {"name": "masked_merger", "grants": [{"table": src, "masks": {"id": "9"}}, {"table": dst}],
-                 "privileges": [{"privilege": "update", "on": dst}]},
+                {"name": "masked_merger", "grants": [{"table": src, "masks": {"id": "9"}}, {"table": dst}, {"table": published}],
+                 "privileges": [{"privilege": "update", "on": dst},
+                                {"kind": "dynamic_table", "privilege": "select", "on": published}]},
                 {"name": "reader", "grants": [{"table": dst}]},
-                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}, {"table": history}, {"table": restored}],
+                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}, {"table": history}, {"table": restored}, {"table": published}],
                  "privileges": [{"privilege": "insert", "on": dst},
                                 {"privilege": "delete", "on": dst},
                                 {"privilege": "create", "on": format!("lake.{WRITE_NS}")},
                                 {"privilege": "ownership", "on": dst},
                                 {"privilege": "ownership", "on": feed},
                                 {"privilege": "ownership", "on": history},
-                                {"privilege": "insert", "on": history}]}
+                                {"privilege": "insert", "on": history},
+                                {"privilege": "create dynamic table", "on": format!("lake.{WRITE_NS}")},
+                                {"kind": "dynamic_table", "privilege": "ownership", "on": published},
+                                {"kind": "dynamic_table", "privilege": "select", "on": published},
+                                {"privilege": "update", "on": published}]}
             ]
         });
         let path = dir.join("gateway.json");
@@ -3121,6 +3127,52 @@ mod iceberg_stack {
         )
         .await;
         assert_eq!(snapshots().await, 11);
+        query(&mut cy, &format!(
+            "create dynamic table {published} target_lag = downstream as select id, region, qty from {src}"
+        )).await.unwrap();
+        visible(&mut cy, &format!("select count(*) from {published}"), "10").await;
+        query(&mut cy, &format!("alter dynamic table {published} suspend"))
+            .await
+            .unwrap();
+        append(&c, &format!("{WRITE_NS}.{src_name}"), 20..21).await;
+        let masked_source = format!(
+            "merge into {dst} d using {published} s on d.id=s.id when matched then update set qty=s.qty"
+        );
+        assert_eq!(
+            nova_code(&mut alice, &masked_source).await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        assert_eq!(snapshots().await, 11);
+        let from_published = format!(
+            "merge into {dst} d using (select id + 1000 as id, region, qty from {published} where id in (3, 20)) s on d.id=s.id {insert}"
+        );
+        assert_eq!(cy.execute_update(from_published, None).await.unwrap(), 1);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id from {dst} where id >= 1000 order by id")
+            )
+            .await
+            .unwrap(),
+            ["1003"]
+        );
+        assert_eq!(snapshots().await, 12);
+        let dynamic_target = format!(
+            "merge into {published} d using {src} s on d.id=s.id when matched then update set qty=s.qty"
+        );
+        assert_eq!(
+            nova_code(&mut cy, &dynamic_target).await,
+            "NOVA_FEATURE_UNSUPPORTED"
+        );
+        assert_eq!(
+            query(&mut cy, &format!("select count(*) from {published}"))
+                .await
+                .unwrap(),
+            ["10"]
+        );
+        query(&mut cy, &format!("drop dynamic table {published}"))
+            .await
+            .unwrap();
         query(&mut cy, &format!("drop stream {feed}"))
             .await
             .unwrap();
