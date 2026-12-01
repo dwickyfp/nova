@@ -575,7 +575,7 @@ impl NovaSession {
             let provider = self.table_of(&reference).await?;
             // A role that cannot read the table learns nothing of its
             // history: the grant is checked before the history is read.
-            if let Some(provider) = &self.policy {
+            if let Some(policy) = &self.policy {
                 let role = self.role.as_deref().ok_or_else(|| {
                     NovaError::new(
                         ErrorCode::PermissionDenied,
@@ -583,7 +583,19 @@ impl NovaSession {
                     )
                     .with_hint("USE ROLE <role> first")
                 })?;
-                provider.table_policy(&reference, role)?;
+                if let Some(published) = provider.downcast_ref::<materialized::PublishedTable>() {
+                    policy.dynamic_table_policy(&reference, role)?;
+                    published.check_sources(
+                        policy.as_ref(),
+                        role,
+                        self.time_zone().as_deref().unwrap_or("UTC"),
+                    )?;
+                    return Err(NovaError::new(
+                        ErrorCode::FeatureUnsupported,
+                        "time travel on a published dynamic table is not supported",
+                    ));
+                }
+                policy.table_policy(&reference, role)?;
             } else if matches!(t.point, crate::ast::Point::Query(_)) {
                 return Err(NovaError::new(
                     ErrorCode::PermissionDenied,

@@ -139,6 +139,9 @@ changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
   The planner reads each `AT`/`BEFORE` table from the table format's history
   and applies the role's policies to it as to the current table. A role
   that cannot read the table is refused before query history lookup.
+- A published dynamic table exposes its current authorized publication. Historical
+  reads, including `QUERY` points, return `NOVA_FEATURE_UNSUPPORTED` after
+  the gateway verifies the reader’s current publication access.
 - With gateway query records, `QUERY` accepts a successful statement's ID.
   A user can reference their own queries. The active `accountadmin` role can
   reference another user's queries, subject to its own table policies.

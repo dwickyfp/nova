@@ -3348,6 +3348,7 @@ mod iceberg_stack {
         ]);
         let settings = serde_json::json!({
             "listen":"127.0.0.1:0",
+            "coordinator":{"name":db,"db":stack.engine_db_config()},
             "databases":[{"name":db,"iceberg":{"uri":read.uri,"warehouse":read.warehouse,"credential":read.credential,
                 "scope":read.scope,"lake_root":stack.lake_root(),"storage":{"s3.region":"us-east-1","s3.path-style-access":"true"},
                 "ddl_credential":write.credential,"engine_db":stack.engine_db_config()}}],
@@ -3542,6 +3543,20 @@ mod iceberg_stack {
         query(owner,&format!("CREATE DYNAMIC TABLE {target} TARGET_LAG = 20 SECONDS AS SELECT SUM(amount) AS total FROM {source}")).await.unwrap();
         let read = format!("SELECT total FROM {target}");
         visible(owner, &read, "30").await;
+        let (owned, rows) = recorded(owner, &read).await;
+        assert_eq!(rows, ["30"]);
+        let (foreign, _) = recorded(other, "select 1").await;
+        assert_eq!(
+            nova_code(owner, &format!("{read} at (snapshot => 1)")).await,
+            "NOVA_FEATURE_UNSUPPORTED"
+        );
+        for id in [owned, foreign, uuid::Uuid::new_v4().to_string()] {
+            for position in ["at", "before"] {
+                let sql = format!("{read} {position} (query => '{id}')");
+                assert_eq!(nova_code(owner, &sql).await, "NOVA_FEATURE_UNSUPPORTED");
+                assert_eq!(nova_code(other, &sql).await, "NOVA_PERMISSION_DENIED");
+            }
+        }
         assert_eq!(query(other, &read).await, Err(Code::PermissionDenied));
         assert!(
             query(owner, &format!("INSERT INTO {target} VALUES (90)"))
