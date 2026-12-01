@@ -8,11 +8,11 @@
 //! served without a restart. A query binds the table's current snapshot
 //! when it is planned, and every node of one query reads that snapshot.
 //!
-//! A table some role reads through a row filter or column masks keeps the
-//! columns that policy was first compiled against ([`Pins`]): once the
-//! table has other columns, reads of it are refused until the gateway
-//! restarts, so a renamed column is never read unmasked. Other tables
-//! follow their current columns.
+//! Every table is served with its current columns. A row filter or mask
+//! is compiled against the columns last seen ([`Readable`]) and bound to
+//! the columns it reads by name and field ID, so a scan where one of them
+//! was renamed, dropped or re-added is refused rather than read unmasked
+//! (`TablePolicy::bound`).
 //!
 //! [`IcebergHistory`] serves `AT` and `BEFORE`; [`IcebergDdl`] serves table
 //! DDL as each database's writer principal, after Nova's privilege check,
@@ -98,36 +98,36 @@ pub const DEFAULT_RETENTION_DAYS: u64 = 1;
 /// Whether some role is granted a table, by full name.
 pub type Granted = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
-/// The tables the policy grants, and the columns each policy-bearing one
-/// keeps, by full name.
-pub struct Pins {
+/// The tables the policy grants, and the current columns of each table a
+/// row filter or mask governs, as last seen, by full name.
+pub struct Readable {
     /// Tables some role is granted.
     granted: Granted,
     /// Tables some role reads through a row filter or masks.
     governed: BTreeSet<String>,
-    pinned: Mutex<HashMap<String, SchemaRef>>,
+    seen: Mutex<HashMap<String, SchemaRef>>,
 }
 
-impl std::fmt::Debug for Pins {
+impl std::fmt::Debug for Readable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Pins")
+        f.debug_struct("Readable")
             .field("governed", &self.governed)
             .finish_non_exhaustive()
     }
 }
 
-impl Pins {
+impl Readable {
     pub fn new(granted: BTreeSet<String>, governed: BTreeSet<String>) -> Self {
-        Pins::granting(Arc::new(move |t: &str| granted.contains(t)), governed)
+        Readable::granting(Arc::new(move |t: &str| granted.contains(t)), governed)
     }
 
-    /// Pins whose granted tables are answered by `granted`, for a policy
-    /// that grants tables by schema as well as by name.
+    /// Tables answered by `granted`, for a policy that grants tables by
+    /// schema as well as by name.
     pub fn granting(granted: Granted, governed: BTreeSet<String>) -> Self {
-        Pins {
+        Readable {
             granted,
             governed,
-            pinned: Mutex::new(HashMap::new()),
+            seen: Mutex::new(HashMap::new()),
         }
     }
 
@@ -137,41 +137,25 @@ impl Pins {
         (self.granted)(table)
     }
 
-    /// Whether `table`'s columns are pinned once seen.
+    /// Whether some role reads `table` through a row filter or masks.
     pub fn governs(&self, table: &str) -> bool {
         self.governed.contains(table)
     }
 
-    /// The pinned columns of `table`, if it has been seen.
-    pub fn get(&self, table: &str) -> Option<SchemaRef> {
-        self.pinned.lock().ok()?.get(table).cloned()
-    }
-
-    /// Pins `schema` the first time a governed table is seen; afterwards,
-    /// whether `schema` is still the pinned one. Other tables always pass.
-    pub fn check(&self, table: &str, schema: &SchemaRef) -> bool {
-        if !self.governs(table) {
-            return true;
+    /// Records `schema` as `table`'s current columns, when it is governed.
+    pub fn see(&self, table: &str, schema: &SchemaRef) {
+        if self.governs(table)
+            && let Ok(mut seen) = self.seen.lock()
+        {
+            seen.insert(table.to_owned(), schema.clone());
         }
-        let Ok(mut pinned) = self.pinned.lock() else {
-            return false;
-        };
-        pinned
-            .entry(table.to_owned())
-            .or_insert_with(|| schema.clone())
-            == schema
     }
-}
 
-fn columns_changed(table: &str) -> NovaError {
-    NovaError::new(
-        ErrorCode::PermissionDenied,
-        format!("the access policy for table {table} cannot be applied"),
-    )
-    .with_hint(
-        "the table's columns changed since its row filter or masks were compiled; the \
-         gateway serves it again after a restart",
-    )
+    /// The current columns of `table` as last seen, if it is governed and
+    /// has been read.
+    pub fn columns(&self, table: &str) -> Option<SchemaRef> {
+        self.seen.lock().ok()?.get(table).cloned()
+    }
 }
 
 fn nova(e: NovaError) -> DataFusionError {
@@ -202,7 +186,7 @@ pub struct IcebergSource {
     catalog: Arc<RestCatalog>,
     profiles: Arc<StorageProfiles>,
     profile: String,
-    pins: Arc<Pins>,
+    readable: Arc<Readable>,
     writer: Option<Writer>,
     maintenance: Option<Arc<Maintenance>>,
 }
@@ -246,7 +230,7 @@ impl IcebergSource {
     pub async fn connect(
         config: &DatabaseConfig,
         profiles: Arc<StorageProfiles>,
-        pins: Arc<Pins>,
+        readable: Arc<Readable>,
     ) -> Result<Self, String> {
         let refused = || {
             format!(
@@ -311,7 +295,7 @@ impl IcebergSource {
             catalog,
             profiles,
             profile: profile_name(&config.name),
-            pins,
+            readable,
             writer,
             maintenance,
         })
@@ -353,21 +337,13 @@ impl IcebergSource {
         let probe = self
             .bind_at(&ident, &location, &BindOptions::default())
             .await?;
-        let current = probe.schema();
-        // A policy-bearing table whose columns changed keeps the pinned
-        // ones: its current snapshot is refused, earlier snapshots with
-        // those columns stay readable (time travel).
-        let (schema, stale) = if self.pins.check(&full, &current) {
-            (current, false)
-        } else {
-            (self.pins.get(&full).unwrap_or(current), true)
-        };
+        let schema = probe.schema();
+        self.readable.see(&full, &schema);
         Ok(Some(IcebergTable {
             source: self.clone(),
             ident,
             full,
             schema,
-            stale,
             probe,
         }))
     }
@@ -440,7 +416,7 @@ impl SchemaProvider for IcebergSchema {
             .list(self.source.catalog.list_tables(&ns))
             .into_iter()
             .map(|t| t.name().to_owned())
-            .filter(|n| self.source.pins.granted(&format!("{prefix}{n}")))
+            .filter(|n| self.source.readable.granted(&format!("{prefix}{n}")))
             .collect();
         names.sort();
         names
@@ -471,11 +447,8 @@ pub struct IcebergTable {
     ident: String,
     /// `database.namespace.table`.
     full: String,
-    /// The columns when the statement was planned (the pinned ones for a
-    /// policy-bearing table).
+    /// The columns when the statement was planned.
     schema: SchemaRef,
-    /// The current snapshot has other columns than the pinned ones.
-    stale: bool,
     /// Answers filter pushdown, which depends only on the columns.
     probe: NovaIcebergTableProvider,
 }
@@ -505,9 +478,6 @@ impl TableProvider for IcebergTable {
         filters: &[Expr],
         limit: Option<usize>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
-        if self.stale {
-            return Err(nova(columns_changed(&self.full)));
-        }
         let options = BindOptions {
             target_partitions: state.config().target_partitions() as u32,
             ..BindOptions::default()
@@ -529,12 +499,6 @@ impl TableProvider for IcebergTable {
         &self,
         filters: &[&Expr],
     ) -> Result<Vec<TableProviderFilterPushDown>> {
-        if self.stale {
-            return Ok(vec![
-                TableProviderFilterPushDown::Unsupported;
-                filters.len()
-            ]);
-        }
         self.probe.supports_filters_pushdown(filters)
     }
 }
@@ -637,16 +601,6 @@ impl IcebergTable {
             )
             .await
             .map_err(engine_error)?;
-        // A policy-bearing table is read only with the columns its policy
-        // was compiled against.
-        if let Some(pinned) = self.source.pins.get(&self.full)
-            && bound.schema() != pinned
-        {
-            return Err(NovaError::new(
-                ErrorCode::FeatureUnsupported,
-                "that snapshot has other columns than the ones the table's policy was compiled against",
-            ));
-        }
         Ok(Arc::new(bound))
     }
 }
