@@ -31,7 +31,7 @@
 
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use arrow::ipc::writer::IpcWriteOptions;
@@ -57,7 +57,7 @@ use arrow_flight::{FlightData, IpcMessage, SchemaAsIpc};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use datafusion::common::ScalarValue;
-use futures::{Stream, TryStreamExt, stream};
+use futures::{Stream, StreamExt, TryStreamExt, stream};
 use nova_sql::ast::Statement;
 use nova_sql::error::NovaError;
 use nova_sql::features::Phase;
@@ -251,6 +251,10 @@ fn basic_credentials(metadata: &MetadataMap) -> Option<(String, String)> {
     Some((user.to_owned(), password.to_owned()))
 }
 
+/// How long a sign-in handshake waits for the client's message, and then for
+/// the client to close its side. Bounds a client that does neither.
+const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
+
 /// Flight's session action.
 pub const CLOSE_SESSION: &str = "CloseSession";
 
@@ -384,8 +388,10 @@ impl FlightSqlService for FlightSqlGateway {
         &self,
         request: Request<Streaming<HandshakeRequest>>,
     ) -> Result<Response<BoxStream<HandshakeResponse>>, Status> {
-        let assertion = request
-            .metadata()
+        let (metadata, _, mut incoming) = request.into_parts();
+        // Credentials come from the headers, so a refusal is immediate and
+        // never waits on the client's stream.
+        let assertion = metadata
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Nova-Assertion "))
@@ -393,7 +399,7 @@ impl FlightSqlService for FlightSqlGateway {
         let token = match assertion {
             Some(jws) => self.sign_in_asserted(&jws)?,
             None => {
-                let (user, password) = basic_credentials(request.metadata()).ok_or_else(|| {
+                let (user, password) = basic_credentials(&metadata).ok_or_else(|| {
                     Status::invalid_argument(
                         "sign in with authorization: Basic <user:password> or Nova-Assertion <jws>",
                     )
@@ -417,11 +423,31 @@ impl FlightSqlService for FlightSqlGateway {
                 token
             }
         };
-        let output: BoxStream<HandshakeResponse> =
-            Box::pin(stream::iter([Ok(HandshakeResponse {
-                protocol_version: 0,
-                payload: token.clone().into(),
-            })]));
+        // Signed in: read the client's handshake message, or its close,
+        // before answering. A Flight client that writes after the call has
+        // ended can wait out its whole deadline: pyarrow's client then asks
+        // for the call's status twice, and the second request never
+        // completes (apache/arrow#54685).
+        let _ = tokio::time::timeout(HANDSHAKE_WAIT, incoming.message()).await;
+        let reply = HandshakeResponse {
+            protocol_version: 0,
+            payload: token.clone().into(),
+        };
+        // End the call only once the client has closed its side, so the
+        // client's own close and status request never race the end.
+        // A client that never half-closes after reading the reply sees the
+        // end of the stream up to HANDSHAKE_WAIT late; arrow-rs, pyarrow and
+        // the JDBC driver all close their side.
+        let closed = async move {
+            let drained = async { while let Ok(Some(_)) = incoming.message().await {} };
+            let _ = tokio::time::timeout(HANDSHAKE_WAIT, drained).await;
+        };
+        let output: BoxStream<HandshakeResponse> = Box::pin(
+            stream::iter([Ok(reply)]).chain(
+                stream::once(closed)
+                    .filter_map(|()| async { None::<Result<HandshakeResponse, Status>> }),
+            ),
+        );
         let mut response = Response::new(output);
         let header = format!("Bearer {token}")
             .parse()

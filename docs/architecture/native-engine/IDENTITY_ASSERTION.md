@@ -72,6 +72,21 @@ opaque: `scv` lives on the server-side session and in audit records, never in
 the token. Basic sign-in (#316) stays for tests until W3 replaces it with the
 Nova user store.
 
+The handshake is one exchange.
+1. The gateway checks the credentials in the request headers. A refusal
+   returns at once and never waits on the client.
+2. After a successful sign-in, it reads the client's handshake message (or
+   the client closing its side) before it answers.
+3. It ends the call only once the client has closed its side.
+
+Each wait is bounded at 10 seconds. A client that never closes its side after
+reading the reply sees the end of the call up to 10 seconds late. arrow-rs,
+pyarrow and the JDBC driver all close their side. A gateway that ended the call first left
+pyarrow's Flight client waiting out its whole deadline: when its write lands
+after the end, it asks for the call's status a second time, and that request
+never completes (apache/arrow#54685). Under CI load this showed up as a
+random `Deadline Exceeded` on sign-in. Clients need no change.
+
 Gateway sessions have a fixed lifetime (#316). When a statement returns
 `Unauthenticated` because the session expired, the caller signs a fresh
 assertion and opens a new session. A statement whose outcome is unknown is
