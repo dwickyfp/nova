@@ -10,6 +10,8 @@
 //!   start; the rows stream afterwards);
 //! - `nova_gateway_sign_ins_total{method,outcome}`: sign-ins by `basic` or
 //!   `assertion`, `ok` or `refused`;
+//! - `nova_gateway_ownership_repairs_total{action}`: ownership reconciler
+//!   repairs, `granted`, `retired` or a `failed` pass;
 //! - `nova_gateway_sessions_active`: sessions that have not expired.
 //!
 //! Labels are bounded: roles, error codes, methods and outcomes. A user name,
@@ -46,6 +48,7 @@ struct Counts {
     errors: BTreeMap<(String, String), u64>,
     latency: BTreeMap<String, Histogram>,
     sign_ins: BTreeMap<(&'static str, &'static str), u64>,
+    ownership_repairs: BTreeMap<&'static str, u64>,
 }
 
 /// The gateway's counters; cheap to share.
@@ -82,6 +85,13 @@ impl Metrics {
         if let Ok(mut c) = self.counts.lock() {
             let outcome = if ok { "ok" } else { "refused" };
             *c.sign_ins.entry((method, outcome)).or_default() += 1;
+        }
+    }
+
+    /// One ownership reconciler repair: `granted`, `retired` or `failed`.
+    pub fn ownership_repair(&self, action: &'static str) {
+        if let Ok(mut c) = self.counts.lock() {
+            *c.ownership_repairs.entry(action).or_default() += 1;
         }
     }
 
@@ -144,6 +154,16 @@ impl Metrics {
             let _ = writeln!(
                 out,
                 "nova_gateway_sign_ins_total{{method=\"{method}\",outcome=\"{outcome}\"}} {n}"
+            );
+        }
+        out.push_str(
+            "# HELP nova_gateway_ownership_repairs_total Ownership reconciler repairs, by action.\n\
+             # TYPE nova_gateway_ownership_repairs_total counter\n",
+        );
+        for (action, n) in &c.ownership_repairs {
+            let _ = writeln!(
+                out,
+                "nova_gateway_ownership_repairs_total{{action=\"{action}\"}} {n}"
             );
         }
         let _ = writeln!(
@@ -224,6 +244,8 @@ mod tests {
         m.statement("we\"ird\\\n", Duration::ZERO, None);
         m.sign_in("basic", true);
         m.sign_in("assertion", false);
+        m.ownership_repair("granted");
+        m.ownership_repair("granted");
         let text = m.render(4);
         let has = |line: &str| assert!(text.lines().any(|l| l == line), "{line} in\n{text}");
         has("nova_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 2");
@@ -235,6 +257,7 @@ mod tests {
         has("nova_gateway_statement_seconds_bucket{role=\"analyst\",le=\"+Inf\"} 3");
         has("nova_gateway_statement_seconds_count{role=\"analyst\"} 3");
         has("nova_gateway_sign_ins_total{method=\"assertion\",outcome=\"refused\"} 1");
+        has("nova_gateway_ownership_repairs_total{action=\"granted\"} 2");
         has("nova_gateway_sessions_active 4");
         // Label values are escaped as the text format requires.
         has("nova_gateway_statements_total{role=\"we\\\"ird\\\\\\n\",outcome=\"ok\"} 1");
@@ -244,6 +267,7 @@ mod tests {
             "statement_errors_total",
             "statement_seconds",
             "sign_ins_total",
+            "ownership_repairs_total",
             "sessions_active",
         ] {
             assert!(
