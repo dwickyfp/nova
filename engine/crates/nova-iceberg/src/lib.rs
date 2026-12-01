@@ -18,6 +18,7 @@ pub mod provider;
 pub mod stats;
 pub mod storage;
 pub mod task;
+pub mod tokens;
 
 pub use codec::{NovaLogicalCodec, NovaPhysicalCodec, PayloadObserver};
 pub use exec::{NovaDistributedIcebergScanExec, NovaSliceableResolver};
