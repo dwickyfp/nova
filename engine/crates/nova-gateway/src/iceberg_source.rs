@@ -15,7 +15,23 @@
 //! follow their current columns.
 //!
 //! [`IcebergHistory`] serves `AT` and `BEFORE`; [`IcebergDdl`] serves table
-//! DDL as each database's writer principal, after Nova's privilege check.
+//! DDL as each database's writer principal, after Nova's privilege check,
+//! and records each table in the engine object catalog ([`crate::objects`]):
+//! owner, comment, retention and, once dropped, its last metadata file.
+//!
+//! The Iceberg catalog and the object catalog commit separately:
+//!
+//! - `CREATE TABLE` writes the owner and comment as the table's `owner` and
+//!   `comment` properties, in the same catalog commit, then records the
+//!   table. If the record fails, the new table is dropped again. If that
+//!   drop fails too, the table stays without a record.
+//! - `DROP TABLE` marks the record dropped, with the metadata file, before
+//!   the catalog drop; a refused catalog drop restores the record.
+//! - A table without a record (created outside Nova, or left by a failed
+//!   record) is recorded on its next DDL statement, from its own properties
+//!   and metadata log; its owner is unknown unless the `owner` property names
+//!   it. A record whose table UUID differs from the catalog's table is from
+//!   an earlier table of that name and is marked dropped first.
 
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -45,7 +61,9 @@ use nova_iceberg_write::rest::RestCommitPort;
 use nova_iceberg_write::scheduler::MaintenanceScheduler;
 use nova_iceberg_write::txn::Coordinator;
 use nova_sql::error::{ErrorCode, NovaError, Result as NovaResult};
-use nova_sql::plan::ddl::{NewColumn, NewTable, Partition, TableChange, TableDdl};
+use nova_sql::plan::ddl::{
+    NewColumn, NewTable, ObjectInfo, Partition, PropertyChanges, TableChange, TableDdl,
+};
 use nova_sql::plan::engine_error;
 use nova_sql::plan::maintenance::{
     HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy, TableMaintenance,
@@ -54,6 +72,15 @@ use nova_sql::plan::travel::{TimeTravel, TravelPoint};
 use nova_sql::types::NovaType;
 
 use crate::config::DatabaseConfig;
+use crate::objects::{
+    self as nova_objects, Change, Kind, NewKind, NewObject, ObjectCatalog, ObjectName,
+};
+
+/// The Iceberg table properties that carry the owner, comment and retention
+/// of a table Nova created, so it can be recorded again without its record.
+const OWNER_PROPERTY: &str = "owner";
+const COMMENT_PROPERTY: &str = "comment";
+const RETENTION_PROPERTY: &str = "nova.retention-days";
 
 /// Whether some role is granted a table, by full name.
 pub type Granted = Arc<dyn Fn(&str) -> bool + Send + Sync>;
@@ -151,6 +178,7 @@ fn unavailable(what: &str) -> NovaError {
 struct Writer {
     catalog: Arc<RestCatalog>,
     coordinator: Coordinator,
+    objects: Arc<ObjectCatalog>,
 }
 
 /// One database's catalog connection and storage profile.
@@ -227,6 +255,12 @@ impl IcebergSource {
                         config.name
                     )
                 })?;
+                let objects = ObjectCatalog::connect(db).await.map_err(|_| {
+                    format!(
+                        "the object catalog of database {} cannot be reached",
+                        config.name
+                    )
+                })?;
                 let mut profile = StorageProfile::vended(config.iceberg.lake_root.clone(), rest);
                 for (k, v) in &config.iceberg.storage {
                     profile = profile.with_private_prop(k.clone(), v.clone());
@@ -234,6 +268,7 @@ impl IcebergSource {
                 let name = profile_name(&config.name);
                 Some(Writer {
                     catalog,
+                    objects: Arc::new(objects),
                     coordinator: Coordinator {
                         port: Arc::new(port),
                         store,
@@ -885,6 +920,92 @@ fn not_found(table: &TableReference) -> NovaError {
     )
 }
 
+fn object_name(table: &TableReference) -> ObjectName {
+    ObjectName::new(
+        table.catalog().unwrap_or_default(),
+        table.schema().unwrap_or_default(),
+        table.table(),
+    )
+}
+
+/// When a table was created, as far as its metadata says: the oldest
+/// metadata file it still logs, or its last update.
+fn created_at(metadata: &iceberg::spec::TableMetadata) -> std::time::SystemTime {
+    let ms = metadata
+        .metadata_log()
+        .iter()
+        .map(|l| l.timestamp_ms)
+        .min()
+        .unwrap_or(metadata.last_updated_ms())
+        .max(0);
+    std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms as u64)
+}
+
+/// The table's record in the object catalog, made from the catalog's
+/// table when it has none. `None` when the catalog has no such table.
+async fn record(
+    writer: &Writer,
+    table: &TableReference,
+    ident: &TableIdent,
+) -> NovaResult<nova_objects::Object> {
+    let loaded = match writer.catalog.load_table(ident).await {
+        Ok(t) => t,
+        Err(e)
+            if matches!(
+                e.kind(),
+                ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound
+            ) =>
+        {
+            return Err(not_found(table));
+        }
+        Err(_) => return Err(unavailable("load the table")),
+    };
+    let metadata = loaded.metadata();
+    let uuid = metadata.uuid().to_string();
+    let name = object_name(table);
+    for _ in 0..2 {
+        match writer.objects.get(&name).await? {
+            Some(o) if o.table_uuid.as_deref() == Some(uuid.as_str()) => return Ok(o),
+            // An earlier table of the same name, dropped outside Nova.
+            Some(stale) => {
+                writer
+                    .objects
+                    .drop_object(&stale.id, stale.revision, false, None)
+                    .await?;
+            }
+            None => {}
+        }
+        let props = metadata.properties();
+        let adopted = NewObject {
+            name: name.clone(),
+            kind: NewKind::Table {
+                table_uuid: uuid.clone(),
+            },
+            owner_role: props.get(OWNER_PROPERTY).filter(|o| !o.is_empty()).cloned(),
+            comment: props.get(COMMENT_PROPERTY).cloned(),
+            retention_days: props
+                .get(RETENTION_PROPERTY)
+                .and_then(|d| d.parse::<i32>().ok())
+                .filter(|d| *d >= 0),
+            created_at: Some(created_at(metadata)),
+        };
+        match writer.objects.create(&adopted).await {
+            Ok(o) => return Ok(o),
+            // Another statement recorded it meanwhile; read that record.
+            Err(e) if e.code == ErrorCode::ObjectExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(NovaError::new(
+        ErrorCode::CatalogConflict,
+        format!("table {table} changed while it was being recorded"),
+    ))
+}
+
+fn retention(days: Option<u32>) -> Option<i32> {
+    days.and_then(|d| i32::try_from(d).ok())
+}
+
 /// The Iceberg type of a Nova type; nested fields get ids from `next`.
 fn iceberg_type(t: &NovaType, next: &mut i32) -> NovaResult<Type> {
     let mut id = || {
@@ -1018,18 +1139,68 @@ impl TableDdl for IcebergDdl {
         let (writer, ident) = self.writer(table)?;
         let schema = iceberg_schema(&definition.columns)?;
         let spec = partition_spec(&schema, &definition.partition_by)?;
+        let mut properties = vec![("format-version".to_owned(), "3".to_owned())];
+        if let Some(owner) = &definition.owner_role {
+            properties.push((OWNER_PROPERTY.to_owned(), owner.clone()));
+        }
+        if let Some(comment) = &definition.comment {
+            properties.push((COMMENT_PROPERTY.to_owned(), comment.clone()));
+        }
+        if let Some(days) = definition.retention_days {
+            properties.push((RETENTION_PROPERTY.to_owned(), days.to_string()));
+        }
         let creation = TableCreation::builder()
             .name(ident.name().to_owned())
             .schema(schema)
             .partition_spec(spec)
-            .properties([("format-version".to_owned(), "3".to_owned())])
+            .properties(properties)
             .build();
         match writer
             .catalog
             .create_table(ident.namespace(), creation)
             .await
         {
-            Ok(_) => Ok(()),
+            Ok(created) => {
+                let new = NewObject {
+                    name: object_name(table),
+                    kind: NewKind::Table {
+                        table_uuid: created.metadata().uuid().to_string(),
+                    },
+                    owner_role: definition.owner_role.clone(),
+                    comment: definition.comment.clone(),
+                    retention_days: retention(definition.retention_days),
+                    created_at: None,
+                };
+                let recorded = match writer.objects.create(&new).await {
+                    // A record left by an earlier table of this name, which
+                    // the catalog no longer has: retire it and record again.
+                    Err(e) if e.code == ErrorCode::ObjectExists => {
+                        match writer.objects.get(&new.name).await {
+                            Ok(Some(stale)) => match writer
+                                .objects
+                                .drop_object(&stale.id, stale.revision, false, None)
+                                .await
+                            {
+                                Ok(_) => writer.objects.create(&new).await.map(|_| ()),
+                                Err(e) => Err(e),
+                            },
+                            Ok(None) => writer.objects.create(&new).await.map(|_| ()),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    other => other.map(|_| ()),
+                };
+                if let Err(e) = recorded {
+                    // Undo the create; the statement fails as a whole.
+                    if writer.catalog.drop_table(&ident).await.is_err() {
+                        log::warn!(
+                            "table {table} was created but not recorded, and could not be dropped again; its next DDL statement records it"
+                        );
+                    }
+                    return Err(e);
+                }
+                Ok(())
+            }
             Err(e) => Err(match e.kind() {
                 ErrorKind::TableAlreadyExists => NovaError::new(
                     ErrorCode::ObjectExists,
@@ -1050,6 +1221,23 @@ impl TableDdl for IcebergDdl {
 
     async fn alter_table(&self, table: &TableReference, change: &TableChange) -> NovaResult<()> {
         let (writer, ident) = self.writer(table)?;
+        if let TableChange::SetProperties(PropertyChanges {
+            comment,
+            retention_days,
+        }) = change
+        {
+            let current = record(writer, table, &ident).await?;
+            let change = Change {
+                comment: comment.clone(),
+                retention_days: retention_days.map(retention),
+                ..Change::default()
+            };
+            writer
+                .objects
+                .update(&current.id, current.revision, &change)
+                .await?;
+            return Ok(());
+        }
         match writer.catalog.table_exists(&ident).await {
             Ok(true) => {}
             Ok(false) => return Err(not_found(table)),
@@ -1071,6 +1259,7 @@ impl TableDdl for IcebergDdl {
                 to: primitive(to)?,
             },
             TableChange::DropNotNull(name) => SchemaChange::MakeOptional { name: name.clone() },
+            TableChange::SetProperties(_) => unreachable!("handled above"),
         };
         let name = format!("{}.{}", ident.namespace().join("."), ident.name());
         alter_schema(&writer.coordinator, &name, &[change])
@@ -1097,8 +1286,31 @@ impl TableDdl for IcebergDdl {
 
     async fn drop_table(&self, table: &TableReference) -> NovaResult<()> {
         let (writer, ident) = self.writer(table)?;
-        // The files stay for the retention window; the catalog forgets the
-        // table.
+        let current = record(writer, table, &ident).await?;
+        let location = match writer.catalog.load_table(&ident).await {
+            Ok(t) => t.metadata_location().map(str::to_owned),
+            Err(_) => return Err(unavailable("load the table")),
+        };
+        // The record keeps the last metadata file, for UNDROP, before the
+        // catalog forgets the table. The files stay for the retention window.
+        let dropped = writer
+            .objects
+            .drop_object(&current.id, current.revision, false, location.as_deref())
+            .await?;
+        let tombstone = dropped.first().map(|o| o.revision);
+        let restore = || async {
+            if let Some(revision) = tombstone
+                && writer
+                    .objects
+                    .undrop(&current.id, revision, None)
+                    .await
+                    .is_err()
+            {
+                log::warn!(
+                    "table {table}: the catalog refused the drop and its record could not be restored"
+                );
+            }
+        };
         match writer.catalog.drop_table(&ident).await {
             Ok(()) => Ok(()),
             Err(e)
@@ -1107,9 +1319,33 @@ impl TableDdl for IcebergDdl {
                     ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound
                 ) =>
             {
+                // Dropped meanwhile by another writer; the record stays dropped.
                 Err(not_found(table))
             }
-            Err(_) => Err(unavailable("drop the table")),
+            Err(_) => {
+                restore().await;
+                Err(unavailable("drop the table"))
+            }
         }
+    }
+
+    async fn objects(&self, database: &str) -> NovaResult<Vec<ObjectInfo>> {
+        let Some(writer) = self.sources.get(database).and_then(|s| s.writer.as_ref()) else {
+            return Ok(vec![]);
+        };
+        Ok(writer
+            .objects
+            .list(database, None)
+            .await?
+            .into_iter()
+            .filter(|o| o.kind == Kind::Table)
+            .map(|o| ObjectInfo {
+                schema: o.name.schema,
+                name: o.name.name,
+                owner_role: o.owner_role,
+                created_at: Some(o.created_at),
+                comment: o.comment,
+            })
+            .collect())
     }
 }

@@ -785,6 +785,7 @@ mod iceberg_stack {
     use super::*;
     use ::iceberg::Catalog;
     use ::iceberg::spec::FormatVersion;
+    use nova_gateway::objects::{ObjectCatalog, ObjectName};
     use nova_iceberg::{StorageProfiles, catalog};
     use nova_iceberg_write::alter::{SchemaChange, alter_schema};
     use nova_iceberg_write::intent::{IntentStore, TxnState};
@@ -845,23 +846,52 @@ mod iceberg_stack {
             .cloned()
     }
 
+    /// The SHOW TABLES row of the full name `t`: owner, comment, and
+    /// whether it has a creation time.
+    async fn shown(c: &mut FlightSqlServiceClient<Channel>, t: &str) -> Vec<String> {
+        let (_, name) = t.rsplit_once('.').unwrap();
+        query(
+            c,
+            &format!(
+                "select owner_role, comment, created_at is not null from \
+                 lake.information_schema.tables where schema_name = '{WRITE_NS}' and name = '{name}'"
+            ),
+        )
+        .await
+        .unwrap()
+    }
+
     /// Table DDL through the gateway as `cy` (role builder), on the table
-    /// `m` and the partitioned table `p` (NSQL-DDL-001, NSQL-DDL-003,
-    /// NSQL-DDL-011, NSQL-DDL-012, NSQL-DDL-014).
+    /// `m`, the partitioned table `p` and the table `q` made outside Nova
+    /// (NSQL-DDL-001, NSQL-DDL-003, NSQL-DDL-005, NSQL-DDL-011,
+    /// NSQL-DDL-012, NSQL-DDL-014), and what the object catalog records.
+    #[allow(clippy::too_many_arguments)]
     async fn ddl(
         cy: &mut FlightSqlServiceClient<Channel>,
         bob: &mut FlightSqlServiceClient<Channel>,
         c: &Coordinator,
         writer: &iceberg_catalog_rest::RestCatalog,
+        objects: &ObjectCatalog,
         m: &str,
         p: &str,
+        q: &str,
     ) {
         use ::iceberg::spec::{PrimitiveType, Transform, Type};
         cy.handshake("cy", "cy-pw").await.unwrap();
         let ident = |full: &str| ::iceberg::TableIdent::from_strs(full.split('.').skip(1)).unwrap();
         let create = format!(
-            "create table {m} (id BIGINT NOT NULL, qty INT COMMENT = 'units', note VARCHAR)"
+            "create table {m} (id BIGINT NOT NULL, qty INT COMMENT = 'units', note VARCHAR) \
+             comment = 'orders' retention = 3 days"
         );
+        let name = |full: &str| {
+            let mut parts = full.split('.');
+            let (d, s, n) = (
+                parts.next().unwrap(),
+                parts.next().unwrap(),
+                parts.next().unwrap(),
+            );
+            ObjectName::new(d, s, n)
+        };
         // A role without CREATE learns nothing and changes nothing.
         assert_eq!(nova_code(bob, &create).await, "NOVA_PERMISSION_DENIED");
         assert!(!writer.table_exists(&ident(m)).await.unwrap());
@@ -895,6 +925,57 @@ mod iceberg_stack {
                 .as_deref(),
             Some("units")
         );
+        // The owner and comment are in the catalog commit, and recorded.
+        let props = made.metadata().properties();
+        assert_eq!(props.get("owner").map(String::as_str), Some("builder"));
+        assert_eq!(props.get("comment").map(String::as_str), Some("orders"));
+        assert_eq!(
+            props.get("nova.retention-days").map(String::as_str),
+            Some("3")
+        );
+        let rec = objects.get(&name(m)).await.unwrap().unwrap();
+        assert_eq!(
+            (
+                rec.owner_role.as_deref(),
+                rec.comment.as_deref(),
+                rec.retention_days
+            ),
+            (Some("builder"), Some("orders"), Some(3))
+        );
+        assert_eq!(rec.table_uuid, Some(made.metadata().uuid().to_string()));
+        assert_eq!(shown(cy, m).await, ["builder|orders|true"]);
+
+        // DDL-005: SET then UNSET returns a property to its default; a role
+        // without ALTER changes nothing.
+        let set = format!("alter table {m} set comment = 'all orders'");
+        assert_eq!(nova_code(bob, &set).await, "NOVA_PERMISSION_DENIED");
+        query(cy, &set).await.unwrap();
+        assert_eq!(shown(cy, m).await, ["builder|all orders|true"]);
+        query(cy, &format!("alter table {m} unset comment, retention"))
+            .await
+            .unwrap();
+        assert_eq!(shown(cy, m).await, ["builder|NULL|true"]);
+        let rec = objects.get(&name(m)).await.unwrap().unwrap();
+        assert_eq!(
+            (rec.comment, rec.retention_days, rec.revision),
+            (None, None, 3)
+        );
+
+        // A table made outside Nova is recorded on its first DDL, with no
+        // owner and the creation time of its metadata.
+        assert!(objects.get(&name(q)).await.unwrap().is_none());
+        assert_eq!(shown(cy, q).await, ["NULL|NULL|false"]);
+        query(cy, &format!("alter table {q} set comment = 'found'"))
+            .await
+            .unwrap();
+        let found = objects.get(&name(q)).await.unwrap().unwrap();
+        assert_eq!(
+            (found.owner_role, found.comment.as_deref()),
+            (None, Some("found"))
+        );
+        assert!(found.created_at < std::time::SystemTime::now());
+        assert_eq!(shown(cy, q).await, ["NULL|found|true"]);
+
         // DDL-003: IF NOT EXISTS on an existing table is a notice.
         let again = format!("create table if not exists {m} (id BIGINT)");
         assert!(
@@ -1057,7 +1138,14 @@ mod iceberg_stack {
         );
 
         // DROP: refused without the privilege, then gone; IF EXISTS notes it.
-        for t in [m, p] {
+        // The record is kept, dropped, with the table's last metadata file.
+        let last = writer
+            .load_table(&ident(m))
+            .await
+            .unwrap()
+            .metadata_location()
+            .map(str::to_owned);
+        for t in [m, p, q] {
             assert_eq!(
                 nova_code(bob, &format!("drop table {t}")).await,
                 "NOVA_PERMISSION_DENIED"
@@ -1075,6 +1163,13 @@ mod iceberg_stack {
             nova_code(cy, &format!("select * from {m}")).await,
             "NOVA_OBJECT_NOT_FOUND"
         );
+        for t in [m, p, q] {
+            assert!(objects.get(&name(t)).await.unwrap().is_none(), "{t}");
+        }
+        let gone = objects.dropped(&name(m)).await.unwrap();
+        assert_eq!(gone.len(), 1);
+        assert!(gone[0].dropped_at.is_some());
+        assert_eq!(gone[0].metadata_location, last);
     }
 
     /// Table maintenance through the gateway as `dee` (role operator, with
@@ -1230,9 +1325,12 @@ mod iceberg_stack {
         // A table the builder creates through DDL, and one it partitions.
         let made = format!("ddl_{}", uuid::Uuid::now_v7().simple());
         let parted = format!("{made}_p");
-        let (m, p) = (
+        let outside = format!("{made}_q");
+        fresh_table(&writer, &outside, FormatVersion::V3).await;
+        let (m, p, q) = (
             format!("lake.{WRITE_NS}.{made}"),
             format!("lake.{WRITE_NS}.{parted}"),
+            format!("lake.{WRITE_NS}.{outside}"),
         );
         let write = stack.catalog_config(WRITER);
         let upkeep = stack.catalog_config(MAINTENANCE);
@@ -1260,10 +1358,11 @@ mod iceberg_stack {
                 {"name": "analyst", "grants": [{"table": t,
                   "row_filter": "region = 'north'", "masks": {"qty": "NULL"}}]},
                 {"name": "reader", "grants": []},
-                {"name": "builder", "grants": [{"table": m}],
+                {"name": "builder", "grants": [{"table": m}, {"table": q}],
                  "privileges": [{"privilege": "create", "on": format!("lake.{WRITE_NS}")},
                                 {"privilege": "ownership", "on": m},
-                                {"privilege": "ownership", "on": p}]},
+                                {"privilege": "ownership", "on": p},
+                                {"privilege": "ownership", "on": q}]},
                 {"name": "operator", "grants": [{"table": t}],
                  "privileges": [{"privilege": "alter", "on": t}]}
             ]
@@ -1445,8 +1544,12 @@ mod iceberg_stack {
             &mut bob,
             &c,
             &writer,
+            &ObjectCatalog::connect(&stack.engine_db_config())
+                .await
+                .unwrap(),
             &m,
             &p,
+            &q,
         )
         .await;
 

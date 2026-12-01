@@ -136,8 +136,11 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
   passes.
 - There is no `TRANSIENT`, `TEMPORARY` or `ICEBERG` table kind in v1.
 - Implemented now (ADR-002 "Table DDL"): the column, `NOT NULL`, `COMMENT`
-  and `PARTITION BY` forms of `CREATE TABLE`, the column actions of `ALTER
-  TABLE` without defaults, and `DROP TABLE`. `ADD COLUMN` takes a nullable
+  and `PARTITION BY` forms of `CREATE TABLE` with the `COMMENT` and
+  `RETENTION` properties, the column actions of `ALTER TABLE` without
+  defaults, `ALTER TABLE ... SET | UNSET` of `COMMENT` and `RETENTION`, and
+  `DROP TABLE`. `RETENTION` takes whole days; another duration is
+  `NOVA_INVALID_PROPERTY`. `ADD COLUMN` takes a nullable
   column only. `DATE` to `TIMESTAMP` is `NOVA_FEATURE_UNSUPPORTED` until the
   Iceberg library promotes it. The other forms above are
   `NOVA_FEATURE_UNSUPPORTED`.

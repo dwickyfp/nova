@@ -334,9 +334,11 @@ Rules:
   `comment` are `NULL` until the Nova object store records them. The other
   `SHOW` and `DESCRIBE` kinds are `NOVA_FEATURE_UNSUPPORTED` until their
   objects exist.
-- **Table DDL** (NSQL-DDL-001, -003, -011, -012, -014): `CREATE TABLE`
-  with columns, `NOT NULL`, `COMMENT` and `PARTITION BY` (identity, `YEAR`,
-  `MONTH`, `DAY`, `HOUR`, `BUCKET`, `TRUNCATE`); `ALTER TABLE ... ADD
+- **Table DDL** (NSQL-DDL-001, -003, -005, -011, -012, -014): `CREATE TABLE`
+  with columns, `NOT NULL`, `COMMENT`, `PARTITION BY` (identity, `YEAR`,
+  `MONTH`, `DAY`, `HOUR`, `BUCKET`, `TRUNCATE`) and the table properties
+  `COMMENT` and `RETENTION` (whole days); `ALTER TABLE ... SET | UNSET` of
+  those properties, `ADD
   COLUMN` (nullable), `DROP COLUMN`, `RENAME COLUMN`, `ALTER COLUMN ... SET
   DATA TYPE` and `DROP NOT NULL`; and `DROP TABLE [IF EXISTS]`. The session
   hands them to its `TableDdl` hook after a privilege check through the
@@ -344,10 +346,14 @@ Rules:
   on the table), which refuses by default. In the gateway a database is one
   Iceberg catalog, a schema one namespace and a table one Iceberg v3 table,
   so DDL goes straight to the catalog and the change is visible to the
-  next statement. `IF [NOT] EXISTS` on an object that does (not) exist does
-  nothing and returns a `nova.warning`. Forms that need the Nova object
-  store or more of the grammar (`OR REPLACE`, `AS query`, `DEFAULT`,
-  `PRIMARY KEY`, `CLUSTER BY`, properties, masking policies, views,
+  next statement. The gateway records each table in the engine object
+  catalog (`nova_engine.engine_objects`): the creating role as owner, the
+  comment and retention, and on DROP the last metadata file. `SHOW` and
+  `information_schema` read the owner, comment and creation time from it.
+  `IF [NOT] EXISTS` on an object that does (not) exist does
+  nothing and returns a `nova.warning`. Forms that need more of the object
+  store or the grammar (`OR REPLACE`, `AS query`, `DEFAULT`,
+  `PRIMARY KEY`, `CLUSTER BY`, other properties, masking policies, views,
   `UNDROP`, `CASCADE`, `DATE` to `TIMESTAMP`) are
   `NOVA_FEATURE_UNSUPPORTED`.
 - **Unsigned integers** are not Nova types. External unsigned columns read as

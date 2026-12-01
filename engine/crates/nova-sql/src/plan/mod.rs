@@ -1265,7 +1265,14 @@ impl NovaSession {
                 if_not_exists,
                 definition,
             } => (
-                hook.create_table(&reference, definition).await,
+                hook.create_table(
+                    &reference,
+                    &ddl::NewTable {
+                        owner_role: self.role.clone(),
+                        ..definition.clone()
+                    },
+                )
+                .await,
                 if_not_exists.then_some(ErrorCode::ObjectExists),
                 format!("table {reference} already exists; nothing was created"),
             ),
