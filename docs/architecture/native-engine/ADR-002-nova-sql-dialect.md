@@ -59,9 +59,9 @@ Isi dokumen:
    [grammar/conformance.md](grammar/conformance.md).
 
 Fase: v1 (gate M0–M3) mencakup statement umum, query, DML, transaksi satu
-tabel, time travel `AT/BEFORE`, tipe tanpa geo, dan `GRANT/REVOKE`. v1.x (M5)
-menambah stream, task, dynamic table, pipe, `COPY INTO`, `UNDROP`, policy dan
-maintenance. Fase 2: `PIVOT`, `ASOF JOIN`, tag, secure view, `CLONE`,
+tabel, time travel `AT/BEFORE`, tipe tanpa geo, `GRANT/REVOKE` dan maintenance
+(dipindah ke v1 bersama M4-009). v1.x (M5) menambah stream, task, dynamic
+table, pipe, `COPY INTO`, `UNDROP` dan policy. Fase 2: `PIVOT`, `ASOF JOIN`, tag, secure view, `CLONE`,
 `CREATE OR ALTER`.
 
 Dokumen ini ditulis sendiri. Tidak ada teks dokumentasi Snowflake yang
@@ -173,7 +173,7 @@ rejected, never ignored.
 | Roles, users, grants | [governance.md](grammar/governance.md) §1–2 | All | — | — |
 | Row access and masking policies | [governance.md](grammar/governance.md) §3–4 | — | All | — |
 | Tags, secure view | [governance.md](grammar/governance.md) §5–6 | — | — | All |
-| Maintenance | [maintenance.md](grammar/maintenance.md) | — | All | — |
+| Maintenance | [maintenance.md](grammar/maintenance.md) | All (moved from v1.x with M4-009) | — | — |
 
 A few examples in the new dialect:
 

@@ -70,6 +70,8 @@ pub enum Privilege {
     Create,
     Alter,
     Drop,
+    /// Run maintenance on a table (grammar/maintenance.md).
+    Operate,
     Ownership,
 }
 
@@ -79,6 +81,7 @@ impl Privilege {
             Privilege::Create => "CREATE",
             Privilege::Alter => "ALTER",
             Privilege::Drop => "DROP",
+            Privilege::Operate => "OPERATE",
             Privilege::Ownership => "OWNERSHIP",
         }
     }

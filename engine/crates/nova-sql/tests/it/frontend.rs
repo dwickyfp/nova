@@ -813,7 +813,7 @@ fn nsql_mnt_008_maintenance_in_transaction() {
         "alter table t expire snapshots retain last 5",
         "alter table t remove orphan files",
     ] {
-        let e = run(sql, Phase::V1x, true).expect_err(sql);
+        let e = run(sql, Phase::V1, true).expect_err(sql);
         assert_eq!(e.code, ErrorCode::DdlInTransaction);
     }
 }
@@ -957,7 +957,6 @@ fn release_gate() {
     for sql in [
         "create stream s on table t",
         "undrop table t",
-        "alter table t optimize",
         "copy into t from @st",
     ] {
         let e = run(sql, Phase::V1, false).expect_err(sql);

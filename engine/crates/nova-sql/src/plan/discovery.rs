@@ -538,6 +538,45 @@ fn within(
     })
 }
 
+/// The tables (not views) in `show`'s scope whose name matches its `LIKE`,
+/// as full names: what `SHOW TABLE HEALTH` reports on.
+pub(crate) fn tables_in_scope(
+    show: &Show,
+    current: (&str, &str),
+    tables: &[ListedTable],
+) -> Result<Vec<datafusion::common::TableReference>> {
+    let kind = show.kind.join(" ");
+    let within = within(View::Tables, &kind, show.scope.as_ref(), current)?;
+    let mut rows: Vec<Row> = rows(View::Tables, tables)
+        .into_iter()
+        .filter(|r| within.holds(r))
+        .collect();
+    if let Some(pattern) = &show.like {
+        let names = StringArray::from(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>());
+        let matched = arrow::compute::kernels::comparison::ilike(
+            &names,
+            &StringArray::new_scalar(pattern.as_str()),
+        )
+        .map_err(|e| super::engine_error(e.into()))?;
+        let mut i = 0;
+        rows.retain(|_| {
+            let keep = matched.is_valid(i) && matched.value(i);
+            i += 1;
+            keep
+        });
+    }
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            datafusion::common::TableReference::full(
+                r.database,
+                r.schema.unwrap_or_default(),
+                r.name,
+            )
+        })
+        .collect())
+}
+
 /// The rows of `DESCRIBE TABLE | VIEW`: one per column of `columns`, the
 /// schema a read of the table returns under the role's policy.
 pub(crate) fn describe(columns: &Schema) -> Result<RecordBatch> {

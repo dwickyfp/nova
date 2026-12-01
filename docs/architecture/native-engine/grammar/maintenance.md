@@ -5,7 +5,7 @@ maintenance is an action on `ALTER TABLE`, following the common object form,
 not a separate top-level verb. The illustrative `OPTIMIZE TABLE t` form in
 the source spec (Master spec §3.4) is replaced by this grammar.
 
-## 1. Actions `[v1.x]`
+## 1. Actions `[v1]`
 
 ```ebnf
 maintenance_action ::= OPTIMIZE [ WHERE expr ] [ maintenance_option* ]
@@ -47,12 +47,20 @@ Semantics:
 - Destructive maintenance (`EXPIRE SNAPSHOTS`, `REMOVE ORPHAN FILES` without
   `DRY RUN`) needs the destructive-action confirmation and the `OPERATE`
   privilege on the table.
-- Maintenance runs as a Nova maintenance job. The statement returns the job
-  ID; `SHOW TABLE HEALTH` and `DESCRIBE TABLE` show its state.
+- Maintenance runs as a Nova maintenance job. The statement returns one row:
+  `status` (`QUEUED`, `ALREADY_QUEUED` when an open job of the same kind
+  already covers the table, `DRY_RUN` or `SKIPPED` when the table's
+  maintenance policy disables the action), `job_id`, and `detail` (the dry-run
+  report or the reason for a skip). `SHOW TABLE HEALTH` and `DESCRIBE TABLE`
+  show its state.
+- Values a statement gives never go below Nova's safety floors (snapshot age,
+  snapshots kept, orphan age, file size bounds).
+- `OPTIMIZE WHERE` is `NOVA_FEATURE_UNSUPPORTED` until partition filters reach
+  the rewrite; `OPTIMIZE` without it rewrites only the files that need it.
 - Maintenance actions are DDL for transaction purposes: inside `BEGIN` they
   fail with `NOVA_DDL_IN_TRANSACTION`.
 
-## 2. Table health `[v1.x]`
+## 2. Table health `[v1]`
 
 `SHOW TABLE HEALTH [ IN scope ]` (grammar in [ddl.md](ddl.md)) returns one row
 per table with `name`, `database_name`, `schema_name`, `snapshot_count`,

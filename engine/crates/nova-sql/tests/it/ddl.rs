@@ -15,12 +15,17 @@ use datafusion::datasource::MemTable;
 use nova_sql::ErrorCode;
 use nova_sql::error::{NovaError, Result};
 use nova_sql::plan::ddl::{NewColumn, NewTable, Partition, TableChange, TableDdl};
+use nova_sql::plan::maintenance::{
+    HEALTH_COLUMNS, HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy,
+    TableMaintenance,
+};
 use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 use nova_sql::plan::{NovaSession, Output};
 use nova_sql::types::NovaType;
 
 /// `builder` may create in `nova.public` and owns `nova.public.t`;
-/// `janitor` may drop `nova.public.t`; `reader` holds no DDL privilege.
+/// `janitor` may drop `nova.public.t`; `operator` may run maintenance on
+/// the tables of `nova.public`; `reader` holds no DDL privilege.
 #[derive(Debug)]
 struct Grants;
 
@@ -47,6 +52,9 @@ impl PolicyProvider for Grants {
             ("builder", Privilege::Create) => object == &schema,
             ("builder", Privilege::Ownership) => object == &t,
             ("janitor", Privilege::Drop) => object == &t,
+            ("operator", Privilege::Operate) => {
+                matches!(object, Securable::Table(r) if r.schema() == Some("public"))
+            }
             _ => false,
         })
     }
@@ -342,4 +350,267 @@ fn what_the_table_cannot_keep_is_refused() {
         .join()
         .unwrap();
     assert_eq!(none, ErrorCode::FeatureUnsupported);
+}
+
+// ---------------------------------------------------------------------------
+// Maintenance (grammar/maintenance.md)
+
+/// Records what reaches it; maintains `nova.public.t` only.
+#[derive(Debug, Default)]
+struct Upkeep {
+    calls: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl TableMaintenance for Upkeep {
+    async fn maintain(
+        &self,
+        table: &TableReference,
+        action: &MaintenanceAction,
+        dry_run: bool,
+    ) -> Result<MaintenanceOutcome> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("{table} {action:?} dry_run={dry_run}"));
+        if table.table() != "t" {
+            return Err(NovaError::new(ErrorCode::ObjectNotFound, "missing"));
+        }
+        Ok(MaintenanceOutcome {
+            status: if dry_run { "DRY_RUN" } else { "QUEUED" }.into(),
+            job_id: (!dry_run).then(|| "job-1".into()),
+            detail: dry_run.then(|| "{}".into()),
+        })
+    }
+
+    async fn table_health(&self, tables: &[TableReference]) -> Result<Vec<HealthRow>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("health {tables:?}"));
+        Ok(tables
+            .iter()
+            .filter(|t| t.table() == "t")
+            .map(|t| HealthRow {
+                table: t.clone(),
+                snapshot_count: 8,
+                data_file_count: 8,
+                small_file_ratio: 1.0,
+                delete_vector_ratio: 0.0,
+                oldest_snapshot_at_ms: Some(1_800_000_000_000),
+                last_optimize_at_ms: None,
+                recommended_action: "OPTIMIZE".into(),
+            })
+            .chain(std::iter::once(HealthRow {
+                // Not asked for: the session drops it.
+                table: TableReference::full("nova", "public", "secret"),
+                snapshot_count: 1,
+                data_file_count: 1,
+                small_file_ratio: 0.0,
+                delete_vector_ratio: 0.0,
+                oldest_snapshot_at_ms: None,
+                last_optimize_at_ms: None,
+                recommended_action: "NONE".into(),
+            }))
+            .collect())
+    }
+}
+
+/// Runs `sql` as `role` with the maintenance hook (or without); returns the
+/// rows (or the error), the notice and the hook calls.
+fn maintain(
+    role: &str,
+    sql: &str,
+    hook: bool,
+) -> (Result<Vec<RecordBatch>>, Option<String>, Vec<String>) {
+    let (role, sql) = (role.to_owned(), sql.to_owned());
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let upkeep = Arc::new(Upkeep::default());
+            let mut s = session(&role, Arc::new(Recorder::default()));
+            if hook {
+                s.set_table_maintenance(upkeep.clone());
+            }
+            let out = rt.block_on(async {
+                match s.execute_stream(&sql).await? {
+                    Output::Done => Ok(vec![]),
+                    Output::Rows { stream, .. } => {
+                        futures::TryStreamExt::try_collect::<Vec<_>>(stream).await
+                    }
+                }
+            });
+            let calls = upkeep.calls.lock().unwrap().clone();
+            (out, s.notice(), calls)
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+fn text(b: &RecordBatch, col: &str, row: usize) -> Option<String> {
+    let a = b.column_by_name(col).unwrap();
+    let a = a
+        .as_any()
+        .downcast_ref::<arrow::array::StringArray>()
+        .unwrap();
+    (!arrow::array::Array::is_null(a, row)).then(|| a.value(row).to_owned())
+}
+
+#[test]
+fn maintenance_needs_operate_or_ownership() {
+    let sql = "alter table t optimize";
+    let (out, _, calls) = maintain("reader", sql, true);
+    let e = out.unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied);
+    assert!(e.message.contains("OPERATE"), "{e}");
+    assert!(calls.is_empty(), "{calls:?}");
+    for role in ["operator", "builder"] {
+        let (out, _, calls) = maintain(role, sql, true);
+        let rows = out.unwrap_or_else(|e| panic!("{role}: {e}"));
+        assert_eq!(text(&rows[0], "status", 0).as_deref(), Some("QUEUED"));
+        assert_eq!(text(&rows[0], "job_id", 0).as_deref(), Some("job-1"));
+        assert_eq!(calls.len(), 1);
+    }
+    // Without the hook: unsupported, after the privilege check.
+    let (out, _, _) = maintain("operator", sql, false);
+    assert_eq!(out.unwrap_err().code, ErrorCode::FeatureUnsupported);
+    let (out, _, _) = maintain("reader", sql, false);
+    assert_eq!(out.unwrap_err().code, ErrorCode::PermissionDenied);
+}
+
+#[test]
+fn maintenance_actions_reach_the_hook_checked() {
+    let day = std::time::Duration::from_secs(86_400);
+    for (sql, want) in [
+        (
+            "alter table t optimize strategy = sort target_file_size = 1048576",
+            format!(
+                "nova.public.t {:?} dry_run=false",
+                MaintenanceAction::Optimize {
+                    strategy: Some(OptimizeStrategy::Sort),
+                    target_file_size: Some(1 << 20),
+                }
+            ),
+        ),
+        (
+            "alter table t expire snapshots older than 7 days dry run",
+            format!(
+                "nova.public.t {:?} dry_run=true",
+                MaintenanceAction::ExpireSnapshots {
+                    older_than: Some(day * 7),
+                    retain_last: None,
+                }
+            ),
+        ),
+        (
+            "alter table t expire snapshots retain last 3",
+            format!(
+                "nova.public.t {:?} dry_run=false",
+                MaintenanceAction::ExpireSnapshots {
+                    older_than: None,
+                    retain_last: Some(3),
+                }
+            ),
+        ),
+        (
+            "alter table t remove orphan files older than 3 days dry run",
+            format!(
+                "nova.public.t {:?} dry_run=true",
+                MaintenanceAction::RemoveOrphanFiles {
+                    older_than: Some(day * 3),
+                }
+            ),
+        ),
+        (
+            "alter table t rewrite manifests",
+            format!(
+                "nova.public.t {:?} dry_run=false",
+                MaintenanceAction::RewriteManifests
+            ),
+        ),
+    ] {
+        let (out, _, calls) = maintain("operator", sql, true);
+        out.unwrap_or_else(|e| panic!("{sql}: {e}"));
+        assert_eq!(calls, vec![want], "{sql}");
+    }
+    let (out, _, _) = maintain(
+        "operator",
+        "alter table t expire snapshots older than 1 day dry run",
+        true,
+    );
+    let rows = out.unwrap();
+    assert_eq!(text(&rows[0], "status", 0).as_deref(), Some("DRY_RUN"));
+    assert_eq!(text(&rows[0], "job_id", 0), None);
+
+    // Refused before the hook, nothing dropped.
+    for (sql, code) in [
+        (
+            "alter table t optimize where n > 1",
+            ErrorCode::FeatureUnsupported,
+        ),
+        (
+            "alter table t optimize strategy = zorder",
+            ErrorCode::InvalidProperty,
+        ),
+        (
+            "alter table t optimize target_file_size = 0",
+            ErrorCode::InvalidProperty,
+        ),
+        (
+            "alter table t expire snapshots retain last 0",
+            ErrorCode::InvalidProperty,
+        ),
+    ] {
+        let (out, _, calls) = maintain("operator", sql, true);
+        assert_eq!(out.unwrap_err().code, code, "{sql}");
+        assert!(calls.is_empty(), "{sql}: {calls:?}");
+    }
+
+    // A missing table: not found; with IF EXISTS, a notice and no rows.
+    let (out, _, _) = maintain("operator", "alter table gone optimize", true);
+    assert_eq!(out.unwrap_err().code, ErrorCode::ObjectNotFound);
+    let (out, notice, _) = maintain("operator", "alter table if exists gone optimize", true);
+    assert!(out.unwrap().is_empty());
+    assert!(notice.unwrap().contains("nothing was maintained"));
+    // `builder` owns only `t`; elsewhere the privilege check refuses first.
+    let (out, _, calls) = maintain("builder", "alter table if exists gone optimize", true);
+    assert_eq!(out.unwrap_err().code, ErrorCode::PermissionDenied);
+    assert!(calls.is_empty());
+}
+
+/// NSQL-MNT-009: `SHOW TABLE HEALTH` returns the documented columns, for the
+/// readable tables in scope the hook maintains.
+#[test]
+fn nsql_mnt_009_show_table_health() {
+    let (out, _, calls) = maintain("reader", "show table health", true);
+    let rows = out.unwrap();
+    let schema = rows[0].schema();
+    let names: Vec<&str> = schema.fields().iter().map(|f| f.name().as_str()).collect();
+    assert_eq!(names, HEALTH_COLUMNS);
+    assert_eq!(rows[0].num_rows(), 1, "only what was asked for");
+    assert_eq!(text(&rows[0], "name", 0).as_deref(), Some("t"));
+    assert_eq!(text(&rows[0], "database_name", 0).as_deref(), Some("nova"));
+    assert_eq!(text(&rows[0], "schema_name", 0).as_deref(), Some("public"));
+    assert_eq!(
+        text(&rows[0], "recommended_action", 0).as_deref(),
+        Some("OPTIMIZE")
+    );
+    assert_eq!(calls.len(), 1);
+
+    for sql in [
+        "show table health like 'x%' in schema nova.public",
+        "show table health in database other",
+    ] {
+        let (out, _, calls) = maintain("reader", sql, true);
+        let rows = out.unwrap();
+        assert_eq!(rows.iter().map(|b| b.num_rows()).sum::<usize>(), 0, "{sql}");
+        assert!(calls.is_empty(), "{sql}: nothing in scope, no hook call");
+    }
+    let (out, _, _) = maintain("reader", "show table health", false);
+    assert_eq!(out.unwrap_err().code, ErrorCode::FeatureUnsupported);
 }

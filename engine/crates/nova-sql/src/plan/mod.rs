@@ -25,6 +25,7 @@ mod flatten;
 mod functions;
 mod listing;
 mod lower;
+pub mod maintenance;
 mod object;
 mod params;
 pub mod policy;
@@ -111,6 +112,7 @@ pub struct NovaSession {
     show_limit: usize,
     /// Carries out table DDL.
     table_ddl: Option<Arc<dyn ddl::TableDdl>>,
+    table_maintenance: Option<Arc<dyn maintenance::TableMaintenance>>,
     /// The latest statement's notice, if it left one.
     notice: std::sync::Mutex<Option<String>>,
 }
@@ -185,6 +187,7 @@ impl NovaSession {
             time_travel: None,
             show_limit: discovery::SERVER_LIMIT,
             table_ddl: None,
+            table_maintenance: None,
             notice: std::sync::Mutex::new(None),
         }
     }
@@ -224,6 +227,13 @@ impl NovaSession {
     /// `NOVA_FEATURE_UNSUPPORTED`.
     pub fn set_table_ddl(&mut self, ddl: Arc<dyn ddl::TableDdl>) {
         self.table_ddl = Some(ddl);
+    }
+
+    /// Serves table maintenance (`ALTER TABLE t OPTIMIZE` and the other
+    /// maintenance actions) and `SHOW TABLE HEALTH`. Without it, they are
+    /// `NOVA_FEATURE_UNSUPPORTED`.
+    pub fn set_table_maintenance(&mut self, m: Arc<dyn maintenance::TableMaintenance>) {
+        self.table_maintenance = Some(m);
     }
 
     /// The notice the latest statement left, for example that `CREATE
@@ -800,6 +810,13 @@ impl NovaSession {
                     stream: Box::pin(futures::stream::iter([Ok(batch)])),
                 })
             }
+            Statement::Show(show) if show.kind == ["TABLE", "HEALTH"] => {
+                let batch = self
+                    .show_table_health(show)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
             Statement::Show(show) => {
                 let tables = self.readable_tables().await?;
                 let (database, schema) = self.current();
@@ -820,6 +837,22 @@ impl NovaSession {
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)
+            }
+            Statement::Alter(a)
+                if a.kind == crate::ast::ObjectKind::Table
+                    && matches!(a.action, crate::ast::AlterAction::Maintenance(_)) =>
+            {
+                let crate::ast::AlterAction::Maintenance(m) = &a.action else {
+                    unreachable!("matched above")
+                };
+                match self
+                    .maintain_table(a, m)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?
+                {
+                    Some(batch) => Ok(rows_of(batch)),
+                    None => Ok(Output::Done),
+                }
             }
             Statement::Alter(a) if a.kind == crate::ast::ObjectKind::Table => {
                 self.alter_table(a)
@@ -1144,6 +1177,66 @@ impl NovaSession {
         };
         let planned = ddl::plan_alter(a, current.as_ref())?;
         self.run_table_ddl(&a.name, planned).await
+    }
+
+    /// A maintenance action on a table: `OPERATE` first, then the checked
+    /// action through the hook. `None` when `IF EXISTS` met no table.
+    async fn maintain_table(
+        &self,
+        a: &crate::ast::Alter,
+        m: &crate::ast::Maintenance,
+    ) -> Result<Option<RecordBatch>> {
+        let reference = self.full_name(&a.name)?;
+        self.authorize(
+            policy::Privilege::Operate,
+            &policy::Securable::Table(reference.clone()),
+        )?;
+        let (action, dry_run) = maintenance::plan(m)?;
+        let Some(hook) = &self.table_maintenance else {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("the database of table {reference} does not take maintenance"),
+            ));
+        };
+        match hook.maintain(&reference, &action, dry_run).await {
+            Ok(outcome) => maintenance::outcome_batch(&outcome).map(Some),
+            Err(e) if e.code == ErrorCode::ObjectNotFound && a.if_exists => {
+                self.leave_notice(format!(
+                    "table {reference} does not exist; nothing was maintained"
+                ));
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `SHOW TABLE HEALTH`: the readable tables in scope that the hook
+    /// maintains.
+    async fn show_table_health(&self, show: &crate::ast::Show) -> Result<RecordBatch> {
+        let Some(hook) = &self.table_maintenance else {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                "SHOW TABLE HEALTH needs a database that takes maintenance",
+            ));
+        };
+        let tables = self.readable_tables().await?;
+        let (database, schema) = self.current();
+        let in_scope = discovery::tables_in_scope(show, (&database, &schema), &tables)?;
+        let mut rows = if in_scope.is_empty() {
+            vec![]
+        } else {
+            hook.table_health(&in_scope).await?
+        };
+        // Only what was asked for, whatever the hook returned.
+        rows.retain(|r| in_scope.contains(&r.table));
+        let limit = show.limit.map_or(self.show_limit, |l| {
+            usize::try_from(l).map_or(self.show_limit, |l| l.min(self.show_limit))
+        });
+        let mut batch = maintenance::health_batch(rows)?;
+        if batch.num_rows() > limit {
+            batch = batch.slice(0, limit);
+        }
+        Ok(batch)
     }
 
     /// Runs a checked table DDL statement through the hook, after the
