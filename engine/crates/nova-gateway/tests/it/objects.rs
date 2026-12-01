@@ -57,8 +57,10 @@ const UP: &str = concat!(
     include_str!("../../migrations/0016_streams.sql"),
     include_str!("../../migrations/0017_stream_batches.sql"),
     include_str!("../../migrations/0019_tasks.sql"),
+    include_str!("../../migrations/0020_task_graphs.sql"),
 );
 const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0020_task_graphs.sql"),
     include_str!("../../migrations/down/0019_tasks.sql"),
     include_str!("../../migrations/down/0017_stream_batches.sql"),
     include_str!("../../migrations/down/0016_streams.sql"),
@@ -1152,6 +1154,8 @@ async fn task_occurrences_are_fenced_and_never_replay_an_expired_run() {
         new.kind = NewKind::Task(Box::new(NewTask {
             owner_principal: "alice".into(),
             service_purpose: None,
+            after: vec![],
+            finalizer_of: None,
             run_role: "builder".into(),
             body: vec!["SELECT 1".into()],
             bindings: Default::default(),

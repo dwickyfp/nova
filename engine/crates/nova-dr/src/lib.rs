@@ -8,8 +8,8 @@
 //!   PostgreSQL snapshots (so the gates, row counts and table locations it
 //!   records are exactly what the dumps hold), walks every scoped table's
 //!   files as of that snapshot and checks each is in storage with its
-//!   recorded size and hashes the contents. Open write intents and stream offsets ahead of their
-//!   tables are recorded, and the checkpoint is then not `VERIFIED`.
+//!   recorded size and hashes the contents. Open writes, unproved stream
+//!   cursors and mismatched sink commits hold the checkpoint.
 //! - [`restore`] loads the dumps into new scratch databases
 //!   (`nova_dr_<name>_engine`, `nova_dr_<name>_polaris`), never over a live
 //!   one, and verifies them against the manifest and storage. Anything it
@@ -25,6 +25,7 @@
 
 mod inventory;
 mod stack;
+mod streams;
 
 pub mod checkpoint;
 pub mod restore;

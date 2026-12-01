@@ -147,7 +147,7 @@ Semantics:
   `offset_snapshot_id`, `current_snapshot_id`, `pending_commits` (source
   commits after the offset), `owner_role`, `created_at` and `comment`.
 
-## 5. Task `[v1; graphs and Python v1.x]`
+## 5. Task `[v1; Python v1.x]`
 
 ```ebnf
 create_task ::= CREATE [ OR REPLACE ] TASK [ IF NOT EXISTS ] object_name
@@ -181,7 +181,9 @@ execute_task_stmt ::= EXECUTE TASK object_name
 - A task is created suspended; `ALTER TASK t RESUME` starts it.
 - A root task has `SCHEDULE`, `WHEN`, or both. A child task has `AFTER` and
   no `SCHEDULE`. The task graph must be acyclic; a cycle is rejected at
-  `CREATE` or `ALTER`.
+  `CREATE` or `ALTER`. All members share one database, one owner role and one root.
+  `ADD AFTER` and `REMOVE AFTER` change the predecessors of a task. A parent
+  can be dropped once its dependents have been removed.
 - `WHEN STREAM s HAS DATA` is checked before each scheduled run and skips the
   run when false. Stream names are bound, not strings.
 - A task runs as its owner principal with the execution role persisted at
@@ -193,7 +195,14 @@ execute_task_stmt ::= EXECUTE TASK object_name
   `BEGIN`, `COMMIT` and `ROLLBACK` statements are rejected inside it in
   v1.x, so a block keyword is never confused with a transaction start. A
   task that needs an atomic write uses one statement (for example `MERGE`).
-- `EXECUTE TASK` queues one run now, even when suspended, and returns its ID.
+- `EXECUTE TASK` queues one root occurrence now, even when suspended, and
+  returns its ID. A graph snapshots its edges and member revisions on admission.
+  Each child waits for every predecessor to succeed. A failed or skipped
+  predecessor skips dependent tasks. One optional `FINALIZER_OF = root`
+  runs after successful completion of the graph. A failed, interrupted or
+  cancelled member suppresses it. A skipped root suppresses it as well.
+  A graph root controls scheduling and overlap for all its members.
+  Each node runs as its own recorded principal and role.
 - In the native gateway, `EVERY` uses elapsed time (at least 10 seconds).
   Five-field `CRON` uses local time in the specified IANA zone or UTC.
   When clocks move forward, a missing wall time fires at the end of the gap.

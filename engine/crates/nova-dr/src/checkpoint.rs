@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::inventory;
 use crate::stack::{POLARIS_DB, Stack};
+use crate::streams::Streams;
 use crate::{Result, fail, sha256, sha256_file};
 
 /// The manifest's format.
@@ -139,8 +140,7 @@ pub(crate) struct EngineState {
     /// (transaction ID, table, state) of unfinished write intents.
     pub(crate) unresolved: Vec<(String, String, String)>,
     pub(crate) counts: BTreeMap<String, i64>,
-    /// (stream ID, source table UUID, offset snapshot ID).
-    pub(crate) streams: Vec<(String, String, Option<i64>)>,
+    pub(crate) streams: Streams,
 }
 
 pub(crate) async fn migrations(reader: &Reader<'_>) -> Result<Vec<String>> {
@@ -185,15 +185,7 @@ pub(crate) async fn engine_state(r: &Reader<'_>, scope: &Scope) -> Result<Engine
         .filter(|row| scope.contains(&row[1]))
         .map(|row| (row[0].clone(), row[1].clone(), row[2].clone()))
         .collect();
-    let streams = r
-        .rows(
-            "SELECT stream_id::text, source_table_uuid::text, offset_snapshot_id::text
-             FROM nova_engine.engine_streams ORDER BY 1",
-        )
-        .await?
-        .into_iter()
-        .map(|row| (row[0].clone(), row[1].clone(), row[2].parse().ok()))
-        .collect();
+    let streams = Streams::read(r).await?;
     Ok(EngineState {
         live_instances,
         leased,
@@ -256,28 +248,6 @@ pub(crate) async fn catalog_state(r: &Reader<'_>, warehouse: &str) -> Result<Cat
         counts: row_counts(r).await?,
         tables,
     })
-}
-
-/// Streams whose source is one of `tables` (by UUID → retained snapshot
-/// IDs), with `ok` or `ahead` (the offset is not a retained snapshot of
-/// its source).
-pub(crate) fn stream_findings(
-    streams: &[(String, String, Option<i64>)],
-    tables: &BTreeMap<String, Vec<i64>>,
-) -> Vec<Value> {
-    streams
-        .iter()
-        .filter_map(|(id, source, offset)| {
-            let snapshots = tables.get(source)?;
-            let ok = offset.is_none_or(|o| snapshots.contains(&o));
-            Some(json!({
-                "stream_id": id,
-                "source_table_uuid": source,
-                "offset_snapshot_id": offset,
-                "status": if ok { "ok" } else { "ahead" },
-            }))
-        })
-        .collect()
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -381,8 +351,8 @@ pub async fn checkpoint(stack: &Stack, scope: &Scope, out: &Path) -> Result<Valu
                     ));
                 }
                 lines.extend(files.lines(&checked));
-                by_uuid.insert(files.uuid.clone(), files.snapshot_ids.clone());
                 tables.push(files.summary(&checked));
+                by_uuid.insert(files.uuid, files.stream_history);
             }
             Err(e) => {
                 reasons.push(e.0.clone());
@@ -394,13 +364,8 @@ pub async fn checkpoint(stack: &Stack, scope: &Scope, out: &Path) -> Result<Valu
     tokio::fs::write(out.join(INVENTORY), &inventory_text)
         .await
         .map_err(|e| fail(format!("{INVENTORY}: {e}")))?;
-    let streams = stream_findings(&state.streams, &by_uuid);
-    for s in streams.iter().filter(|s| s["status"] == "ahead") {
-        reasons.push(format!(
-            "stream {} is ahead of its source table",
-            s["stream_id"].as_str().unwrap_or_default()
-        ));
-    }
+    let streams = state.streams.verify(scope, &by_uuid);
+    reasons.extend(streams.issues);
     let broken = !reasons.is_empty();
     for (txn, table, st) in &state.unresolved {
         reasons.push(format!("write {txn} on {table} is {st}"));
@@ -452,7 +417,8 @@ pub async fn checkpoint(stack: &Stack, scope: &Scope, out: &Path) -> Result<Valu
         "unresolved_operations": state.unresolved.iter().map(|(t, n, s)| {
             json!({"txn_id": t, "table": n, "state": s})
         }).collect::<Vec<_>>(),
-        "streams": streams,
+        "streams": streams.cursors,
+        "stream_batches": streams.batches,
         "elapsed_ms": started.elapsed().as_millis() as u64,
     });
     let text = serde_json::to_string_pretty(&manifest).map_err(|e| fail(e.to_string()))?;
@@ -483,34 +449,6 @@ mod tests {
         assert!(!s.contains("salesx.orders"));
         assert!(!s.contains("writes.t2"));
         assert_eq!(Scope::from_json(&s.to_json()), s);
-    }
-
-    #[test]
-    fn a_stream_ahead_of_its_source_is_found() {
-        let tables = BTreeMap::from([("u1".to_owned(), vec![1, 2])]);
-        let streams = vec![
-            ("s1".into(), "u1".into(), Some(2)),
-            ("s2".into(), "u1".into(), Some(9)),
-            ("s3".into(), "u1".into(), None),
-            ("s4".into(), "other".into(), Some(9)),
-        ];
-        let got: Vec<_> = stream_findings(&streams, &tables)
-            .iter()
-            .map(|s| {
-                (
-                    s["stream_id"].as_str().unwrap().to_owned(),
-                    s["status"].as_str().unwrap().to_owned(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            got,
-            [
-                ("s1".into(), "ok".into()),
-                ("s2".into(), "ahead".into()),
-                ("s3".into(), "ok".into())
-            ]
-        );
     }
 
     #[test]

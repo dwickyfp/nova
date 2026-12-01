@@ -267,3 +267,10 @@ an obsolete discovery assertion for SHOW TASKS. It was updated. The
 delivered workspace, role-revocation, overlap, stream, and lock-contention
 cases run in the pull request's engine and disposable catalog-stack jobs.
 Graph dependencies and dynamic refresh have separate acceptance work.
+
+Migration 0020 adds task graph membership and occurrences. A private PG17
+transaction exercised a five-node graph with two parallel branches, a join
+and a finalizer. It produced one receipt per node and preserved the root
+state when listing children. The Flight fixture exercises successful and
+failed branches, dependency edits, cycle detection, root-only execution
+and dropping dependents. Run the complete catalog-stack gate after PR4.

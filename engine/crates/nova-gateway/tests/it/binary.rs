@@ -2874,6 +2874,17 @@ mod iceberg_stack {
         }
         let schema = format!("{db}.{WRITE_NS}");
         let name = format!("{schema}.nightly");
+        let mut grants = vec![serde_json::json!({"privilege":"create task","on":schema})];
+        for task in [
+            "nightly",
+            "left_step",
+            "right_step",
+            "joined",
+            "finish",
+            "second_root",
+        ] {
+            grants.push(serde_json::json!({"kind":"task","privilege":"ownership","on":format!("{schema}.{task}")}));
+        }
         let settings = serde_json::json!({
             "listen":"127.0.0.1:0",
             "databases":[{"name":db,"iceberg":{"uri":read.uri,"warehouse":read.warehouse,"credential":read.credential,
@@ -2881,7 +2892,7 @@ mod iceberg_stack {
                 "ddl_credential":write.credential,"engine_db":stack.engine_db_config()}}],
             "users":[{"name":"owner","salt":"0a0b","password_sha256":password_hash("0a0b","owner-pw"),"default_role":"builder","roles":["builder"]},
                 {"name":"operator","salt":"0e0f","password_sha256":password_hash("0e0f","operator-pw"),"default_role":"ops","roles":["ops"]}],
-            "roles":[{"name":"builder","grants":[],"privileges":[{"privilege":"create task","on":schema},{"kind":"task","privilege":"ownership","on":name}]},
+            "roles":[{"name":"builder","grants":[],"privileges":grants},
                 {"name":"ops","grants":[],"privileges":[{"kind":"task","privilege":"operate","on":name}]}]
         });
         let dir = dir();
@@ -2993,6 +3004,7 @@ mod iceberg_stack {
             .unwrap();
         let mut owner = FlightSqlServiceClient::new(channel);
         owner.handshake("owner", "owner-pw").await.unwrap();
+        task_graph(&mut owner, &pg, &schema).await;
         query(&mut owner, &format!("DROP TASK {name}"))
             .await
             .unwrap();
@@ -3004,6 +3016,78 @@ mod iceberg_stack {
         );
         drop(child);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    async fn task_graph(
+        owner: &mut FlightSqlServiceClient<Channel>,
+        pg: &tokio_postgres::Client,
+        schema: &str,
+    ) {
+        let root = format!("{schema}.nightly");
+        let left = format!("{schema}.left_step");
+        let right = format!("{schema}.right_step");
+        let joined = format!("{schema}.joined");
+        let finish = format!("{schema}.finish");
+        let other = format!("{schema}.second_root");
+        for sql in [
+            format!("CREATE OR REPLACE TASK {root} SCHEDULE = EVERY 1 DAY AS SELECT 1"),
+            format!("CREATE TASK {left} AFTER {root} AS SELECT 1"),
+            format!("CREATE TASK {right} AFTER {root} AS SELECT 1"),
+            format!("CREATE TASK {joined} AFTER {left} AS SELECT 1"),
+            format!("ALTER TASK {joined} ADD AFTER {right}"),
+            format!("ALTER TASK {joined} REMOVE AFTER {left}"),
+            format!("ALTER TASK {joined} ADD AFTER {left}"),
+            format!("CREATE TASK {finish} FINALIZER_OF = {root} AS SELECT 1"),
+            format!("CREATE TASK {other} SCHEDULE = EVERY 1 DAY AS SELECT 1"),
+        ] {
+            query(owner, &sql).await.unwrap();
+        }
+        for sql in [
+            format!("ALTER TASK {left} ADD AFTER {joined}"),
+            format!("ALTER TASK {joined} ADD AFTER {other}"),
+            format!("EXECUTE TASK {left}"),
+            format!("DROP TASK {root}"),
+        ] {
+            assert_eq!(nova_code(owner, &sql).await, "NOVA_INVALID_PROPERTY");
+        }
+        for fail in [false, true] {
+            if fail {
+                query(
+                    owner,
+                    &format!(
+                        "CREATE OR REPLACE TASK {left} AFTER {root} AS SELECT CAST('fail' AS INT)"
+                    ),
+                )
+                .await
+                .unwrap();
+            }
+            let rows = query(owner, &format!("EXECUTE TASK {root}")).await.unwrap();
+            let id = rows[0].split('|').next_back().unwrap();
+            let states = tokio::time::timeout(std::time::Duration::from_secs(45),async {
+                loop {
+                    let rows = pg.query("SELECT o.object_name,r.state FROM nova_engine.engine_task_runs r JOIN nova_engine.engine_objects o ON o.object_id=r.task_id WHERE graph_run_id=$1::text::uuid ORDER BY o.object_name",&[&id]).await.unwrap();
+                    let states: Vec<(String,String)> = rows.iter().map(|r|(r.get(0),r.get(1))).collect();
+                    if states.len()==5 && states.iter().all(|(_,s)|s!="running" && s!="pending"){break states;}
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            }).await.expect("graph did not settle");
+            let expected = if fail {
+                ["skipped", "skipped", "failed", "succeeded", "succeeded"]
+            } else {
+                ["succeeded"; 5]
+            };
+            assert_eq!(
+                states.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>(),
+                expected
+            );
+            if !fail {
+                let valid:bool=pg.query_one("SELECT bool_and(p.finished_at <= r.started_at) FROM nova_engine.engine_task_runs r JOIN nova_engine.engine_task_runs p ON p.graph_run_id=r.graph_run_id AND p.task_id=ANY(r.required_tasks) WHERE r.graph_run_id=$1::text::uuid",&[&id]).await.unwrap().get(0);
+                assert!(valid);
+            }
+        }
+        for name in [finish, joined, left, right, other] {
+            query(owner, &format!("DROP TASK {name}")).await.unwrap();
+        }
     }
 
     /// An `INSERT` that reads a stream consumes the range it read

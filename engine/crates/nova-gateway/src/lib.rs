@@ -56,6 +56,7 @@ pub const MIGRATIONS: &[&str] = &[
     "nova-gateway/0017_stream_batches.sql",
     "nova-gateway/0018_gateway_queries.sql",
     "nova-gateway/0019_tasks.sql",
+    "nova-gateway/0020_task_graphs.sql",
 ];
 
 pub use auth::{Authenticator, Principal};

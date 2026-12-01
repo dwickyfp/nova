@@ -59,8 +59,20 @@ pub(super) async fn insert_definition(
     id: &str,
     task: &NewTask,
 ) -> Result<()> {
+    graphs::check_trigger(
+        &task.after,
+        task.finalizer_of.as_deref(),
+        task.schedule.is_some(),
+        !task.when_streams.is_empty(),
+    )?;
     let bindings = serde_json::to_value(&task.bindings).map_err(|_| unreadable())?;
-    for source in task.when_streams.iter().chain(task.bindings.values()) {
+    for source in task
+        .when_streams
+        .iter()
+        .chain(task.bindings.values())
+        .chain(task.after.iter())
+        .chain(task.finalizer_of.iter())
+    {
         if tx
             .query_opt(&format!("SELECT 1 FROM {objects} WHERE object_id=$1::text::uuid AND dropped_at IS NULL FOR SHARE"), &[source])
             .await
@@ -81,13 +93,13 @@ pub(super) async fn insert_definition(
         .collect();
     let sql = format!("INSERT INTO {tasks} AS existing
         (task_id, owner_principal, run_role, body, body_bindings, schedule_kind, every_seconds, cron_expression, cron_timezone,
-         when_stream_ids, when_connectives, overlap, retries, timeout_seconds, service_purpose, state)
-        VALUES ($1::text::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10::text[]::uuid[],$11,$12,$13,$14,$15,'suspended')
+         when_stream_ids, when_connectives, overlap, retries, timeout_seconds, service_purpose, state, after_ids, finalizer_of)
+        VALUES ($1::text::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10::text[]::uuid[],$11,$12,$13,$14,$15,'suspended',$16::text[]::uuid[],$17::text::uuid)
         ON CONFLICT (task_id) DO UPDATE SET owner_principal=EXCLUDED.owner_principal,run_role=EXCLUDED.run_role,
           body=EXCLUDED.body, body_bindings=EXCLUDED.body_bindings,schedule_kind=EXCLUDED.schedule_kind,every_seconds=EXCLUDED.every_seconds,
           cron_expression=EXCLUDED.cron_expression,cron_timezone=EXCLUDED.cron_timezone,when_stream_ids=EXCLUDED.when_stream_ids,
           when_connectives=EXCLUDED.when_connectives,overlap=EXCLUDED.overlap,retries=EXCLUDED.retries,timeout_seconds=EXCLUDED.timeout_seconds,
-          service_purpose=EXCLUDED.service_purpose,state='suspended',next_run_at=NULL,revision=existing.revision+1");
+          after_ids=EXCLUDED.after_ids,finalizer_of=EXCLUDED.finalizer_of,service_purpose=EXCLUDED.service_purpose,state='suspended',next_run_at=NULL,revision=existing.revision+1");
     tx.execute(
         &sql,
         &[
@@ -106,18 +118,20 @@ pub(super) async fn insert_definition(
             &(task.retries as i32),
             &task.timeout.map(|d| d.as_secs() as i64),
             &task.service_purpose,
+            &task.after,
+            &task.finalizer_of,
         ],
     )
     .await
     .map_err(pg)?;
-    Ok(())
+    graphs::validate(tx, objects, tasks, id).await
 }
 
 impl ObjectCatalog {
     pub(super) fn tasks(&self) -> String {
         format!("{}.engine_tasks", self.schema)
     }
-    fn runs(&self) -> String {
+    pub(super) fn runs(&self) -> String {
         format!("{}.engine_task_runs", self.schema)
     }
 
@@ -129,6 +143,15 @@ impl ObjectCatalog {
         let sql = format!(
             "SELECT t.*, o.object_id::text AS id, o.object_name, o.schema_name, o.owner_role, o.comment, o.created_at,
                     last.state AS last_state, last.scheduled_at AS last_at,
+                    (WITH RECURSIVE ancestors(id) AS (
+                        SELECT t.task_id UNION SELECT parent.id FROM ancestors a
+                        JOIN {tasks} n ON n.task_id=a.id
+                        CROSS JOIN LATERAL unnest(array_remove(n.after_ids || ARRAY[n.finalizer_of], NULL)) parent(id)
+                    ) SELECT n.state FROM ancestors a JOIN {tasks} n ON n.task_id=a.id
+                      WHERE cardinality(n.after_ids)=0 AND n.finalizer_of IS NULL) AS root_state,
+                    (SELECT string_agg(format('%I.%I.%I', p.database_name,p.schema_name,p.object_name), ', ' ORDER BY b.pos)
+                     FROM unnest(t.after_ids) WITH ORDINALITY b(id,pos) JOIN {objects} p ON p.object_id=b.id) AS predecessors,
+                    (SELECT format('%I.%I.%I',p.database_name,p.schema_name,p.object_name) FROM {objects} p WHERE p.object_id=t.finalizer_of) AS finalizer_name,
                     ARRAY(SELECT CASE WHEN s.dropped_at IS NULL THEN quote_ident(s.database_name)||'.'||quote_ident(s.schema_name)||'.'||quote_ident(s.object_name) END
                     FROM unnest(t.when_stream_ids) WITH ORDINALITY b(id, pos) LEFT JOIN {objects} s ON s.object_id=b.id ORDER BY b.pos) AS stream_names
              FROM {tasks} t JOIN {objects} o ON t.task_id=o.object_id
@@ -182,13 +205,15 @@ impl ObjectCatalog {
                     owner_role: row.get("owner_role"),
                     owner_principal: row.get("owner_principal"),
                     run_role: row.get("run_role"),
-                    state: match row.get("state") {
+                    state: match row.get("root_state") {
                         "started" => TaskState::Started,
                         "suspended" => TaskState::Suspended,
                         _ => return Err(unreadable()),
                     },
                     schedule: schedule(row)?.as_ref().map(schedule_text),
                     condition,
+                    after: row.get("predecessors"),
+                    finalizer_of: row.get("finalizer_name"),
                     overlap: Overlap::parse(row.get("overlap")).ok_or_else(unreadable)?,
                     retries: row.get::<_, i32>("retries") as u32,
                     timeout_seconds: row
@@ -231,11 +256,13 @@ impl ObjectCatalog {
     }
 
     pub async fn drop_task(&self, old: &Object) -> Result<()> {
-        let (objects, runs) = (self.objects(), self.runs());
+        let (objects, runs, tasks) = (self.objects(), self.runs(), self.tasks());
         self.serializable(|tx| {
-            let (objects, runs, old) = (objects.clone(), runs.clone(), old.clone());
+            let (objects, runs, old, tasks) = (objects.clone(), runs.clone(), old.clone(), tasks.clone());
             Box::pin(async move {
                 check_object(tx, &objects, &old).await?;
+                let sql = format!("SELECT 1 FROM {tasks} t JOIN {objects} o ON o.object_id=t.task_id WHERE o.dropped_at IS NULL AND (after_ids @> ARRAY[$1::text::uuid] OR finalizer_of=$1::text::uuid) LIMIT 1");
+                if tx.query_opt(&sql,&[&old.id]).await.map_err(pg)?.is_some() { return Err(graphs::invalid("drop dependent tasks first")); }
                 retire(tx, &objects, &runs, &old.id).await
             })
         })
@@ -255,7 +282,7 @@ impl ObjectCatalog {
             Box::pin(async move {
                 check_object(tx, &objects, &old).await?;
                 let id = &old.id;
-                let sql = format!("SELECT *, cardinality(when_stream_ids) AS conditions, clock_timestamp() AS db_now FROM {tasks} WHERE task_id=$1::text::uuid FOR UPDATE");
+                let sql = format!("SELECT *, after_ids::text[] AS predecessors, finalizer_of::text AS finalizer, cardinality(when_stream_ids) AS conditions, clock_timestamp() AS db_now FROM {tasks} WHERE task_id=$1::text::uuid FOR UPDATE");
                 let row = tx.query_one(&sql, &[id]).await.map_err(pg)?;
                 let mut started: bool = row.get::<_, &str>("state") == "started";
                 let mut next: Option<SystemTime> = row.get("next_run_at");
@@ -265,7 +292,22 @@ impl ObjectCatalog {
                 let mut overlap: String = row.get("overlap");
                 let mut retries: i32 = row.get("retries");
                 let mut timeout: Option<i64> = row.get("timeout_seconds");
+                let mut after: Vec<String> = row.get("predecessors");
+                let mut finalizer: Option<String> = row.get("finalizer");
                 match change {
+                    TaskChange::Resume | TaskChange::Suspend if !after.is_empty() || finalizer.is_some() => return Err(graphs::invalid("RESUME and SUSPEND apply to the graph root")),
+                    TaskChange::AddAfter(ids) => {
+                        for parent in ids {
+                            if after.contains(&parent) {return Err(graphs::invalid("the task already has this predecessor"));}
+                            after.push(parent);
+                        }
+                    }
+                    TaskChange::RemoveAfter(ids) => {
+                        for parent in ids {
+                            let pos = after.iter().position(|id| id == &parent).ok_or_else(|| graphs::invalid("the task has no such predecessor"))?;
+                            after.remove(pos);
+                        }
+                    }
                     TaskChange::Resume if started => return Ok(()),
                     TaskChange::Resume => {
                         started = true;
@@ -276,6 +318,7 @@ impl ObjectCatalog {
                         next = None;
                     }
                     TaskChange::Set(s) => {
+                        if let Some(parent) = s.finalizer_of { finalizer = parent; }
                         if let Some(v) = s.schedule {
                             timing = v;
                             reset = true;
@@ -294,9 +337,8 @@ impl ObjectCatalog {
                         }
                     }
                 }
-                if timing.is_none() && row.get::<_, i32>("conditions") == 0 {
-                    return Err(NovaError::new(ErrorCode::InvalidProperty, "a root task needs SCHEDULE or WHEN"));
-                }
+                graphs::check_trigger(&after, finalizer.as_deref(), timing.is_some(), row.get::<_, i32>("conditions") > 0)?;
+                if !after.is_empty() || finalizer.is_some() {started=false; next=None;}
                 if reset && started {
                     let now: SystemTime = row.get("db_now");
                     next = Some(
@@ -310,7 +352,7 @@ impl ObjectCatalog {
                 }
                 let f = ScheduleFields::from(timing.as_ref());
                 let sql = format!("UPDATE {tasks} SET state=$2,next_run_at=$3,schedule_kind=$4,every_seconds=$5,cron_expression=$6,cron_timezone=$7,
-                    overlap=$8,retries=$9,timeout_seconds=$10,revision=revision+1 WHERE task_id=$1::text::uuid");
+                    overlap=$8,retries=$9,timeout_seconds=$10,after_ids=$11::text[]::uuid[],finalizer_of=$12::text::uuid,revision=revision+1 WHERE task_id=$1::text::uuid");
                 tx.execute(
                     &sql,
                     &[
@@ -324,10 +366,13 @@ impl ObjectCatalog {
                         &overlap,
                         &retries,
                         &timeout,
+                        &after,
+                        &finalizer,
                     ],
                 )
                 .await
                 .map_err(pg)?;
+                graphs::validate(tx, &objects, &tasks, id).await?;
                 cancel_pending(tx, &runs, id).await?;
                 let sql = format!("UPDATE {objects} SET revision=revision+1,altered_at=now(),comment=$2 WHERE object_id=$1::text::uuid");
                 tx.execute(&sql, &[id, &comment]).await.map_err(pg)?;
@@ -343,20 +388,24 @@ impl ObjectCatalog {
         let task_id = &object.id;
         check_object(&tx, &self.objects(), object).await?;
         let sql = format!(
-            "SELECT revision, overlap, owner_principal, run_role, clock_timestamp() AS scheduled_at
+            "SELECT revision, overlap, owner_principal, run_role, (cardinality(after_ids)>0 OR finalizer_of IS NOT NULL) AS child, clock_timestamp() AS scheduled_at
             FROM {} WHERE task_id=$1::text::uuid FOR UPDATE",
             self.tasks()
         );
         let row = tx.query_one(&sql, &[task_id]).await.map_err(pg)?;
-        let id = enqueue(
-            &tx,
-            &self.runs(),
-            task_id,
-            row.get("scheduled_at"),
-            &row,
-            Some(actor),
-        )
-        .await?;
+        if row.get::<_, bool>("child") {
+            return Err(graphs::invalid("EXECUTE TASK starts at the graph root"));
+        }
+        let id = self
+            .enqueue(
+                &tx,
+                &self.runs(),
+                task_id,
+                row.get("scheduled_at"),
+                &row,
+                Some(actor),
+            )
+            .await?;
         tx.commit().await.map_err(pg)?;
         Ok(id)
     }
@@ -364,46 +413,50 @@ impl ObjectCatalog {
 
 /// The caller locks the task row first. That lock serializes admission to
 /// a task across concurrent manual requests, ticks, and gateway instances.
-async fn enqueue(
-    tx: &Transaction<'_>,
-    runs: &str,
-    task: &str,
-    due: SystemTime,
-    definition: &Row,
-    actor: Option<&str>,
-) -> Result<String> {
-    let id = uuid::Uuid::now_v7().to_string();
-    let skip = definition.get::<_, &str>("overlap") == "skip";
-    let trigger = if actor.is_some() {
-        "execute"
-    } else {
-        "schedule"
-    };
-    let sql = format!("INSERT INTO {runs}
-        (run_id, task_id, task_revision, scheduled_at, trigger, state, finished_at, reason, owner_principal, run_role, requested_by)
+impl ObjectCatalog {
+    async fn enqueue(
+        &self,
+        tx: &Transaction<'_>,
+        runs: &str,
+        task: &str,
+        due: SystemTime,
+        definition: &Row,
+        actor: Option<&str>,
+    ) -> Result<String> {
+        let id = uuid::Uuid::now_v7().to_string();
+        let skip = definition.get::<_, &str>("overlap") == "skip";
+        let trigger = if actor.is_some() {
+            "execute"
+        } else {
+            "schedule"
+        };
+        let sql = format!("INSERT INTO {runs}
+        (run_id, task_id, task_revision, scheduled_at, trigger, state, finished_at, reason, owner_principal, run_role, requested_by, graph_run_id, graph_root_id)
         SELECT $1::text::uuid, $2::text::uuid, $3, $4, $5,
                CASE WHEN skip THEN 'skipped' ELSE 'pending' END,
                CASE WHEN skip THEN clock_timestamp() END,
-               CASE WHEN skip THEN 'overlap' END, $6, $7, $8
-        FROM (SELECT $9::bool AND EXISTS(SELECT 1 FROM {runs} WHERE task_id=$2::text::uuid AND state IN ('pending','running')) AS skip) decision
+               CASE WHEN skip THEN 'overlap' END, $6, $7, $8, $1::text::uuid, $2::text::uuid
+        FROM (SELECT $9::bool AND EXISTS(SELECT 1 FROM {runs} WHERE coalesce(graph_root_id,task_id)=$2::text::uuid AND state IN ('pending','running')) AS skip) decision
         ON CONFLICT (task_id, scheduled_at) WHERE trigger='schedule' DO NOTHING");
-    tx.execute(
-        &sql,
-        &[
-            &id,
-            &task,
-            &definition.get::<_, i64>("revision"),
-            &due,
-            &trigger,
-            &definition.get::<_, &str>("owner_principal"),
-            &definition.get::<_, &str>("run_role"),
-            &actor,
-            &skip,
-        ],
-    )
-    .await
-    .map_err(pg)?;
-    Ok(id)
+        tx.execute(
+            &sql,
+            &[
+                &id,
+                &task,
+                &definition.get::<_, i64>("revision"),
+                &due,
+                &trigger,
+                &definition.get::<_, &str>("owner_principal"),
+                &definition.get::<_, &str>("run_role"),
+                &actor,
+                &skip,
+            ],
+        )
+        .await
+        .map_err(pg)?;
+        self.snapshot_children(tx, &id).await?;
+        Ok(id)
+    }
 }
 
 async fn check_object(tx: &Transaction<'_>, objects: &str, old: &Object) -> Result<()> {
@@ -477,7 +530,7 @@ impl ObjectCatalog {
                 .following(DateTime::<Utc>::from(due), now.into())
                 .ok_or_else(unreadable)?
                 .into();
-            enqueue(&tx, &runs, id, due, row, None).await?;
+            self.enqueue(&tx, &runs, id, due, row, None).await?;
             tx.execute(
                 &format!("UPDATE {tasks} SET next_run_at=$2 WHERE task_id=$1::text::uuid"),
                 &[&id, &next],
@@ -505,10 +558,18 @@ impl ObjectCatalog {
         let sql = format!("UPDATE {runs} r SET state='cancelled',finished_at=clock_timestamp(),reason='task definition changed'
             FROM {tasks} t JOIN {objects} o ON o.object_id=t.task_id WHERE r.task_id=t.task_id AND r.state='pending' AND (r.task_revision<>t.revision OR o.dropped_at IS NOT NULL) AND o.database_name=$1");
         tx.execute(&sql, &[&database]).await.map_err(pg)?;
-        let sql = format!("SELECT t.*, t.task_id::text AS task_object, t.when_stream_ids::text[] AS streams, r.run_id::text AS id FROM {runs} r
+        self.skip_blocked_children(&tx, database).await?;
+        let sql = format!("SELECT t.*, t.task_id::text AS task_object, t.when_stream_ids::text[] AS streams, r.run_id::text AS id, r.trigger FROM {runs} r
             JOIN {tasks} t ON t.task_id=r.task_id JOIN {objects} o ON o.object_id=t.task_id WHERE o.database_name=$1
             AND o.dropped_at IS NULL AND t.revision=r.task_revision AND r.state='pending'
-            AND (t.overlap<>'queue' OR NOT EXISTS(SELECT 1 FROM {runs} active WHERE active.task_id=t.task_id AND active.state='running'))
+            AND NOT EXISTS (
+                SELECT 1 FROM unnest(r.required_tasks) AS dep(id)
+                LEFT JOIN {runs} p ON p.task_id=dep.id AND p.graph_run_id=r.graph_run_id
+                WHERE p.state IS NULL OR (p.state<>'succeeded' AND NOT(r.is_finalizer AND p.state='skipped' AND p.task_id<>r.graph_root_id)))
+            AND (r.trigger='graph' OR t.overlap<>'queue' OR NOT EXISTS(
+                SELECT 1 FROM {runs} open JOIN {runs} prior ON prior.run_id=coalesce(open.graph_run_id,open.run_id)
+                WHERE coalesce(open.graph_root_id,open.task_id)=t.task_id AND open.state IN ('pending','running')
+                AND prior.run_id<>r.run_id AND (prior.attempt>0 OR (prior.scheduled_at,prior.run_id)<(r.scheduled_at,r.run_id))))
             ORDER BY r.scheduled_at,r.run_id LIMIT 1 FOR UPDATE OF t,r SKIP LOCKED");
         let row = tx.query_opt(&sql, &[&database]).await.map_err(pg)?;
         let Some(row) = row else {
@@ -521,7 +582,7 @@ impl ObjectCatalog {
             "SELECT EXISTS(SELECT 1 FROM {runs} a JOIN {runs} b USING(task_id) WHERE a.state='running' AND b.run_id=$1::text::uuid)"
         );
         let busy: bool = tx.query_one(&sql, &[&id]).await.map_err(pg)?.get(0);
-        if busy && overlap != "allow" {
+        if busy && overlap != "allow" && row.get::<_, &str>("trigger") != "graph" {
             if overlap == "skip" {
                 let sql = format!(
                     "UPDATE {runs} SET state='skipped',finished_at=clock_timestamp(),reason='overlap' WHERE run_id=$1::text::uuid"
