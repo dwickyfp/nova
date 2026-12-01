@@ -678,6 +678,113 @@ impl ObjectCatalog {
         .await
     }
 
+    /// Replaces the definition, output columns and sources of the live
+    /// view `id` at `revision`, in one transaction: the view keeps its
+    /// object ID, so its grants, owner and the views that read it stay
+    /// bound. The invalid mark is cleared. A source that is not live is
+    /// `NOVA_OBJECT_NOT_FOUND`; a source that is the view or reads it,
+    /// directly or not, is `NOVA_DEPENDENT_OBJECTS` (a view cannot read
+    /// itself).
+    pub async fn replace_view(
+        &self,
+        id: &str,
+        revision: i64,
+        definition: &str,
+        columns: &serde_json::Value,
+        sources: &[String],
+        comment: Option<&str>,
+    ) -> Result<Object> {
+        let objects = self.objects();
+        let dependencies = self.dependencies();
+        self.serializable(|tx| {
+            let (objects, dependencies) = (objects.clone(), dependencies.clone());
+            let id = id.to_string();
+            let definition = definition.to_string();
+            let columns = columns.clone();
+            let sources = sources.to_vec();
+            let comment = comment.map(str::to_string);
+            Box::pin(async move {
+                let current = locked_live(tx, &objects, &id).await?;
+                if current.revision != revision || current.kind != Kind::View {
+                    return Err(conflict());
+                }
+                for source in &sources {
+                    let live = tx
+                        .query_opt(
+                            &format!(
+                                "SELECT 1 FROM {objects} WHERE object_id = $1::text::uuid \
+                                 AND dropped_at IS NULL FOR SHARE"
+                            ),
+                            &[source],
+                        )
+                        .await
+                        .map_err(pg)?;
+                    if live.is_none() {
+                        return Err(not_found("a source of the view"));
+                    }
+                }
+                // The view and every view that reads it, directly or not:
+                // none of them may become a source.
+                let readers: Vec<String> = tx
+                    .query(
+                        &format!(
+                            "WITH RECURSIVE dep(id) AS ( \
+                               SELECT $1::text::uuid \
+                               UNION SELECT d.view_id FROM {dependencies} d JOIN dep ON d.source_id = dep.id) \
+                             SELECT id::text FROM dep"
+                        ),
+                        &[&id],
+                    )
+                    .await
+                    .map_err(pg)?
+                    .iter()
+                    .map(|r| r.get::<_, String>(0))
+                    .collect();
+                if sources.iter().any(|s| {
+                    readers
+                        .iter()
+                        .any(|r| uuid::Uuid::parse_str(s).ok() == uuid::Uuid::parse_str(r).ok())
+                }) {
+                    return Err(NovaError::new(
+                        ErrorCode::DependentObjects,
+                        format!("view {} cannot read itself", current.name),
+                    )
+                    .with_hint("a view's query may not read the view or a view that reads it"));
+                }
+                tx.execute(
+                    &format!("DELETE FROM {dependencies} WHERE view_id = $1::text::uuid"),
+                    &[&id],
+                )
+                .await
+                .map_err(pg)?;
+                for source in &sources {
+                    tx.execute(
+                        &format!(
+                            "INSERT INTO {dependencies} (view_id, source_id) \
+                             VALUES ($1::text::uuid, $2::text::uuid) ON CONFLICT DO NOTHING"
+                        ),
+                        &[&id, source],
+                    )
+                    .await
+                    .map_err(pg)?;
+                }
+                let row = tx
+                    .query_one(
+                        &format!(
+                            "UPDATE {objects} SET definition = $2, columns = $3, comment = $4, \
+                               invalid_reason = NULL, altered_at = now(), revision = revision + 1 \
+                             WHERE object_id = $1::text::uuid RETURNING {COLUMNS}"
+                        ),
+                        &[&id, &definition, &columns, &comment],
+                    )
+                    .await
+                    .map_err(pg)?;
+                read(&row)
+            })
+        })
+        .await
+    }
+
     /// Drops the live object `id` at `revision`, keeping its row for
     /// UNDROP; `metadata_location` is a table's current metadata file.
     /// While live views read it, RESTRICT is `NOVA_DEPENDENT_OBJECTS`

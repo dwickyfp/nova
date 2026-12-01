@@ -166,6 +166,14 @@ pub trait TableDdl: Debug + Send + Sync {
         Err(unsupported("CREATE VIEW"))
     }
 
+    /// Replaces the live view `view` with `new` in one metadata commit: it
+    /// keeps its object ID, so its grants, owner and the views that read
+    /// it stay bound. `NOVA_OBJECT_NOT_FOUND` if no view has the name.
+    async fn replace_view(&self, view: &TableReference, new: &super::views::NewView) -> Result<()> {
+        let _ = (view, new);
+        Err(unsupported("CREATE OR REPLACE VIEW"))
+    }
+
     /// The view named `name`, if there is one.
     async fn view(&self, name: &TableReference) -> Result<Option<super::views::ViewDefinition>> {
         let _ = name;

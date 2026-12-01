@@ -439,9 +439,6 @@ impl NovaSession {
         if *secure {
             return Err(unsupported("SECURE VIEW"));
         }
-        if c.or_replace {
-            return Err(unsupported("CREATE OR REPLACE VIEW"));
-        }
         let reference = self.full_name(&c.name)?;
         self.authorize(
             policy::Privilege::Create,
@@ -456,6 +453,15 @@ impl NovaSession {
                 format!("the database of view {reference} does not take DDL"),
             ));
         };
+        // OR REPLACE of an existing view replaces it in place, which needs
+        // OWNERSHIP of it; without one it creates the view.
+        let replace = c.or_replace && hook.view(&reference).await?.is_some();
+        if replace {
+            self.authorize(
+                policy::Privilege::Ownership,
+                &policy::Securable::Table(reference.clone()),
+            )?;
+        }
         let mut comment = None;
         for p in properties {
             match (p.key.as_str(), &p.value) {
@@ -537,6 +543,9 @@ impl NovaSession {
             owner_role: self.role.clone(),
             comment,
         };
+        if replace {
+            return hook.replace_view(&reference, &new).await;
+        }
         match hook.create_view(&reference, &new).await {
             Err(e) if e.code == ErrorCode::ObjectExists && c.if_not_exists => {
                 self.leave_notice(format!(

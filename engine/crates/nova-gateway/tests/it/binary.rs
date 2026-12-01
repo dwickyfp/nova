@@ -1360,6 +1360,57 @@ mod iceberg_stack {
             "NOVA_OBJECT_NOT_FOUND"
         );
 
+        // DDL-002: CREATE OR REPLACE VIEW swaps in one metadata commit; a
+        // reader concurrent with the swaps sees the old or the new view, never
+        // an error or a mix.
+        let rv = format!("{m}_rv");
+        query(cy, &format!("create or replace view {rv} as select 1 as a"))
+            .await
+            .unwrap();
+        let rv_id = objects.get(&name(&rv)).await.unwrap().unwrap().id;
+        let reader = {
+            let channel = channel.clone();
+            let rv = rv.clone();
+            tokio::spawn(async move {
+                let mut c = FlightSqlServiceClient::new(channel);
+                c.handshake("cy", "cy-pw").await.unwrap();
+                let mut seen = std::collections::BTreeSet::new();
+                for _ in 0..40 {
+                    let rows = query(&mut c, &format!("select a from {rv}")).await.unwrap();
+                    assert!(rows == ["1"] || rows == ["2"], "{rows:?}");
+                    seen.insert(rows[0].clone());
+                }
+                seen
+            })
+        };
+        for i in 0..20 {
+            let a = if i % 2 == 0 { 2 } else { 1 };
+            query(
+                cy,
+                &format!("create or replace view {rv} as select {a} as a"),
+            )
+            .await
+            .unwrap();
+        }
+        let seen = reader.await.unwrap();
+        assert!(!seen.is_empty());
+        // The view kept its object ID through every swap.
+        assert_eq!(objects.get(&name(&rv)).await.unwrap().unwrap().id, rv_id);
+        assert_eq!(
+            query(cy, &format!("select a from {rv}")).await,
+            Ok(vec!["1".into()])
+        );
+        // A role without OWNERSHIP of the view changes nothing.
+        assert_eq!(
+            nova_code(
+                bob,
+                &format!("create or replace view {rv} as select 3 as a")
+            )
+            .await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        query(cy, &format!("drop view {rv}")).await.unwrap();
+
         // DDL-009: UNDROP restores the table, its data and its grants within
         // its retention; a role without CREATE on the schema changes nothing.
         let undrop = format!("undrop table {m}");
@@ -1696,6 +1747,7 @@ mod iceberg_stack {
         // table outside it.
         let sch = format!("{made}_s");
         let (sa, sv) = (format!("lake.{sch}.a"), format!("{m}_sv"));
+        let rv = format!("{m}_rv");
         let (v, v2, w, vt, r) = (
             format!("{m}_v"),
             format!("{m}_v2"),
@@ -1735,13 +1787,14 @@ mod iceberg_stack {
                 {"name": "reader", "grants": []},
                 {"name": "builder", "grants": [{"table": m}, {"table": q}, {"table": v},
                                                {"table": v2}, {"table": w}, {"table": r},
-                                               {"table": vt}, {"table": sa}, {"table": sv}],
+                                               {"table": vt}, {"table": sa}, {"table": sv}, {"table": rv}],
                  "privileges": [{"privilege": "create", "on": format!("lake.{WRITE_NS}")},
                                 {"privilege": "create", "on": "lake"},
                                 {"privilege": "create", "on": format!("lake.{sch}")},
                                 {"privilege": "ownership", "on": format!("lake.{sch}")},
                                 {"privilege": "ownership", "on": sa},
                                 {"privilege": "ownership", "on": sv},
+                                {"privilege": "ownership", "on": rv},
                                 {"privilege": "ownership", "on": m},
                                 {"privilege": "ownership", "on": p},
                                 {"privilege": "ownership", "on": q},

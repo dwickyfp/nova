@@ -191,9 +191,19 @@ instead of silently changing its result type.
   the view. A view that no longer returns its recorded types fails with
   `NOVA_TYPE_MISMATCH` and is marked invalid. `DROP` of an object a view
   reads is `NOVA_DEPENDENT_OBJECTS` unless `CASCADE`, which drops those
-  views too. `OR REPLACE`, `SECURE`, column comments, views of another
-  database or of `information_schema`, and `AT`/`BEFORE` in a view are
+  views too. `SECURE`, column comments, views of another database or of
+  `information_schema`, and `AT`/`BEFORE` in a view are
   `NOVA_FEATURE_UNSUPPORTED`.
+- `CREATE OR REPLACE VIEW` replaces an existing view in place, in one
+  metadata commit: a concurrent reader sees the old or the new view. The
+  view keeps its object ID, so its grants, its owner and the views that
+  read it stay bound. This differs from Snowflake, where a replaced view
+  is a new object without its grants, and it is intentional. Replacing
+  needs `CREATE` on the schema and `OWNERSHIP` of the view; without a view
+  of that name it creates one. The new columns are fixed like a new
+  view's: views that read it and no longer fit become invalid
+  (NSQL-DDL-019), and a replaced invalid view is valid again. A view may
+  not read itself or a view that reads it (`NOVA_DEPENDENT_OBJECTS`).
 - Known limits: `UNDROP TABLE` restores the table only; views that `DROP
   ... CASCADE` dropped with it stay dropped and must be created again. An
   invalid view is reported as `NOVA_TYPE_MISMATCH` (or
