@@ -92,6 +92,27 @@ pub struct StreamDefinition {
     pub initial_rows: bool,
     /// The last snapshot the stream returned; `None` before the first.
     pub offset: Option<i64>,
+    /// The offset's revision; a consuming statement moves the offset only
+    /// from this revision.
+    pub revision: i64,
+}
+
+/// The changes a stream returns now, and the snapshot they run through.
+#[derive(Debug, Clone)]
+pub struct StreamRows {
+    pub rows: Arc<dyn datafusion::catalog::TableProvider>,
+    /// The last snapshot the rows include: the stream's offset once a
+    /// statement consumes them. `None` while the source has no snapshot.
+    pub through: Option<i64>,
+}
+
+/// A stream a statement reads, with the range it read: the changes after
+/// `stream.offset` through `through`. A consuming statement moves the
+/// offset to `through` once its write commits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsumedStream {
+    pub stream: StreamDefinition,
+    pub through: Option<i64>,
 }
 
 /// A stream's state, for `SHOW STREAMS` and `DESCRIBE STREAM`.
@@ -316,13 +337,19 @@ impl NovaSession {
 
     /// Replaces each stream `query` reads with a per-statement table of its
     /// changes; returns each one's source, in registration order, for
-    /// [`restore_stream_scans`](Self::restore_stream_scans).
-    pub(crate) async fn lower_streams(&self, query: &mut Query) -> Result<Vec<TableReference>> {
+    /// [`restore_stream_scans`](Self::restore_stream_scans), and the range
+    /// read of each stream. A stream named twice (under two spellings) is
+    /// read once.
+    pub(crate) async fn lower_streams(
+        &self,
+        query: &mut Query,
+    ) -> Result<(Vec<TableReference>, Vec<ConsumedStream>)> {
         let Some(hook) = self.table_ddl.clone() else {
-            return Ok(vec![]);
+            return Ok((vec![], vec![]));
         };
         let mut renamed: HashMap<String, ObjectName> = HashMap::new();
         let mut sources = vec![];
+        let mut read: Vec<ConsumedStream> = vec![];
         let mut ctes = None;
         for (written, at_point) in read_names(query) {
             if renamed.contains_key(&written.to_string()) {
@@ -355,18 +382,26 @@ impl NovaSession {
                 )
                 .with_hint("UNDROP the source table, or create the stream again"));
             };
-            let provider = hook.stream_rows(&stream).await?;
+            if let Some(n) = read.iter().position(|r| r.stream.id == stream.id) {
+                renamed.insert(written.to_string(), scratch_name(n));
+                continue;
+            }
+            let rows = hook.stream_rows(&stream).await?;
             let n = sources.len();
             super::travel::scratch_schema(&self.ctx, CATALOG, SCHEMA)
-                .register_table(format!("t{n}"), provider)
+                .register_table(format!("t{n}"), rows.rows)
                 .map_err(engine_error)?;
             renamed.insert(written.to_string(), scratch_name(n));
             sources.push(source);
+            read.push(ConsumedStream {
+                stream,
+                through: rows.through,
+            });
         }
         if !renamed.is_empty() {
             rename_reads(query, &renamed);
         }
-        Ok(sources)
+        Ok((sources, read))
     }
 
     /// Names each stream scan as its source, so the source's policy

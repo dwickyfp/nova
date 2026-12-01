@@ -18,6 +18,12 @@
 //!   `NULL` in a `NOT NULL` column fails while the rows stream, before the
 //!   commit; nothing is committed.
 //! - **Autocommit only.** DML inside `BEGIN ... COMMIT` is not served yet.
+//! - **Consuming a stream.** An `INSERT` whose query reads a stream
+//!   consumes the range it read: the hook moves each stream's offset to the
+//!   end of that range once the write commits (or writes nothing), never
+//!   when it fails or its outcome is unknown. The whole range is consumed,
+//!   also the events a filter in the query left out. `INSERT OVERWRITE`
+//!   that reads a stream is not served yet.
 
 use std::fmt::Debug;
 use std::sync::Arc;
@@ -26,6 +32,8 @@ use arrow::array::{Array, Int64Array, RecordBatch};
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use async_trait::async_trait;
 use datafusion::common::{ScalarValue, TableReference};
+
+use super::streams::ConsumedStream;
 use datafusion::execution::SendableRecordBatchStream;
 use datafusion::logical_expr::{Expr, LogicalPlanBuilder, cast, lit};
 use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
@@ -65,12 +73,16 @@ pub trait TableWrite: Debug + Send + Sync {
 
     /// Adds `rows` to `table` (replaces its rows with `overwrite`) in one
     /// commit, and returns how many rows were written. An error in `rows`
-    /// fails the statement and commits nothing.
+    /// fails the statement and commits nothing. `consumes` are the stream
+    /// ranges the rows were read from: each stream's offset moves to the
+    /// end of its range once the write is verified committed, or when it
+    /// writes no rows; never when it fails or its outcome is unknown.
     async fn insert(
         &self,
         table: &TableReference,
         overwrite: bool,
         rows: SendableRecordBatchStream,
+        consumes: &[ConsumedStream],
     ) -> Result<u64>;
 }
 
@@ -285,7 +297,10 @@ impl NovaSession {
             statement: Statement::Query(Box::new(source)),
             ..stmt.clone()
         };
-        let plan = self.plan_with(&parsed, params).await?;
+        let (plan, consumes) = self.plan_consuming(&parsed, params).await?;
+        if insert.overwrite && !consumes.is_empty() {
+            return Err(unsupported("INSERT OVERWRITE that reads a stream"));
+        }
         let fields: Vec<String> = plan
             .schema()
             .fields()
@@ -382,6 +397,7 @@ impl NovaSession {
                 &reference,
                 insert.overwrite,
                 Box::pin(RecordBatchStreamAdapter::new(schema, shaped)),
+                &consumes,
             )
             .await?;
         rows_result(rows)

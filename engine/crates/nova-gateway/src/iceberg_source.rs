@@ -83,12 +83,15 @@ use nova_sql::plan::engine_error;
 use nova_sql::plan::maintenance::{
     HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy, TableMaintenance,
 };
-use nova_sql::plan::streams::{NewStream, StreamDefinition, StreamMode, StreamStatus};
+use nova_sql::plan::streams::{
+    ConsumedStream, NewStream, StreamDefinition, StreamMode, StreamRows, StreamStatus,
+};
 use nova_sql::plan::travel::{TimeTravel, TravelPoint};
 use nova_sql::plan::views::{NewView, ViewColumn, ViewDefinition};
 use nova_sql::types::NovaType;
 
 use crate::config::DatabaseConfig;
+use crate::consume;
 use crate::objects::{
     self as nova_objects, Change, Kind, NewKind, NewObject, ObjectCatalog, ObjectName,
 };
@@ -2248,7 +2251,7 @@ impl TableDdl for IcebergDdl {
         Ok(Some(definition(writer, name.clone(), &s).await?))
     }
 
-    async fn stream_rows(&self, stream: &StreamDefinition) -> NovaResult<Arc<dyn TableProvider>> {
+    async fn stream_rows(&self, stream: &StreamDefinition) -> NovaResult<StreamRows> {
         let Some(source) = &stream.source else {
             return Err(stream_stale(&stream.name, "its source table was dropped"));
         };
@@ -2277,7 +2280,10 @@ impl TableDdl for IcebergDdl {
             StreamMode::All => changes::ChangeMode::All,
             StreamMode::AppendOnly => changes::ChangeMode::AppendOnly,
         };
-        let events = changes::read_changes(&table, stream.offset, None, mode)
+        // The range is fixed here: a consuming statement moves the offset
+        // to `through`, whatever commits after this read.
+        let through = table.metadata().current_snapshot_id().or(stream.offset);
+        let events = changes::read_changes(&table, stream.offset, through, mode)
             .await
             .map_err(|e| change_error(&stream.name, &e))?;
         let mut batches = vec![];
@@ -2294,7 +2300,10 @@ impl TableDdl for IcebergDdl {
         batches.push(events);
         let table = datafusion::datasource::MemTable::try_new(schema, vec![batches])
             .map_err(engine_error)?;
-        Ok(Arc::new(table))
+        Ok(StreamRows {
+            rows: Arc::new(table),
+            through,
+        })
     }
 
     async fn stream_status(
@@ -2492,6 +2501,7 @@ async fn definition(
         },
         initial_rows: s.initial_rows,
         offset: s.offset_snapshot_id,
+        revision: s.revision,
     })
 }
 
@@ -2680,11 +2690,18 @@ impl TableWrite for IcebergDdl {
         table: &TableReference,
         overwrite: bool,
         mut rows: SendableRecordBatchStream,
+        consumes: &[ConsumedStream],
     ) -> NovaResult<u64> {
         let (writer, ident) = self.writer(table)?;
         let c = &writer.coordinator;
         let name = format!("{}.{}", ident.namespace().join("."), ident.name());
         if overwrite {
+            if !consumes.is_empty() {
+                return Err(NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    "INSERT OVERWRITE that reads a stream is not served yet",
+                ));
+            }
             // The overwrite replaces every live file in one commit; its new
             // rows are written together.
             let mut batches = vec![];
@@ -2699,76 +2716,186 @@ impl TableWrite for IcebergDdl {
                 .map_err(|e| write_failed(&e))?;
             return committed(table, report).map(|()| count);
         }
-        let mut txn = c
-            .begin(&name, "append")
-            .await
-            .map_err(|e| write_failed(&e))?;
-        let mut files = vec![];
-        let mut buffered = vec![];
-        let (mut bytes, mut count, mut part) = (0usize, 0u64, 0usize);
-        loop {
-            let next = rows.next().await;
-            let flush = match &next {
-                Some(Ok(_)) => bytes >= INSERT_BUFFER_BYTES,
-                _ => true,
-            };
-            if flush && !buffered.is_empty() {
-                let written = c
-                    .write_local(
-                        &txn,
-                        &format!("insert{part}"),
-                        false,
-                        std::mem::take(&mut buffered),
-                    )
-                    .await;
-                match written {
-                    Ok(f) => files.extend(f),
-                    Err(e) => {
-                        let _ = c
-                            .abort(&mut txn, "the INSERT could not write its rows")
-                            .await;
-                        return Err(write_failed(&e));
-                    }
-                }
-                part += 1;
-                bytes = 0;
+        // The stream ranges the rows come from, claimed before any row is
+        // written (`consume`).
+        let claimed = if consumes.is_empty() {
+            vec![]
+        } else {
+            claim_consumed(writer, table, &ident, consumes).await?
+        };
+        let mut txn = match c.begin(&name, "append").await {
+            Ok(txn) => txn,
+            Err(e) => {
+                consume::release(&writer.objects, &claimed).await;
+                return Err(write_failed(&e));
             }
-            match next {
-                Some(Ok(b)) => {
-                    if b.num_rows() > 0 {
-                        count += b.num_rows() as u64;
-                        bytes += b.get_array_memory_size();
-                        buffered.push(b);
-                    }
+        };
+        if !claimed.is_empty() {
+            let ids: Vec<String> = claimed.iter().map(|b| b.batch_id.clone()).collect();
+            match writer
+                .objects
+                .record_sink_txn(&ids, &txn.intent.txn_id)
+                .await
+            {
+                Ok(true) => {}
+                // A later statement released the claim after its lease ran
+                // out: this write must not commit.
+                Ok(false) => {
+                    let _ = c.abort(&mut txn, "the stream batch was released").await;
+                    return Err(NovaError::new(
+                        ErrorCode::CatalogConflict,
+                        "the stream was released to another statement",
+                    )
+                    .with_hint("run the statement again"));
                 }
-                Some(Err(e)) => {
-                    // The statement failed while its rows streamed: nothing
-                    // is committed.
-                    let _ = c
-                        .abort(&mut txn, "the INSERT failed before its commit")
-                        .await;
-                    return Err(engine_error(e));
+                Err(e) => {
+                    let _ = c.abort(&mut txn, "the stream batch was not recorded").await;
+                    consume::release(&writer.objects, &claimed).await;
+                    return Err(e);
                 }
-                None => break,
             }
         }
+        let (files, count) = match write_rows(c, &mut txn, rows).await {
+            Ok(written) => written,
+            Err(e) => {
+                consume::release(&writer.objects, &claimed).await;
+                return Err(e);
+            }
+        };
         if count == 0 {
-            // Nothing to add: no snapshot.
+            // Nothing to add: no snapshot. A consumed range is consumed all
+            // the same.
             let _ = c.abort(&mut txn, "the INSERT added no rows").await;
+            if !claimed.is_empty() {
+                consume::complete_empty(&writer.objects, &claimed).await?;
+            }
             return Ok(0);
         }
-        let report = c
-            .commit(
-                &mut txn,
-                nova_iceberg_write::producer::Change {
-                    added_data: files,
-                    ..Default::default()
-                },
-            )
-            .await
-            .map_err(|e| write_failed(&e))?;
+        let mut change = nova_iceberg_write::producer::Change {
+            added_data: files,
+            ..Default::default()
+        };
+        if !claimed.is_empty() {
+            let (key, value) = consume::marker(&claimed);
+            change.summary.insert(key, value);
+        }
+        let txn_id = txn.intent.txn_id.clone();
+        let report = c.commit(&mut txn, change).await;
+        if !claimed.is_empty() {
+            let state = match &report {
+                Ok(r) => r.state,
+                Err(_) => c
+                    .store
+                    .get(&txn_id)
+                    .await
+                    .map(|i| i.state)
+                    .unwrap_or(nova_iceberg_write::intent::TxnState::Unknown),
+            };
+            consume::settle(&writer.objects, &claimed, state).await;
+        }
+        let report = report.map_err(|e| write_failed(&e))?;
         committed(table, report).map(|()| count)
     }
+}
+
+/// Claims the stream ranges an `INSERT` into `table` consumes. The streams
+/// and the sink must be in one database, whose object catalog holds both.
+async fn claim_consumed(
+    writer: &Writer,
+    table: &TableReference,
+    ident: &TableIdent,
+    consumes: &[ConsumedStream],
+) -> NovaResult<Vec<nova_objects::StreamBatch>> {
+    if let Some(other) = consumes
+        .iter()
+        .find(|s| s.stream.name.catalog() != table.catalog())
+    {
+        return Err(NovaError::new(
+            ErrorCode::FeatureUnsupported,
+            format!(
+                "an INSERT into {table} that consumes stream {} of another database is not served yet",
+                other.stream.name
+            ),
+        ));
+    }
+    let sink = writer
+        .coordinator
+        .load(ident)
+        .await
+        .map_err(|_| unavailable("load the table"))?;
+    let claims: Vec<nova_objects::BatchClaim> = consumes
+        .iter()
+        .map(|s| nova_objects::BatchClaim {
+            stream_id: s.stream.id.clone(),
+            revision: s.stream.revision,
+            start: s.stream.offset,
+            end: s.through,
+        })
+        .collect();
+    consume::claim(
+        &writer.objects,
+        &writer.coordinator,
+        &claims,
+        &sink.metadata().uuid().to_string(),
+        consume::BATCH_LEASE,
+    )
+    .await
+}
+
+/// Writes `rows` under `txn` in chunks of about [`INSERT_BUFFER_BYTES`];
+/// returns the files and the row count. A failed write or a failed row
+/// aborts `txn`: nothing is committed.
+async fn write_rows(
+    c: &nova_iceberg_write::txn::Coordinator,
+    txn: &mut nova_iceberg_write::txn::Txn,
+    mut rows: SendableRecordBatchStream,
+) -> NovaResult<(Vec<nova_iceberg_write::producer::SpecFile>, u64)> {
+    let mut files = vec![];
+    let mut buffered = vec![];
+    let (mut bytes, mut count, mut part) = (0usize, 0u64, 0usize);
+    loop {
+        let next = rows.next().await;
+        let flush = match &next {
+            Some(Ok(_)) => bytes >= INSERT_BUFFER_BYTES,
+            _ => true,
+        };
+        if flush && !buffered.is_empty() {
+            let written = c
+                .write_local(
+                    txn,
+                    &format!("insert{part}"),
+                    false,
+                    std::mem::take(&mut buffered),
+                )
+                .await;
+            match written {
+                Ok(f) => files.extend(f),
+                Err(e) => {
+                    let _ = c.abort(txn, "the INSERT could not write its rows").await;
+                    return Err(write_failed(&e));
+                }
+            }
+            part += 1;
+            bytes = 0;
+        }
+        match next {
+            Some(Ok(b)) => {
+                if b.num_rows() > 0 {
+                    count += b.num_rows() as u64;
+                    bytes += b.get_array_memory_size();
+                    buffered.push(b);
+                }
+            }
+            Some(Err(e)) => {
+                // The statement failed while its rows streamed: nothing is
+                // committed.
+                let _ = c.abort(txn, "the INSERT failed before its commit").await;
+                return Err(engine_error(e));
+            }
+            None => break,
+        }
+    }
+    Ok((files, count))
 }
 
 /// Whether a commit report shows the write on the table.

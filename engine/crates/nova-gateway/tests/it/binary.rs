@@ -2809,6 +2809,232 @@ mod iceberg_stack {
         }
         std::fs::remove_dir_all(&dir).ok();
     }
+    /// An `INSERT` that reads a stream consumes the range it read
+    /// (NSQL-STRM-002, NOVA-CDC-001): `SELECT` never moves the offset, a
+    /// committed `INSERT` moves it once to the snapshot it read up to, a
+    /// failed one leaves it, a filtered one consumes the whole range, and two
+    /// statements racing on one stream copy each event once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn a_consuming_insert_moves_the_stream_offset_once() {
+        let stack = CatalogStack::load();
+        let writer = catalog::connect(&stack.catalog_config(WRITER))
+            .await
+            .unwrap();
+        let c = Coordinator {
+            port: Arc::new(
+                RestCommitPort::connect(&stack.catalog_config(WRITER))
+                    .await
+                    .unwrap(),
+            ),
+            store: IntentStore::postgres(&stack.engine_db_config())
+                .await
+                .unwrap(),
+            profiles: StorageProfiles::new()
+                .with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None)),
+            profile: LAKE_WRITE.into(),
+        };
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let base = format!("consume_{}", uuid::Uuid::now_v7().simple());
+        let (src_name, dst_name, feed_name) = (
+            format!("{base}_src"),
+            format!("{base}_dst"),
+            format!("{base}_feed"),
+        );
+        let src_ident = fresh_table(&writer, &src_name, FormatVersion::V3).await;
+        let dst_ident = fresh_table(&writer, &dst_name, FormatVersion::V3).await;
+        let table = format!("{WRITE_NS}.{src_name}");
+        let (src, dst, feed) = (
+            format!("lake.{WRITE_NS}.{src_name}"),
+            format!("lake.{WRITE_NS}.{dst_name}"),
+            format!("lake.{WRITE_NS}.{feed_name}"),
+        );
+
+        let dir = dir();
+        let read = stack.catalog_config(PLANNER);
+        let write = stack.catalog_config(WRITER);
+        let upkeep = stack.catalog_config(MAINTENANCE);
+        let text = serde_json::json!({
+            "listen": "127.0.0.1:0",
+            "databases": [{"name": "lake", "iceberg": {
+                "uri": read.uri, "warehouse": read.warehouse,
+                "credential": read.credential, "scope": read.scope,
+                "lake_root": stack.lake_root(),
+                "storage": {"s3.region": "us-east-1", "s3.path-style-access": "true"},
+                "ddl_credential": write.credential,
+                "maintenance_credential": upkeep.credential,
+                "engine_db": stack.engine_db_config()}}],
+            "users": [
+                {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
+                 "default_role": "analyst", "roles": ["analyst"]},
+                {"name": "cy", "salt": "0e0f", "password_sha256": password_hash("0e0f", "cy-pw"),
+                 "default_role": "builder", "roles": ["builder"]}
+            ],
+            "roles": [
+                {"name": "analyst",
+                 "grants": [{"table": src, "row_filter": "region = 'north'", "masks": {"qty": "NULL"}},
+                            {"table": feed}, {"table": dst}],
+                 "privileges": [{"privilege": "insert", "on": dst}]},
+                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}],
+                 "privileges": [{"privilege": "create", "on": format!("lake.{WRITE_NS}")},
+                                {"privilege": "ownership", "on": src},
+                                {"privilege": "ownership", "on": feed},
+                                {"privilege": "insert", "on": dst},
+                                {"privilege": "delete", "on": dst}]}
+            ]
+        });
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, text.to_string()).unwrap();
+        let (mut child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut cy = FlightSqlServiceClient::new(channel.clone());
+        cy.handshake("cy", "cy-pw").await.unwrap();
+        let mut cy2 = FlightSqlServiceClient::new(channel.clone());
+        cy2.handshake("cy", "cy-pw").await.unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let objects = ObjectCatalog::connect(&stack.engine_db_config())
+            .await
+            .unwrap();
+        let offset = || async {
+            let o = objects
+                .get(&ObjectName::new("lake", WRITE_NS, &feed_name))
+                .await
+                .unwrap()
+                .unwrap();
+            objects
+                .stream(&o.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .offset_snapshot_id
+        };
+        let head = |ident: ::iceberg::TableIdent| {
+            let writer = &writer;
+            async move {
+                writer
+                    .load_table(&ident)
+                    .await
+                    .unwrap()
+                    .metadata()
+                    .current_snapshot_id()
+            }
+        };
+        let dst_snapshots = || async {
+            writer
+                .load_table(&dst_ident)
+                .await
+                .unwrap()
+                .metadata()
+                .snapshots()
+                .count()
+        };
+        let events = format!("select id from {feed} order by id");
+        let consume = format!("insert into {dst} select id, region, qty from {feed}");
+
+        query(&mut cy, &format!("create stream {feed} on table {src}"))
+            .await
+            .unwrap();
+        append(&c, &table, 0..4).await;
+
+        // CDC-001: reading twice moves nothing.
+        let four: Vec<String> = (0..4).map(|i| i.to_string()).collect();
+        assert_eq!(query(&mut cy, &events).await, Ok(four.clone()));
+        assert_eq!(query(&mut cy, &events).await, Ok(four));
+        let start_at = offset().await;
+
+        // A committed consuming INSERT moves the offset to the snapshot it
+        // read up to, once; its snapshot names the batch.
+        assert_eq!(query(&mut cy, &consume).await, Ok(vec!["4".into()]));
+        assert_ne!(offset().await, start_at);
+        assert_eq!(offset().await, head(src_ident.clone()).await);
+        assert_eq!(query(&mut cy, &events).await, Ok(vec![]));
+        let t = writer.load_table(&dst_ident).await.unwrap();
+        let summary = t.metadata().current_snapshot().unwrap().summary().clone();
+        assert!(
+            summary
+                .additional_properties
+                .contains_key(nova_gateway::consume::MARKER),
+            "{summary:?}"
+        );
+
+        // A failed one moves nothing and writes nothing.
+        append(&c, &table, 4..8).await;
+        let moved_to = offset().await;
+        let bad = format!(
+            "insert into {dst} select case when id = 5 then null else id end, region, qty from {feed}"
+        );
+        assert_eq!(nova_code(&mut cy, &bad).await, "NOVA_CONSTRAINT_VIOLATION");
+        let overwrite = format!("insert overwrite into {dst} select id, region, qty from {feed}");
+        assert_eq!(
+            nova_code(&mut cy, &overwrite).await,
+            "NOVA_FEATURE_UNSUPPORTED"
+        );
+        assert_eq!(offset().await, moved_to);
+        assert_eq!(dst_snapshots().await, 1);
+        assert_eq!(query(&mut cy, &events).await.unwrap().len(), 4);
+
+        // Under the source's policy alice copies the north row (4), masked;
+        // the whole range is consumed.
+        assert_eq!(query(&mut alice, &consume).await, Ok(vec!["1".into()]));
+        assert_eq!(
+            query(&mut cy, &format!("select id, qty from {dst} where id >= 4")).await,
+            Ok(vec!["4|NULL".into()])
+        );
+        assert_eq!(query(&mut cy, &events).await, Ok(vec![]));
+        // A range with nothing alice may see is consumed without a commit.
+        append(&c, &table, 9..10).await;
+        assert_eq!(query(&mut alice, &consume).await, Ok(vec!["0".into()]));
+        assert_eq!(offset().await, head(src_ident.clone()).await);
+        assert_eq!(dst_snapshots().await, 2);
+        assert_eq!(query(&mut cy, &events).await, Ok(vec![]));
+
+        // Two statements race on one stream: each event is copied once. A
+        // loser is refused and, run again, consumes what is left (nothing).
+        append(&c, &table, 10..20).await;
+        let (a, b) = tokio::join!(query(&mut cy, &consume), query(&mut cy2, &consume));
+        let copied: i64 = [&a, &b]
+            .iter()
+            .filter_map(|r| r.as_ref().ok())
+            .map(|rows| rows[0].parse::<i64>().unwrap())
+            .sum();
+        for r in [&a, &b] {
+            if r.is_err() {
+                assert_eq!(query(&mut cy, &consume).await, Ok(vec!["0".into()]));
+            }
+        }
+        let total = query(
+            &mut cy,
+            &format!("select count(*) from {dst} where id >= 10"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(total, vec!["10".to_owned()]);
+        assert!(copied == 10 || copied == 0, "{a:?} {b:?}");
+        assert_eq!(query(&mut cy, &events).await, Ok(vec![]));
+
+        query(&mut cy, &format!("drop stream {feed}"))
+            .await
+            .unwrap();
+        child.kill().ok();
+        child.wait().ok();
+        let mut logs = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut logs).unwrap();
+        for (key, value) in stack.secrets() {
+            assert!(!logs.contains(&value), "the gateway's output carries {key}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 /// One HTTP/1.1 GET on loopback; returns the status line and the body.
