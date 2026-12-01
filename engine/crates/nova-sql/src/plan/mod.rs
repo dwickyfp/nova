@@ -838,15 +838,9 @@ impl NovaSession {
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)
             }
-            Statement::Alter(a)
-                if a.kind == crate::ast::ObjectKind::Table
-                    && matches!(a.action, crate::ast::AlterAction::Maintenance(_)) =>
-            {
-                let crate::ast::AlterAction::Maintenance(m) = &a.action else {
-                    unreachable!("matched above")
-                };
+            Statement::Alter(a) if maintenance_of(a).is_some() => {
                 match self
-                    .maintain_table(a, m)
+                    .maintain_table(a)
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?
                 {
@@ -1181,11 +1175,13 @@ impl NovaSession {
 
     /// A maintenance action on a table: `OPERATE` first, then the checked
     /// action through the hook. `None` when `IF EXISTS` met no table.
-    async fn maintain_table(
-        &self,
-        a: &crate::ast::Alter,
-        m: &crate::ast::Maintenance,
-    ) -> Result<Option<RecordBatch>> {
+    async fn maintain_table(&self, a: &crate::ast::Alter) -> Result<Option<RecordBatch>> {
+        let Some(m) = maintenance_of(a) else {
+            return Err(NovaError::new(
+                ErrorCode::Internal,
+                "not a maintenance statement",
+            ));
+        };
         let reference = self.full_name(&a.name)?;
         self.authorize(
             policy::Privilege::Operate,
@@ -1229,14 +1225,11 @@ impl NovaSession {
         };
         // Only what was asked for, whatever the hook returned.
         rows.retain(|r| in_scope.contains(&r.table));
-        let limit = show.limit.map_or(self.show_limit, |l| {
-            usize::try_from(l).map_or(self.show_limit, |l| l.min(self.show_limit))
-        });
-        let mut batch = maintenance::health_batch(rows)?;
-        if batch.num_rows() > limit {
-            batch = batch.slice(0, limit);
-        }
-        Ok(batch)
+        discovery::limited(
+            maintenance::health_batch(rows)?,
+            show.limit,
+            self.show_limit,
+        )
     }
 
     /// Runs a checked table DDL statement through the hook, after the
@@ -1473,6 +1466,14 @@ fn parts(name: &ObjectName) -> Vec<String> {
 }
 
 /// A one-batch result.
+/// The maintenance action of an `ALTER TABLE`, if it is one.
+fn maintenance_of(a: &crate::ast::Alter) -> Option<&crate::ast::Maintenance> {
+    match (&a.kind, &a.action) {
+        (crate::ast::ObjectKind::Table, crate::ast::AlterAction::Maintenance(m)) => Some(m),
+        _ => None,
+    }
+}
+
 fn rows_of(batch: RecordBatch) -> Output {
     Output::Rows {
         schema: batch.schema(),

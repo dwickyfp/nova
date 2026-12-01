@@ -390,7 +390,6 @@ impl TableMaintenance for Upkeep {
             .push(format!("health {tables:?}"));
         Ok(tables
             .iter()
-            .filter(|t| t.table() == "t")
             .map(|t| HealthRow {
                 table: t.clone(),
                 snapshot_count: 8,
@@ -423,7 +422,19 @@ fn maintain(
     sql: &str,
     hook: bool,
 ) -> (Result<Vec<RecordBatch>>, Option<String>, Vec<String>) {
+    maintain_in(role, sql, hook, &[], None)
+}
+
+/// As [`maintain`], with more tables beside `t` and a server limit.
+fn maintain_in(
+    role: &str,
+    sql: &str,
+    hook: bool,
+    more_tables: &[&str],
+    show_limit: Option<usize>,
+) -> (Result<Vec<RecordBatch>>, Option<String>, Vec<String>) {
     let (role, sql) = (role.to_owned(), sql.to_owned());
+    let more: Vec<String> = more_tables.iter().map(|t| t.to_string()).collect();
     std::thread::Builder::new()
         .stack_size(16 << 20)
         .spawn(move || {
@@ -433,6 +444,18 @@ fn maintain(
                 .unwrap();
             let upkeep = Arc::new(Upkeep::default());
             let mut s = session(&role, Arc::new(Recorder::default()));
+            for t in &more {
+                let schema = Arc::new(Schema::new(vec![Field::new("n", DataType::Int32, true)]));
+                s.context()
+                    .register_table(
+                        t.as_str(),
+                        Arc::new(MemTable::try_new(schema, vec![vec![]]).unwrap()),
+                    )
+                    .unwrap();
+            }
+            if let Some(limit) = show_limit {
+                s.set_show_limit(limit);
+            }
             if hook {
                 s.set_table_maintenance(upkeep.clone());
             }
@@ -613,4 +636,29 @@ fn nsql_mnt_009_show_table_health() {
     }
     let (out, _, _) = maintain("reader", "show table health", false);
     assert_eq!(out.unwrap_err().code, ErrorCode::FeatureUnsupported);
+}
+
+/// NSQL-SHOW-003 for `SHOW TABLE HEALTH`: a result the server limit cuts
+/// says so in `nova.warning`; a `LIMIT` the user wrote cuts silently.
+#[test]
+fn show_table_health_warns_when_the_server_limit_cuts() {
+    let more = ["u", "v"];
+    let (out, _, _) = maintain_in("reader", "show table health", true, &more, Some(2));
+    let rows = out.unwrap();
+    assert_eq!(rows[0].num_rows(), 2);
+    let warning = rows[0].schema().metadata().get("nova.warning").cloned();
+    assert!(
+        warning
+            .as_deref()
+            .is_some_and(|w| w.contains("server limit of 2")),
+        "{warning:?}"
+    );
+    let (out, _, _) = maintain_in("reader", "show table health limit 1", true, &more, Some(2));
+    let rows = out.unwrap();
+    assert_eq!(rows[0].num_rows(), 1);
+    assert!(rows[0].schema().metadata().get("nova.warning").is_none());
+    let (out, _, _) = maintain_in("reader", "show table health", true, &more, None);
+    let rows = out.unwrap();
+    assert_eq!(rows[0].num_rows(), 3);
+    assert!(rows[0].schema().metadata().get("nova.warning").is_none());
 }

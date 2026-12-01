@@ -462,13 +462,23 @@ pub(crate) fn show(
             keep
         });
     }
-    let limit = show.limit.map_or(server_limit, |l| {
+    limited(batch(view, &rows)?, show.limit, server_limit)
+}
+
+/// Applies `LIMIT` and the server limit to a `SHOW` result. A result the
+/// server limit cuts carries [`WARNING`] in its schema metadata
+/// (NSQL-SHOW-003); a `LIMIT` the user wrote cuts silently.
+pub(crate) fn limited(
+    batch: RecordBatch,
+    user_limit: Option<u64>,
+    server_limit: usize,
+) -> Result<RecordBatch> {
+    let rows = batch.num_rows();
+    let limit = user_limit.map_or(server_limit, |l| {
         usize::try_from(l).map_or(server_limit, |l| l.min(server_limit))
     });
-    let cut_by_server =
-        rows.len() > server_limit && show.limit.is_none_or(|l| l as usize > server_limit);
-    rows.truncate(limit);
-    let batch = batch(view, &rows)?;
+    let cut_by_server = rows > server_limit && user_limit.is_none_or(|l| l as usize > server_limit);
+    let batch = batch.slice(0, limit.min(rows));
     if !cut_by_server {
         return Ok(batch);
     }
