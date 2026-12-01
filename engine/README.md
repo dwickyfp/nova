@@ -155,7 +155,10 @@ in one JSON file, kept outside Git with the deployment's other files:
   in maintenance. With it, the gateway runs the ownership reconciler over
   the object catalog at start and every `reconcile_secs` (default 60, 5 to
   86400). Every database's `engine_db` must then be the same object
-  catalog.
+  catalog. The owner the store records for a table or schema then holds
+  `ownership` on it (`alter`, `drop` and maintenance) alongside the
+  configured `privileges`; DDL fails with `NOVA_STORAGE_UNAVAILABLE` when
+  the store cannot answer.
 - This static policy and principal list stand in for the Nova policy store
   and user store (W3).
 - The process prints `nova-gateway listening on <address>` once it accepts

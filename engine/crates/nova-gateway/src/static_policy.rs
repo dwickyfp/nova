@@ -548,6 +548,13 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         }
         None => policy.clone(),
     };
+    // With the policy store, an object's owner there holds OWNERSHIP on it,
+    // besides what the policy grants.
+    let ownership = crate::ownership::open(config)?;
+    let provider = match &ownership {
+        Some(store) => crate::ownership::with_store_owners(provider, store.clone(), config).await?,
+        None => provider,
+    };
     let session_policy = provider.clone();
     let factory: Arc<SessionFactory> = Arc::new(move |_: &Principal| {
         let mut session = open();

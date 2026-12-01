@@ -26,7 +26,7 @@ use nova_sql::plan::maintenance::{
     HEALTH_COLUMNS, HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy,
     TableMaintenance,
 };
-use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
+use nova_sql::plan::policy::{OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy};
 use nova_sql::plan::{NovaSession, Output};
 use nova_sql::types::NovaType;
 
@@ -163,6 +163,15 @@ fn pending(name: &str) -> Created {
 const OWNERSHIP_PENDING: &str = "ownership pending; reconciler will apply it";
 
 fn session(role: &str, hook: Arc<Recorder>, tables: &[&str]) -> NovaSession {
+    session_with(Arc::new(Grants), role, hook, tables)
+}
+
+fn session_with(
+    policy: Arc<dyn PolicyProvider>,
+    role: &str,
+    hook: Arc<Recorder>,
+    tables: &[&str],
+) -> NovaSession {
     let mut s = NovaSession::new();
     let schema = Arc::new(Schema::new(vec![Field::new("n", DataType::Int32, true)]));
     let cols: Vec<ArrayRef> = vec![Arc::new(Int32Array::from(vec![1]))];
@@ -175,7 +184,7 @@ fn session(role: &str, hook: Arc<Recorder>, tables: &[&str]) -> NovaSession {
             )
             .unwrap();
     }
-    s.set_policy_provider(Arc::new(Grants));
+    s.set_policy_provider(policy);
     s.set_role(role);
     s.set_table_ddl(hook);
     s
@@ -192,6 +201,24 @@ fn run_with(
     sql: &str,
     tables: &'static [&'static str],
 ) -> (Result<()>, Option<String>, Vec<String>) {
+    run_in(Arc::new(Grants), role, sql, tables)
+}
+
+/// [`run`] under another policy provider.
+fn run_as(
+    policy: Arc<dyn PolicyProvider>,
+    role: &str,
+    sql: &str,
+) -> (Result<()>, Option<String>, Vec<String>) {
+    run_in(policy, role, sql, &["t"])
+}
+
+fn run_in(
+    policy: Arc<dyn PolicyProvider>,
+    role: &str,
+    sql: &str,
+    tables: &'static [&'static str],
+) -> (Result<()>, Option<String>, Vec<String>) {
     let (role, sql) = (role.to_owned(), sql.to_owned());
     std::thread::Builder::new()
         .stack_size(16 << 20)
@@ -201,7 +228,7 @@ fn run_with(
                 .build()
                 .unwrap();
             let hook = Arc::new(Recorder::default());
-            let mut s = session(&role, hook.clone(), tables);
+            let mut s = session_with(policy, &role, hook.clone(), tables);
             let out = rt.block_on(s.execute_stream(&sql)).map(|o| match o {
                 Output::Done => (),
                 Output::Rows { .. } => panic!("DDL returns no rows"),
@@ -967,4 +994,116 @@ fn a_create_leaves_the_warning_its_hook_returns() {
     let (out, notice, _) = run("builder", "create table early (n INT)");
     out.unwrap();
     assert_eq!(notice, None);
+}
+
+/// Grants no DDL privilege; ownership comes from [`Owners`].
+#[derive(Debug)]
+struct OwnedElsewhere(Arc<Owners>);
+
+impl PolicyProvider for OwnedElsewhere {
+    fn table_policy(&self, _: &TableReference, _: &str) -> Result<TablePolicy> {
+        Ok(TablePolicy::default())
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn revision(&self) -> Result<String> {
+        Ok("r".into())
+    }
+
+    fn owners(&self) -> Option<Arc<dyn OwnerLookup>> {
+        Some(self.0.clone())
+    }
+}
+
+/// `owner` owns `nova.public.t` and schema `nova.public`; `nova.public.x`
+/// has no owner. With `broken`, every lookup fails.
+#[derive(Debug, Default)]
+struct Owners {
+    broken: bool,
+    asked: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl OwnerLookup for Owners {
+    async fn owner(&self, object: &Securable) -> Result<Option<String>> {
+        self.asked.lock().unwrap().push(object.to_string());
+        if self.broken {
+            return Err(NovaError::new(
+                ErrorCode::StorageUnavailable,
+                "the policy store cannot be reached",
+            ));
+        }
+        let owned = [
+            Securable::Table(TableReference::full("nova", "public", "t")),
+            Securable::Schema {
+                database: "nova".into(),
+                schema: "public".into(),
+            },
+        ];
+        Ok(owned.contains(object).then(|| "owner".to_owned()))
+    }
+}
+
+#[test]
+fn the_owner_in_the_policy_store_holds_ownership() {
+    let owners = Arc::new(Owners::default());
+    let policy: Arc<dyn PolicyProvider> = Arc::new(OwnedElsewhere(owners.clone()));
+    // OWNERSHIP allows ALTER and DROP on the owned table, which reach the
+    // hook, and OPERATE (no maintenance hook here, so it stops after the
+    // privilege check).
+    for (sql, call) in [
+        ("alter table t add column m INT", "alter nova.public.t"),
+        ("drop table t", "drop nova.public.t"),
+    ] {
+        let (out, _, calls) = run_as(policy.clone(), "owner", sql);
+        out.unwrap();
+        assert!(
+            calls.len() == 1 && calls[0].starts_with(call),
+            "{sql}: {calls:?}"
+        );
+    }
+    let (out, _, _) = run_as(
+        policy.clone(),
+        "owner",
+        "alter table t expire snapshots retain last 3",
+    );
+    assert_ne!(code(&out), Some(ErrorCode::PermissionDenied), "{out:?}");
+    // Another role, and an object without an owner, are refused before the
+    // hook is asked.
+    for (role, sql) in [
+        ("reader", "alter table t add column m INT"),
+        ("reader", "drop table t"),
+        ("owner", "drop table if exists x"),
+    ] {
+        let (out, _, calls) = run_as(policy.clone(), role, sql);
+        assert_eq!(
+            code(&out),
+            Some(ErrorCode::PermissionDenied),
+            "{role}: {sql}"
+        );
+        assert!(calls.is_empty(), "{role}: {sql}: {calls:?}");
+    }
+    // Owning the schema is not CREATE on it: CREATE is only granted, and the
+    // store is not asked for it.
+    owners.asked.lock().unwrap().clear();
+    let (out, _, _) = run_as(policy.clone(), "owner", "create table y (n INT)");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert!(owners.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_unreachable_policy_store_grants_nothing() {
+    let policy: Arc<dyn PolicyProvider> = Arc::new(OwnedElsewhere(Arc::new(Owners {
+        broken: true,
+        ..Owners::default()
+    })));
+    let (out, _, calls) = run_as(policy.clone(), "owner", "drop table t");
+    assert_eq!(code(&out), Some(ErrorCode::StorageUnavailable));
+    assert!(calls.is_empty(), "{calls:?}");
+    // A role the policy grants is not held up by the store.
+    let granted: Arc<dyn PolicyProvider> = Arc::new(Grants);
+    run_as(granted, "janitor", "drop table t").0.unwrap();
 }

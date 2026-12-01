@@ -446,7 +446,8 @@ impl NovaSession {
                 database: reference.catalog().unwrap_or_default().to_owned(),
                 schema: reference.schema().unwrap_or_default().to_owned(),
             },
-        )?;
+        )
+        .await?;
         let Some(hook) = self.table_ddl.clone() else {
             return Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,
@@ -460,7 +461,8 @@ impl NovaSession {
             self.authorize(
                 policy::Privilege::Ownership,
                 &policy::Securable::Table(reference.clone()),
-            )?;
+            )
+            .await?;
         }
         let mut comment = None;
         for p in properties {

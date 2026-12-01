@@ -13,12 +13,15 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use datafusion::common::TableReference;
+use nova_gateway::ownership::{LiveObjects, StoreOwners};
 use nova_gateway::pg_tls::VerifiedSettings;
 use nova_gateway::policy_store::PgOwnership;
 use nova_policy::ownership::{
     CatalogObject, CatalogObjects, Granted, OwnershipStore, Reconciler, RepairSink, Report, Source,
 };
 use nova_sql::error::{ErrorCode, NovaError, Result};
+use nova_sql::plan::policy::{OwnerLookup, Securable};
 
 /// One test at a time: the reconciler retires every owner the test catalog
 /// does not list, which would race another test's grants.
@@ -351,4 +354,151 @@ async fn a_server_that_does_not_prove_the_host_name_is_refused() {
             .await
             .is_ok()
     );
+}
+
+/// The object catalog's live objects, by name; dropping a name forgets its
+/// object ID, as `ObjectCatalog::get` only returns live objects.
+#[derive(Default)]
+struct Live(std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+impl Live {
+    fn create(&self, object: &Securable) -> String {
+        let id = id();
+        self.0
+            .lock()
+            .unwrap()
+            .insert(object.to_string(), id.clone());
+        id
+    }
+
+    fn forget(&self, object: &Securable) {
+        self.0.lock().unwrap().remove(&object.to_string());
+    }
+}
+
+#[async_trait]
+impl LiveObjects for Live {
+    async fn live(&self, object: &Securable) -> Result<Option<String>> {
+        Ok(self.0.lock().unwrap().get(&object.to_string()).cloned())
+    }
+}
+
+/// `GRANT OWNERSHIP` as an administrator: 0066's `transfer_ownership`.
+async fn transfer(db: &tokio_postgres::Client, object: &str, role: &str) {
+    db.batch_execute(
+        "BEGIN; SELECT set_config('nova.principal', 'nova_admin', true), \
+         set_config('nova.active_role', 'ACCOUNTADMIN', true), \
+         set_config('nova.security_context_version', '1', true), \
+         set_config('nova.principal_type', 'USER', true)",
+    )
+    .await
+    .unwrap();
+    let revision: i64 = db
+        .query_one(
+            "SELECT revision FROM nova_meta.nova_object_ownership WHERE object_id = $1::text::uuid",
+            &[&object],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    db.execute(
+        "SELECT nova_meta.transfer_ownership($1::text::uuid, $2, $3)",
+        &[&object, &role, &revision],
+    )
+    .await
+    .unwrap();
+    db.batch_execute("COMMIT").await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs a prepared PostgreSQL 17 metadata database (module docs)"]
+async fn the_owner_follows_transfers_and_never_passes_to_a_new_object() {
+    let _serial = SERIAL.lock().await;
+    let p = prepared();
+    let db = admin(&p).await;
+    let store = Arc::new(PgOwnership::new(&p.dsn, &p.epoch).unwrap());
+    let catalog = Arc::new(Live::default());
+    let owners = StoreOwners::new(catalog.clone(), store.clone());
+    let t = Securable::Table(TableReference::full("lake", "sales", "orders"));
+    let schema = Securable::Schema {
+        database: "lake".into(),
+        schema: "sales".into(),
+    };
+
+    // CREATE grants the creating role.
+    let first = catalog.create(&t);
+    store
+        .grant_if_unowned(&first, "BUILDER", Source::Create)
+        .await
+        .unwrap();
+    let schema_id = catalog.create(&schema);
+    store
+        .grant_if_unowned(&schema_id, "STEWARD", Source::Create)
+        .await
+        .unwrap();
+    assert_eq!(owners.owner(&t).await.unwrap().as_deref(), Some("BUILDER"));
+    assert_eq!(
+        owners.owner(&schema).await.unwrap().as_deref(),
+        Some("STEWARD")
+    );
+    assert_eq!(
+        owners
+            .owner(&Securable::Database("lake".into()))
+            .await
+            .unwrap(),
+        None
+    );
+
+    // GRANT OWNERSHIP moves it; the next statement sees the new owner.
+    transfer(&db, &first, "ANALYST").await;
+    assert_eq!(owners.owner(&t).await.unwrap().as_deref(), Some("ANALYST"));
+
+    // DROP: the name has no live object, so no owner, although the store
+    // keeps the dropped object's owner for UNDROP until the purge.
+    catalog.forget(&t);
+    assert_eq!(owners.owner(&t).await.unwrap(), None);
+    assert_eq!(
+        owner(&db, &first).await.map(|o| o.0).as_deref(),
+        Some("ANALYST")
+    );
+    // A new object of the same name is owned by its own creator only.
+    let second = catalog.create(&t);
+    store
+        .grant_if_unowned(&second, "OTHER", Source::Create)
+        .await
+        .unwrap();
+    assert_eq!(owners.owner(&t).await.unwrap().as_deref(), Some("OTHER"));
+    // ... and before its grant lands it has no owner at all.
+    catalog.forget(&t);
+    catalog.create(&t);
+    assert_eq!(owners.owner(&t).await.unwrap(), None);
+}
+
+#[tokio::test]
+#[ignore = "needs a prepared PostgreSQL 17 metadata database (module docs)"]
+async fn an_unreachable_policy_store_answers_no_owner_question() {
+    let _serial = SERIAL.lock().await;
+    let p = prepared();
+    // The same settings on a port nothing listens on.
+    let closed = p
+        .dsn
+        .split_whitespace()
+        .map(|kv| {
+            if kv.starts_with("port=") {
+                "port=1".to_owned()
+            } else {
+                kv.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let catalog = Arc::new(Live::default());
+    let t = Securable::Table(TableReference::full("lake", "sales", "orders"));
+    catalog.create(&t);
+    let owners = StoreOwners::new(
+        catalog,
+        Arc::new(PgOwnership::new(&closed, &p.epoch).unwrap()),
+    );
+    let err = owners.owner(&t).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::StorageUnavailable);
 }
