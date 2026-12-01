@@ -115,7 +115,7 @@ async def api(monkeypatch):
     refusals = AsyncMock()
     monkeypatch.setattr(document_service, "write_audit_log", refusals)
     app = FastAPI()
-    app.include_router(router.router, prefix="/viz")
+    app.include_router(router.router, prefix="/api/v1/viz")
     register_exception_handlers(app)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://nova.test"
@@ -123,7 +123,7 @@ async def api(monkeypatch):
         async def inspect(schema: str, user: str = "alice", name: str = "staff"):
             token = create_access_token(user, "sid-" + user)
             return await client.post(
-                "/viz/datasets/inspect", headers={"Authorization": "Bearer " + token},
+                "/api/v1/viz/datasets/inspect", headers={"Authorization": "Bearer " + token},
                 json={"dataset_id": str(uuid4()), "source": {
                     "kind": "table", "database": "lake", "schema_name": schema, "object_name": name,
                     "columns": ["salary", "id"],

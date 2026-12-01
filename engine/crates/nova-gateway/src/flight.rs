@@ -1147,8 +1147,8 @@ fn listing_schema(provider: Option<&dyn TableProvider>, columns: &SchemaRef) -> 
     if let Some(table) =
         provider.and_then(|p| p.downcast_ref::<crate::iceberg_source::IcebergTable>())
     {
-        metadata.insert(UUID.into(), table.table_uuid().into());
-        metadata.insert(VERSION.into(), table.schema_id().to_string());
+        metadata.insert(UUID, table.table_uuid());
+        metadata.insert(VERSION, table.schema_id().to_string());
     }
     Arc::new(Schema::new_with_metadata(
         columns.fields().clone(),
