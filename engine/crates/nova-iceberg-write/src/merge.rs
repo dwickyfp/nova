@@ -9,8 +9,7 @@
 //!   NULL part matches nothing: its source row is "not matched" (inserted if
 //!   the statement inserts) and its target row is untouched.
 //! - A target row matched by more than one source row is a cardinality
-//!   violation ([`MERGE_CARDINALITY`]) when the statement has a WHEN MATCHED
-//!   clause; the transaction is aborted and nothing is committed. Duplicate
+//!   violation ([`MERGE_CARDINALITY`]); the transaction is aborted. Duplicate
 //!   source keys that match no target row are inserted as they are.
 //! - A source row that matches several target rows updates (or deletes) each
 //!   of them.
@@ -30,10 +29,13 @@ use iceberg::{Error, ErrorKind, Result};
 
 use crate::actions::{Dml, RowPredicate, RowUpdate, run_dml};
 use crate::files::{self, err};
+use crate::producer::WriteBase;
 use crate::txn::{CommitReport, Coordinator, parse_ident};
 
 /// Marker: a target row matched more than one source row.
 pub const MERGE_CARDINALITY: &str = "NOVA_MERGE_CARDINALITY_VIOLATION";
+/// An interrupted MERGE can still commit. Its message carries the original transaction ID.
+pub const OUTCOME_UNKNOWN: &str = "NOVA_COMMIT_OUTCOME_UNKNOWN";
 
 /// Builds the new version of matched target rows from them and their source
 /// rows (aligned row by row). Returns the target rows' columns.
@@ -104,8 +106,13 @@ struct State {
     source: RecordBatch,
     /// Source row indices per non-null key.
     index: HashMap<OwnedRow, Vec<u32>>,
-    matched: Mutex<HashSet<u32>>,
-    check_cardinality: bool,
+    matched: Mutex<Matches>,
+}
+
+#[derive(Default)]
+struct Matches {
+    source_indices: HashSet<u32>,
+    changed_targets: u64,
 }
 
 impl State {
@@ -126,6 +133,27 @@ impl State {
 
 /// Runs `m` against `table` as one transaction.
 pub async fn merge(c: &Coordinator, table: &str, m: Merge) -> Result<CommitReport> {
+    let (report, _) = merge_with_base(c, table, None, m).await?;
+    Ok(report)
+}
+
+/// Runs a MERGE whose target was bound by the caller. Returns the committed
+/// transaction and the total number of inserted, updated and deleted rows.
+pub async fn merge_at(
+    c: &Coordinator,
+    table: &str,
+    base: WriteBase,
+    m: Merge,
+) -> Result<(CommitReport, u64)> {
+    merge_with_base(c, table, Some(base), m).await
+}
+
+async fn merge_with_base(
+    c: &Coordinator,
+    table: &str,
+    base: Option<WriteBase>,
+    m: Merge,
+) -> Result<(CommitReport, u64)> {
     if m.when_matched.is_none() && !m.insert_not_matched {
         return Err(Error::new(
             ErrorKind::DataInvalid,
@@ -141,6 +169,13 @@ pub async fn merge(c: &Coordinator, table: &str, m: Merge) -> Result<CommitRepor
     // Key types come from the target table, so source keys compare as the
     // target's values.
     let t = c.load(&parse_ident(table)?).await?;
+    let base = match base {
+        Some(bound) => {
+            bound.verify(&t)?;
+            bound
+        }
+        None => WriteBase::from_table(&t),
+    };
     let target_schema = files::arrow_schema(t.metadata().current_schema())?;
     let types =
         m.on.iter()
@@ -174,8 +209,7 @@ pub async fn merge(c: &Coordinator, table: &str, m: Merge) -> Result<CommitRepor
         keys,
         source,
         index,
-        matched: Mutex::new(HashSet::new()),
-        check_cardinality: rewrite,
+        matched: Mutex::default(),
     });
 
     // Matched target rows are selected for rewriting only when the
@@ -189,10 +223,11 @@ pub async fn merge(c: &Coordinator, table: &str, m: Merge) -> Result<CommitRepor
             for i in 0..b.num_rows() {
                 match state.lookup(&rows, &valid, i) {
                     Some(src) => {
-                        if state.check_cardinality && src.len() > 1 {
+                        if src.len() > 1 {
                             return Err(State::violation(src.len()));
                         }
-                        matched.extend(src.iter().copied());
+                        matched.source_indices.insert(src[0]);
+                        matched.changed_targets += u64::from(rewrite);
                         mask.push(rewrite);
                     }
                     None => mask.push(false),
@@ -226,7 +261,7 @@ pub async fn merge(c: &Coordinator, table: &str, m: Merge) -> Result<CommitRepor
         Some(Box::new(move || {
             let matched = state.matched.lock().unwrap();
             let idx: Vec<u32> = (0..state.source.num_rows() as u32)
-                .filter(|i| !matched.contains(i))
+                .filter(|i| !matched.source_indices.contains(i))
                 .collect();
             Ok(vec![
                 take_record_batch(&state.source, &UInt32Array::from(idx)).map_err(err)?,
@@ -240,7 +275,7 @@ pub async fn merge(c: &Coordinator, table: &str, m: Merge) -> Result<CommitRepor
     } else {
         "merge-cow"
     };
-    run_dml(
+    let report = run_dml(
         c,
         table,
         Dml {
@@ -248,8 +283,16 @@ pub async fn merge(c: &Coordinator, table: &str, m: Merge) -> Result<CommitRepor
             pred,
             update,
             after,
+            write_base: Some(base),
         },
         m.merge_on_read,
     )
-    .await
+    .await?;
+    let matched = state.matched.lock().unwrap();
+    let inserted = if m.insert_not_matched {
+        state.source.num_rows() - matched.source_indices.len()
+    } else {
+        0
+    };
+    Ok((report, matched.changed_targets + inserted as u64))
 }
