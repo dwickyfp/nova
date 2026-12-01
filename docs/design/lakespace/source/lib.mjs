@@ -99,7 +99,8 @@ export const TY = {
   'Reading/Medium': [15, 22, 'Medium', 'Geist', 0],
 };
 export const TSTYLE = {};
-export const SIZE = { 'radius/control': 8, 'radius/menu': 10, 'radius/card': 12, 'radius/surface': 16,
+// Radius by role, as measured in the drawing (SPEC.md): small 4, chip 6, nav 7, control 8, menu 10, card 12, dialog 14.
+export const SIZE = { 'radius/small': 4, 'radius/chip': 6, 'radius/nav': 7, 'radius/control': 8, 'radius/menu': 10, 'radius/card': 12, 'radius/surface': 12, 'radius/dialog': 14,
   'space/1': 4, 'space/2': 8, 'space/3': 12, 'space/4': 16, 'space/5': 20, 'space/6': 24,
   'control/sm': 22, 'control/md': 26, 'control/lg': 28, 'row/list': 52, 'row/table': 34, 'row/compact': 28, 'row/nav': 26, 'row/menu': 28 };
 

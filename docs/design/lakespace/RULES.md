@@ -5,7 +5,7 @@
 This system (v2) was built from scratch. It does not carry over Nova's components, weights or tables.
 The FigCraft file follows these rules exactly. Code built from the file must follow them too.
 
-When a hex in this prose and a token disagree, the token wins: `LakeSpace Handoff/tokens/tokens.json` is generated from the build source (`lakespace-v2/lib.mjs`). Agents implementing the design start at `LakeSpace Handoff/AGENTS.md`.
+When a hex in this prose and a token disagree, the token wins: `LakeSpace Handoff/tokens/tokens.json` is generated from the build source (`lakespace-v2/lib.mjs`). Agents implementing the design start at `LakeSpace Handoff/AGENTS.md`. Exact per-component measurements are in `LakeSpace Handoff/SPEC.md`.
 
 ## 1. Typeface
 
@@ -122,25 +122,38 @@ Breakpoints sit where the content stops working, not at device names. Each state
 
 ## 6. Spacing and size
 
-- Spacing uses a 4 pt grid: 4, 8, 12, 16, 20, 24.
-- Content padding is 20 px horizontal. Sections are 16 px apart.
-- Control heights:
+Every component, the shell and the patterns are measured in `SPEC.md` (generated from the design file): padding, gap, alignment, radius, border sides, shadow, icon size and text style for each variant. When this section and `SPEC.md` differ, `SPEC.md` wins, because it is measured from the drawing.
+
+- **Layout spacing** sits on 4 px steps: content padding 20 px horizontal, sections 16 px apart, card padding 12–16 px.
+- **Inside controls** the scale is finer, close to a macOS app:
+  - gaps of 2, 4, 5, 6 and 8 (icon to label is 5 or 6);
+  - horizontal padding of 6–10 (buttons 10 right and 8 left with an icon, nav items 8).
+  Use the measured value for that component. Do not round it to the 4 px grid.
+- **Control heights:**
   - 26 (default)
   - 22 (small, inside rows and toolbars)
   - 28 (fields, selects and the sign-in button)
-- Rows:
+- **Rows:**
   - list row 52
-  - table row 34 (compact 28)
+  - table row 34 (compact 28, header 30)
   - nav item 26
   - menu item 28 (40 with a description)
-- Shell: sidebar 212, top bar 44.
-- Radius:
-  - 8 for controls and tooltips
-  - 10 for menus
-  - 12 for cards and rows
-  - 16 for the content surface and dialogs
-  - full for pills, switches and avatars
-- Icons are 14 px in navigation, buttons and rows, and 12–13 px inside small controls and table cells. Icons in tiles are 16 px in a 28 px tile.
+- **Shell:** sidebar 212 (LakeStudio 224), top bar 44, collapsed rail 44.
+- **Radius by role:**
+  - 3–4 for checkboxes, progress and small bars
+  - 5–6 for keys, chips, segments and menu rows
+  - 7 for nav pills, top-bar controls and the search field
+  - 8 for buttons, inputs, selects and tabs
+  - 10 for menus, popovers and callouts
+  - 12 for cards, list rows and the content surface
+  - 14 for dialogs and drawers
+  - full for pills, switches and avatars (half the height)
+- **Borders** are 1 px. Rows use only a bottom border; cards and inputs have all four sides.
+- **Icons:**
+  - 14 px in navigation, buttons and rows;
+  - 12–13 px inside small controls and table cells;
+  - 16 px in tiles, on a 28 px tile.
+  The stroke is 1.33.
 
 ## 7. Tables
 

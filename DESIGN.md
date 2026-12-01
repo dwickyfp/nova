@@ -23,7 +23,7 @@ FigCraft dari kode generator, jadi nilainya pasti, bukan perkiraan dari gambar.
 | Folder desain FigCraft di mesin desain | Sumber asli. `handoff.py` di sana membangun ulang lalu menyalin semuanya ke folder di atas. |
 | Skill Claude Code `lakespace-design` | Mengarahkan agent ke folder di atas. |
 
-Urutan otoritas: `tokens.json` untuk nilai, `RULES.md` untuk perilaku dan
+Urutan otoritas: `tokens.json` untuk nilai, `SPEC.md` untuk ukuran tiap bagian komponen, `RULES.md` untuk perilaku dan
 pemakaian token, kode generator dan file `.figcraft` untuk geometri, gambar
 untuk komposisi. Kalau dua sumber bertentangan, laporkan, jangan memilih diam-diam.
 
@@ -46,7 +46,13 @@ Detail lengkap ada di `RULES.md`; nomor bagian dikutip apa adanya.
   Wide ≥ 1280; tiap keadaan adalah layout sendiri. Target sentuh 44px. Halaman
   tidak pernah scroll ke samping. (§5b)
 - **Ukuran:** kontrol 26 (kecil 22, field 28), baris list 52, baris tabel 34,
-  nav 26, menu 28. Radius 8 / 10 / 12 / 16. Grid 4px. (§6)
+  nav 26, menu 28. Radius menurut peran: 4 kecil, 6 chip, 7 nav, 8 kontrol,
+  10 menu, 12 kartu dan permukaan, 14 dialog. Layout memakai langkah 4px;
+  di dalam kontrol gap 5 dan 6 memang disengaja. (§6)
+- **Detail kecil:** padding, gap, perataan, radius, sisi border, bayangan,
+  ukuran ikon dan gaya teks per varian komponen diukur dari file desain di
+  [`SPEC.md`](docs/design/lakespace/SPEC.md). Pakai angka itu apa adanya,
+  jangan dibulatkan ke grid.
 
 ### 0.3 Status dan cutover
 

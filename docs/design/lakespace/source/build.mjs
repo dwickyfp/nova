@@ -99,10 +99,11 @@ page('Foundations', () => {
   const sp = F(null, { name: 'Spacing, radius, elevation', w: 920, h: 300, x: 0, y: 1240, H: 'hug', dir: 'v', g: 16, p: 32, fill: 'bg/surface', r: 16 });
   T(sp, 'Spacing, size, radius, elevation', 'Title/Page');
   const sr = F(sp, { name: 'Spacing', w: 100, h: 60, W: 'fill', H: 'hug', dir: 'h', g: 20, ai: 'max' });
+  T(sp, 'Layout steps (padding, sections). Inside controls gaps are 2, 4, 5, 6 and 8: see SPEC.md for each component.', 'Body', { c: 'text/secondary' });
   for (const v of [4, 8, 12, 16, 20, 24]) { const c = F(sr, { name: `space ${v}`, w: 40, h: 60, H: 'hug', dir: 'v', g: 6, ai: 'center' }); R(c, { w: v, h: v, fill: 'accent/lake', r: 2 }); T(c, String(v), 'Caption', { c: 'text/muted' }); }
   const rr = F(sp, { name: 'Radius', w: 100, h: 80, W: 'fill', H: 'hug', dir: 'h', g: 20 });
-  for (const [l, v] of [['Control 8', 8], ['Menu 10', 10], ['Card / row 12', 12], ['Surface / dialog 16', 16]]) {
-    const c = F(rr, { name: l, w: 120, h: 80, H: 'hug', dir: 'v', g: 6 }); R(c, { w: 120, h: 56, r: v, fill: 'bg/subtle', stroke: 'border/strong' }); T(c, l, 'Caption', { c: 'text/secondary' });
+  for (const [l, v] of [['Small 4', 4], ['Chip 6', 6], ['Nav 7', 7], ['Control 8', 8], ['Menu 10', 10], ['Card / surface 12', 12], ['Dialog 14', 14]]) {
+    const c = F(rr, { name: l, w: 96, h: 80, H: 'hug', dir: 'v', g: 6 }); R(c, { w: 96, h: 56, r: v, fill: 'bg/subtle', stroke: 'border/strong' }); T(c, l, 'Caption', { c: 'text/secondary' });
   }
   const hr = F(sp, { name: 'Heights', w: 100, h: 40, W: 'fill', H: 'hug', dir: 'v', g: 4 });
   for (const t of ['Controls 26 · small 22 · fields and selects 28', 'List row 52 · table row 34 (compact 28, header 30) · nav 26 · menu 28 (described 40)', 'Icons 14 in nav, buttons and rows · 12–13 in small controls · 16 in tiles · stroke 1.33',
