@@ -44,6 +44,51 @@ async fn assert_prepare_aborted(client: &mut FlightSqlServiceClient<Channel>, qu
     );
 }
 
+// Clients can send parameters with the update command itself or bind them in a separate RPC.
+async fn reject_update_batch(
+    client: &mut FlightSqlServiceClient<Channel>,
+    sql: String,
+    batch: RecordBatch,
+) {
+    use arrow_flight::sql::{
+        ActionCreatePreparedStatementRequest, ActionCreatePreparedStatementResult, Any,
+        CommandPreparedStatementUpdate, ProstMessageExt,
+    };
+    let create = ActionCreatePreparedStatementRequest {
+        query: sql,
+        transaction_id: None,
+    };
+    let mut created = client
+        .do_action(Action::new(
+            "CreatePreparedStatement",
+            create.as_any().encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+    let any = Any::decode(created.message().await.unwrap().unwrap().body).unwrap();
+    let handle = any
+        .unpack::<ActionCreatePreparedStatementResult>()
+        .unwrap()
+        .unwrap()
+        .prepared_statement_handle;
+    let command = CommandPreparedStatementUpdate {
+        prepared_statement_handle: handle,
+    };
+    let descriptor = arrow_flight::FlightDescriptor::new_cmd(command.as_any().encode_to_vec());
+    let frames = arrow_flight::encode::FlightDataEncoderBuilder::new()
+        .with_flight_descriptor(Some(descriptor))
+        .with_schema(batch.schema())
+        .build(futures::stream::iter([Ok(batch)]))
+        .try_collect::<Vec<_>>()
+        .await
+        .unwrap();
+    let error = match client.do_put(futures::stream::iter(frames)).await {
+        Ok(mut reply) => reply.message().await.unwrap_err().code(),
+        Err(error) => code(error),
+    };
+    assert_eq!(error, Code::InvalidArgument);
+}
+
 /// NSQL-TXN-001, NSQL-TXN-002, NSQL-TXN-005, NSQL-TXN-006, NSQL-TXN-007, NSQL-TXN-008 and NSQL-TXN-010.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs the catalog stack (engine/catalog-stack)"]
@@ -335,7 +380,7 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
         Arc::new(Int32Array::from(vec![1, 2])) as arrow::array::ArrayRef,
     )])
     .unwrap();
-    bad.set_parameters(batch).unwrap();
+    bad.set_parameters(batch.clone()).unwrap();
     assert_eq!(
         code(bad.execute_update().await.unwrap_err()),
         Code::InvalidArgument
@@ -347,6 +392,15 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     );
     assert_eq!(snapshot().await, settled);
     bad.close().await.unwrap();
+    query(&mut resumed, "BEGIN").await.unwrap();
+    query(&mut resumed, &insert(9)).await.unwrap();
+    reject_update_batch(&mut resumed, insert(10), batch).await;
+    assert_eq!(
+        sql_error(&mut resumed, "COMMIT").await,
+        "NOVA_TRANSACTION_ABORTED"
+    );
+    assert_eq!(snapshot().await, settled);
+
     query(&mut resumed, "BEGIN").await.unwrap();
     query(&mut resumed, &insert(9)).await.unwrap();
     let unread = resumed.execute(read.clone(), None).await.unwrap();
