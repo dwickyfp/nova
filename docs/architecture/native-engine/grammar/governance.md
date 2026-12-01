@@ -137,6 +137,9 @@ Decision Q5: a policy body is one top-level `CASE` whose branches test only
     `NOVA_PERMISSION_DENIED`. A table without field IDs is matched by name.
   - A policy never applies to a different column that took the attached
     column's name.
+  - A table re-created or undropped under a policed table's name has new
+    field IDs. Reads of it are refused until the policy is attached to it
+    again.
   - Policies following a renamed column is a later extension.
 
 ## 4. Masking policy `[v1.x]`
