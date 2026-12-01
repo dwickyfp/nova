@@ -237,6 +237,113 @@ async fn append_commits_exactly_once_under_faults() {
         );
     }
 
+    // 8. Attempts used up (found by the M4-010 chaos run, where such a
+    //    transaction stayed COMMITTING for good: recovery found the attempts
+    //    used up again and again).
+    {
+        let other = Arc::new(coordinator(
+            &stack,
+            Arc::new(rest_port(&stack).await),
+            intent_dir("append-racer"),
+        ));
+        let next = Arc::new(std::sync::atomic::AtomicI64::new(10_000));
+        let table2 = table.clone();
+        port.set_hook(Arc::new(move || {
+            let (other, table2, next) = (other.clone(), table2.clone(), next.clone());
+            Box::pin(async move {
+                let start = next.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
+                append(&other, &table2, start..start + 10).await;
+            })
+        }));
+        /// An append whose commit result is returned, with its id and prefix.
+        async fn attempt(
+            c: &Coordinator,
+            table: &str,
+            ids: std::ops::Range<i64>,
+        ) -> (
+            String,
+            String,
+            iceberg::Result<nova_iceberg_write::txn::CommitReport>,
+        ) {
+            let mut txn = c.begin(table, "append").await.unwrap();
+            let files = c
+                .write_local(&txn, "local", false, vec![orders(ids)])
+                .await
+                .unwrap();
+            let r = c
+                .commit(
+                    &mut txn,
+                    Change {
+                        added_data: files,
+                        ..Default::default()
+                    },
+                )
+                .await;
+            (
+                txn.intent.txn_id.clone(),
+                txn.intent.write_prefix.clone(),
+                r,
+            )
+        }
+        let max = nova_iceberg_write::txn::MAX_ATTEMPTS as usize;
+
+        // a. Every attempt loses a race: aborted, its files removed.
+        port.script(vec![Some(Fault::RaceBefore); max]);
+        let (txn_id, prefix, r) = attempt(&c, &table, 8000..8100).await;
+        let e = r.unwrap_err().to_string();
+        assert!(e.contains("aborted") && e.contains("attempts"), "{e}");
+        assert_eq!(c.store.get(&txn_id).await.unwrap().state, TxnState::Aborted);
+        assert!(
+            c.profiles
+                .list_prefix(LAKE_PROFILE, &prefix)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let t = c.load(&ident).await.unwrap();
+        assert_eq!(txn_snapshots(&t, &txn_id), 0);
+        for k in 0..max as i64 {
+            expected.push(orders(10_000 + k * 10..10_010 + k * 10));
+        }
+
+        // b. The last attempt's outcome is unknown and `main` has not moved:
+        //    it might still land, so it is left for recovery; once `main`
+        //    moves, recovery aborts it.
+        let mut faults = vec![Some(Fault::RaceBefore); max - 1];
+        faults.push(Some(Fault::DropRequest));
+        port.script(faults);
+        let (txn_id, prefix, r) = attempt(&c, &table, 8100..8200).await;
+        assert!(r.unwrap_err().to_string().contains("unresolved"));
+        assert_eq!(
+            c.store.get(&txn_id).await.unwrap().state,
+            TxnState::Committing
+        );
+        for k in max as i64..2 * max as i64 - 1 {
+            expected.push(orders(10_000 + k * 10..10_010 + k * 10));
+        }
+        expected.push(orders(8200..8300));
+        append(&c, &table, 8200..8300).await;
+        let fresh = Coordinator {
+            port: Arc::new(rest_port(&stack).await),
+            store: c.store.clone(),
+            profiles: stack.writer_profiles(),
+            profile: LAKE_PROFILE.into(),
+        };
+        let e = fresh.recover(&txn_id).await.unwrap_err().to_string();
+        assert!(e.contains("aborted"), "{e}");
+        assert_eq!(c.store.get(&txn_id).await.unwrap().state, TxnState::Aborted);
+        assert!(
+            c.profiles
+                .list_prefix(LAKE_PROFILE, &prefix)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let t = c.load(&ident).await.unwrap();
+        assert_eq!(txn_snapshots(&t, &txn_id), 0);
+        evidence.push(serde_json::json!({"case": "attempts-used-up", "aborted": 2}));
+    }
+
     // Nova's reader (read-only keys) sees exactly the committed rows.
     let got = nova_rows(&stack, &polaris, &table, None, false).await;
     assert_eq!(got, canonical::rows(&expected));
