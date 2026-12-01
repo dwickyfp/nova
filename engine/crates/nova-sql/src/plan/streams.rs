@@ -409,7 +409,8 @@ impl NovaSession {
                 database: reference.catalog().unwrap_or_default().to_owned(),
                 schema: reference.schema().unwrap_or_default().to_owned(),
             },
-        )?;
+        )
+        .await?;
         let hook = self.table_ddl.clone().ok_or_else(|| no_ddl(&reference))?;
         let source = self.full_name(on_table)?;
         if source.catalog() != reference.catalog() {
@@ -424,7 +425,8 @@ impl NovaSession {
             self.authorize(
                 policy::Privilege::Ownership,
                 &policy::Securable::Table(reference.clone()),
-            )?;
+            )
+            .await?;
         }
         let mut new = NewStream {
             source,
@@ -467,7 +469,8 @@ impl NovaSession {
         self.authorize(
             policy::Privilege::Drop,
             &policy::Securable::Table(reference.clone()),
-        )?;
+        )
+        .await?;
         let hook = self.table_ddl.clone().ok_or_else(|| no_ddl(&reference))?;
         match hook.drop_stream(&reference).await {
             Err(e) if e.code == ErrorCode::ObjectNotFound && d.if_exists => {
@@ -487,7 +490,8 @@ impl NovaSession {
         self.authorize(
             policy::Privilege::Alter,
             &policy::Securable::Table(reference.clone()),
-        )?;
+        )
+        .await?;
         let comment = match &a.action {
             AlterAction::Set(props) => match props.as_slice() {
                 [p] if p.key == "COMMENT" => match &p.value {
