@@ -30,6 +30,7 @@ pub mod config;
 pub mod coordinator;
 pub mod flight;
 pub mod iceberg_source;
+pub mod inspector;
 pub mod metrics;
 pub mod objects;
 pub mod ownership;

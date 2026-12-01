@@ -30,6 +30,7 @@ pub mod maintenance;
 mod object;
 mod params;
 pub mod policy;
+pub mod queries;
 mod sample;
 pub mod schemas;
 mod semantics;
@@ -120,6 +121,7 @@ pub struct NovaSession {
     table_ddl: Option<Arc<dyn ddl::TableDdl>>,
     table_write: Option<Arc<dyn dml::TableWrite>>,
     table_maintenance: Option<Arc<dyn maintenance::TableMaintenance>>,
+    queries: Option<Arc<dyn queries::QueryInspector>>,
     /// The latest statement's notice, if it left one.
     notice: std::sync::Mutex<Option<String>>,
 }
@@ -197,6 +199,7 @@ impl NovaSession {
             table_ddl: None,
             table_write: None,
             table_maintenance: None,
+            queries: None,
             notice: std::sync::Mutex::new(None),
         }
     }
@@ -249,6 +252,12 @@ impl NovaSession {
     /// `NOVA_FEATURE_UNSUPPORTED`.
     pub fn set_table_maintenance(&mut self, m: Arc<dyn maintenance::TableMaintenance>) {
         self.table_maintenance = Some(m);
+    }
+
+    /// Serves `SHOW QUERIES`, `DESCRIBE QUERY` and `CANCEL QUERY`. Without
+    /// it, they are `NOVA_FEATURE_UNSUPPORTED`.
+    pub fn set_query_inspector(&mut self, inspector: Arc<dyn queries::QueryInspector>) {
+        self.queries = Some(inspector);
     }
 
     /// The notice the latest statement left, for example that `CREATE
@@ -895,6 +904,27 @@ impl NovaSession {
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
             }
+            Statement::Show(show) if show.kind == ["QUERIES"] => {
+                let batch = self
+                    .show_queries(show)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
+            Statement::Describe(Describe::Query(id)) => {
+                let batch = self
+                    .describe_query(id)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
+            Statement::CancelQuery(id) => {
+                let batch = self
+                    .cancel_query(id)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
             Statement::Show(show) if show.kind == ["TABLE", "HEALTH"] => {
                 let batch = self
                     .show_table_health(show)
@@ -1408,6 +1438,109 @@ impl NovaSession {
 
     /// `SHOW TABLE HEALTH`: the readable tables in scope that the hook
     /// maintains.
+    /// The signed-in user and whether the active role sees and stops every
+    /// statement.
+    fn inspector_caller(&self) -> Result<(&str, bool)> {
+        let user = self.user.as_deref().ok_or_else(|| {
+            NovaError::new(
+                ErrorCode::PermissionDenied,
+                "the session has no signed-in user",
+            )
+        })?;
+        let admin = self
+            .role
+            .as_deref()
+            .is_some_and(|r| r.eq_ignore_ascii_case(queries::ACCOUNTADMIN));
+        Ok((user, admin))
+    }
+
+    /// `SHOW QUERIES [IN USER u | IN ACCOUNT] [LIMIT n]`: newest first. Without
+    /// `IN`, the user's own statements, or every statement under
+    /// `accountadmin`.
+    async fn show_queries(&self, show: &crate::ast::Show) -> Result<RecordBatch> {
+        let hook = self
+            .queries
+            .as_ref()
+            .ok_or_else(|| queries::unsupported("SHOW QUERIES"))?;
+        if show.like.is_some() {
+            return Err(
+                NovaError::new(ErrorCode::FeatureUnsupported, "SHOW QUERIES has no LIKE")
+                    .with_hint("narrow it with IN USER <name> or LIMIT"),
+            );
+        }
+        let (me, admin) = self.inspector_caller()?;
+        let whose = match &show.scope {
+            None if admin => queries::Whose::Everyone,
+            None => queries::Whose::User(me),
+            Some(crate::ast::Scope::Account) if admin => queries::Whose::Everyone,
+            Some(crate::ast::Scope::User(u)) if admin || u.value == me => {
+                queries::Whose::User(&u.value)
+            }
+            Some(crate::ast::Scope::Account) | Some(crate::ast::Scope::User(_)) => {
+                return Err(NovaError::new(
+                    ErrorCode::PermissionDenied,
+                    "only accountadmin sees other users' queries",
+                ));
+            }
+            Some(_) => {
+                return Err(NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    "SHOW QUERIES is IN USER <name> or IN ACCOUNT",
+                ));
+            }
+        };
+        let limit = show.limit.map_or(self.show_limit, |l| {
+            usize::try_from(l).map_or(self.show_limit, |l| l.min(self.show_limit))
+        });
+        // One more than the limit tells a cut result from a full one.
+        let mut rows = hook.queries(whose, limit.saturating_add(1)).await?;
+        if let queries::Whose::User(u) = whose {
+            rows.retain(|r| r.user == u);
+        }
+        discovery::limited(queries::batch(rows)?, show.limit, self.show_limit)
+    }
+
+    /// `DESCRIBE QUERY '<id>'`: the statement's one row.
+    async fn describe_query(&self, id: &str) -> Result<RecordBatch> {
+        let hook = self
+            .queries
+            .as_ref()
+            .ok_or_else(|| queries::unsupported("DESCRIBE QUERY"))?;
+        let id = queries::query_id(id)?;
+        let (me, admin) = self.inspector_caller()?;
+        match hook.query(&id).await? {
+            Some(row) if admin || row.user == me => queries::batch(vec![row]),
+            _ => Err(queries::not_found()),
+        }
+    }
+
+    /// `CANCEL QUERY '<id>'`: stops a running statement of the user, or any
+    /// under `accountadmin`. Returns one row, `status` = `cancelled`.
+    async fn cancel_query(&self, id: &str) -> Result<RecordBatch> {
+        let hook = self
+            .queries
+            .as_ref()
+            .ok_or_else(|| queries::unsupported("CANCEL QUERY"))?;
+        let id = queries::query_id(id)?;
+        let (me, admin) = self.inspector_caller()?;
+        let whose = if admin {
+            queries::Whose::Everyone
+        } else {
+            queries::Whose::User(me)
+        };
+        if !hook.cancel(&id, whose, me).await? {
+            return Err(queries::not_found());
+        }
+        let schema = Arc::new(arrow::datatypes::Schema::new(vec![
+            arrow::datatypes::Field::new("status", arrow::datatypes::DataType::Utf8, false),
+        ]));
+        RecordBatch::try_new(
+            schema,
+            vec![Arc::new(arrow::array::StringArray::from(vec!["cancelled"]))],
+        )
+        .map_err(|e| engine_error(e.into()))
+    }
+
     async fn show_table_health(&self, show: &crate::ast::Show) -> Result<RecordBatch> {
         let Some(hook) = &self.table_maintenance else {
             return Err(NovaError::new(

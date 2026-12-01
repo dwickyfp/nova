@@ -3254,3 +3254,76 @@ fn a_restart_closes_what_a_killed_gateway_left_open_and_fences_it() {
     assert_eq!(states, ["fenced", "fenced", "stopped"]);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// `CANCEL QUERY` by `accountadmin` of another user's statement is audited
+/// `cancelled` with reason `accountadmin`, and counted.
+#[test]
+fn accountadmin_cancel_query_is_audited() {
+    let dir = dir();
+    let path = config(&dir, "127.0.0.1:0", "dept = 'eng'");
+    let mut text: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    text["metrics_listen"] = "127.0.0.1:0".into();
+    text["users"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "name": "root", "salt": "0e0f", "password_sha256": password_hash("0e0f", "root-pw"),
+            "default_role": "accountadmin", "roles": ["accountadmin"]
+        }));
+    text["roles"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"name": "accountadmin", "grants": []}));
+    std::fs::write(&path, text.to_string()).unwrap();
+    let (mut child, address, before) = start_lines(&path);
+    let metrics = before
+        .iter()
+        .find_map(|l| l.strip_prefix("nova-gateway metrics on http://"))
+        .and_then(|l| l.strip_suffix("/metrics"))
+        .unwrap()
+        .to_owned();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let query_id = rt.block_on(async {
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let mut root = FlightSqlServiceClient::new(channel);
+        root.handshake("root", "root-pw").await.unwrap();
+        let kept = alice
+            .execute("select name from emp".into(), None)
+            .await
+            .unwrap();
+        let id = String::from_utf8(kept.app_metadata.to_vec()).unwrap();
+        assert_eq!(
+            query(&mut root, &format!("cancel query '{id}'")).await,
+            Ok(vec!["cancelled".into()])
+        );
+        id
+    });
+    let (_, body) = http_get(&metrics, "/metrics");
+    assert!(
+        body.lines()
+            .any(|l| l == "nova_gateway_statements_cancelled_total{reason=\"accountadmin\"} 1"),
+        "{body}"
+    );
+    drop(rt);
+    terminate(&child);
+    assert!(exited(&mut child).success());
+    let records = audit(&mut child);
+    let cancelled = records
+        .iter()
+        .find(|r| r["outcome"] == "cancelled")
+        .unwrap_or_else(|| panic!("{records:?}"));
+    assert_eq!(cancelled["query_id"], query_id.as_str());
+    assert_eq!(cancelled["principal"], "alice");
+    assert_eq!(cancelled["reason"], "accountadmin");
+    std::fs::remove_dir_all(&dir).ok();
+}

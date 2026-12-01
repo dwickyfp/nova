@@ -312,6 +312,30 @@ impl Sessions {
         mine.iter().any(|s| s.cancel(handle, cancel::CLIENT))
     }
 
+    /// `CANCEL QUERY`: cancels the running statement `query_id` in any
+    /// open session, of `whose` user only when given. The reason is
+    /// `client` when `actor` cancels their own statement, `accountadmin`
+    /// otherwise. False if no such statement has rows left.
+    pub fn cancel_query(&self, query_id: &str, whose: Option<&str>, actor: &str) -> bool {
+        let candidates: Vec<Arc<GatewaySession>> = match self.open.lock() {
+            Ok(open) => open
+                .values()
+                .filter(|s| whose.is_none_or(|u| s.principal.user == u))
+                .filter(|s| s.expires > Instant::now())
+                .cloned()
+                .collect(),
+            Err(_) => return false,
+        };
+        candidates.iter().any(|s| {
+            let reason = if s.principal.user == actor {
+                cancel::CLIENT
+            } else {
+                cancel::ACCOUNTADMIN
+            };
+            s.cancel(query_id, reason)
+        })
+    }
+
     /// How many sessions have not expired.
     pub fn active(&self) -> usize {
         let Ok(open) = self.open.lock() else {
