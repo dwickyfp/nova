@@ -7,7 +7,7 @@ import base64
 import hmac
 import os
 import secrets
-from contextlib import AsyncExitStack
+from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -29,13 +29,12 @@ from .test_nova_gateway_e2e import KEY, RecordingNovaEngine, running_gateway
 pytestmark = pytest.mark.gateway
 
 
-class FixtureLogin(AsyncExitStack):
+class FixtureLogin:
     """Verify the wire challenge with the disposable user's credential before signing in."""
 
     connection_id = 0
 
     def __init__(self, password: str):
-        super().__init__()
         self.scramble = generate_scramble()
         self.expected = scramble_native_password(password, self.scramble)
         self.principal = None
@@ -46,16 +45,17 @@ class FixtureLogin(AsyncExitStack):
             raise AuthenticationError("Access denied")
         self.principal = username
 
-    async def open_session(self, *, session_id):
+    @asynccontextmanager
+    async def client_session(self, *, session_id):
         assert self.principal == "alice"
         actor = SecurityContext(self.principal, "builder", session_id=session_id)
-        self.session = await self.enter_async_context(
-            current_engine().connect_as_caller(self.principal, "", identity=actor)
-        )
-        return self.session
+        caller = current_engine().connect_as_caller(self.principal, "", identity=actor)
+        async with caller as session:
+            self.session = session
+            yield session
 
     async def close(self):
-        await self.aclose()
+        pass
 
 
 @pytest.fixture
@@ -147,7 +147,11 @@ def lake(tmp_path, monkeypatch):
             try:
                 for sql in [f"CREATE SCHEMA {schema}", f"CREATE TABLE {table} (id BIGINT)"]:
                     list(setup.handle.query(sql).batches)
-                yield table, snapshots
+                try:
+                    yield table, snapshots
+                finally:
+                    for sql in [f"DROP TABLE {table}", f"DROP SCHEMA {schema}"]:
+                        list(setup.handle.query(sql).batches)
             finally:
                 setup.discard()
                 engine._client.close()
@@ -216,6 +220,9 @@ async def test_mysql_socket_loss_discards_staged_values(lake, monkeypatch):
         assert await execute(writer, f"{insert} (3)") == 1
         assert await execute(writer, read) == [1, 2, 3]
         await execute(writer, "ROLLBACK")
+        after_rollback = await connect()
+        clients.append(after_rollback)
+        assert await execute(after_rollback, read) == [1, 2]
         assert await execute(writer, read) == [1, 2]
         assert snapshots() == (head, committed)
 
@@ -236,6 +243,17 @@ async def test_mysql_socket_loss_discards_staged_values(lake, monkeypatch):
         fresh = await connect()
         clients.append(fresh)
         assert await execute(fresh, read) == [1, 2]
+        assert await execute(observer, read) == [1, 2]
+        assert snapshots() == (head, committed)
+
+        # Losing the upstream session with the MySQL socket still open must
+        # also refuse later writes on that socket: a new bearer would autocommit.
+        gateway_session = logins[-1].session.handle
+        await execute(fresh, "BEGIN")
+        assert await execute(fresh, f"{insert} (5)") == 1
+        await asyncio.to_thread(gateway_session.close)
+        with pytest.raises(asyncmy.errors.DatabaseError):
+            await execute(fresh, f"{insert} (6)")
         assert await execute(observer, read) == [1, 2]
         assert snapshots() == (head, committed)
     finally:

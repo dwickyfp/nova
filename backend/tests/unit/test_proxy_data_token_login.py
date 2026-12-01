@@ -46,8 +46,9 @@ class FakeUpstream:
     async def finish(self, *, username, auth_response, database=None):
         self.finished.append(auth_response)
 
-    async def open_session(self, *, session_id):
-        return object()
+    @asynccontextmanager
+    async def client_session(self, *, session_id):
+        yield object()
 
     async def close(self):
         pass

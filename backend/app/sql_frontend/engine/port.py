@@ -102,6 +102,10 @@ class EngineSession(Protocol):
         """Make ``name`` the session's current database."""
         ...
 
+    def pin_to_client(self) -> None:
+        """Keep this engine session bound to a stateful client until it disconnects."""
+        ...
+
     def discard(self) -> None:
         """Close the session so it is never reused, for example after an unknown commit."""
         ...
