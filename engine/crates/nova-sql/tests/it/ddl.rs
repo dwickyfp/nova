@@ -1,20 +1,26 @@
 //! Table DDL in the session (grammar/ddl.md §1, §3): the privilege check
 //! comes first, each statement reaches the hook in the checked form, and
 //! what the table format cannot keep is refused, never dropped
-//! (NSQL-DDL-003; the session half of NSQL-DDL-001, NSQL-DDL-011,
-//! NSQL-DDL-012 and NSQL-DDL-014, whose catalog half the gateway's
-//! catalog-stack test checks).
+//! (NSQL-DDL-003; the session half of NSQL-DDL-001, NSQL-DDL-005,
+//! NSQL-DDL-011, NSQL-DDL-012 and NSQL-DDL-014, whose catalog half the
+//! gateway's catalog-stack test checks). Discovery reads the owner,
+//! creation time and comment the hook records.
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, UNIX_EPOCH};
 
-use arrow::array::{ArrayRef, Int32Array, RecordBatch};
+use arrow::array::{
+    Array, ArrayRef, Int32Array, RecordBatch, StringArray, TimestampMicrosecondArray,
+};
 use arrow::datatypes::{DataType, Field, Schema};
 use async_trait::async_trait;
 use datafusion::common::TableReference;
 use datafusion::datasource::MemTable;
 use nova_sql::ErrorCode;
 use nova_sql::error::{NovaError, Result};
-use nova_sql::plan::ddl::{NewColumn, NewTable, Partition, TableChange, TableDdl};
+use nova_sql::plan::ddl::{
+    NewColumn, NewTable, ObjectInfo, Partition, PropertyChanges, TableChange, TableDdl,
+};
 use nova_sql::plan::maintenance::{
     HEALTH_COLUMNS, HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy,
     TableMaintenance,
@@ -97,6 +103,17 @@ impl TableDdl for Recorder {
             return Err(NovaError::new(ErrorCode::ObjectNotFound, "missing"));
         }
         Ok(())
+    }
+
+    async fn objects(&self, database: &str) -> Result<Vec<ObjectInfo>> {
+        assert_eq!(database, "nova");
+        Ok(vec![ObjectInfo {
+            schema: "public".into(),
+            name: "t".into(),
+            owner_role: Some("builder".into()),
+            created_at: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+            comment: Some("one row".into()),
+        }])
     }
 }
 
@@ -186,6 +203,9 @@ fn create_table_reaches_the_hook_in_its_checked_form() {
             Partition::Day("at".into()),
             Partition::Bucket(16, "id".into()),
         ],
+        owner_role: Some("builder".into()),
+        comment: None,
+        retention_days: None,
     };
     assert_eq!(calls, [format!("create nova.public.events {expected:?}")]);
 }
@@ -316,8 +336,6 @@ fn what_the_table_cannot_keep_is_refused() {
         "create table x (n INT DEFAULT 1)",
         "create table x (n INT, primary key (n))",
         "create table x (n INT) cluster by (n)",
-        "create table x (n INT) comment = 'c'",
-        "create table x (n INT) retention = 7 days",
         "create table x (s VARCHAR(10))",
         "create table x (v VARIANT)",
         "alter table t add column m INT NOT NULL",
@@ -701,4 +719,98 @@ fn show_table_health_warns_when_the_server_limit_cuts() {
     let rows = out.unwrap();
     assert_eq!(rows[0].num_rows(), 3);
     assert!(rows[0].schema().metadata().get("nova.warning").is_none());
+}
+
+#[test]
+fn nsql_ddl_005_comment_and_retention_are_set_and_unset() {
+    // CREATE records them with the creating role as owner.
+    let (out, _, calls) = run(
+        "builder",
+        "create table x (n INT) comment = 'daily load' retention = 48 hours",
+    );
+    out.unwrap();
+    assert!(
+        calls[0].contains(
+            r#"owner_role: Some("builder"), comment: Some("daily load"), retention_days: Some(2)"#
+        ),
+        "{calls:?}"
+    );
+    // SET changes only what it names; UNSET returns it to the default.
+    let (out, _, calls) = run(
+        "builder",
+        "alter table t set comment = 'c' retention = 7 days",
+    );
+    out.unwrap();
+    let set = PropertyChanges {
+        comment: Some(Some("c".into())),
+        retention_days: Some(Some(7)),
+    };
+    assert_eq!(
+        calls,
+        [format!(
+            "alter nova.public.t {:?}",
+            TableChange::SetProperties(set)
+        )]
+    );
+    let (out, _, calls) = run("builder", "alter table t unset comment, retention");
+    out.unwrap();
+    let unset = PropertyChanges {
+        comment: Some(None),
+        retention_days: Some(None),
+    };
+    assert_eq!(
+        calls,
+        [format!(
+            "alter nova.public.t {:?}",
+            TableChange::SetProperties(unset)
+        )]
+    );
+    // A retention that is not whole days is refused before the hook.
+    for sql in [
+        "create table x (n INT) retention = 90 minutes",
+        "alter table t set retention = 25 hours",
+    ] {
+        let (out, _, calls) = run("builder", sql);
+        assert_eq!(code(&out), Some(ErrorCode::InvalidProperty), "{sql}");
+        assert!(calls.is_empty(), "{sql}");
+    }
+    // Setting a property is an ALTER: a role without it learns nothing.
+    let (out, _, calls) = run("reader", "alter table t set comment = 'c'");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert!(calls.is_empty());
+}
+
+#[test]
+fn show_tables_reads_what_the_object_catalog_recorded() {
+    let batch = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let mut s = session("builder", Arc::new(Recorder::default()));
+            rt.block_on(s.execute("show tables")).unwrap().remove(0)
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    let text = |n: &str| {
+        let c = batch.column_by_name(n).unwrap();
+        c.as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap()
+            .value(0)
+            .to_owned()
+    };
+    assert_eq!(
+        (text("name"), text("owner_role"), text("comment")),
+        ("t".into(), "builder".into(), "one row".into())
+    );
+    let at = batch.column_by_name("created_at").unwrap();
+    let at = at
+        .as_any()
+        .downcast_ref::<TimestampMicrosecondArray>()
+        .unwrap();
+    assert_eq!(at.value(0), 1_700_000_000_000_000);
 }

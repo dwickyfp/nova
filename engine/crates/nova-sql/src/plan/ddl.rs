@@ -9,10 +9,15 @@
 //!   ([`PolicyProvider::may`](super::policy::PolicyProvider::may), which
 //!   denies by default). A refused role gets `NOVA_PERMISSION_DENIED` and
 //!   learns nothing about whether the object exists.
-//! - **Only what the hook can keep.** A clause the table format cannot hold
-//!   without the Nova object store (`OR REPLACE`, `AS query`, `DEFAULT`,
-//!   `PRIMARY KEY`, `CLUSTER BY`, `COMMENT`, `RETENTION`, `VARCHAR(n)`,
-//!   `VARIANT`) is `NOVA_FEATURE_UNSUPPORTED`; nothing is dropped silently.
+//! - **Only what the hook can keep.** A clause it does not serve yet (`OR
+//!   REPLACE`, `AS query`, `DEFAULT`, `PRIMARY KEY`, `CLUSTER BY`,
+//!   `VARCHAR(n)`, `VARIANT`) is `NOVA_FEATURE_UNSUPPORTED`; nothing is
+//!   dropped silently.
+//! - **Object properties.** `COMMENT` and `RETENTION` (whole days) on
+//!   `CREATE TABLE`, and `ALTER TABLE ... SET | UNSET` of them, go to the
+//!   hook with the creating role as the table's owner. The hook keeps them
+//!   in the Nova object catalog, and [`TableDdl::objects`] gives them back
+//!   to discovery.
 //! - **Type changes.** `SET DATA TYPE` accepts `INT` to `BIGINT`, `REAL` to
 //!   `DOUBLE` and wider `DECIMAL` precision at the same scale; any other
 //!   change is `NOVA_TYPE_MISMATCH` with a `CREATE TABLE ... AS SELECT` hint.
@@ -22,13 +27,14 @@
 //! Each statement is one catalog commit.
 
 use std::fmt::Debug;
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use datafusion::common::TableReference;
 
 use crate::ast::{
     Alter, AlterAction, ColumnChange, ColumnDef, Create, CreateBody, Drop, DropBehavior,
-    ObjectKind, PartitionTransform, TableAction,
+    DurationUnit, ObjectKind, PartitionTransform, Property, PropertyValue, TableAction,
 };
 use crate::error::{ErrorCode, NovaError, Result};
 use crate::types::NovaType;
@@ -59,6 +65,30 @@ pub enum Partition {
 pub struct NewTable {
     pub columns: Vec<NewColumn>,
     pub partition_by: Vec<Partition>,
+    /// The role that creates the table, filled in by the session.
+    pub owner_role: Option<String>,
+    pub comment: Option<String>,
+    /// The time travel and undrop window, in days.
+    pub retention_days: Option<u32>,
+}
+
+/// `ALTER TABLE ... SET | UNSET` of object properties; `None` leaves one
+/// as it is, `Some(None)` unsets it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PropertyChanges {
+    pub comment: Option<Option<String>>,
+    pub retention_days: Option<Option<u32>>,
+}
+
+/// What the object catalog records about a table, for discovery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectInfo {
+    pub schema: String,
+    pub name: String,
+    /// `None` when Nova did not see the table's creation.
+    pub owner_role: Option<String>,
+    pub created_at: Option<SystemTime>,
+    pub comment: Option<String>,
 }
 
 /// One `ALTER TABLE` change.
@@ -77,6 +107,8 @@ pub enum TableChange {
         to: NovaType,
     },
     DropNotNull(String),
+    /// Object properties; the table's columns do not change.
+    SetProperties(PropertyChanges),
 }
 
 /// Carries out table DDL in the store that holds the tables. The session
@@ -92,6 +124,13 @@ pub trait TableDdl: Debug + Send + Sync {
 
     /// Drops `table`; `NOVA_OBJECT_NOT_FOUND` if it does not exist.
     async fn drop_table(&self, table: &TableReference) -> Result<()>;
+
+    /// The recorded tables of `database`. A table without a record is
+    /// absent; its owner, creation time and comment read as `NULL`.
+    async fn objects(&self, database: &str) -> Result<Vec<ObjectInfo>> {
+        let _ = database;
+        Ok(vec![])
+    }
 }
 
 /// A table DDL statement, checked and ready for the hook.
@@ -108,6 +147,36 @@ pub(crate) enum Planned {
     Drop {
         if_exists: bool,
     },
+}
+
+/// `COMMENT` and `RETENTION`, the object properties a table takes.
+fn table_properties(properties: &[Property]) -> Result<PropertyChanges> {
+    let mut out = PropertyChanges::default();
+    for p in properties {
+        match (p.key.as_str(), &p.value) {
+            ("COMMENT", PropertyValue::String(c)) => out.comment = Some(Some(c.clone())),
+            ("RETENTION", PropertyValue::Duration(d)) => {
+                let days = match d.unit {
+                    DurationUnit::Day => Some(d.amount),
+                    DurationUnit::Hour if d.amount % 24 == 0 => Some(d.amount / 24),
+                    _ => None,
+                }
+                .filter(|_| !d.negative)
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| i32::try_from(*n).is_ok());
+                let Some(days) = days else {
+                    return Err(NovaError::new(
+                        ErrorCode::InvalidProperty,
+                        format!("RETENTION = {d} is not a whole number of days"),
+                    )
+                    .with_hint("write it in days, like RETENTION = 7 DAYS"));
+                };
+                out.retention_days = Some(Some(days));
+            }
+            (key, _) => return Err(unsupported(&format!("the table property {key}"))),
+        }
+    }
+    Ok(out)
 }
 
 fn unsupported(what: &str) -> NovaError {
@@ -189,9 +258,7 @@ pub(crate) fn plan_create(c: &Create) -> Result<Planned> {
     if !t.cluster_by.is_empty() {
         return Err(unsupported("CLUSTER BY"));
     }
-    if let Some(p) = t.properties.first() {
-        return Err(unsupported(&format!("the table property {}", p.key)));
-    }
+    let properties = table_properties(&t.properties)?;
     if t.columns.is_empty() {
         return Err(NovaError::new(
             ErrorCode::SyntaxError,
@@ -232,6 +299,9 @@ pub(crate) fn plan_create(c: &Create) -> Result<Planned> {
         definition: NewTable {
             columns,
             partition_by,
+            owner_role: None,
+            comment: properties.comment.flatten(),
+            retention_days: properties.retention_days.flatten(),
         },
     })
 }
@@ -287,8 +357,17 @@ pub(crate) fn plan_alter(a: &Alter, current: Option<&NovaType>) -> Result<Planne
             return Err(unsupported("partition evolution through ALTER TABLE"));
         }
         AlterAction::RenameTo(_) => return Err(unsupported("ALTER TABLE ... RENAME TO")),
-        AlterAction::Set(_) | AlterAction::Unset(_) => {
-            return Err(unsupported("table properties"));
+        AlterAction::Set(properties) => TableChange::SetProperties(table_properties(properties)?),
+        AlterAction::Unset(keys) => {
+            let mut out = PropertyChanges::default();
+            for key in keys {
+                match key.to_uppercase().as_str() {
+                    "COMMENT" => out.comment = Some(None),
+                    "RETENTION" => out.retention_days = Some(None),
+                    other => return Err(unsupported(&format!("the table property {other}"))),
+                }
+            }
+            TableChange::SetProperties(out)
         }
         _ => return Err(unsupported("this ALTER TABLE action")),
     };
