@@ -1,3 +1,4 @@
 target/
 .tools/
 fixtures/iceberg-java/cp.txt
+fixtures/ranger-java/cp.txt

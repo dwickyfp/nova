@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Ranger's policy engine as the reference for the policy equivalence check
+     (ADR-003 D1.7). Test-only; never used at runtime. The version and the
+     exclusions are the pinned StarRocks FE's (fe/pom.xml at commit 4a9848ed),
+     so decisions come from the engine the FE runs. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>nova.engine</groupId>
+  <artifactId>ranger-oracle</artifactId>
+  <version>0.0.0</version>
+  <packaging>jar</packaging>
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>org.apache.ranger</groupId>
+      <artifactId>ranger-plugins-common</artifactId>
+      <version>2.8.0</version>
+      <exclusions>
+        <exclusion><groupId>org.elasticsearch</groupId><artifactId>*</artifactId></exclusion>
+        <exclusion><groupId>org.elasticsearch.client</groupId><artifactId>*</artifactId></exclusion>
+        <exclusion><groupId>com.nimbusds</groupId><artifactId>nimbus-jose-jwt</artifactId></exclusion>
+        <exclusion><groupId>com.sun.jersey</groupId><artifactId>jersey-bundle</artifactId></exclusion>
+      </exclusions>
+    </dependency>
+    <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-nop</artifactId><version>1.7.36</version></dependency>
+  </dependencies>
+</project>

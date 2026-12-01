@@ -4,7 +4,8 @@
 - Target syntax: [governance grammar](grammar/governance.md) sections 1 to 4.
 - Code: `backend/app/integrations/ranger/migration.py` (translation) and
   `backend/app/integrations/ranger/migrate.py` (command).
-- Tests: `backend/tests/unit/test_ranger_policy_migration.py`.
+- Tests: `backend/tests/unit/test_ranger_policy_migration.py`, and the
+  equivalence check in `backend/tests/policy_equivalence/`.
 
 This is cutover tooling for roadmap wave W5. Ranger and the patched FE govern
 the product until then. Nothing here is active product behavior. The tool
@@ -17,7 +18,7 @@ the Nova dialect:
 
 | Ranger | Nova |
 |---|---|
-| Role with users and member roles | `CREATE ROLE IF NOT EXISTS`, `GRANT ROLE … TO USER`, `GRANT ROLE … TO ROLE`. `ACCOUNTADMIN` is built in and is never created. |
+| Role with users | `CREATE ROLE IF NOT EXISTS`, `GRANT ROLE … TO USER`. `ACCOUNTADMIN` is built in and is never created. A member role is reported, not granted (`member_role`, below). |
 | Access policy on a table or view | `GRANT SELECT/INSERT/UPDATE/DELETE ON TABLE …`, `GRANT SELECT ON VIEW …` |
 | Access policy with table `*` | `GRANT … ON ALL TABLES IN SCHEMA …` (covers future tables, as Ranger's wildcard does) |
 | `create table` / `create view` on a database | `GRANT CREATE TABLE / CREATE VIEW ON SCHEMA …` |
@@ -44,7 +45,7 @@ reason code:
 | Policy settings | `disabled`, `validity_schedule`, `policy_condition`, `deny_all_else`, `security_zone`, `unknown_policy_type` |
 | Deny and exceptions | `deny_item`, `deny_exception`, `allow_exception` |
 | Grantees and items | `user_grantee`, `group_grantee`, `no_role`, `item_condition`, `delegate_admin`, `not_allowed_access`, `no_access`, `no_items` |
-| Roles | `group_member`, `role_admin` |
+| Roles | `group_member`, `role_admin`, `member_role` |
 | Resources | `external_catalog`, `excludes`, `empty_resource`, `partial_wildcard`, `all_databases`, `column_level_access`, `not_one_object`, `no_nova_equivalent`, `unmapped_access` |
 | Row filters and masks | `several_policies`, `column_type_unknown`, `no_column`, `unmapped_mask_type`, `other_column` |
 | Expressions | `user_attribute`, `function_call`, `unsupported_expression`, `qualified_name`, `comment_in_expression`, `escaped_string`, `empty_expression`, `unreadable_expression` |
@@ -59,6 +60,37 @@ Nova's own role-scope row filters read Ranger user attributes
 ADR-002 policy form has no user attributes. Moving them needs an owner
 decision: extend the policy form, or express scopes another way.
 
+## Member roles are not translated
+
+A Ranger role can list another role as a member: role `analyst` with member
+role `senior`. The plan does not write `GRANT ROLE analyst TO ROLE senior`.
+It reports one `member_role` entry per member role, naming both roles, for
+an owner decision at the W5 cutover (decided 2026-12-01). The role itself and
+its user members are still translated.
+
+The reason is that the grant would widen access. In Nova, `senior` would
+inherit the grants, row filters and masks of `analyst` (the policy engine
+picks branches over the role and the roles it inherits). Today neither
+Ranger nor StarRocks gives `senior` any of them:
+
+- The patched FE runs Ranger in `active_role` mode and sends exactly the
+  active role as the request's roles. Ranger 2.8, the version the FE bundles,
+  uses a request's roles as given (`RangerAccessRequestUtil.getUserRoles`)
+  and expands role membership only when the request has no roles. A policy
+  item naming `analyst` does not match a request for `senior`.
+- StarRocks lets a user activate only roles granted to that user directly
+  (`AuthorizationMgr.getRoleIdsByUser`, the user's own role collection).
+  A user of `senior` cannot `SET ROLE analyst`.
+
+The equivalence check measured the difference before this rule existed.
+Over 200 generated corpora (8,965 cases), every mismatch involved a member
+role, and every case without one matched. With member roles granted, Nova
+allowed table access that Ranger denies in 250 cases and column access in
+1,107 cases. Nova also let users activate a role they hold only through
+another role in 904 cases, which StarRocks refuses. Row filters and masks
+differed in the same cases, with Nova the stricter. Nova's own role
+inheritance (`GRANT ROLE … TO ROLE` written in Nova) is unchanged.
+
 ## Semantics it relies on
 
 - In a row-filter or mask policy, Ranger applies the first item that names
@@ -69,7 +101,7 @@ decision: extend the policy form, or express scopes another way.
   the same role the patched FE evaluates in Ranger.
 - Allow items in access policies add up, so each becomes its own grant.
 
-These are checked against Ranger by the equivalence run (ADR-003 D1.7), not
+These are checked against Ranger by the equivalence check (ADR-003 D1.7), not
 by this tool.
 
 ## Inputs that need decisions
@@ -103,7 +135,7 @@ and policies exactly as Ranger returned them, the service name and the time
 of the read, in a JSON file with `"format": "nova-ranger-snapshot"` and
 `"version": 1`. `--from-snapshot FILE` makes the plan from such a file
 instead of reading Ranger, so the plan can be made again offline, reviewed
-against the same input, and the equivalence run (ADR-003 D1.7) can compare
+against the same input, and the equivalence check (ADR-003 D1.7) can compare
 Nova with Ranger on the roles and policies the plan came from. Either way
 `report.json` names the snapshot's SHA-256 under `source`.
 
@@ -180,43 +212,58 @@ unquoted names in lowercase, and there is no case-preserving form):
   in Ranger and run the tool again. The check covers roles, member roles and
   the roles that policy items name.
 
-## Equivalence run (ADR-003 D1.7)
+## Equivalence check (ADR-003 D1.7)
 
-`backend/tests/integration/test_policy_equivalence.py` compares the policy
-engine with Ranger on a corpus it builds for one run, in the CI L3 job (the
-real engine with the patched FE and Ranger):
+`backend/tests/policy_equivalence/` checks that the policy engine decides as
+Ranger does, on the same governance. It needs no StarRocks, no Ranger server
+and no Docker, and it runs in the CI gateway job:
 
-1. Roles, users and three tables in StarRocks, and in Ranger: table grants,
-   a grant on every table of the database, two row filters (one with a role
-   named twice) and masks of every translated type (`MASK`, `MASK_HASH`,
-   `MASK_NULL`, `MASK_NONE`, `MASK_DATE_SHOW_YEAR`, `CUSTOM`). One role
-   inherits another, and one user holds two roles.
-2. This tool reads Ranger and writes a snapshot. The corpus's roles and
-   policies are kept and planned from that snapshot.
-3. The tables are exported to Parquet as root.
-4. Each case of the matrix (user, role, table, statement) runs twice: on
-   StarRocks as the user with `SET ROLE`, and under the policy engine through
-   the `nova-policy` example `policy_eval`. Every role is tried with every
-   user, so roles a user does not hold are covered. The statements are
-   `SELECT *`, `count(*)`, each column alone, filters on masked columns and an
-   aggregate.
-5. The outcomes (role refused, statement refused, error, rows) and the rows,
-   in any order, are compared. Each difference falls into a mismatch class:
-   a different outcome per table, a different row count, or different values
-   per column and mask type.
+1. **Corpora.** One is written by hand, with one of each translated form:
+   table grants, a grant on every table of a database, row filters (one with
+   a role named twice), masks of every translated type (`MASK`,
+   `MASK_HASH`, `MASK_NULL`, `MASK_NONE`, `MASK_DATE_SHOW_YEAR`, `CUSTOM`),
+   a user with two roles and a member role. The others are generated from
+   seeds: random tables and column types, roles, user membership, member
+   roles, grants, row filters and masks (200 in CI, 25 by default).
+2. **Nova.** This tool plans each corpus snapshot. Its report must hold
+   exactly one `member_role` entry per member role and nothing else. The
+   `nova-policy` example `policy_decisions` loads the plan and answers.
+3. **Ranger.** Ranger's own policy engine (`ranger-plugins-common` 2.8.0,
+   the version and exclusions of the pinned FE) runs in a JVM
+   (`engine/fixtures/ranger-oracle.sh`). It loads the snapshot's roles and
+   policies with the pinned StarRocks service definition, which it checks
+   against its SHA-256 and corrects as the Ranger bootstrap does. It asks
+   what the patched FE asks in `active_role` mode: the user, no groups,
+   exactly the active role, access `select`, on the table, each column, the
+   row filter and each column's mask.
+4. **Cases.** Every user under every role, held or not, about every table.
+   Per case both sides answer: may the user activate the role (StarRocks:
+   granted directly), table access, column access, the row filter, and each
+   column's mask type and expression. Expressions are compared after
+   normalizing case, quoting, qualifiers, casts of literals and columns, and
+   parentheses.
 
-The report (`policy-equivalence.json`, kept with the job's artifacts) lists
-each class with a case count and one example, and the plan that was used.
-The test fails while any class exists, except the differences kept on
-purpose, which the report lists with their reason:
+The report (`policy-equivalence.json`, kept as a CI artifact) lists the
+decision counts and each mismatch class with a case count and one example.
+The check fails while any class exists. On 2026-12-01, with member roles
+reported: 201 corpora, 8,965 cases, 3,078 activations, 1,850 table reads,
+784 row filters and 1,518 masked columns, and no mismatch class.
 
-| Class | Reason |
+Mask output is not compared here. The `nova-sql` planner tests check each
+mask function against the service definition's transforms: `MASK_SHAPE`
+maps letters and digits and casts back to the column's type (a number masks
+to zero), and `MASK_YEAR` keeps a date a date. One output difference is
+kept on purpose:
+
+| Mask | Difference |
 |---|---|
-| `MASK_HASH` values | Nova's `MASK_HASH` is the canonical lower-case hex SHA-256 (64 characters). StarRocks' Ranger `MASK_HASH` is the upper-case hex of that hex text (128 characters). Both hide the value and keep equal values equal. |
+| `MASK_HASH` | Nova's `MASK_HASH` is the canonical lower-case hex SHA-256 (64 characters). StarRocks' Ranger `MASK_HASH` is the upper-case hex of that hex text (128 characters). Both hide the value and keep equal values equal. |
 
-Locally, with a stack that has Ranger:
+Locally (a JDK 17 on the path; the first run downloads Maven and the Ranger
+jars into `engine/.tools`):
 
 ```bash
-cargo build -p nova-policy --example policy_eval   # in engine/
-uv run pytest tests/integration/test_policy_equivalence.py -m engine
+cargo build -p nova-policy --example policy_decisions   # in engine/
+NOVA_RANGER_ORACLE=../engine/fixtures/ranger-oracle.sh \
+    uv run pytest tests/policy_equivalence -m policy_equivalence   # in backend/
 ```

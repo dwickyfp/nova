@@ -4,7 +4,9 @@ The Nova policy engine replaces Ranger at the StarRocks cutover (roadmap wave
 W5). This module reads what Ranger holds for Nova's service and writes the
 same authorization in the Nova dialect (ADR-002, ``grammar/governance.md``):
 
-* Ranger roles become ``CREATE ROLE`` and ``GRANT ROLE`` statements;
+* Ranger roles become ``CREATE ROLE`` and ``GRANT ROLE ... TO USER``
+  statements; a member role (a role inside another role) is reported, not
+  granted (``member_role``);
 * access policies become ``GRANT <privileges> ON ... TO ROLE``;
 * row-filter policies become one ``ROW ACCESS POLICY`` per table, a ``CASE`` on
   ``CURRENT_ROLE()``;
@@ -24,7 +26,13 @@ Ranger semantics this follows:
   later is unreachable and is dropped with a note;
 * a principal no item names is not filtered or masked, so the ``ELSE`` branch
   keeps every row (``TRUE``) or the value itself;
-* allow items in access policies are additive, so they become separate grants.
+* allow items in access policies are additive, so they become separate grants;
+* the patched StarRocks FE sends Ranger exactly the active role
+  (``active_role`` mode), and Ranger 2.8 uses a request's roles as given, so
+  a member role does not receive its parent role's policies. StarRocks
+  activates only roles granted to the user directly. In Nova a member role
+  would inherit them, which widens its access, so member roles are reported
+  for an owner decision at cutover.
 
 Role names are folded to lowercase, the form Nova stores them in (ADR-002
 Q1, decided 2026-12-01): Ranger's ``ANALYST`` becomes ``analyst``, and the
@@ -55,6 +63,15 @@ MASK_BRANCHES = {
     "MASK_HASH": "MASK_HASH({arg})",
     "MASK_DATE_SHOW_YEAR": "MASK_YEAR({arg})",
 }
+
+#: Why a Ranger member role is reported rather than granted.
+MEMBER_ROLE_DETAIL = (
+    "{member} is a member role of {role}. Ranger in active_role mode does not give "
+    "{member} the policies of {role}, and StarRocks does not let a user of {member} "
+    "activate {role}. As a Nova role grant, {member} would inherit the grants, row "
+    "filters and masks of {role}, which widens its access. Not translated; the owner "
+    "decides at cutover"
+)
 
 #: Table privileges with the same meaning in both systems.
 TABLE_PRIVILEGES = {"select": "SELECT", "insert": "INSERT", "update": "UPDATE", "delete": "DELETE"}
@@ -412,10 +429,16 @@ class Translator:
             self.plan.role_grants.append(
                 f"GRANT ROLE {_role(name)} TO USER {_ident(str(member['name']))};"
             )
-        for member in role.get("roles") or []:
-            self.plan.role_grants.append(
-                f"GRANT ROLE {_role(name)} TO ROLE {_role(str(member['name']))};"
+        # A member role is reported, never granted: in Nova the member would
+        # inherit the role's grants, filters and masks, which it does not
+        # get today (see MEMBER_ROLE_DETAIL).
+        self._report("role", role, [
+            _Refused(
+                f"member role {member['name']}", "member_role",
+                MEMBER_ROLE_DETAIL.format(member=member["name"], role=name),
             )
+            for member in role.get("roles") or []
+        ])
 
     # Access policies
 
