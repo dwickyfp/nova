@@ -56,8 +56,10 @@ const UP: &str = concat!(
     include_str!("../../migrations/0015_object_schemas.sql"),
     include_str!("../../migrations/0016_streams.sql"),
     include_str!("../../migrations/0017_stream_batches.sql"),
+    include_str!("../../migrations/0019_tasks.sql"),
 );
 const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0019_tasks.sql"),
     include_str!("../../migrations/down/0017_stream_batches.sql"),
     include_str!("../../migrations/down/0016_streams.sql"),
     include_str!("../../migrations/down/0015_object_schemas.sql"),
@@ -1130,6 +1132,191 @@ async fn stream_batches_claim_one_range_at_a_time_and_complete_once() {
                 .await
                 .unwrap(),
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs catalog-stack PostgreSQL"]
+async fn task_occurrences_are_fenced_and_never_replay_an_expired_run() {
+    use nova_gateway::objects::tasks::RunOutcome;
+    use nova_sql::plan::schedule::Schedule;
+    use nova_sql::plan::tasks::{NewTask, Overlap, TaskChange};
+    use std::time::Duration;
+
+    with_schema(|stack, schema| async move {
+        let first = app(&stack, &schema).await;
+        let second = app(&stack, &schema).await;
+        let admin = owner(&stack).await;
+        let mut new = table("daily");
+        new.kind = NewKind::Task(Box::new(NewTask {
+            owner_principal: "alice".into(),
+            service_purpose: None,
+            run_role: "builder".into(),
+            body: vec!["SELECT 1".into()],
+            bindings: Default::default(),
+            schedule: Some(Schedule::every(Duration::from_secs(60)).unwrap()),
+            when_streams: vec![],
+            when_connectives: vec![],
+            overlap: Overlap::Queue,
+            retries: 1,
+            timeout: None,
+            comment: None,
+        }));
+        let object = first.create(&new).await.unwrap();
+        assert!(
+            first.task_status("lake", None).await.unwrap()[0]
+                .next_run_at
+                .is_none()
+        );
+        first
+            .alter_task(&object, &TaskChange::Resume)
+            .await
+            .unwrap();
+        let task = first.get(&new.name).await.unwrap().unwrap();
+        admin.batch_execute(&format!("UPDATE {schema}.engine_tasks SET next_run_at=now()-interval '5 min'")).await.unwrap();
+        let (a, b) = tokio::join!(first.schedule_tasks("lake"), second.schedule_tasks("lake"));
+        assert_eq!(a.unwrap() + b.unwrap(), 1);
+        let (a, b) = tokio::join!(
+            first.claim_task("lake", "one", 30),
+            second.claim_task("lake", "two", 30)
+        );
+        let mut claims: Vec<_> = [a.unwrap(), b.unwrap()].into_iter().flatten().collect();
+        assert_eq!(claims.len(), 1);
+        let active = claims.pop().unwrap();
+        assert!(first.renew_task(&active, 30).await.unwrap());
+        let mut locker = owner(&stack).await;
+        let transaction = locker.transaction().await.unwrap();
+        let sql = format!("SELECT 1 FROM {schema}.engine_task_runs WHERE run_id=$1::text::uuid FOR UPDATE");
+        transaction.query_one(&sql, &[&active.id]).await.unwrap();
+        assert!(
+            !tokio::time::timeout(Duration::from_secs(2), first.renew_task(&active, 30))
+                .await
+                .unwrap()
+                .unwrap()
+        );
+        assert!(
+            !tokio::time::timeout(
+                Duration::from_secs(2),
+                first.finish_task(&active, RunOutcome::Succeeded)
+            )
+            .await
+            .unwrap()
+            .unwrap()
+        );
+        transaction.rollback().await.unwrap();
+        let manual = second.execute_task(&task, "operator").await.unwrap();
+        assert!(
+            second
+                .claim_task("lake", "two", 30)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        admin
+            .execute(&format!("UPDATE {schema}.engine_task_runs SET lease_until=now()-interval '2 seconds' WHERE run_id=$1::text::uuid"), &[&active.id])
+            .await
+            .unwrap();
+        assert!(!first.renew_task(&active, 30).await.unwrap());
+        let next = second
+            .claim_task("lake", "two", 30)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.id, manual);
+        assert!(
+            !first
+                .finish_task(&active, RunOutcome::Succeeded)
+                .await
+                .unwrap()
+        );
+        assert!(
+            second
+                .finish_task(
+                    &next,
+                    RunOutcome::Failed {
+                        code: ErrorCode::StorageUnavailable,
+                        statement: Some(0),
+                        safe_to_retry: true
+                    }
+                )
+                .await
+                .unwrap()
+        );
+        let retry = first.claim_task("lake", "one", 30).await.unwrap().unwrap();
+        assert_eq!(retry.id, manual);
+        assert_eq!(retry.attempt, 2);
+        assert!(retry.fence > next.fence);
+        assert!(
+            !second
+                .finish_task(&next, RunOutcome::Succeeded)
+                .await
+                .unwrap()
+        );
+        first
+            .finish_task(&retry, RunOutcome::Succeeded)
+            .await
+            .unwrap();
+        let interrupted: String = admin
+            .query_one(&format!("SELECT state FROM {schema}.engine_task_runs WHERE run_id=$1::text::uuid"), &[&active.id])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(interrupted, "interrupted");
+        for overlap in [Overlap::Skip, Overlap::Allow] {
+            let current = first.get(&new.name).await.unwrap().unwrap();
+            let settings = nova_sql::plan::tasks::TaskSettings {
+                overlap: Some(overlap),
+                ..Default::default()
+            };
+            first
+                .alter_task(&current, &TaskChange::Set(settings))
+                .await
+                .unwrap();
+            let current = first.get(&new.name).await.unwrap().unwrap();
+            first.execute_task(&current, "operator").await.unwrap();
+            let active = first.claim_task("lake", "one", 30).await.unwrap().unwrap();
+            let another = second.execute_task(&current, "operator").await.unwrap();
+            let next = second.claim_task("lake", "two", 30).await.unwrap();
+            if overlap == Overlap::Skip {
+                assert!(next.is_none());
+                let sql = format!("SELECT state FROM {schema}.engine_task_runs WHERE run_id=$1::text::uuid");
+                assert_eq!(
+                    admin
+                        .query_one(&sql, &[&another])
+                        .await
+                        .unwrap()
+                        .get::<_, &str>(0),
+                    "skipped"
+                );
+            } else {
+                let next = next.unwrap();
+                assert_eq!(next.id, another);
+                assert!(
+                    second
+                        .finish_task(&next, RunOutcome::Succeeded)
+                        .await
+                        .unwrap()
+                );
+            }
+            assert!(
+                first
+                    .finish_task(&active, RunOutcome::Succeeded)
+                    .await
+                    .unwrap()
+            );
+        }
+        let task = first.get(&new.name).await.unwrap().unwrap();
+        first.execute_task(&task, "operator").await.unwrap();
+        first.drop_task(&task).await.unwrap();
+        assert!(
+            first
+                .claim_task("lake", "one", 30)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(first.task_status("lake", None).await.unwrap().is_empty());
     })
     .await;
 }

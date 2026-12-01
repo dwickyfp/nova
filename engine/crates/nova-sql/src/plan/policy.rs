@@ -137,6 +137,8 @@ pub trait OwnerLookup: Send + Sync + Debug {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Privilege {
     Create,
+    CreateTask,
+    Monitor,
     Alter,
     Drop,
     /// Run maintenance on a table (grammar/maintenance.md).
@@ -152,6 +154,8 @@ impl Privilege {
     pub fn as_str(self) -> &'static str {
         match self {
             Privilege::Create => "CREATE",
+            Privilege::CreateTask => "CREATE TASK",
+            Privilege::Monitor => "MONITOR",
             Privilege::Alter => "ALTER",
             Privilege::Drop => "DROP",
             Privilege::Operate => "OPERATE",
@@ -168,9 +172,13 @@ pub enum Securable {
     /// A database.
     Database(String),
     /// `database.schema`.
-    Schema { database: String, schema: String },
+    Schema {
+        database: String,
+        schema: String,
+    },
     /// A table by its full name.
     Table(TableReference),
+    Task(TableReference),
 }
 
 impl std::fmt::Display for Securable {
@@ -179,6 +187,7 @@ impl std::fmt::Display for Securable {
             Securable::Database(database) => write!(f, "database {database}"),
             Securable::Schema { database, schema } => write!(f, "schema {database}.{schema}"),
             Securable::Table(t) => write!(f, "table {t}"),
+            Securable::Task(t) => write!(f, "task {t}"),
         }
     }
 }

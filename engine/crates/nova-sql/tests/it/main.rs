@@ -18,6 +18,7 @@ mod plan_shape;
 mod planner;
 mod policy;
 mod queries;
+mod schedule;
 mod schemas;
 mod session;
 mod streams;

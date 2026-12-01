@@ -227,6 +227,12 @@ impl Sessions {
         asserted: Option<AssertedIdentity>,
     ) -> String {
         nova.set_user(principal.user.clone());
+        if let Some(identity) = &asserted
+            && identity.kind == crate::assertion::Kind::Service
+            && let Some(purpose) = &identity.purpose
+        {
+            nova.set_service_purpose(purpose.clone());
+        }
         nova.set_role(principal.role.clone());
         if fixed {
             nova.fix_role();

@@ -470,6 +470,10 @@ impl PolicyProvider for NovaPolicy {
             Securable::Schema { database, schema } => {
                 Object::Schema(database.clone(), schema.clone())
             }
+            Securable::Task(task) => match full_name(task) {
+                Some(name) => Object::Task(name),
+                None => return Ok(false),
+            },
             Securable::Table(table) => match full_name(table) {
                 Some(name) => Object::Table(name),
                 None => return Ok(false),

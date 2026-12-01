@@ -954,9 +954,15 @@ fn nsql_val_008_no_lookups_before_rejection() {
 /// Forms of a later phase are rejected by the release gate.
 #[test]
 fn release_gate() {
-    for sql in [
+    run(
         "create task t schedule = every 5 minutes as select 1",
+        Phase::V1,
+        false,
+    )
+    .unwrap();
+    for sql in [
         "copy into t from @st",
+        "create dynamic table dt target_lag = 5 minutes as select 1",
     ] {
         let e = run(sql, Phase::V1, false).expect_err(sql);
         assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{sql}");

@@ -35,9 +35,11 @@ pub mod policy;
 pub mod queries;
 pub mod result_cache;
 mod sample;
+pub mod schedule;
 pub mod schemas;
 mod semantics;
 pub mod streams;
+pub mod tasks;
 pub mod travel;
 pub mod types;
 mod variant;
@@ -99,6 +101,7 @@ pub struct NovaSession {
     access_epoch: Arc<std::sync::atomic::AtomicU64>,
     ctx: SessionContext,
     user: Option<String>,
+    service_purpose: Option<String>,
     role: Option<String>,
     /// The store revision `USE ROLE` checked the active role against.
     role_revision: Option<String>,
@@ -190,6 +193,7 @@ impl NovaSession {
         NovaSession {
             ctx,
             user: None,
+            service_purpose: None,
             role: None,
             role_revision: None,
             result_cache: None,
@@ -229,6 +233,11 @@ impl NovaSession {
     /// (IDENTITY_ASSERTION.md).
     pub fn fix_role(&mut self) {
         self.role_fixed = true;
+    }
+
+    /// Attaches the purpose verified by the gateway for a service principal.
+    pub fn set_service_purpose(&mut self, purpose: String) {
+        self.service_purpose = Some(purpose);
     }
 
     /// Sets the signed-in user that `CURRENT_USER()` returns.
@@ -1026,6 +1035,20 @@ impl NovaSession {
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
             }
+            Statement::Show(show) if show.kind == ["TASKS"] => {
+                let batch = self
+                    .show_tasks(show)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
+            Statement::Describe(Describe::Object(crate::ast::ObjectKind::Task, name)) => {
+                let batch = self
+                    .describe_task(name)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
             Statement::Show(show) if show.kind == ["QUERIES"] => {
                 let batch = self
                     .show_queries(show)
@@ -1107,6 +1130,31 @@ impl NovaSession {
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)
+            }
+            Statement::Create(c) if matches!(c.body, crate::ast::CreateBody::Task(_)) => {
+                self.create_task(c)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Drop(d) if d.kind == crate::ast::ObjectKind::Task => {
+                self.drop_task(d)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Alter(a) if a.kind == crate::ast::ObjectKind::Task => {
+                self.alter_task(a)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::ExecuteTask(name) => {
+                let batch = self
+                    .execute_task(name)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
             }
             Statement::Create(c) if matches!(c.body, crate::ast::CreateBody::View { .. }) => {
                 self.create_view(c)
@@ -1438,13 +1486,16 @@ impl NovaSession {
             )
             .with_hint("USE ROLE <role> first")
         })?;
+        let creating = matches!(
+            privilege,
+            policy::Privilege::Create | policy::Privilege::CreateTask
+        );
         if provider.may(role, privilege, object)?
-            || (privilege != policy::Privilege::Create
-                && provider.may(role, policy::Privilege::Ownership, object)?)
+            || (!creating && provider.may(role, policy::Privilege::Ownership, object)?)
         {
             return Ok(());
         }
-        if privilege != policy::Privilege::Create
+        if !creating
             && let Some(owners) = provider.owners()
             && owners.owner(object).await?.as_deref() == Some(role)
         {

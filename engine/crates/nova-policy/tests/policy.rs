@@ -1148,3 +1148,18 @@ mod ownership {
         });
     }
 }
+
+#[test]
+fn task_grants_are_scoped_to_the_task_and_schema() {
+    let policy=Governance::load("CREATE ROLE runner; GRANT USAGE ON DATABASE sales TO ROLE runner;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE runner; GRANT CREATE TASK ON SCHEMA sales.public TO ROLE runner;
+        GRANT OPERATE ON TASK sales.public.daily TO ROLE runner;").unwrap();
+    let schema = Object::Schema("sales".into(), "public".into());
+    let name = ("sales".into(), "public".into(), "daily".into());
+    let task = Object::Task(name.clone());
+    assert!(policy.may_ddl("runner", "CREATE TASK", &schema));
+    assert!(!policy.may_ddl("runner", "CREATE", &schema));
+    assert!(policy.may_ddl("runner", "OPERATE", &task));
+    assert!(!policy.may_ddl("runner", "OWNERSHIP", &task));
+    assert!(!policy.may_ddl("runner", "OPERATE", &Object::Table(name)));
+}

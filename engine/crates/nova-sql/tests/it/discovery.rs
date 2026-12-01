@@ -213,9 +213,9 @@ async fn nsql_show_001_show_returns_its_information_schema_view_body() {
         ["emp_names"]
     );
 
-    // The kinds without objects yet are refused, never empty.
-    let e = s.execute("show tasks").await.unwrap_err();
-    assert_eq!(e.code, ErrorCode::FeatureUnsupported);
+    let (task_schema, tasks) = rows(&mut s, "show tasks").await.unwrap();
+    assert!(tasks.is_empty());
+    assert!(column_names(&task_schema).contains(&"schedule".to_owned()));
     // A scope the kind does not take is refused.
     let e = s
         .execute("show databases in schema public")

@@ -323,7 +323,7 @@ impl NovaSession {
 
     /// The role may read the stream itself: a grant without a row filter or
     /// masks (those belong on the source).
-    fn check_stream_grant(&self, stream: &TableReference) -> Result<()> {
+    pub(super) fn check_stream_grant(&self, stream: &TableReference) -> Result<()> {
         let Some(provider) = &self.policy else {
             return Ok(());
         };

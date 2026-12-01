@@ -21,6 +21,8 @@ use tokio::sync::Mutex;
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, IsolationLevel, Row, Transaction};
 
+pub mod tasks;
+
 /// A transaction that loses a serialization race is run again this often
 /// before the change is reported as a conflict.
 const SERIALIZATION_RETRIES: usize = 3;
@@ -34,6 +36,7 @@ pub enum Kind {
     Schema,
     /// A stream on a table (migration `0016_streams.sql`).
     Stream,
+    Task,
 }
 
 impl Kind {
@@ -43,6 +46,7 @@ impl Kind {
             Kind::View => "view",
             Kind::Schema => "schema",
             Kind::Stream => "stream",
+            Kind::Task => "task",
         }
     }
 
@@ -52,6 +56,7 @@ impl Kind {
             "view" => Ok(Kind::View),
             "schema" => Ok(Kind::Schema),
             "stream" => Ok(Kind::Stream),
+            "task" => Ok(Kind::Task),
             _ => Err(unreadable()),
         }
     }
@@ -124,6 +129,7 @@ pub enum NewKind {
     Schema,
     /// A stream on the live table `source_id`.
     Stream(NewStream),
+    Task(Box<nova_sql::plan::tasks::NewTask>),
 }
 
 /// What a stream returns.
@@ -722,10 +728,12 @@ impl ObjectCatalog {
     /// source that is not live is `NOVA_OBJECT_NOT_FOUND`.
     pub async fn create(&self, new: &NewObject) -> Result<Object> {
         let names = (self.objects(), self.dependencies(), self.streams());
+        let tasks = self.tasks();
         self.serializable(|tx| {
+            let tasks = tasks.clone();
             let names = names.clone();
             let new = new.clone();
-            Box::pin(async move { insert(tx, &names, &new).await })
+            Box::pin(async move { insert(tx, &names, &tasks, &new).await })
         })
         .await
     }
@@ -735,7 +743,9 @@ impl ObjectCatalog {
     /// STREAM`. A stale revision is `NOVA_CATALOG_CONFLICT`.
     pub async fn replace_stream(&self, id: &str, revision: i64, new: &NewObject) -> Result<Object> {
         let names = (self.objects(), self.dependencies(), self.streams());
+        let tasks = self.tasks();
         self.serializable(|tx| {
+            let tasks = tasks.clone();
             let names = names.clone();
             let new = new.clone();
             let id = id.to_string();
@@ -754,7 +764,7 @@ impl ObjectCatalog {
                 )
                 .await
                 .map_err(pg)?;
-                insert(tx, &names, &new).await
+                insert(tx, &names, &tasks, &new).await
             })
         })
         .await
@@ -1643,6 +1653,7 @@ impl ObjectCatalog {
 async fn insert(
     tx: &Transaction<'_>,
     names: &(String, String, String),
+    tasks: &str,
     new: &NewObject,
 ) -> Result<Object> {
     let (objects, dependencies, streams) = names;
@@ -1662,6 +1673,7 @@ async fn insert(
             Some(columns.clone()),
             sources.clone(),
         ),
+        NewKind::Task(_) => (Kind::Task, None, None, None, vec![]),
         NewKind::Schema => (Kind::Schema, None, None, None, vec![]),
         NewKind::Stream(_) => (Kind::Stream, None, None, None, vec![]),
     };
@@ -1759,6 +1771,9 @@ async fn insert(
         )
         .await
         .map_err(pg)?;
+    }
+    if let NewKind::Task(task) = &new.kind {
+        tasks::insert_definition(tx, objects, tasks, &id, task).await?;
     }
     read(&row)
 }

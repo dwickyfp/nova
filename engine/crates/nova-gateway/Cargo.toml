@@ -11,6 +11,7 @@ publish.workspace = true
 autotests = false
 
 [dependencies]
+chrono = { workspace = true }
 iceberg = { workspace = true }
 iceberg-catalog-rest = { workspace = true }
 nova-iceberg = { path = "../nova-iceberg" }

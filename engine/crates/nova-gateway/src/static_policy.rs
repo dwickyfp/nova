@@ -70,7 +70,7 @@ pub struct StaticPolicy {
     readable: Arc<Readable>,
     probe: SessionContext,
     /// Role name to (privilege, `database.schema` or full table name).
-    privileges: BTreeMap<String, BTreeSet<(Privilege, String)>>,
+    privileges: BTreeMap<String, BTreeSet<(bool, Privilege, String)>>,
     principals: BTreeMap<String, PrincipalRecord>,
     activations: BTreeMap<String, BTreeSet<String>>,
     revision: String,
@@ -236,12 +236,12 @@ impl PolicyProvider for StaticPolicy {
         let on = match object {
             Securable::Database(database) => database.clone(),
             Securable::Schema { database, schema } => format!("{database}.{schema}"),
-            Securable::Table(t) => t.to_string(),
+            Securable::Table(t) | Securable::Task(t) => t.to_string(),
         };
         Ok(self
             .privileges
             .get(role)
-            .is_some_and(|p| p.contains(&(privilege, on))))
+            .is_some_and(|p| p.contains(&(matches!(object, Securable::Task(_)), privilege, on))))
     }
 }
 
@@ -287,6 +287,7 @@ impl Authenticator for StaticUsers {
 /// What a configured gateway runs with.
 pub struct Built {
     pub auth: Arc<dyn Authenticator>,
+    pub task_catalogs: Vec<(String, Arc<crate::objects::ObjectCatalog>)>,
     pub factory: Arc<SessionFactory>,
     /// The static policy, or the Nova policy engine with a governance script.
     pub policy: Arc<dyn PolicyProvider>,
@@ -306,7 +307,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
     let mut grants: BTreeMap<String, BTreeMap<String, Grant>> = BTreeMap::new();
     let mut granted = BTreeSet::new();
     let mut governed = BTreeSet::new();
-    let mut privileges: BTreeMap<String, BTreeSet<(Privilege, String)>> = BTreeMap::new();
+    let mut privileges: BTreeMap<String, BTreeSet<(bool, Privilege, String)>> = BTreeMap::new();
     for r in &config.roles {
         let mut by_table = BTreeMap::new();
         for g in &r.grants {
@@ -331,13 +332,16 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
             .map(|p| {
                 let privilege = match p.privilege.as_str() {
                     "create" => Privilege::Create,
+                    "create task" => Privilege::CreateTask,
                     "alter" => Privilege::Alter,
                     "drop" => Privilege::Drop,
+                    "operate" => Privilege::Operate,
+                    "monitor" => Privilege::Monitor,
                     "insert" => Privilege::Insert,
                     "delete" => Privilege::Delete,
                     _ => Privilege::Ownership,
                 };
-                (privilege, p.on.clone())
+                (p.kind.is_some(), privilege, p.on.clone())
             })
             .collect();
         privileges.insert(r.name.clone(), held);
@@ -477,6 +481,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         .collect();
 
     let ddl = (!sources.is_empty()).then(|| Arc::new(IcebergDdl::new(sources.clone())));
+    let task_catalogs = ddl.as_ref().map(|d| d.task_catalogs()).unwrap_or_default();
     let maintenance = IcebergMaintenance::new(&sources).map(Arc::new);
     if let Some(m) = &maintenance {
         let workers: BTreeMap<String, u32> = config
@@ -566,6 +571,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
     });
 
     Ok(Built {
+        task_catalogs,
         auth: Arc::new(StaticUsers { users }),
         factory,
         policy: provider,

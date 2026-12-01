@@ -43,6 +43,7 @@ pub mod schema_version;
 pub mod sessions;
 pub mod static_policy;
 pub mod status;
+pub mod tasks;
 
 /// The engine database migrations of this crate, by the name
 /// `catalog-stack/bootstrap.sh` records in `nova_engine.schema_migrations`
@@ -54,6 +55,7 @@ pub const MIGRATIONS: &[&str] = &[
     "nova-gateway/0016_streams.sql",
     "nova-gateway/0017_stream_batches.sql",
     "nova-gateway/0018_gateway_queries.sql",
+    "nova-gateway/0019_tasks.sql",
 ];
 
 pub use auth::{Authenticator, Principal};

@@ -105,6 +105,7 @@ pub enum RecordKind {
     View,
     Schema,
     Stream,
+    Task,
 }
 
 /// A schema `CREATE SCHEMA` defines.
@@ -310,6 +311,53 @@ pub trait TableDdl: Debug + Send + Sync {
     async fn comment_stream(&self, stream: &TableReference, comment: Option<String>) -> Result<()> {
         let _ = (stream, comment);
         Err(unsupported("ALTER STREAM"))
+    }
+
+    /// Records the task `task`, suspended. With `replace`, the live task of
+    /// the name is replaced in place: suspended, its pending runs
+    /// cancelled. A live object of the name otherwise is
+    /// `NOVA_OBJECT_EXISTS`.
+    async fn create_task(
+        &self,
+        task: &TableReference,
+        new: &super::tasks::NewTask,
+        replace: Option<&str>,
+    ) -> Result<()> {
+        let _ = (task, new, replace);
+        Err(unsupported("CREATE TASK"))
+    }
+
+    /// The tasks of `database`, or only `task` when given.
+    async fn task_status(
+        &self,
+        database: &str,
+        task: Option<&TableReference>,
+    ) -> Result<Vec<super::tasks::TaskStatus>> {
+        let _ = (database, task);
+        Ok(vec![])
+    }
+
+    /// Resumes, suspends or changes the settings of `task`.
+    async fn alter_task(
+        &self,
+        task: &TableReference,
+        id: &str,
+        change: &super::tasks::TaskChange,
+    ) -> Result<()> {
+        let _ = (task, id, change);
+        Err(unsupported("ALTER TASK"))
+    }
+
+    /// Drops `task`; pending runs are cancelled.
+    async fn drop_task(&self, task: &TableReference, id: &str) -> Result<()> {
+        let _ = (task, id);
+        Err(unsupported("DROP TASK"))
+    }
+
+    /// Records one run of `task` due now; returns its ID.
+    async fn execute_task(&self, task: &TableReference, id: &str, actor: &str) -> Result<String> {
+        let _ = (task, id, actor);
+        Err(unsupported("EXECUTE TASK"))
     }
 }
 
