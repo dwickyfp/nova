@@ -266,6 +266,11 @@ impl<P: CommitPort> FaultyPort<P> {
         self.faults.lock().unwrap().extend(faults);
     }
 
+    /// Drops the faults scripted and not yet used: later commits forward.
+    pub fn clear(&self) {
+        self.faults.lock().unwrap().clear();
+    }
+
     pub fn set_hook(&self, hook: Hook) {
         *self.hook.lock().unwrap() = Some(hook);
     }
