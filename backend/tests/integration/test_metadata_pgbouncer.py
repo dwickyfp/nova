@@ -54,9 +54,12 @@ async def pooler(metadata, tmp_path):
     assert parameters["dbname"] == "nova_control" and parameters["sslmode"] == "verify-full"
     backend_port = int(parameters["port"])
     assert 1 <= backend_port <= 65535
+    # The fixture's CA (sslrootcert) and the server certificate it signed,
+    # which PgBouncer also presents to its clients.
     certificate = Path(parameters["sslrootcert"])
+    server_certificate = certificate.with_name("server.crt")
     private_key = certificate.with_name("server.key")
-    assert certificate.is_file() and private_key.is_file()
+    assert certificate.is_file() and server_certificate.is_file() and private_key.is_file()
     cursor = await metadata.admin.execute(
         "SELECT rolpassword FROM pg_authid WHERE rolname=%s", (parameters["user"],),
     )
@@ -93,7 +96,7 @@ server_tls_sslmode = verify-full
 server_tls_ca_file = {certificate}
 client_tls_sslmode = require
 client_tls_key_file = {private_key}
-client_tls_cert_file = {certificate}
+client_tls_cert_file = {server_certificate}
 log_connections = 0
 log_disconnections = 0
 """)
