@@ -918,9 +918,6 @@ mod iceberg_stack {
         }
     }
 
-    // These long-lived gateway fixtures emit an audit event per statement.
-    // Drain while they run so a full stderr pipe cannot block a query.
-
     async fn recorded(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> (String, Vec<String>) {
         let info = c.execute(sql.into(), None).await.unwrap();
         let id = String::from_utf8(info.app_metadata.to_vec()).unwrap();

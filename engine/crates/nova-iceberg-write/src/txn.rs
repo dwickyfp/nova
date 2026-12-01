@@ -117,6 +117,23 @@ fn is_conflict(e: &Error) -> bool {
     e.to_string().contains(CONFLICT)
 }
 
+fn unresolved_target() -> Error {
+    err(format!(
+        "{OUTCOME_UNKNOWN}: the original write cannot be verified against the catalog"
+    ))
+}
+
+fn marked_snapshot(table: &Table, intent: &Intent) -> Option<i64> {
+    match intent.committed_snapshot_id {
+        Some(id) => table
+            .metadata()
+            .snapshot_by_id(id)
+            .filter(|s| s.summary().additional_properties.get(TXN_PROPERTY) == Some(&intent.txn_id))
+            .map(|_| id),
+        None => find_txn_snapshot(table, &intent.txn_id),
+    }
+}
+
 impl Coordinator {
     /// Storage access to `location`, a file of `table` (`namespace.name`): the
     /// profile's key, or the table's credential vended to this process.
@@ -161,25 +178,27 @@ impl Coordinator {
     /// Mutations and recovery may follow newer snapshots of the original
     /// table, but the catalog name can now identify a different table.
     async fn reload_intent(&self, ident: &TableIdent, intent: &mut Intent) -> Result<Table> {
-        let table = self.reload(ident).await?;
-        if intent.table_uuid.as_deref() == Some(table.metadata().uuid().to_string().as_str()) {
-            return Ok(table);
-        }
-
-        if intent.state == TxnState::Committed {
-            return Err(err("the committed table is unavailable for cleanup"));
-        }
-        if intent.state == TxnState::Unknown
+        let dispatched = matches!(intent.state, TxnState::Unknown | TxnState::Committed)
             || intent
                 .attempts
                 .iter()
-                .any(|a| a.outcome == "SENT" || a.outcome.starts_with("UNKNOWN"))
-        {
-            // Absence of the marker on another table says nothing about
-            // dispatches to the original. Keep their intent and gate.
-            return Err(err(format!(
-                "{OUTCOME_UNKNOWN}: the original table is unavailable for reconciliation"
-            )));
+                .any(|a| a.outcome == "SENT" || a.outcome.starts_with("UNKNOWN"));
+        let table = self
+            .reload(ident)
+            .await
+            .map_err(|e| if dispatched { unresolved_target() } else { e })?;
+        let uuid = table.metadata().uuid().to_string();
+        if intent.table_uuid.as_ref() == Some(&uuid) {
+            return Ok(table);
+        }
+        // Older unbound appends have no stored UUID. Only a retained snapshot
+        // carrying this transaction's marker can tie them to the loaded table.
+        if intent.table_uuid.is_none() && dispatched && marked_snapshot(&table, intent).is_some() {
+            intent.table_uuid = Some(uuid);
+            return Ok(table);
+        }
+        if dispatched {
+            return Err(unresolved_target());
         }
         // No dispatch can have landed. Leave cleanup of the old write
         // prefix to orphan collection; the name now vends different access.
@@ -510,13 +529,45 @@ impl Coordinator {
                 if intent.table_uuid.is_none() {
                     intent.table_uuid = stored.write_base.as_ref().map(|b| b.table_uuid.clone());
                 }
+                let unbound = intent.table_uuid.is_none();
                 let table = self.reload_intent(&ident, &mut intent).await?;
+                if unbound {
+                    let landed = marked_snapshot(&table, &intent).ok_or_else(unresolved_target)?;
+                    return self
+                        .mark_committed(
+                            &mut intent,
+                            landed,
+                            "recovered original transaction marker",
+                        )
+                        .await;
+                }
                 let change = stored.to_change(table.metadata())?;
                 intent.history.push("recovering".into());
                 self.gated(&ident, &mut intent, &change).await
             }
             TxnState::Committed => {
-                self.reload_intent(&ident, &mut intent).await?;
+                let legacy = intent.table_uuid.is_none();
+                if legacy && let Some(json) = intent.change_json.as_deref() {
+                    let stored: StoredChange =
+                        serde_json::from_str(json).map_err(|_| unresolved_target())?;
+                    intent.table_uuid = stored.write_base.map(|base| base.table_uuid);
+                }
+                let table = self.reload_intent(&ident, &mut intent).await?;
+                if legacy {
+                    // After expiry, an accepted attempt on the bound table
+                    // still proves its exact committed snapshot.
+                    let accepted = intent.committed_snapshot_id.filter(|id| {
+                        table.metadata().snapshot_by_id(*id).is_none()
+                            && intent
+                                .attempts
+                                .iter()
+                                .any(|a| a.snapshot_id == *id && a.outcome == "COMMITTED")
+                    });
+                    let id = marked_snapshot(&table, &intent)
+                        .or(accepted)
+                        .ok_or_else(unresolved_target)?;
+                    intent.committed_snapshot_id = Some(id);
+                }
                 self.finish(&mut intent).await
             }
             TxnState::Open => {
@@ -733,7 +784,7 @@ impl Coordinator {
             ));
             self.store.put(intent).await?;
             return Err(err(format!(
-                "{CONFLICT}: {reason}; attempts {live:?} unresolved"
+                "{OUTCOME_UNKNOWN}: {reason}; attempts {live:?} unresolved"
             )));
         }
         self.abort_intent(intent, reason).await?;

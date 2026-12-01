@@ -2870,7 +2870,7 @@ const INSERT_BUFFER_BYTES: usize = 64 << 20;
 /// A failed write: a commit whose outcome is unknown says so; a conflict
 /// the coordinator could not resolve is retryable; anything else is the
 /// store being unavailable. Never quotes paths or store details.
-fn write_failed(e: &iceberg::Error) -> NovaError {
+pub fn write_failed(e: &iceberg::Error) -> NovaError {
     let text = e.to_string();
     if text.contains(nova_iceberg_write::txn::OUTCOME_UNKNOWN) {
         return NovaError::new(

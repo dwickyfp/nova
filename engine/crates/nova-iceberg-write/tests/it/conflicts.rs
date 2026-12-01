@@ -174,6 +174,31 @@ async fn append(c: &Coordinator, table: &str, ids: std::ops::Range<i64>) {
     assert_eq!(report.state, TxnState::Done);
 }
 
+struct OfflineCatalog;
+
+#[async_trait::async_trait]
+impl CommitPort for OfflineCatalog {
+    async fn load(
+        &self,
+        _: &TableIdent,
+        _: &iceberg::io::FileIO,
+    ) -> iceberg::Result<iceberg::table::Table> {
+        Err(iceberg::Error::new(
+            iceberg::ErrorKind::Unexpected,
+            "catalog connection refused",
+        ))
+    }
+
+    async fn commit(
+        &self,
+        _: &TableIdent,
+        _: Vec<TableRequirement>,
+        _: Vec<TableUpdate>,
+    ) -> iceberg::Result<nova_iceberg_write::rest::CommitOutcome> {
+        panic!("reconciliation dispatched a write to an unavailable catalog")
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs the catalog stack (engine/catalog-stack)"]
 async fn append_fences_replacement_and_reconciles_only_on_the_original_table() {
@@ -226,7 +251,7 @@ async fn append_fences_replacement_and_reconciles_only_on_the_original_table() {
             .lock()
             .unwrap()
             .iter()
-            .any(|call| call == "landed Committed, then hung")
+            .any(|call| call == "landed Ok(Committed), then hung")
         {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -237,7 +262,36 @@ async fn append_fences_replacement_and_reconciles_only_on_the_original_table() {
     assert!(pending.await.unwrap_err().is_cancelled());
     let landed = find_txn_snapshot(&c.load(&original).await.unwrap(), &query_txn).unwrap();
 
+    let offline = Coordinator {
+        port: Arc::new(OfflineCatalog),
+        store: c.store.clone(),
+        profiles: env.profiles.clone(),
+        profile: LAKE_WRITE.into(),
+    };
+    let (unresolved, before_send) = tokio::join!(
+        offline.recover(&query_txn),
+        offline.recover(&stale.intent.txn_id)
+    );
+    assert!(
+        unresolved
+            .unwrap_err()
+            .to_string()
+            .contains(OUTCOME_UNKNOWN)
+    );
+    assert!(
+        before_send
+            .unwrap_err()
+            .to_string()
+            .contains("catalog connection refused")
+    );
     env.writer.rename_table(&original, &parked).await.unwrap();
+    let missing = c.recover(&query_txn).await.unwrap_err();
+    assert!(missing.to_string().contains(OUTCOME_UNKNOWN), "{missing}");
+    let pre_dispatch = c.recover(&stale.intent.txn_id).await.unwrap_err();
+    assert!(
+        !pre_dispatch.to_string().contains(OUTCOME_UNKNOWN),
+        "{pre_dispatch}"
+    );
     env.writer
         .rename_table(&replacement, &original)
         .await
@@ -284,6 +338,107 @@ async fn append_fences_replacement_and_reconciles_only_on_the_original_table() {
     let e = c.commit(&mut legacy, change).await.unwrap_err();
     assert!(e.to_string().contains(CONFLICT), "{e}");
     assert_eq!(rows(&c, &original).await, base(0..3));
+}
+
+#[tokio::test]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn restart_verifies_legacy_committed_records_without_dispatch() {
+    use nova_iceberg_write::producer::WriteBase;
+    use nova_iceberg_write::txn::OUTCOME_UNKNOWN;
+
+    let env = Env::new().await;
+    let (ident, name) = env.table(FormatVersion::V3, "legacy_committed").await;
+    let dir = intent_dir("legacy-committed");
+    let c = Coordinator {
+        port: Arc::new(env.rest().await),
+        store: IntentStore::open(&dir).unwrap(),
+        profiles: env.profiles.clone(),
+        profile: LAKE_WRITE.into(),
+    };
+    let mut txn = c.begin(&name, "append").await.unwrap();
+    let mut change = append_change(&c, &txn, 0..2).await;
+    change.write_base = Some(WriteBase::from_table(&txn.base));
+    let report = c.commit(&mut txn, change).await.unwrap();
+    let snapshot = report.snapshot_id.unwrap();
+    let id = txn.intent.txn_id.clone();
+    let mut legacy = c.store.get(&id).await.unwrap();
+    legacy.table_uuid = None;
+    legacy.state = TxnState::Committed;
+    c.store.put(&mut legacy).await.unwrap();
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join(format!("{id}.json"))).unwrap()).unwrap();
+    assert!(json.get("table_uuid").is_none());
+
+    let (replacement, other_name) = env.table(FormatVersion::V3, "legacy_replacement").await;
+    append(&c, &other_name, 9..10).await;
+    let replacement_snapshot = c
+        .load(&replacement)
+        .await
+        .unwrap()
+        .metadata()
+        .current_snapshot_id();
+    let parked = TableIdent::new(
+        ident.namespace().clone(),
+        format!("{}_parked", ident.name()),
+    );
+    env.writer.rename_table(&ident, &parked).await.unwrap();
+    env.writer.rename_table(&replacement, &ident).await.unwrap();
+    drop(c);
+    let port = Arc::new(FaultyPort::new(env.rest().await));
+    let reopened = Coordinator {
+        port: port.clone(),
+        store: IntentStore::open(dir).unwrap(),
+        profiles: env.profiles.clone(),
+        profile: LAKE_WRITE.into(),
+    };
+    let e = reopened.recover(&id).await.unwrap_err();
+    assert!(e.to_string().contains(OUTCOME_UNKNOWN), "{e}");
+    assert_eq!(reopened.store.get(&id).await.unwrap(), legacy);
+    let replacement_table = reopened.load(&ident).await.unwrap();
+    assert_eq!(
+        replacement_table.metadata().current_snapshot_id(),
+        replacement_snapshot
+    );
+    assert_eq!(replacement_table.metadata().snapshots().count(), 1);
+    assert_eq!(rows(&reopened, &ident).await, base(9..10));
+    env.writer.rename_table(&ident, &replacement).await.unwrap();
+    env.writer.rename_table(&parked, &ident).await.unwrap();
+    let recovered = reopened.recover(&id).await.unwrap();
+    assert_eq!(recovered.table_uuid, report.table_uuid);
+    assert_eq!(recovered.snapshot_id, Some(snapshot));
+    assert_eq!(recovered.state, TxnState::Done);
+
+    // Plain pre-upgrade appends have only the transaction marker for identity.
+    let mut legacy = reopened.store.get(&id).await.unwrap();
+    legacy.table_uuid = None;
+    legacy.change_json = None;
+    legacy.state = TxnState::Committed;
+    legacy.committed_snapshot_id = None;
+    reopened.store.put(&mut legacy).await.unwrap();
+    let recovered = reopened.recover(&id).await.unwrap();
+    assert_eq!(recovered.table_uuid, report.table_uuid);
+    assert_eq!(recovered.snapshot_id, Some(snapshot));
+
+    let mut contradictory = reopened.store.get(&id).await.unwrap();
+    contradictory.table_uuid = None;
+    contradictory.committed_snapshot_id = Some(-1);
+    contradictory.state = TxnState::Committed;
+    reopened.store.put(&mut contradictory).await.unwrap();
+    let e = reopened.recover(&id).await.unwrap_err();
+    assert!(e.to_string().contains(OUTCOME_UNKNOWN), "{e}");
+    assert_eq!(reopened.store.get(&id).await.unwrap(), contradictory);
+    assert_eq!(
+        reopened
+            .load(&ident)
+            .await
+            .unwrap()
+            .metadata()
+            .snapshots()
+            .count(),
+        1
+    );
+    assert_eq!(rows(&reopened, &ident).await, base(0..2));
+    assert!(port.calls.lock().unwrap().is_empty());
 }
 
 type Stmt = Arc<
