@@ -185,10 +185,10 @@ fn policies_apply_wherever_the_table_is_read() {
 /// the active role can read, even though salary is absent from the output.
 #[test]
 fn qualify_ranks_rows_after_role_filters_and_masks() {
-    let top = "select dept, name, count(*) over () as visible_rows from emp \
+    let top = "select dept, name, count(*) over (), count(salary) over () from emp \
                window by_salary as (order by salary, name) \
                qualify row_number() over by_salary = 1";
-    assert_eq!(rows("admin", top), ["ops|cy|3"]);
+    assert_eq!(rows("admin", top), ["ops|cy|3|3"]);
 
     let result = script(
         Some("alice"),
@@ -197,11 +197,15 @@ fn qualify_ranks_rows_after_role_filters_and_masks() {
     );
     // Only engineering rows reach the analyst's window. Their masked
     // salaries tie, so ana wins on name even though bo earns less.
-    let analyst = Ok(vec!["eng|ana|2".to_owned()]);
-    let auditor = Ok(vec!["ops|***|3".to_owned()]);
+    let analyst = Ok(vec!["eng|ana|2|0".to_owned()]);
+    let auditor = Ok(vec!["ops|***|3|3".to_owned()]);
     assert_eq!(
         result,
         [analyst.clone(), Ok(vec![]), auditor, Ok(vec![]), analyst]
+    );
+    assert_eq!(
+        execute(Some("unreachable"), top).unwrap_err().code,
+        ErrorCode::StorageUnavailable
     );
 }
 
