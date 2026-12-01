@@ -1,6 +1,6 @@
 //! The engine object catalog (`objects.rs`, migrations
-//! `0013_object_catalog.sql` and `0014_object_clock.sql`) on the catalog
-//! stack's PostgreSQL 17.
+//! `0013_object_catalog.sql`, `0014_object_clock.sql` and
+//! `0015_object_schemas.sql`) on the catalog stack's PostgreSQL 17.
 //!
 //! Each test builds a scratch schema as the schema owner, applies the
 //! migration there, grants the engine's application login as
@@ -14,6 +14,10 @@
 //!   by a new view;
 //! - UNDROP restores an object, under a new name when its own is taken;
 //! - a view created while its source is dropped never survives the drop;
+//! - a schema record has its own name space; DROP SCHEMA is RESTRICT by
+//!   default and CASCADE drops the schema's objects, the views elsewhere
+//!   that read them and the record in one transaction, keeping each
+//!   table's metadata file for UNDROP;
 //! - every committed change moves the change counter once, and a reader
 //!   never sees the counter ahead of the rows it counts; a scan pages
 //!   through every object, live or dropped; `missing` names purged IDs;
@@ -34,8 +38,10 @@ use nova_testkit::catalog_stack::CatalogStack;
 const UP: &str = concat!(
     include_str!("../../migrations/0013_object_catalog.sql"),
     include_str!("../../migrations/0014_object_clock.sql"),
+    include_str!("../../migrations/0015_object_schemas.sql"),
 );
 const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0015_object_schemas.sql"),
     include_str!("../../migrations/down/0014_object_clock.sql"),
     include_str!("../../migrations/down/0013_object_catalog.sql"),
 );
@@ -367,6 +373,128 @@ async fn the_application_login_cannot_change_the_schema_and_the_migration_revers
             .unwrap();
         let c = app(&stack, &schema).await;
         c.create(&table("orders")).await.unwrap();
+    })
+    .await;
+}
+
+fn schema_record(database: &str, schema: &str) -> NewObject {
+    NewObject {
+        name: ObjectName::new(database, schema, schema),
+        kind: NewKind::Schema,
+        owner_role: Some("builder".into()),
+        comment: Some("sales data".into()),
+        retention_days: Some(3),
+        created_at: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn drop_schema_restricts_cascades_and_keeps_what_undrop_needs() {
+    with_schema(|stack, schema| async move {
+        let c = app(&stack, &schema).await;
+        // A schema record does not hold its name against a table of the
+        // same name, and a second live record of one schema is refused.
+        let s = c.create(&schema_record("lake", "sales")).await.unwrap();
+        assert_eq!((s.kind, s.retention_days), (Kind::Schema, Some(3)));
+        let e = c.create(&schema_record("lake", "sales")).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::ObjectExists, "{e}");
+        let same = c.create(&table("sales")).await.unwrap();
+        assert_eq!(c.get(&name("sales")).await.unwrap(), Some(same.clone()));
+        assert_eq!(c.schema("lake", "sales").await.unwrap(), Some(s.clone()));
+        assert_eq!(c.schema("lake", "other").await.unwrap(), None);
+        // A schema record names itself.
+        let mut odd = schema_record("lake", "x");
+        odd.name = ObjectName::new("lake", "x", "y");
+        assert!(c.create(&odd).await.is_err());
+
+        let t = c.create(&table("orders")).await.unwrap();
+        let v = c.create(&view("big_orders", &[&t.id])).await.unwrap();
+        // A view in another schema that reads the table.
+        let mut elsewhere = view("orders_eu", &[&v.id]);
+        elsewhere.name = ObjectName::new("lake", "reports", "orders_eu");
+        let w = c.create(&elsewhere).await.unwrap();
+        let unrelated = c
+            .create(&NewObject {
+                name: ObjectName::new("lake", "reports", "kept"),
+                ..table("kept")
+            })
+            .await
+            .unwrap();
+
+        let locations = |l: &[(&str, &str)]| -> std::collections::HashMap<String, Option<String>> {
+            l.iter()
+                .map(|(id, m)| (id.to_string(), Some(m.to_string())))
+                .collect()
+        };
+        let all = locations(&[(&t.id, "s3://lake/o.json"), (&same.id, "s3://lake/s.json")]);
+
+        // RESTRICT names what the schema holds and what reads it.
+        let e = c
+            .drop_schema("lake", "sales", Some((&s.id, s.revision)), false, &all)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::DependentObjects, "{e}");
+        assert!(e.message.contains("lake.reports.orders_eu"), "{e}");
+        // A stale record revision, or a table the caller did not see, is a
+        // conflict; nothing changes.
+        let e = c
+            .drop_schema("lake", "sales", Some((&s.id, s.revision + 1)), true, &all)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::CatalogConflict, "{e}");
+        let partial = locations(&[(&t.id, "s3://lake/o.json")]);
+        let e = c
+            .drop_schema("lake", "sales", Some((&s.id, s.revision)), true, &partial)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::CatalogConflict, "{e}");
+        assert_eq!(c.list("lake", Some("sales")).await.unwrap().len(), 4);
+
+        // CASCADE: the tables, the views (here and elsewhere) and the
+        // record, in one transaction.
+        let before = c.change_counter().await.unwrap();
+        let dropped = c
+            .drop_schema("lake", "sales", Some((&s.id, s.revision)), true, &all)
+            .await
+            .unwrap();
+        assert_eq!(c.change_counter().await.unwrap(), before + 1);
+        let mut ids: Vec<&str> = dropped.iter().map(|o| o.id.as_str()).collect();
+        ids.sort_unstable();
+        let mut want = vec![
+            t.id.as_str(),
+            v.id.as_str(),
+            w.id.as_str(),
+            same.id.as_str(),
+            s.id.as_str(),
+        ];
+        want.sort_unstable();
+        assert_eq!(ids, want);
+        let at: std::collections::HashSet<_> = dropped.iter().map(|o| o.dropped_at).collect();
+        assert_eq!(at.len(), 1, "one commit, one drop time");
+        assert!(c.list("lake", Some("sales")).await.unwrap().is_empty());
+        assert_eq!(c.schema("lake", "sales").await.unwrap(), None);
+        assert_eq!(
+            c.list("lake", Some("reports")).await.unwrap(),
+            vec![unrelated]
+        );
+
+        // Each table keeps its metadata file, so UNDROP TABLE can restore it.
+        let gone = c.dropped(&name("orders")).await.unwrap();
+        assert_eq!(
+            gone[0].metadata_location.as_deref(),
+            Some("s3://lake/o.json")
+        );
+        // The schema can be made again; its old record stays a tombstone.
+        c.create(&schema_record("lake", "sales")).await.unwrap();
+        c.undrop(&t.id, gone[0].revision, None).await.unwrap();
+        // An empty schema without a record drops with nothing to do.
+        assert!(
+            c.drop_schema("lake", "empty", None, false, &Default::default())
+                .await
+                .unwrap()
+                .is_empty()
+        );
     })
     .await;
 }

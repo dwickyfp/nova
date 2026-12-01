@@ -75,6 +75,25 @@ create_schema   ::= CREATE [ OR REPLACE ] SCHEMA [ IF NOT EXISTS ] schema_name
   only together with its database.
 - A linked database exposes a foreign source (through a connection) as a
   read-only database. Writes to it are `NOVA_FEATURE_UNSUPPORTED`.
+- Implemented now (ADR-002 "Schemas"): `CREATE SCHEMA [IF NOT EXISTS]
+  [database.]schema` with `COMMENT` and `RETENTION`, which needs `CREATE`
+  on the database, and `DROP SCHEMA [IF EXISTS] ... [RESTRICT | CASCADE]`,
+  which needs `DROP` or `OWNERSHIP` on the schema. `DROP SCHEMA` is
+  `RESTRICT` by default and fails with `NOVA_DEPENDENT_OBJECTS` while the
+  schema holds a table or view; `CASCADE` drops them, and the views in
+  other schemas that read them, in one metadata commit. A schema's
+  `RETENTION` is the default for its tables that set none. `SHOW SCHEMAS`
+  reads the owner, comment and creation time of schemas Nova made.
+- Not served yet: `CREATE DATABASE` and `DROP DATABASE` are
+  `NOVA_FEATURE_UNSUPPORTED`. A database is a catalog the deployment
+  configures; creating one is control-plane provisioning, so NSQL-NAME-003
+  (a new database contains `public`) stays pending until that exists.
+  `OR REPLACE`, `CLONE` and other properties on a schema are
+  `NOVA_FEATURE_UNSUPPORTED`.
+- Known limits: `UNDROP SCHEMA` is a follow-up. After `DROP SCHEMA ...
+  CASCADE`, create the schema again, then `UNDROP TABLE` restores each
+  table within its retention; views dropped with them must be created
+  again.
 
 ## 3. Table `[v1]`
 

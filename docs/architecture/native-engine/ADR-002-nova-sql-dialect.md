@@ -391,6 +391,22 @@ Rules:
   `CASCADE`. `OR REPLACE`, column comments, other properties, views of
   another database or of `information_schema`, and `AT`/`BEFORE` in a view
   are `NOVA_FEATURE_UNSUPPORTED`; views read views at most 16 deep.
+- **Schemas**: `CREATE SCHEMA [IF NOT EXISTS] [database.]schema [COMMENT =
+  '...'] [RETENTION = n DAYS]` needs `CREATE` on the database, and the
+  creating role becomes its recorded owner. The gateway creates the Iceberg
+  namespace and records the schema in the engine object catalog; if the
+  record fails, the namespace is removed again. `DROP SCHEMA [IF EXISTS]
+  ... [RESTRICT | CASCADE]` needs `DROP` or `OWNERSHIP` on the schema. It is
+  `RESTRICT` by default (`NOVA_DEPENDENT_OBJECTS` while the schema holds a
+  table or view); `CASCADE` drops the schema's tables and views, and the
+  views elsewhere that read them, in one metadata commit, keeping each
+  table's metadata file so `UNDROP TABLE` restores it within its retention
+  once the schema exists again. A table without its own `RETENTION` uses
+  its schema's. Schema `public` is dropped only with its database.
+  `UNDROP SCHEMA` is a follow-up. `CREATE DATABASE` and `DROP DATABASE`
+  are `NOVA_FEATURE_UNSUPPORTED`: a database is a catalog the deployment
+  configures, so NSQL-NAME-003 stays pending until control-plane
+  provisioning exists.
 - **Unsigned integers** are not Nova types. External unsigned columns read as
   the next wider signed type, or `DECIMAL(20,0)` for 64-bit.
 

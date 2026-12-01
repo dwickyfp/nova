@@ -39,6 +39,8 @@ pub struct ListedTable {
     pub owner_role: Option<String>,
     pub created_at: Option<SystemTime>,
     pub comment: Option<String>,
+    /// What the object catalog records about the table's schema.
+    pub schema_record: Option<super::ddl::ObjectInfo>,
 }
 
 impl NovaSession {
@@ -64,9 +66,14 @@ impl NovaSession {
                 continue;
             };
             let mut recorded: HashMap<(String, String), super::ddl::ObjectInfo> = HashMap::new();
+            let mut schemas_recorded: HashMap<String, super::ddl::ObjectInfo> = HashMap::new();
             if let Some(hook) = &self.table_ddl {
                 for info in hook.objects(&database).await? {
-                    recorded.insert((info.schema.clone(), info.name.clone()), info);
+                    if info.kind == super::ddl::RecordKind::Schema {
+                        schemas_recorded.insert(info.schema.clone(), info);
+                    } else {
+                        recorded.insert((info.schema.clone(), info.name.clone()), info);
+                    }
                 }
             }
             let first = out.len();
@@ -123,12 +130,16 @@ impl NovaSession {
                         owner_role: info.as_ref().and_then(|i| i.owner_role.clone()),
                         created_at: info.as_ref().and_then(|i| i.created_at),
                         comment: info.and_then(|i| i.comment),
+                        schema_record: schemas_recorded.get(&schema_name).cloned(),
                     });
                 }
             }
             // Recorded views, which the catalog does not hold: listed when
             // the role may read them, with the columns a read returns.
-            let mut views: Vec<_> = recorded.into_values().filter(|i| i.view).collect();
+            let mut views: Vec<_> = recorded
+                .into_values()
+                .filter(|i| i.kind == super::ddl::RecordKind::View)
+                .collect();
             views.sort_by(|a, b| (&a.schema, &a.name).cmp(&(&b.schema, &b.name)));
             for info in views {
                 let reference = TableReference::full(
@@ -148,6 +159,7 @@ impl NovaSession {
                 };
                 out.push(ListedTable {
                     database: database.clone(),
+                    schema_record: schemas_recorded.get(&info.schema).cloned(),
                     schema: info.schema,
                     name: info.name,
                     table_type: "VIEW",

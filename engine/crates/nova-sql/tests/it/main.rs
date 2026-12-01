@@ -14,6 +14,7 @@ mod listing;
 mod parameters;
 mod planner;
 mod policy;
+mod schemas;
 mod session;
 mod support;
 mod travel;

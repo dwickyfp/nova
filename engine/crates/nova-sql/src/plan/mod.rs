@@ -30,6 +30,7 @@ mod object;
 mod params;
 pub mod policy;
 mod sample;
+pub mod schemas;
 mod semantics;
 pub mod travel;
 pub mod types;
@@ -834,6 +835,28 @@ impl NovaSession {
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
+            }
+            Statement::Create(c)
+                if matches!(
+                    c.body,
+                    crate::ast::CreateBody::Schema { .. } | crate::ast::CreateBody::Database { .. }
+                ) =>
+            {
+                self.create_schema(c)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Drop(d)
+                if matches!(
+                    d.kind,
+                    crate::ast::ObjectKind::Schema | crate::ast::ObjectKind::Database
+                ) =>
+            {
+                self.drop_schema(d)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
             }
             Statement::Create(c) if matches!(c.body, crate::ast::CreateBody::View { .. }) => {
                 self.create_view(c)

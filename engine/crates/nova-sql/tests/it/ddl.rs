@@ -19,7 +19,7 @@ use datafusion::datasource::MemTable;
 use nova_sql::ErrorCode;
 use nova_sql::error::{NovaError, Result};
 use nova_sql::plan::ddl::{
-    NewColumn, NewTable, ObjectInfo, Partition, PropertyChanges, TableChange, TableDdl,
+    NewColumn, NewTable, ObjectInfo, Partition, PropertyChanges, RecordKind, TableChange, TableDdl,
 };
 use nova_sql::plan::maintenance::{
     HEALTH_COLUMNS, HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy,
@@ -125,7 +125,7 @@ impl TableDdl for Recorder {
             owner_role: Some("builder".into()),
             created_at: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
             comment: Some("one row".into()),
-            view: false,
+            kind: RecordKind::Table,
         }])
     }
 }

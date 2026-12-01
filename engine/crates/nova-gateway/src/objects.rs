@@ -27,6 +27,8 @@ const SERIALIZATION_RETRIES: usize = 3;
 pub enum Kind {
     Table,
     View,
+    /// A schema made with `CREATE SCHEMA`; its name is `schema.schema`.
+    Schema,
 }
 
 impl Kind {
@@ -34,6 +36,7 @@ impl Kind {
         match self {
             Kind::Table => "table",
             Kind::View => "view",
+            Kind::Schema => "schema",
         }
     }
 
@@ -41,6 +44,7 @@ impl Kind {
         match s {
             "table" => Ok(Kind::Table),
             "view" => Ok(Kind::View),
+            "schema" => Ok(Kind::Schema),
             _ => Err(unreadable()),
         }
     }
@@ -109,6 +113,8 @@ pub enum NewKind {
         /// The object IDs the view reads; each must be live.
         sources: Vec<String>,
     },
+    /// A schema; the object's name is the schema's own (`name == schema`).
+    Schema,
 }
 
 /// A new object.
@@ -345,7 +351,7 @@ impl ObjectCatalog {
             .query_opt(
                 &format!(
                     "SELECT {COLUMNS} FROM {} WHERE database_name = $1 AND schema_name = $2 \
-                     AND object_name = $3 AND dropped_at IS NULL",
+                     AND object_name = $3 AND dropped_at IS NULL AND kind <> 'schema'",
                     self.objects()
                 ),
                 &[&name.database, &name.schema, &name.name],
@@ -440,7 +446,25 @@ impl ObjectCatalog {
             .collect())
     }
 
-    /// The live objects of a database, or of one of its schemas, by name.
+    /// The live record of schema `schema` of `database`, if Nova made it.
+    pub async fn schema(&self, database: &str, schema: &str) -> Result<Option<Object>> {
+        let client = self.client.lock().await;
+        let row = client
+            .query_opt(
+                &format!(
+                    "SELECT {COLUMNS} FROM {} WHERE database_name = $1 AND schema_name = $2 \
+                     AND object_name = $2 AND kind = 'schema' AND dropped_at IS NULL",
+                    self.objects()
+                ),
+                &[&database, &schema],
+            )
+            .await
+            .map_err(pg)?;
+        row.as_ref().map(read).transpose()
+    }
+
+    /// The live objects of a database, or of one of its schemas, by name:
+    /// tables, views and schema records.
     pub async fn list(&self, database: &str, schema: Option<&str>) -> Result<Vec<Object>> {
         let client = self.client.lock().await;
         let rows = client
@@ -465,7 +489,8 @@ impl ObjectCatalog {
             .query(
                 &format!(
                     "SELECT {COLUMNS} FROM {} WHERE database_name = $1 AND schema_name = $2 \
-                     AND object_name = $3 AND dropped_at IS NOT NULL ORDER BY dropped_at DESC",
+                     AND object_name = $3 AND dropped_at IS NOT NULL AND kind <> 'schema' \
+                     ORDER BY dropped_at DESC",
                     self.objects()
                 ),
                 &[&name.database, &name.schema, &name.name],
@@ -539,6 +564,7 @@ impl ObjectCatalog {
                         Some(columns.clone()),
                         sources.clone(),
                     ),
+                    NewKind::Schema => (Kind::Schema, None, None, None, vec![]),
                 };
                 for source in &sources {
                     let live = tx
@@ -728,6 +754,110 @@ impl ObjectCatalog {
                                  WHERE object_id = $1::text::uuid RETURNING {COLUMNS}"
                             ),
                             &[&view.id],
+                        )
+                        .await
+                        .map_err(pg)?;
+                    dropped.push(read(&row)?);
+                }
+                Ok(dropped)
+            })
+        })
+        .await
+    }
+
+    /// Drops the live tables and views of schema `schema` of `database` and
+    /// the schema's record `schema_id` (at `revision`), when Nova made it,
+    /// in one transaction. While the schema holds a table or view that is
+    /// `NOVA_DEPENDENT_OBJECTS`, unless `cascade`, which also drops the
+    /// views elsewhere that read them. `locations` gives each live table's
+    /// last metadata file by object ID; a live table missing from it is
+    /// `NOVA_CATALOG_CONFLICT` (it was made meanwhile). Returns what was
+    /// dropped.
+    pub async fn drop_schema(
+        &self,
+        database: &str,
+        schema: &str,
+        record: Option<(&str, i64)>,
+        cascade: bool,
+        locations: &std::collections::HashMap<String, Option<String>>,
+    ) -> Result<Vec<Object>> {
+        let objects = self.objects();
+        let dependencies = self.dependencies();
+        self.serializable(|tx| {
+            let (objects, dependencies) = (objects.clone(), dependencies.clone());
+            let (database, schema) = (database.to_string(), schema.to_string());
+            let record = record.map(|(id, r)| (id.to_string(), r));
+            let locations = locations.clone();
+            Box::pin(async move {
+                if let Some((id, revision)) = &record {
+                    let current = locked_live(tx, &objects, id).await?;
+                    if current.revision != *revision || current.kind != Kind::Schema {
+                        return Err(conflict());
+                    }
+                }
+                // The schema's objects, and every live view elsewhere that
+                // reads one of them, directly or not; locked, so a concurrent
+                // change to one conflicts.
+                let rows = tx
+                    .query(
+                        &format!(
+                            "WITH RECURSIVE inside AS ( \
+                               SELECT object_id FROM {objects} WHERE database_name = $1 \
+                                 AND schema_name = $2 AND kind <> 'schema' AND dropped_at IS NULL), \
+                             dep(id) AS ( \
+                               SELECT object_id FROM inside \
+                               UNION SELECT d.view_id FROM {dependencies} d JOIN dep ON d.source_id = dep.id) \
+                             SELECT {COLUMNS} FROM {objects} o \
+                             WHERE o.object_id IN (SELECT id FROM dep) AND o.dropped_at IS NULL \
+                             ORDER BY o.database_name, o.schema_name, o.object_name FOR UPDATE"
+                        ),
+                        &[&database, &schema],
+                    )
+                    .await
+                    .map_err(pg)?;
+                let held: Vec<Object> = rows.iter().map(read).collect::<Result<_>>()?;
+                if !held.is_empty() && !cascade {
+                    let names: Vec<String> = held.iter().map(|o| o.name.to_string()).collect();
+                    return Err(NovaError::new(
+                        ErrorCode::DependentObjects,
+                        format!(
+                            "schema {database}.{schema} cannot be dropped: it holds {}",
+                            names.join(", ")
+                        ),
+                    )
+                    .with_hint("drop them first, or use DROP SCHEMA ... CASCADE"));
+                }
+                let mut dropped = Vec::with_capacity(held.len() + 1);
+                for o in &held {
+                    let location = match o.kind {
+                        Kind::Table => match locations.get(&o.id) {
+                            Some(l) => l.clone(),
+                            None => return Err(conflict()),
+                        },
+                        _ => None,
+                    };
+                    let row = tx
+                        .query_one(
+                            &format!(
+                                "UPDATE {objects} SET dropped_at = now(), \
+                                   metadata_location = CASE WHEN kind = 'table' THEN $2 END, \
+                                   revision = revision + 1 \
+                                 WHERE object_id = $1::text::uuid RETURNING {COLUMNS}"
+                            ),
+                            &[&o.id, &location],
+                        )
+                        .await
+                        .map_err(pg)?;
+                    dropped.push(read(&row)?);
+                }
+                if let Some((id, _)) = &record {
+                    let row = tx
+                        .query_one(
+                            &format!(
+                                "UPDATE {objects} SET dropped_at = now(), revision = revision + 1 \
+                                 WHERE object_id = $1::text::uuid RETURNING {COLUMNS}"
+                            ),
+                            &[id],
                         )
                         .await
                         .map_err(pg)?;

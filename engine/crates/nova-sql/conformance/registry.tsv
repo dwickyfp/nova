@@ -10,7 +10,7 @@ NSQL-LEX-008	v1	pass	tests/it/parameters.rs	-
 NSQL-LEX-009	v1	pass	tests/it/corpus.rs	-
 NSQL-NAME-001	v1	pass	tests/it/session.rs	-
 NSQL-NAME-002	v1	pass	tests/it/session.rs	-
-NSQL-NAME-003	v1	pending	-	A-W3
+NSQL-NAME-003	v1	pending	-	A-W5
 NSQL-NAME-004	v1	frontend	tests/it/views.rs	A-W3
 NSQL-NAME-005	v1	pass	tests/it/parameters.rs	-
 NSQL-NAME-006	v1	pass	tests/it/frontend.rs	-

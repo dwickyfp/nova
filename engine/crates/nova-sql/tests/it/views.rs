@@ -17,7 +17,7 @@ use datafusion::prelude::{col, lit};
 use nova_sql::ErrorCode;
 use nova_sql::error::{NovaError, Result};
 use nova_sql::plan::NovaSession;
-use nova_sql::plan::ddl::{NewTable, ObjectInfo, TableChange, TableDdl};
+use nova_sql::plan::ddl::{NewTable, ObjectInfo, RecordKind, TableChange, TableDdl};
 use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 use nova_sql::plan::views::{NewView, ViewDefinition};
 
@@ -266,7 +266,7 @@ impl TableDdl for Store {
                 owner_role: v.new.owner_role.clone(),
                 created_at: None,
                 comment: v.new.comment.clone(),
-                view: true,
+                kind: RecordKind::View,
             })
             .collect())
     }

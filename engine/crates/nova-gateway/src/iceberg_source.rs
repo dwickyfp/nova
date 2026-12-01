@@ -70,7 +70,8 @@ use nova_iceberg_write::scheduler::MaintenanceScheduler;
 use nova_iceberg_write::txn::Coordinator;
 use nova_sql::error::{ErrorCode, NovaError, Result as NovaResult};
 use nova_sql::plan::ddl::{
-    NewColumn, NewTable, ObjectInfo, Partition, PropertyChanges, TableChange, TableDdl,
+    NewColumn, NewSchema, NewTable, ObjectInfo, Partition, PropertyChanges, RecordKind,
+    TableChange, TableDdl,
 };
 use nova_sql::plan::engine_error;
 use nova_sql::plan::maintenance::{
@@ -663,6 +664,18 @@ impl IcebergDdl {
         IcebergDdl { sources }
     }
 
+    fn database_writer(&self, database: &str) -> NovaResult<&Writer> {
+        self.sources
+            .get(database)
+            .and_then(|s| s.writer.as_ref())
+            .ok_or_else(|| {
+                NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    format!("database {database} does not take DDL"),
+                )
+            })
+    }
+
     fn writer(&self, table: &TableReference) -> NovaResult<(&Writer, TableIdent)> {
         let (Some(database), Some(schema)) = (table.catalog(), table.schema()) else {
             return Err(NovaError::new(
@@ -687,6 +700,64 @@ impl IcebergDdl {
                 table.table().to_owned(),
             ),
         ))
+    }
+}
+
+/// After the catalog refused part of a `DROP SCHEMA`, restores the records
+/// of what it still holds: the schema, the tables it did not drop (`gone`
+/// lists those it did) and the views whose sources are all live again.
+async fn restore_after_schema_drop(
+    writer: &Writer,
+    dropped: &[nova_objects::Object],
+    gone: &[String],
+) {
+    let warn = |o: &nova_objects::Object| {
+        log::warn!(
+            "{:?} {}: the catalog refused the drop and the record could not be restored",
+            o.kind,
+            o.name
+        );
+    };
+    for o in dropped.iter().filter(|o| o.kind != Kind::View) {
+        if o.kind == Kind::Table && gone.contains(&o.id) {
+            continue;
+        }
+        if writer
+            .objects
+            .undrop(&o.id, o.revision, None)
+            .await
+            .is_err()
+        {
+            warn(o);
+        }
+    }
+    // Views read views: restore until no more can be.
+    let mut views: Vec<&nova_objects::Object> =
+        dropped.iter().filter(|o| o.kind == Kind::View).collect();
+    loop {
+        let mut left = vec![];
+        for v in views.iter().copied() {
+            let live = match writer.objects.sources(&v.id).await {
+                Ok(s) => s.iter().all(|s| s.dropped_at.is_none()),
+                Err(_) => false,
+            };
+            if live {
+                if writer
+                    .objects
+                    .undrop(&v.id, v.revision, None)
+                    .await
+                    .is_err()
+                {
+                    warn(v);
+                }
+            } else {
+                left.push(v);
+            }
+        }
+        if left.len() == views.len() {
+            break;
+        }
+        views = left;
     }
 }
 
@@ -1387,9 +1458,19 @@ impl TableDdl for IcebergDdl {
         ) else {
             return Err(gone());
         };
-        let days = last
-            .retention_days
-            .map_or(DEFAULT_RETENTION_DAYS, |d| d.max(0) as u64);
+        // A table without its own RETENTION keeps its schema's.
+        let retention = match last.retention_days {
+            Some(d) => Some(d),
+            None => match (table.catalog(), table.schema()) {
+                (Some(d), Some(s)) => writer
+                    .objects
+                    .schema(d, s)
+                    .await?
+                    .and_then(|s| s.retention_days),
+                _ => None,
+            },
+        };
+        let days = retention.map_or(DEFAULT_RETENTION_DAYS, |d| d.max(0) as u64);
         let until = dropped_at + std::time::Duration::from_secs(days * 86_400);
         if std::time::SystemTime::now() >= until {
             return Err(gone());
@@ -1579,6 +1660,147 @@ impl TableDdl for IcebergDdl {
         Ok(())
     }
 
+    async fn create_schema(&self, database: &str, schema: &str, new: &NewSchema) -> NovaResult<()> {
+        let writer = self.database_writer(database)?;
+        let ns = NamespaceIdent::new(schema.to_owned());
+        let exists = || {
+            NovaError::new(
+                ErrorCode::ObjectExists,
+                format!("schema {database}.{schema} already exists"),
+            )
+        };
+        match writer.catalog.namespace_exists(&ns).await {
+            Ok(false) => {}
+            Ok(true) => return Err(exists()),
+            Err(_) => return Err(unavailable("read the schema")),
+        }
+        let mut properties = HashMap::new();
+        if let Some(owner) = &new.owner_role {
+            properties.insert(OWNER_PROPERTY.to_owned(), owner.clone());
+        }
+        if let Some(comment) = &new.comment {
+            properties.insert(COMMENT_PROPERTY.to_owned(), comment.clone());
+        }
+        if let Some(days) = new.retention_days {
+            properties.insert(RETENTION_PROPERTY.to_owned(), days.to_string());
+        }
+        match writer.catalog.create_namespace(&ns, properties).await {
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::NamespaceAlreadyExists => return Err(exists()),
+            Err(_) => return Err(unavailable("create the schema")),
+        }
+        let record = NewObject {
+            name: nova_objects::ObjectName::new(database, schema, schema),
+            kind: NewKind::Schema,
+            owner_role: new.owner_role.clone(),
+            comment: new.comment.clone(),
+            retention_days: new.retention_days.map(|d| d as i32),
+            created_at: None,
+        };
+        let recorded = match writer.objects.create(&record).await {
+            // A record left by a schema dropped outside Nova: retire it.
+            Err(e) if e.code == ErrorCode::ObjectExists => {
+                match writer.objects.schema(database, schema).await {
+                    Ok(Some(stale)) => {
+                        match writer
+                            .objects
+                            .drop_schema(
+                                database,
+                                schema,
+                                Some((&stale.id, stale.revision)),
+                                false,
+                                &HashMap::new(),
+                            )
+                            .await
+                        {
+                            Ok(_) => writer.objects.create(&record).await,
+                            Err(e) => Err(e),
+                        }
+                    }
+                    Ok(None) => Err(e),
+                    Err(e) => Err(e),
+                }
+            }
+            other => other,
+        };
+        if let Err(e) = recorded {
+            // The schema is not kept without its record.
+            if writer.catalog.drop_namespace(&ns).await.is_err() {
+                log::warn!(
+                    "schema {database}.{schema}: it could not be recorded and could not be removed"
+                );
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    async fn drop_schema(&self, database: &str, schema: &str, cascade: bool) -> NovaResult<()> {
+        let writer = self.database_writer(database)?;
+        let ns = NamespaceIdent::new(schema.to_owned());
+        let missing = || {
+            NovaError::new(
+                ErrorCode::ObjectNotFound,
+                format!("schema {database}.{schema} does not exist"),
+            )
+        };
+        match writer.catalog.namespace_exists(&ns).await {
+            Ok(true) => {}
+            Ok(false) => return Err(missing()),
+            Err(_) => return Err(unavailable("read the schema")),
+        }
+        let idents = match writer.catalog.list_tables(&ns).await {
+            Ok(t) => t,
+            Err(e) if e.kind() == ErrorKind::NamespaceNotFound => return Err(missing()),
+            Err(_) => return Err(unavailable("list the schema's tables")),
+        };
+        // Every table, recorded (adopted when Nova did not make it), with
+        // its last metadata file for UNDROP.
+        let mut locations = HashMap::new();
+        let mut tables = vec![];
+        for ident in idents {
+            let table = TableReference::full(database, schema, ident.name());
+            let current = record(writer, &table, &ident).await?;
+            let location = match writer.catalog.load_table(&ident).await {
+                Ok(t) => t.metadata_location().map(str::to_owned),
+                Err(_) => return Err(unavailable("load the table")),
+            };
+            locations.insert(current.id.clone(), location);
+            tables.push((current.id, ident));
+        }
+        let record_of = writer.objects.schema(database, schema).await?;
+        let dropped = writer
+            .objects
+            .drop_schema(
+                database,
+                schema,
+                record_of.as_ref().map(|r| (r.id.as_str(), r.revision)),
+                cascade,
+                &locations,
+            )
+            .await?;
+        // Then the catalog: each table (its files stay for the retention
+        // window), then the namespace. What the catalog refuses keeps its
+        // record.
+        let mut gone: Vec<String> = vec![];
+        let mut failed = false;
+        for (id, ident) in &tables {
+            match writer.catalog.drop_table(ident).await {
+                Ok(()) => gone.push(id.clone()),
+                Err(e) if e.kind() == ErrorKind::TableNotFound => gone.push(id.clone()),
+                Err(_) => {
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        if !failed && writer.catalog.drop_namespace(&ns).await.is_ok() {
+            return Ok(());
+        }
+        restore_after_schema_drop(writer, &dropped, &gone).await;
+        Err(unavailable("drop the schema"))
+    }
+
     async fn objects(&self, database: &str) -> NovaResult<Vec<ObjectInfo>> {
         let Some(writer) = self.sources.get(database).and_then(|s| s.writer.as_ref()) else {
             return Ok(vec![]);
@@ -1589,7 +1811,11 @@ impl TableDdl for IcebergDdl {
             .await?
             .into_iter()
             .map(|o| ObjectInfo {
-                view: o.kind == Kind::View,
+                kind: match o.kind {
+                    Kind::Table => RecordKind::Table,
+                    Kind::View => RecordKind::View,
+                    Kind::Schema => RecordKind::Schema,
+                },
                 schema: o.name.schema,
                 name: o.name.name,
                 owner_role: o.owner_role,
