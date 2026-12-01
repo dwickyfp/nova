@@ -18,6 +18,15 @@ fn outcome(state: Option<TxnState>) -> NovaResult<()> {
     }
 }
 
+// No catalog dispatch has occurred for this transaction while it claims the stream.
+// An unresolved earlier writer holds the range and cannot make this COMMIT uncertain.
+fn claim_error(error: NovaError) -> NovaError {
+    match error.code {
+        ErrorCode::CatalogConflict | ErrorCode::CommitOutcomeUnknown => stream_conflict(),
+        _ => error,
+    }
+}
+
 fn verified_intent(intent: Intent) -> NovaResult<()> {
     outcome(Some(intent.state))?;
     if let (Some(uuid), Some(id)) = (intent.table_uuid, intent.committed_snapshot_id) {
@@ -126,22 +135,12 @@ impl TransactionalAppend for IcebergDdl {
                     let _ = c
                         .abort(&mut txn, "the staged stream range could not be claimed")
                         .await;
-                    return Err(if e.code == ErrorCode::CatalogConflict {
-                        stream_conflict()
-                    } else {
-                        e
-                    });
+                    return Err(claim_error(e));
                 }
             };
             record_consumption(writer, &mut txn, &claims)
                 .await
-                .map_err(|e| {
-                    if e.code == ErrorCode::CatalogConflict {
-                        stream_conflict()
-                    } else {
-                        e
-                    }
-                })?;
+                .map_err(claim_error)?;
             let (key, marker) = consume::marker(&claims);
             change.summary.insert(key, marker);
             change.operation = Some(iceberg::spec::Operation::Append);

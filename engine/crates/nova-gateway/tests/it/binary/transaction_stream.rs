@@ -124,6 +124,21 @@ async fn commit_and_rollback_a_stream_range_and_verify_an_unknown_commit() {
 
     query(&mut writer, "BEGIN").await.unwrap();
     query(&mut writer, &copy).await.unwrap();
+    let duplicate = sql_status(&mut writer, &copy).await;
+    assert_eq!(
+        duplicate.metadata().get("nova-code").unwrap(),
+        "NOVA_FEATURE_UNSUPPORTED"
+    );
+    let aborted = sql_status(&mut writer, "COMMIT").await;
+    assert_eq!(
+        aborted.metadata().get("nova-code").unwrap(),
+        "NOVA_TRANSACTION_ABORTED"
+    );
+    assert_eq!(head().await, initial);
+    assert_eq!(cursor(&mut observer, &feed).await.0, before);
+
+    query(&mut writer, "BEGIN").await.unwrap();
+    query(&mut writer, &copy).await.unwrap();
     query(&mut observer, &format!("INSERT INTO {src} VALUES (3,43)"))
         .await
         .unwrap();
@@ -215,12 +230,41 @@ async fn commit_and_rollback_a_stream_range_and_verify_an_unknown_commit() {
         query(&mut observer, &rows).await.unwrap(),
         ["1|-9", "2|-9", "4|-9"]
     );
-    let empty_commit = head().await;
+    let filtered = catalog.load_table(&ids).await.unwrap();
+    let filtered_snapshot = filtered.metadata().current_snapshot().unwrap();
+    assert_eq!(
+        filtered_snapshot.parent_snapshot_id(),
+        Some(snapshot.snapshot_id())
+    );
+    assert!(
+        filtered_snapshot
+            .summary()
+            .additional_properties
+            .contains_key(nova_gateway::consume::MARKER)
+    );
+    let empty_commit = Some(filtered_snapshot.snapshot_id());
     query(&mut writer, "BEGIN").await.unwrap();
     assert_eq!(query(&mut writer, &copy).await.unwrap(), ["0"]);
     query(&mut writer, "COMMIT").await.unwrap();
     assert_eq!(head().await, empty_commit);
     assert_eq!(cursor(&mut observer, &feed).await.0, fifth);
+    query(&mut observer, &format!("INSERT INTO {src} VALUES (6,46)"))
+        .await
+        .unwrap();
+    query(&mut writer, "BEGIN").await.unwrap();
+    query(&mut writer, &format!("INSERT INTO {sink} VALUES (7,47)"))
+        .await
+        .unwrap();
+    query(&mut writer, &copy).await.unwrap();
+    query(&mut writer, "COMMIT").await.unwrap();
+    assert_eq!(
+        query(&mut observer, &rows).await.unwrap(),
+        ["1|-9", "2|-9", "4|-9", "6|-9", "7|47"]
+    );
+    let (offset, current) = cursor(&mut observer, &feed).await;
+    assert_eq!(offset, current);
+    assert_ne!(offset, fifth);
+
     query(&mut writer, &format!("DROP STREAM {feed}"))
         .await
         .unwrap();
