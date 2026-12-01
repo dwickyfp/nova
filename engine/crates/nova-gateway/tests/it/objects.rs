@@ -1,5 +1,6 @@
-//! The engine object catalog (`objects.rs`, migration
-//! `0013_object_catalog.sql`) on the catalog stack's PostgreSQL 17.
+//! The engine object catalog (`objects.rs`, migrations
+//! `0013_object_catalog.sql` and `0014_object_clock.sql`) on the catalog
+//! stack's PostgreSQL 17.
 //!
 //! Each test builds a scratch schema as the schema owner, applies the
 //! migration there, grants the engine's application login as
@@ -13,6 +14,9 @@
 //!   by a new view;
 //! - UNDROP restores an object, under a new name when its own is taken;
 //! - a view created while its source is dropped never survives the drop;
+//! - every committed change moves the change counter once, and a reader
+//!   never sees the counter ahead of the rows it counts; a scan pages
+//!   through every object, live or dropped; `missing` names purged IDs;
 //! - the application login cannot change the schema;
 //! - the migration reverses and applies again.
 //!
@@ -27,8 +31,14 @@ use nova_gateway::objects::{Change, Kind, NewKind, NewObject, ObjectCatalog, Obj
 use nova_sql::error::ErrorCode;
 use nova_testkit::catalog_stack::CatalogStack;
 
-const UP: &str = include_str!("../../migrations/0013_object_catalog.sql");
-const DOWN: &str = include_str!("../../migrations/down/0013_object_catalog.sql");
+const UP: &str = concat!(
+    include_str!("../../migrations/0013_object_catalog.sql"),
+    include_str!("../../migrations/0014_object_clock.sql"),
+);
+const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0014_object_clock.sql"),
+    include_str!("../../migrations/down/0013_object_catalog.sql"),
+);
 
 async fn owner(stack: &CatalogStack) -> tokio_postgres::Client {
     let (client, connection) =
@@ -330,6 +340,8 @@ async fn the_application_login_cannot_change_the_schema_and_the_migration_revers
             format!("ALTER TABLE {schema}.engine_objects ADD COLUMN x int"),
             format!("TRUNCATE {schema}.engine_objects"),
             format!("CREATE TABLE {schema}.extra (x int)"),
+            format!("DELETE FROM {schema}.engine_object_clock"),
+            format!("INSERT INTO {schema}.engine_object_clock (n) VALUES (0)"),
         ] {
             assert!(app_client.batch_execute(&ddl).await.is_err(), "{ddl}");
         }
@@ -355,6 +367,128 @@ async fn the_application_login_cannot_change_the_schema_and_the_migration_revers
             .unwrap();
         let c = app(&stack, &schema).await;
         c.create(&table("orders")).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn the_change_counter_counts_commits_and_a_scan_reads_every_object() {
+    with_schema(|stack, schema| async move {
+        let c = app(&stack, &schema).await;
+        assert_eq!(c.change_counter().await.unwrap(), 0);
+        let t = c.create(&table("orders")).await.unwrap();
+        assert_eq!(c.change_counter().await.unwrap(), 1);
+        // A refused change counts nothing.
+        let comment = Change {
+            comment: Some(Some("x".into())),
+            ..Change::default()
+        };
+        assert!(c.update(&t.id, 7, &comment).await.is_err());
+        assert!(c.create(&table("orders")).await.is_err());
+        assert_eq!(c.change_counter().await.unwrap(), 1);
+        let t = c.update(&t.id, 1, &comment).await.unwrap();
+        assert_eq!(c.change_counter().await.unwrap(), 2);
+        c.drop_object(&t.id, t.revision, false, None).await.unwrap();
+        assert_eq!(c.change_counter().await.unwrap(), 3);
+        let t = c.by_id(&t.id).await.unwrap().unwrap();
+        c.undrop(&t.id, t.revision, None).await.unwrap();
+        assert_eq!(c.change_counter().await.unwrap(), 4);
+
+        // Pages in object_id order, dropped objects included.
+        let mut made = vec![t.id.clone()];
+        for i in 0..4 {
+            made.push(c.create(&table(&format!("t{i}"))).await.unwrap().id);
+        }
+        let gone = c.by_id(&made[2]).await.unwrap().unwrap();
+        c.drop_object(&gone.id, gone.revision, false, None)
+            .await
+            .unwrap();
+        let mut seen = vec![];
+        let mut after: Option<String> = None;
+        loop {
+            let page = c.scan(after.as_deref(), 2).await.unwrap();
+            if page.is_empty() {
+                break;
+            }
+            assert!(page.len() <= 2);
+            after = page.last().map(|o| o.id.clone());
+            seen.extend(page);
+        }
+        let ids: Vec<String> = seen.iter().map(|o| o.id.clone()).collect();
+        let mut sorted = made.clone();
+        sorted.sort_by_key(|id| uuid::Uuid::parse_str(id).unwrap());
+        assert_eq!(ids, sorted);
+        assert!(
+            seen.iter()
+                .any(|o| o.id == gone.id && o.dropped_at.is_some())
+        );
+        for limit in [0, 10_001] {
+            assert!(c.scan(None, limit).await.is_err(), "{limit}");
+        }
+
+        // `missing` names what has no row, live or dropped, in the order
+        // given.
+        let absent = uuid::Uuid::now_v7().to_string();
+        let asked = vec![
+            absent.clone(),
+            made[0].clone(),
+            "not-an-id".to_owned(),
+            gone.id.clone(),
+        ];
+        assert_eq!(
+            c.missing(&asked).await.unwrap(),
+            vec![absent, "not-an-id".to_owned()]
+        );
+        assert!(c.missing(&[]).await.unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn a_reader_never_sees_the_counter_ahead_of_the_rows() {
+    with_schema(|stack, schema| async move {
+        const N: usize = 40;
+        let writers: Vec<_> = (0..2)
+            .map(|w| {
+                let schema = schema.clone();
+                tokio::spawn(async move {
+                    let stack = CatalogStack::load();
+                    let c = app(&stack, &schema).await;
+                    for i in 0..N / 2 {
+                        // Concurrent changes serialize on the counter; a
+                        // change that keeps losing is a retryable conflict.
+                        loop {
+                            match c.create(&table(&format!("w{w}_{i}"))).await {
+                                Ok(_) => break,
+                                Err(e) if e.code == ErrorCode::CatalogConflict => continue,
+                                Err(e) => panic!("{e}"),
+                            }
+                        }
+                    }
+                })
+            })
+            .collect();
+        let reader = app(&stack, &schema).await;
+        let mut observed = 0;
+        loop {
+            // Only creates run here, each counted once: a counter of n
+            // means n committed objects, all visible to a later read.
+            let n = reader.change_counter().await.unwrap();
+            let rows = reader.list("lake", Some("sales")).await.unwrap().len();
+            assert!(rows as i64 >= n, "counter {n} ahead of {rows} rows");
+            assert!(n >= observed, "the counter went back");
+            observed = n;
+            if n as usize == N {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        for w in writers {
+            w.await.unwrap();
+        }
+        assert_eq!(reader.change_counter().await.unwrap(), N as i64);
     })
     .await;
 }
