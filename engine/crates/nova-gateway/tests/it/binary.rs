@@ -3089,7 +3089,7 @@ mod iceberg_stack {
         query(owner,&format!("CREATE DYNAMIC TABLE {target} TARGET_LAG = 20 SECONDS AS SELECT SUM(amount) AS total FROM {source}")).await.unwrap();
         let read = format!("SELECT total FROM {target}");
         visible(owner, &read, "30").await;
-        assert!(query(other, &read).await.is_err());
+        assert_eq!(query(other, &read).await, Err(Code::PermissionDenied));
         assert!(
             query(owner, &format!("INSERT INTO {target} VALUES (90)"))
                 .await
@@ -3211,7 +3211,7 @@ mod iceberg_stack {
         let mut revoked = settings.clone();
         revoked["roles"][1]["grants"] = serde_json::json!([]);
         let (gateway, _owner, mut reader) = clients(path, &revoked).await;
-        assert!(query(&mut reader, &read).await.is_err());
+        assert_eq!(query(&mut reader, &read).await, Err(Code::PermissionDenied));
         drop(gateway);
 
         // Both roles now see the same source policy, but the old aggregate was
@@ -3220,8 +3220,11 @@ mod iceberg_stack {
             settings["roles"][role]["grants"][0]["row_filter"] = serde_json::json!("amount > 10");
         }
         let (gateway, mut owner, mut reader) = clients(path, &settings).await;
-        assert!(query(&mut reader, &parent_read).await.is_err());
-        assert!(query(&mut reader, &read).await.is_err());
+        assert_eq!(
+            query(&mut reader, &parent_read).await,
+            Err(Code::PermissionDenied)
+        );
+        assert_eq!(query(&mut reader, &read).await, Err(Code::PermissionDenied));
         query(&mut owner, &refresh).await.unwrap();
         visible(&mut reader, &read, "20").await;
         query(&mut owner, &format!("DROP DYNAMIC TABLE {nested}"))
