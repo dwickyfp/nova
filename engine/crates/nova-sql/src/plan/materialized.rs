@@ -4,11 +4,14 @@ use std::sync::Arc;
 
 use arrow::datatypes::{Schema, SchemaRef};
 use datafusion::catalog::{Session, TableProvider};
-use datafusion::common::TableReference;
 use datafusion::common::tree_node::TreeNode;
-use datafusion::logical_expr::{Expr, TableType, Volatility};
-use datafusion::physical_plan::ExecutionPlan;
+use datafusion::common::{DFSchema, TableReference};
+use datafusion::logical_expr::{Expr, ExprSchemable, TableType, Volatility};
+use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
+use datafusion::physical_plan::streaming::PartitionStream;
+use datafusion::physical_plan::{ExecutionPlan, SendableRecordBatchStream};
 use datafusion_proto::bytes::Serializeable;
+use futures::TryStreamExt;
 use sha2::{Digest, Sha256};
 
 use super::NovaSession;
@@ -101,6 +104,56 @@ pub(super) fn contains_published(plan: &datafusion::logical_expr::LogicalPlan) -
     Ok(found)
 }
 
+/// Keeps the read guard attached when a caller retains a DataFrame or derives another plan from it.
+#[derive(Debug)]
+struct GuardedPartition {
+    plan: Arc<dyn ExecutionPlan>,
+    schema: SchemaRef,
+    access: super::result_cache::Access,
+}
+
+impl PartitionStream for GuardedPartition {
+    fn schema(&self) -> &SchemaRef {
+        &self.schema
+    }
+
+    fn execute(&self, ctx: Arc<datafusion::execution::TaskContext>) -> SendableRecordBatchStream {
+        let access = self.access.clone();
+        let plan = self.plan.clone();
+        let rows = futures::stream::once(async move {
+            access.check().map_err(super::semantics::nova)?;
+            let input = datafusion::physical_plan::execute_stream(plan, ctx)?;
+            let guarded = access.guard(Box::pin(input.map_err(super::engine_error)));
+            Ok::<_, datafusion::common::DataFusionError>(guarded.map_err(super::semantics::nova))
+        })
+        .try_flatten();
+        Box::pin(RecordBatchStreamAdapter::new(self.schema.clone(), rows))
+    }
+}
+
+pub(super) async fn guarded_frame(
+    session: &NovaSession,
+    frame: datafusion::prelude::DataFrame,
+    access: super::result_cache::Access,
+) -> Result<datafusion::prelude::DataFrame> {
+    let plan = frame
+        .create_physical_plan()
+        .await
+        .map_err(super::engine_error)?;
+    let schema = plan.schema();
+    let partition = Arc::new(GuardedPartition {
+        plan,
+        schema: schema.clone(),
+        access,
+    });
+    let table = datafusion::catalog::streaming::StreamingTable::try_new(schema, vec![partition])
+        .map_err(super::engine_error)?;
+    session
+        .context()
+        .read_table(Arc::new(table))
+        .map_err(super::engine_error)
+}
+
 impl NovaSession {
     pub fn source_policy_digest(
         &self,
@@ -134,8 +187,9 @@ fn effective_digest(policy: &TablePolicy, schema: &Schema, zone: &str) -> Result
         hash.update((bytes.len() as u64).to_be_bytes());
         hash.update(bytes);
     };
-    part(b"nova.dynamic.policy.v1");
-    part(zone.as_bytes());
+    part(b"nova.dynamic.policy.v2");
+    let types = DFSchema::try_from(schema.clone()).map_err(|_| denied())?;
+    let mut bind_zone = false;
     let mut fields = BTreeSet::new();
     for column in &policy.bound {
         if field_id(schema.field_with_name(&column.name).map_err(|_| denied())?)
@@ -164,6 +218,11 @@ fn effective_digest(policy: &TablePolicy, schema: &Schema, zone: &str) -> Result
         if !column.is_empty() {
             fields.insert(column);
         }
+        // A temporal coercion or a function with unknown zone semantics can read the session zone.
+        bind_zone |= expr.exists(|node| {
+            Ok(matches!(node, Expr::ScalarFunction(f) if !matches!(f.func.name(), "mask_hash" | "mask_shape" | "lower" | "upper"))
+                || node.get_type(&types).map_or(true, |t| t.is_temporal()))
+        }).map_err(|_| denied())?;
         let opaque = expr
             .exists(|e| {
                 Ok(match e {
@@ -197,6 +256,10 @@ fn effective_digest(policy: &TablePolicy, schema: &Schema, zone: &str) -> Result
             fields.insert(c.name.as_str());
         }
         part(&expr.to_bytes().map_err(|_| denied())?);
+    }
+    if bind_zone {
+        part(b"timezone");
+        part(zone.as_bytes());
     }
     part(b"fields");
     for name in fields {

@@ -145,6 +145,10 @@ This document translates `NOVA_NATIVE_ENGINE_MASTER_SPEC.md` into milestones, co
   masks, denial on source or target revocation, changed policy after refresh,
   changed field IDs, nested materializations and aggregates. Each case must
   use the producing snapshot's provenance and the reader's current policy.
+  Gateway startup must compile target filters and masks from field definitions.
+  Deferred Rust results must reject authorization changes before consumption.
+  Readers in different time zones may share a snapshot when its source policy
+  is independent of the zone.
 
 ## H8. M6 - Production Hardening and Migration
 

@@ -688,6 +688,19 @@ async fn materialized_aggregates_use_the_producing_source_policy() {
             role: &str,
         ) -> nova_sql::error::Result<TablePolicy> {
             let revision = self.revision.load(Ordering::Acquire);
+            if table.table() == "zoned" {
+                let timestamp = DataType::Timestamp(
+                    arrow::datatypes::TimeUnit::Microsecond,
+                    Some("UTC".into()),
+                );
+                return Ok(TablePolicy {
+                    row_filter: Some(
+                        datafusion::logical_expr::expr_fn::cast(col("dept"), timestamp)
+                            .is_not_null(),
+                    ),
+                    ..Default::default()
+                });
+            }
             if table.table() != "pay" || revision == 3 {
                 return Err(NovaError::new(
                     ErrorCode::PermissionDenied,
@@ -767,6 +780,10 @@ async fn materialized_aggregates_use_the_producing_source_policy() {
     let digest = session
         .source_policy_digest(&source, &schema, false)
         .unwrap();
+    let zoned = TableReference::full("nova", "public", "zoned");
+    let original_zone = session
+        .source_policy_digest(&zoned, &schema, false)
+        .unwrap();
     let intermediate = TableReference::full("nova", "public", "intermediate");
     let result_schema = Arc::new(Schema::new(vec![field("total", DataType::Int32, "1")]));
     let intermediate_policy = session
@@ -800,6 +817,31 @@ async fn materialized_aggregates_use_the_producing_source_policy() {
         )
         .unwrap();
     session.set_user("bob");
+    session.set_role("audit");
+    session
+        .execute("ALTER SESSION SET TIMEZONE = 'Asia/Jakarta'")
+        .await
+        .unwrap();
+    assert_ne!(
+        original_zone,
+        session
+            .source_policy_digest(&zoned, &schema, false)
+            .unwrap()
+    );
+    let deferred = session.sql("SELECT MAX(total) FROM report").await.unwrap();
+    assert_eq!(deferred.clone().collect().await.unwrap().len(), 1);
+    grants.revision.store(3, Ordering::Release);
+    assert_eq!(
+        nova_sql::plan::engine_error(deferred.collect().await.unwrap_err()).code,
+        ErrorCode::PermissionDenied
+    );
+    grants.revision.store(0, Ordering::Release);
+    let deferred = session.sql("SELECT total FROM report").await.unwrap();
+    session.set_role("no_target");
+    assert_eq!(
+        nova_sql::plan::engine_error(deferred.collect().await.unwrap_err()).code,
+        ErrorCode::PermissionDenied
+    );
     session.set_role("audit");
     let rows = session
         .execute("SELECT MAX(total) FROM report")

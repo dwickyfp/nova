@@ -28,6 +28,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use datafusion::common::tree_node::{Transformed, TreeNode};
 use datafusion::common::{Column, TableReference};
@@ -234,15 +235,31 @@ async fn compile_policy(
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let from = format!(
-        "{}.{}.{}",
-        quoted(&table.0),
-        quoted(&table.1),
-        quoted(&table.2)
-    );
+    let reference = TableReference::full(table.0.as_str(), table.1.as_str(), table.2.as_str());
+    let schema = session
+        .context()
+        .table_provider(reference)
+        .await
+        .map_err(|_| {
+            invalid(format!(
+                "policy {} does not compile on table {}.{}.{}: the table cannot be read",
+                binding.policy, table.0, table.1, table.2
+            ))
+        })?
+        .schema();
+    // Compile over field IDs and types only. Startup has no reader identity or data grant.
+    let compiler = NovaSession::new();
+    compiler
+        .context()
+        .register_table(
+            "policy_source",
+            Arc::new(datafusion::catalog::empty::EmptyTable::new(schema.clone())),
+        )
+        .map_err(nova_sql::plan::engine_error)?;
+    let session = &compiler;
     let compile = |result: sqlparser::ast::Expr| {
         let sql = format!(
-            "SELECT {result} FROM (SELECT {source} FROM {from}) AS {}",
+            "SELECT {result} FROM (SELECT {source} FROM policy_source) AS {}",
             quoted(PARAMS)
         );
         let name = policy.name.clone();
@@ -268,7 +285,7 @@ async fn compile_policy(
     let mut compiled = Compiled {
         branches: vec![],
         otherwise: compile(body.otherwise.clone()).await?,
-        bound: bound_columns(session, table, binding).await?,
+        bound: bound_columns(&schema, table, binding)?,
     };
     for branch in &body.branches {
         let expr = compile(branch.result.clone()).await?;
@@ -290,23 +307,11 @@ async fn compile_policy(
 }
 
 /// The columns `binding` reads, with the field IDs the table has now.
-async fn bound_columns(
-    session: &NovaSession,
+fn bound_columns(
+    schema: &datafusion::arrow::datatypes::Schema,
     table: &TableName,
     binding: &Binding,
 ) -> Result<Vec<BoundColumn>> {
-    let reference = TableReference::full(table.0.as_str(), table.1.as_str(), table.2.as_str());
-    let provider = session
-        .context()
-        .table_provider(reference)
-        .await
-        .map_err(|_| {
-            invalid(format!(
-                "policy {} does not compile on table {}.{}.{}: the table cannot be read",
-                binding.policy, table.0, table.1, table.2
-            ))
-        })?;
-    let schema = provider.schema();
     binding
         .columns
         .iter()

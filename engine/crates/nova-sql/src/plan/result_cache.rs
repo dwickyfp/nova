@@ -208,7 +208,7 @@ pub(super) struct Candidate {
     access: Access,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(super) struct Access {
     epoch: Arc<AtomicU64>,
     at: u64,
@@ -222,9 +222,9 @@ impl Access {
     pub(super) fn guard(self, rows: RowStream) -> RowStream {
         Box::pin(futures::stream::unfold(Some((self, rows)), |state| async {
             let (access, mut rows) = state?;
-            let row = rows.next().await?;
+            let row = rows.next().await;
             match access.check() {
-                Ok(()) => Some((row, Some((access, rows)))),
+                Ok(()) => row.map(|row| (row, Some((access, rows)))),
                 Err(e) => Some((Err(e), None)),
             }
         }))

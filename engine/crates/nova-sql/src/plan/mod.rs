@@ -852,11 +852,19 @@ impl NovaSession {
                 in_transaction: false,
             },
         )?;
-        let plan = self.plan(&stmt).await?;
-        self.ctx
+        let params = Parameters::default();
+        let (plan, access) = self.prepare_read(&stmt, &params).await?;
+        let plan =
+            params::bind_values(plan, &params).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        let frame = self
+            .ctx
             .execute_logical_plan(plan)
             .await
-            .map_err(engine_error)
+            .map_err(engine_error)?;
+        match access {
+            Some(access) => materialized::guarded_frame(self, frame, access).await,
+            None => Ok(frame),
+        }
     }
 
     /// Runs one query and collects its batches.

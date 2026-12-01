@@ -3208,6 +3208,38 @@ mod iceberg_stack {
         );
         drop(gateway);
 
+        let mut governed = settings.clone();
+        let (schema, _) = source.rsplit_once('.').unwrap();
+        let (database, _) = schema.split_once('.').unwrap();
+        let mut script = String::new();
+        for (role, user) in [("builder", "owner"), ("ops", "operator")] {
+            script.push_str(&format!(
+                "CREATE ROLE {role};
+                 GRANT ROLE {role} TO USER {user};
+                 GRANT USAGE ON DATABASE {database} TO ROLE {role};
+                 GRANT USAGE ON SCHEMA {schema} TO ROLE {role};
+                 GRANT SELECT ON TABLE {source} TO ROLE {role};
+                 GRANT SELECT ON DYNAMIC TABLE {parent} TO ROLE {role};
+                 GRANT SELECT ON DYNAMIC TABLE {nested} TO ROLE {role};"
+            ));
+        }
+        script.push_str(&format!(
+            "CREATE ROW ACCESS POLICY {schema}.report_rows ON (v DECIMAL(38,0))
+                 AS CASE WHEN CURRENT_ROLE() IN (builder) THEN v < 25 ELSE TRUE END;
+             ALTER TABLE {nested} ADD ROW ACCESS POLICY {schema}.report_rows ON (total);
+             CREATE MASKING POLICY {schema}.report_mask ON (v DECIMAL(38,0))
+                 AS CASE WHEN CURRENT_ROLE() IN (ops) THEN NULL ELSE v END;
+             ALTER TABLE {nested} ALTER COLUMN total SET MASKING POLICY {schema}.report_mask;"
+        ));
+        let script_path = path.with_extension("sql");
+        std::fs::write(&script_path, script).unwrap();
+        governed["governance"] = serde_json::json!(script_path);
+        let (gateway, mut owner, mut reader) = clients(path, &governed).await;
+        assert_eq!(query(&mut owner, &parent_read).await.unwrap(), ["25"]);
+        assert!(query(&mut owner, &read).await.unwrap().is_empty());
+        assert_eq!(query(&mut reader, &read).await.unwrap(), ["NULL"]);
+        drop(gateway);
+
         let mut revoked = settings.clone();
         revoked["roles"][1]["grants"] = serde_json::json!([]);
         let (gateway, _owner, mut reader) = clients(path, &revoked).await;
