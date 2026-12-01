@@ -350,6 +350,10 @@ Rules:
   catalog (`nova_engine.engine_objects`): the creating role as owner, the
   comment and retention, and on DROP the last metadata file. `SHOW` and
   `information_schema` read the owner, comment and creation time from it.
+  The recorded owner does not authorize yet: `PolicyProvider::may` answers
+  from governance grants, so the creating role needs a granted `OWNERSHIP`
+  (or `ALTER`/`DROP`) to change its own table until the Nova policy store
+  grants ownership to the creator.
   `IF [NOT] EXISTS` on an object that does (not) exist does
   nothing and returns a `nova.warning`. Forms that need more of the object
   store or the grammar (`OR REPLACE`, `AS query`, `DEFAULT`,
