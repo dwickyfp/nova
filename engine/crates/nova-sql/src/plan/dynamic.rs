@@ -130,6 +130,7 @@ impl NovaSession {
                 name,
                 data_type,
                 nullable: field.is_nullable(),
+                default: None,
                 comment: spec.columns.get(i).and_then(|c| c.comment.clone()),
             });
         }
