@@ -80,7 +80,7 @@ impl NovaSession {
                 ));
                 Ok(())
             }
-            other => other,
+            other => other.map(|created| self.leave_created(created)),
         }
     }
 

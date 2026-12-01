@@ -16,7 +16,9 @@ use datafusion::datasource::MemTable;
 use nova_sql::ErrorCode;
 use nova_sql::error::{NovaError, Result};
 use nova_sql::plan::NovaSession;
-use nova_sql::plan::ddl::{NewSchema, NewTable, ObjectInfo, RecordKind, TableChange, TableDdl};
+use nova_sql::plan::ddl::{
+    Created, NewSchema, NewTable, ObjectInfo, RecordKind, TableChange, TableDdl,
+};
 use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 
 /// `builder` may create schemas in `nova` and drop `nova.staging`;
@@ -63,7 +65,7 @@ struct Recorder {
 
 #[async_trait]
 impl TableDdl for Recorder {
-    async fn create_table(&self, _: &TableReference, _: &NewTable) -> Result<()> {
+    async fn create_table(&self, _: &TableReference, _: &NewTable) -> Result<Created> {
         unreachable!()
     }
 
@@ -75,7 +77,12 @@ impl TableDdl for Recorder {
         unreachable!()
     }
 
-    async fn create_schema(&self, database: &str, schema: &str, new: &NewSchema) -> Result<()> {
+    async fn create_schema(
+        &self,
+        database: &str,
+        schema: &str,
+        new: &NewSchema,
+    ) -> Result<Created> {
         self.calls
             .lock()
             .unwrap()
@@ -83,7 +90,10 @@ impl TableDdl for Recorder {
         if schema == "staging" {
             return Err(NovaError::new(ErrorCode::ObjectExists, "exists"));
         }
-        Ok(())
+        Ok(Created {
+            warning: (schema == "late")
+                .then(|| "ownership pending; reconciler will apply it".to_owned()),
+        })
     }
 
     async fn drop_schema(&self, database: &str, schema: &str, cascade: bool) -> Result<()> {
@@ -296,4 +306,19 @@ fn show_schemas_reads_what_the_object_catalog_recorded() {
             Some("the default".into())
         )
     );
+}
+
+/// A `CREATE SCHEMA` whose hook returns a warning (its ownership grant is
+/// pending) succeeds and leaves the warning as the notice.
+#[test]
+fn create_schema_leaves_the_warning_its_hook_returns() {
+    let (out, notice, _) = run("builder", "create schema late");
+    out.unwrap();
+    assert_eq!(
+        notice.as_deref(),
+        Some("ownership pending; reconciler will apply it")
+    );
+    let (out, notice, _) = run("builder", "create schema early");
+    out.unwrap();
+    assert_eq!(notice, None);
 }

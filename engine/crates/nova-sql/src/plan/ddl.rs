@@ -137,12 +137,20 @@ pub enum TableChange {
     SetProperties(PropertyChanges),
 }
 
+/// What a `CREATE` left besides the new object: a warning the statement
+/// returns with its result, for example that the new object's ownership
+/// grant is pending.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Created {
+    pub warning: Option<String>,
+}
+
 /// Carries out table DDL in the store that holds the tables. The session
 /// has authorized the statement and checked its form.
 #[async_trait]
 pub trait TableDdl: Debug + Send + Sync {
     /// Creates `table`; `NOVA_OBJECT_EXISTS` if it exists.
-    async fn create_table(&self, table: &TableReference, definition: &NewTable) -> Result<()>;
+    async fn create_table(&self, table: &TableReference, definition: &NewTable) -> Result<Created>;
 
     /// Changes `table`; `NOVA_OBJECT_NOT_FOUND` if it does not exist, and
     /// `NOVA_COLUMN_NOT_FOUND` for a column it does not have.
@@ -173,7 +181,11 @@ pub trait TableDdl: Debug + Send + Sync {
     /// old or the new table. Views that read the old table are
     /// `NOVA_DEPENDENT_OBJECTS`; `NOVA_OBJECT_NOT_FOUND` if there is no
     /// table of the name.
-    async fn replace_table(&self, table: &TableReference, definition: &NewTable) -> Result<()> {
+    async fn replace_table(
+        &self,
+        table: &TableReference,
+        definition: &NewTable,
+    ) -> Result<Created> {
         let _ = (table, definition);
         Err(unsupported("CREATE OR REPLACE TABLE"))
     }
@@ -215,7 +227,12 @@ pub trait TableDdl: Debug + Send + Sync {
 
     /// Creates schema `schema` of `database`; `NOVA_OBJECT_EXISTS` if it
     /// exists.
-    async fn create_schema(&self, database: &str, schema: &str, new: &NewSchema) -> Result<()> {
+    async fn create_schema(
+        &self,
+        database: &str,
+        schema: &str,
+        new: &NewSchema,
+    ) -> Result<Created> {
         let _ = (database, schema, new);
         Err(unsupported("CREATE SCHEMA"))
     }

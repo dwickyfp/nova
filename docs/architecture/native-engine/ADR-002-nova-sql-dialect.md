@@ -354,10 +354,13 @@ Rules:
   Each table gets its own location (`<schema>/<name>_<id>`), so a table
   created under a dropped table's name never shares its files. `SHOW` and
   `information_schema` read the owner, comment and creation time from it.
-  The recorded owner does not authorize yet: `PolicyProvider::may` answers
-  from governance grants, so the creating role needs a granted `OWNERSHIP`
-  (or `ALTER`/`DROP`) to change its own table until the Nova policy store
-  grants ownership to the creator.
+  With a policy store, the creating role is granted ownership of the new
+  table or schema there after it is recorded; a failed grant leaves the
+  `nova.warning` `ownership pending; reconciler will apply it` and the
+  reconciler grants it later (POLICY_STORE.md). That ownership does not
+  authorize yet: `PolicyProvider::may` answers from governance grants, so
+  the creating role needs a granted `OWNERSHIP` (or `ALTER`/`DROP`) to
+  change its own table until `may` reads owners from the store.
   `IF [NOT] EXISTS` on an object that does (not) exist does
   nothing and returns a `nova.warning`. `CREATE OR REPLACE TABLE`
   (NSQL-DDL-002) makes a new, empty table with its own object ID and

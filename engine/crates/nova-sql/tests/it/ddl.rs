@@ -19,7 +19,8 @@ use datafusion::datasource::MemTable;
 use nova_sql::ErrorCode;
 use nova_sql::error::{NovaError, Result};
 use nova_sql::plan::ddl::{
-    NewColumn, NewTable, ObjectInfo, Partition, PropertyChanges, RecordKind, TableChange, TableDdl,
+    Created, NewColumn, NewTable, ObjectInfo, Partition, PropertyChanges, RecordKind, TableChange,
+    TableDdl,
 };
 use nova_sql::plan::maintenance::{
     HEALTH_COLUMNS, HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy,
@@ -88,7 +89,7 @@ struct Recorder {
 
 #[async_trait]
 impl TableDdl for Recorder {
-    async fn create_table(&self, table: &TableReference, d: &NewTable) -> Result<()> {
+    async fn create_table(&self, table: &TableReference, d: &NewTable) -> Result<Created> {
         self.calls
             .lock()
             .unwrap()
@@ -96,15 +97,15 @@ impl TableDdl for Recorder {
         if table.table() == "t" {
             return Err(NovaError::new(ErrorCode::ObjectExists, "exists"));
         }
-        Ok(())
+        Ok(pending(table.table()))
     }
 
-    async fn replace_table(&self, table: &TableReference, d: &NewTable) -> Result<()> {
+    async fn replace_table(&self, table: &TableReference, d: &NewTable) -> Result<Created> {
         self.calls
             .lock()
             .unwrap()
             .push(format!("replace {table} {d:?}"));
-        Ok(())
+        Ok(pending(table.table()))
     }
 
     async fn alter_table(&self, table: &TableReference, c: &TableChange) -> Result<()> {
@@ -150,6 +151,16 @@ impl TableDdl for Recorder {
         }])
     }
 }
+
+/// A table named `late` is created without its owner yet: the hook
+/// returns the store's warning.
+fn pending(name: &str) -> Created {
+    Created {
+        warning: (name == "late").then(|| OWNERSHIP_PENDING.to_owned()),
+    }
+}
+
+const OWNERSHIP_PENDING: &str = "ownership pending; reconciler will apply it";
 
 fn session(role: &str, hook: Arc<Recorder>, tables: &[&str]) -> NovaSession {
     let mut s = NovaSession::new();
@@ -940,4 +951,20 @@ fn nsql_ddl_002_create_or_replace_table() {
     let e = out.unwrap_err();
     assert_eq!(e.code, ErrorCode::DependentObjects, "{e}");
     assert!(calls.is_empty(), "{calls:?}");
+}
+
+/// A `CREATE` whose hook returns a warning (its ownership grant is pending)
+/// succeeds and leaves the warning as the statement's notice; without one
+/// there is no notice.
+#[test]
+fn a_create_leaves_the_warning_its_hook_returns() {
+    let (out, notice, _) = run("builder", "create table late (n INT)");
+    out.unwrap();
+    assert_eq!(notice.as_deref(), Some(OWNERSHIP_PENDING));
+    let (out, notice, _) = run("builder", "create or replace table late (n INT)");
+    out.unwrap();
+    assert_eq!(notice.as_deref(), Some(OWNERSHIP_PENDING));
+    let (out, notice, _) = run("builder", "create table early (n INT)");
+    out.unwrap();
+    assert_eq!(notice, None);
 }

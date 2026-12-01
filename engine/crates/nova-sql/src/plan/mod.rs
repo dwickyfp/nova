@@ -1363,7 +1363,7 @@ impl NovaSession {
                 )
                 .with_hint("unset the policy first"));
             }
-            return hook
+            let created = hook
                 .replace_table(
                     &reference,
                     &ddl::NewTable {
@@ -1371,7 +1371,9 @@ impl NovaSession {
                         ..definition.clone()
                     },
                 )
-                .await;
+                .await?;
+            self.leave_created(created);
+            return Ok(());
         }
         let (result, tolerated, notice) = match &planned {
             ddl::Planned::Create {
@@ -1386,7 +1388,8 @@ impl NovaSession {
                         ..definition.clone()
                     },
                 )
-                .await,
+                .await
+                .map(|created| self.leave_created(created)),
                 if_not_exists.then_some(ErrorCode::ObjectExists),
                 format!("table {reference} already exists; nothing was created"),
             ),
@@ -1458,6 +1461,13 @@ impl NovaSession {
             ));
         };
         hook.undrop_table(&table, &target).await
+    }
+
+    /// Leaves the warning a `CREATE` returned, if any, as the notice.
+    fn leave_created(&self, created: ddl::Created) {
+        if let Some(warning) = created.warning {
+            self.leave_notice(warning);
+        }
     }
 
     fn leave_notice(&self, notice: String) {
