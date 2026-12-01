@@ -213,7 +213,7 @@ pub struct DistributedRewrite {
 }
 
 /// One group of files rewritten together.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Group {
     pub spec_id: i32,
     /// The partition value, for reports.
@@ -225,7 +225,7 @@ pub struct Group {
     pub obsolete_deletes: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct CompactionReport {
     pub table: String,
     pub dry_run: bool,

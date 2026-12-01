@@ -21,6 +21,9 @@
 //!   within Nova's safety floors.
 //!   [`scheduler`] queues maintenance jobs durably and leases them to
 //!   workers (fenced leases, deduplication, pool quotas).
+//!   [`maintenance`] is the service behind the maintenance statements:
+//!   actions as jobs, dry runs, the policy-bound job runner, health rows and
+//!   history.
 //!
 //! Not wired into the Nova product path yet (see `engine/AGENTS.md`). Writes
 //! use the default spec only (rewrites move rows into it).
@@ -35,6 +38,7 @@ pub mod expire;
 pub mod files;
 pub mod health;
 pub mod intent;
+pub mod maintenance;
 pub mod manifests;
 pub mod merge;
 pub mod orphan;

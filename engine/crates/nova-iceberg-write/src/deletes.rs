@@ -59,7 +59,7 @@ impl Default for DeleteOptions {
 }
 
 /// What a rewrite does, planned on the base snapshot.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct DeletePlan {
     /// Data files whose deletes are rewritten.
     pub data_files: Vec<String>,
@@ -69,7 +69,7 @@ pub struct DeletePlan {
     pub dangling: usize,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct DeleteReport {
     pub table: String,
     pub dry_run: bool,

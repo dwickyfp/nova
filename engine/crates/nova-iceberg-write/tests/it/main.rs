@@ -17,6 +17,7 @@ mod deletes;
 mod expire;
 mod health;
 mod intent_pg;
+mod maintenance;
 mod manifests;
 mod merge;
 mod orphans;

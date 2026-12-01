@@ -76,7 +76,7 @@ impl Default for OrphanOptions {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct OrphanReport {
     pub run_id: String,
     pub table: String,

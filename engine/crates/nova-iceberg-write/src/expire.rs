@@ -79,7 +79,7 @@ pub struct Candidates {
     pub candidates: Vec<i64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ExpireReport {
     pub table: String,
     pub dry_run: bool,
