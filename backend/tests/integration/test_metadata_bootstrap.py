@@ -58,6 +58,25 @@ class Environment:
         ))
 
     @asynccontextmanager
+    async def actor_transaction(self, role, actor):
+        """A transaction as login ``role`` with ``actor``'s context, without
+        MetadataDatabase's admission check, which accepts only the schema of
+        the latest shipped migration. For tests that run an older schema."""
+        async with await psycopg.AsyncConnection.connect(
+            self.role_config(role).dsn, row_factory=dict_row, prepare_threshold=None,
+        ) as conn, conn.transaction():
+            await conn.execute(
+                "SELECT set_config('nova.principal', %s, true), "
+                "set_config('nova.active_role', %s, true), "
+                "set_config('nova.security_context_version', %s, true), "
+                "set_config('nova.principal_type', %s, true), "
+                "set_config('nova.session_id', %s, true)",
+                (actor.principal, actor.active_role, str(actor.security_context_version),
+                 actor.principal_type, actor.session_id or ""),
+            )
+            yield conn
+
+    @asynccontextmanager
     async def importer(self):
         """Load a legacy fixture through the migrator's guarded maintenance path."""
         cursor = await self.admin.execute("SELECT maintenance FROM nova_meta.deployment_state")
