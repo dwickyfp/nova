@@ -194,28 +194,36 @@ impl Coordinator {
         with_lineage: bool,
         batches: Vec<datafusion::arrow::record_batch::RecordBatch>,
     ) -> Result<Vec<SpecFile>> {
-        let md = txn.base.metadata();
-        let spec = md.default_partition_spec().clone();
-        let spec_id = spec.spec_id();
-        let schema = files::write_schema(md.current_schema(), with_lineage)?;
-        let io = self
-            .file_io(&txn.intent.table, &txn.intent.write_prefix)
-            .await?;
-        let opts = files::WriteOptions::from_table(md)?;
-        let written = files::write_data_files(
-            &io,
-            schema,
-            spec,
-            &txn.intent.write_prefix,
-            name,
-            &opts,
-            batches,
-        )
-        .await?;
+        let mut writer = self.local_writer(txn, name, with_lineage).await?;
+        let spec_id = writer.spec_id();
+        for batch in batches {
+            writer.write(&batch).await?;
+        }
+        let written = writer.close().await?;
         Ok(written
             .into_iter()
             .map(|file| SpecFile { file, spec_id })
             .collect())
+    }
+
+    pub(crate) async fn local_writer(
+        &self,
+        txn: &Txn,
+        name: &str,
+        with_lineage: bool,
+    ) -> Result<files::TableWriter> {
+        let metadata = txn.base.metadata();
+        let io = self
+            .file_io(&txn.intent.table, &txn.intent.write_prefix)
+            .await?;
+        files::TableWriter::new(
+            &io,
+            files::write_schema(metadata.current_schema(), with_lineage)?,
+            metadata.default_partition_spec().clone(),
+            &txn.intent.write_prefix,
+            name,
+            &files::WriteOptions::from_table(metadata)?,
+        )
     }
 
     /// Reads the fragments distributed writers left, one complete attempt per
@@ -485,6 +493,9 @@ impl Coordinator {
         props.insert(TXN_PROPERTY.to_string(), intent.txn_id.clone());
         loop {
             let table = self.reload(ident).await?;
+            if let Some(base) = &change.refresh_base {
+                base.verify_table(&table)?;
+            }
             if let Some(id) = find_txn_snapshot(&table, &intent.txn_id) {
                 return self.mark_committed(intent, id, "found on main").await;
             }
@@ -560,6 +571,9 @@ impl Coordinator {
                     // Reconcile: the next loop iteration reloads and looks for the
                     // marker before producing anything new.
                     let t = self.reload(ident).await?;
+                    if let Some(base) = &change.refresh_base {
+                        base.verify_table(&t)?;
+                    }
                     let landed = find_txn_snapshot(&t, &intent.txn_id);
                     self.store
                         .resolve(&intent.table, &intent.txn_id, lease)
@@ -574,6 +588,9 @@ impl Coordinator {
                     attempt.outcome = format!("REJECTED {e}");
                     // A rejected request was not applied.
                     let t = self.reload(ident).await?;
+                    if let Some(base) = &change.refresh_base {
+                        base.verify_table(&t)?;
+                    }
                     return self.abort_if_safe(intent, &t, &e.to_string()).await;
                 }
             }
@@ -692,7 +709,7 @@ impl Coordinator {
     }
 }
 
-fn report(intent: &Intent, removed: usize) -> CommitReport {
+pub(crate) fn report(intent: &Intent, removed: usize) -> CommitReport {
     CommitReport {
         txn_id: intent.txn_id.clone(),
         state: intent.state,

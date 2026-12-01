@@ -112,6 +112,8 @@ pub struct Change {
     /// that applies to a removed data file and is newer than this was added
     /// concurrently; committing would resurrect its rows, so it is a conflict.
     pub validate_deletes_after: Option<i64>,
+    /// Full refresh output is valid only for the target and parent it replaced.
+    pub refresh_base: Option<RefreshBase>,
     /// Rewrite small manifests of the parent (M4-007). Applied to whatever
     /// parent the attempt is produced on, so concurrent commits never
     /// conflict with it.
@@ -119,6 +121,25 @@ pub struct Change {
     /// Extra snapshot summary properties every attempt carries (the change
     /// marker of a tracked table, [`crate::changes`]).
     pub summary: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RefreshBase {
+    pub table_uuid: String,
+    pub schema_id: i32,
+    pub snapshot_id: Option<i64>,
+}
+
+impl RefreshBase {
+    pub(crate) fn verify_table(&self, table: &Table) -> Result<()> {
+        if self.table_uuid != table.metadata().uuid().to_string() {
+            return Err(Error::new(
+                ErrorKind::DataInvalid,
+                "the refresh target was replaced",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// A manifest rewrite: per (content, spec), manifests smaller than
@@ -223,6 +244,15 @@ pub async fn produce(
     let file_io = table.file_io();
     let parent = metadata.snapshot_for_ref(MAIN_BRANCH).cloned();
     let parent_id = parent.as_ref().map(|s| s.snapshot_id());
+    if let Some(base) = &change.refresh_base {
+        base.verify_table(table)?;
+        if base.schema_id != metadata.current_schema_id() {
+            return Err(conflict("the refresh target schema changed".to_owned()));
+        }
+        if base.snapshot_id != parent_id {
+            return Err(conflict("the refresh target advanced".to_owned()));
+        }
+    }
     let snapshot_id = new_snapshot_id(table);
     let seq = metadata.next_sequence_number();
     let schema = metadata.current_schema().clone();

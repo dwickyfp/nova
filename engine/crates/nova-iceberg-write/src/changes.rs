@@ -230,6 +230,8 @@ pub struct ChangeSet {
     table: SchemaRef,
     schema: SchemaRef,
     batches: Vec<RecordBatch>,
+    buffered_bytes: usize,
+    files: Vec<ArtifactFile>,
     next: i64,
 }
 
@@ -244,6 +246,8 @@ impl ChangeSet {
             schema: event_file_schema(&table),
             table,
             batches: vec![],
+            buffered_bytes: 0,
+            files: vec![],
             next: 0,
         }))
     }
@@ -280,18 +284,27 @@ impl ChangeSet {
             row_id,
         ];
         cols.extend(project(rows, self.table.fields())?);
-        self.batches
-            .push(RecordBatch::try_new(self.schema.clone(), cols).map_err(err)?);
+        let batch = RecordBatch::try_new(self.schema.clone(), cols).map_err(err)?;
+        self.buffered_bytes = self
+            .buffered_bytes
+            .saturating_add(batch.get_array_memory_size());
+        self.batches.push(batch);
         self.next += n as i64;
         Ok(())
     }
 
-    /// Writes the event file and the manifest under the transaction's write
-    /// prefix and puts the marker into `change`.
-    pub async fn publish(self, c: &Coordinator, txn: &Txn, change: &mut Change) -> Result<()> {
-        if self.next == 0 {
-            return set_marker(change, &Marker::empty());
+    pub(crate) async fn flush_if_full(&mut self, c: &Coordinator, txn: &Txn) -> Result<()> {
+        if self.buffered_bytes >= 16 * 1024 * 1024 {
+            self.flush(c, txn).await?;
         }
+        Ok(())
+    }
+
+    async fn flush(&mut self, c: &Coordinator, txn: &Txn) -> Result<()> {
+        if self.batches.is_empty() {
+            return Ok(());
+        }
+        let records = self.batches.iter().map(|b| b.num_rows() as u64).sum();
         let mut buf = Vec::new();
         {
             let mut w = ArrowWriter::try_new(&mut buf, self.schema.clone(), None).map_err(err)?;
@@ -304,12 +317,23 @@ impl ChangeSet {
         let path = format!("{dir}/events-{}.parquet", uuid::Uuid::now_v7().simple());
         let file = ArtifactFile {
             path: path.clone(),
-            records: self.next as u64,
+            records,
             size: buf.len() as u64,
             sha256: Some(sha256(&buf)),
         };
         let io = c.file_io(&txn.intent.table, &dir).await?;
         io.new_output(&path)?.write(buf.into()).await?;
+        self.files.push(file);
+        self.batches.clear();
+        self.buffered_bytes = 0;
+        Ok(())
+    }
+
+    pub async fn publish(mut self, c: &Coordinator, txn: &Txn, change: &mut Change) -> Result<()> {
+        if self.next == 0 {
+            return set_marker(change, &Marker::empty());
+        }
+        self.flush(c, txn).await?;
         let manifest = ChangeManifest {
             v: VERSION,
             txn_id: txn.intent.txn_id.clone(),
@@ -317,7 +341,7 @@ impl ChangeSet {
             schema_id: txn.base.metadata().current_schema_id(),
             kind: ArtifactKind::Events,
             events: self.next as u64,
-            files: vec![file],
+            files: self.files,
         };
         write_manifest(c, txn, change, &manifest).await
     }
