@@ -20,8 +20,10 @@
 //!   view does for `t`; a table the role may not read is
 //!   `NOVA_PERMISSION_DENIED`, as a `SELECT` of it is.
 //!
-//! `owner_role`, `created_at` and `comment` are `NULL` until the Nova object
-//! store records them.
+//! `owner_role`, `created_at` and `comment` of a table come from the Nova
+//! object catalog ([`ListedTable`]); they are `NULL` for a table it has no
+//! record of, and for databases and schemas until it records those. A
+//! column's `comment` is its documentation in the table format.
 
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -146,12 +148,26 @@ struct Row {
     /// `name`, then the view's own text columns after the container names.
     name: String,
     column: Option<ColumnRow>,
+    owner_role: Option<String>,
+    created_at: Option<i64>,
+    comment: Option<String>,
 }
 
 struct ColumnRow {
     ordinal: i64,
     data_type: String,
     nullable: bool,
+}
+
+/// Microseconds since the epoch, as `created_at` holds them.
+fn micros(t: std::time::SystemTime) -> Option<i64> {
+    let d = t.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(d.as_micros()).ok()
+}
+
+/// A column's documentation, as the table format keeps it.
+fn doc(f: &Field) -> Option<String> {
+    f.metadata().get("doc").cloned()
 }
 
 /// The rows of `view` over the role's readable tables, in name order.
@@ -164,6 +180,9 @@ fn rows(view: View, tables: &[ListedTable]) -> Vec<Row> {
             table: table.map(str::to_owned),
             name,
             column: None,
+            owner_role: None,
+            created_at: None,
+            comment: None,
         };
         match view {
             View::Databases => {
@@ -174,14 +193,30 @@ fn rows(view: View, tables: &[ListedTable]) -> Vec<Row> {
             View::Schemata => {
                 let last = out.last().map(|r| (&r.database, &r.name));
                 if last != Some((&t.database, &t.schema)) {
-                    out.push(row(t.schema.clone(), None, None));
+                    let s = t.schema_record.as_ref();
+                    out.push(Row {
+                        owner_role: s.and_then(|s| s.owner_role.clone()),
+                        created_at: s.and_then(|s| s.created_at).and_then(micros),
+                        comment: s.and_then(|s| s.comment.clone()),
+                        ..row(t.schema.clone(), None, None)
+                    });
                 }
             }
             View::Tables if t.table_type == "TABLE" => {
-                out.push(row(t.name.clone(), Some(&t.schema), None));
+                out.push(Row {
+                    owner_role: t.owner_role.clone(),
+                    created_at: t.created_at.and_then(micros),
+                    comment: t.comment.clone(),
+                    ..row(t.name.clone(), Some(&t.schema), None)
+                });
             }
             View::Views if t.table_type == "VIEW" => {
-                out.push(row(t.name.clone(), Some(&t.schema), None));
+                out.push(Row {
+                    owner_role: t.owner_role.clone(),
+                    created_at: t.created_at.and_then(micros),
+                    comment: t.comment.clone(),
+                    ..row(t.name.clone(), Some(&t.schema), None)
+                });
             }
             View::Columns => {
                 for (i, f) in t.columns.fields().iter().enumerate() {
@@ -191,6 +226,7 @@ fn rows(view: View, tables: &[ListedTable]) -> Vec<Row> {
                         data_type: super::types::type_name(f),
                         nullable: f.is_nullable(),
                     });
+                    r.comment = doc(f);
                     out.push(r);
                 }
             }
@@ -239,12 +275,13 @@ fn batch(view: View, rows: &[Row]) -> Result<RecordBatch> {
         }
     }
     if view != View::Columns {
-        columns.push(Arc::new(StringArray::new_null(rows.len())));
+        columns.push(text(&|r| r.owner_role.clone()));
         columns.push(Arc::new(
-            TimestampMicrosecondArray::new_null(rows.len()).with_timezone("UTC"),
+            TimestampMicrosecondArray::from(rows.iter().map(|r| r.created_at).collect::<Vec<_>>())
+                .with_timezone("UTC"),
         ));
     }
-    columns.push(Arc::new(StringArray::new_null(rows.len())));
+    columns.push(text(&|r| r.comment.clone()));
     RecordBatch::try_new(schema, columns).map_err(|e| super::engine_error(e.into()))
 }
 
@@ -548,6 +585,16 @@ fn within(
     })
 }
 
+/// The scope of a `SHOW` of objects in schemas (views, streams).
+pub(crate) fn object_scope(show: &Show, current: (&str, &str)) -> Result<Within> {
+    within(
+        View::Views,
+        &show.kind.join(" "),
+        show.scope.as_ref(),
+        current,
+    )
+}
+
 /// The tables (not views) in `show`'s scope whose name matches its `LIKE`,
 /// as full names: what `SHOW TABLE HEALTH` reports on.
 pub(crate) fn tables_in_scope(
@@ -609,7 +656,9 @@ pub(crate) fn describe(columns: &Schema) -> Result<RecordBatch> {
             Arc::new(BooleanArray::from(
                 fields.iter().map(|f| f.is_nullable()).collect::<Vec<_>>(),
             )),
-            Arc::new(StringArray::new_null(fields.len())),
+            Arc::new(StringArray::from(
+                fields.iter().map(|f| doc(f)).collect::<Vec<_>>(),
+            )),
         ],
     )
     .map_err(|e| super::engine_error(e.into()))

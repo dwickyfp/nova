@@ -31,7 +31,7 @@
 
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use arrow::ipc::writer::IpcWriteOptions;
@@ -43,21 +43,21 @@ use arrow_flight::flight_service_server::FlightService;
 use arrow_flight::sql::server::FlightSqlService;
 use arrow_flight::sql::server::PeekableFlightDataStream;
 use arrow_flight::sql::{
-    ActionClosePreparedStatementRequest, ActionCreatePreparedStatementRequest,
-    ActionCreatePreparedStatementResult, CommandGetCatalogs, CommandGetDbSchemas, CommandGetTables,
-    CommandPreparedStatementQuery, CommandPreparedStatementUpdate, CommandStatementQuery,
-    CommandStatementUpdate, DoPutPreparedStatementResult, ProstMessageExt, SqlInfo,
-    TicketStatementQuery,
+    ActionCancelQueryRequest, ActionCancelQueryResult, ActionClosePreparedStatementRequest,
+    ActionCreatePreparedStatementRequest, ActionCreatePreparedStatementResult, Any,
+    CommandGetCatalogs, CommandGetDbSchemas, CommandGetTables, CommandPreparedStatementQuery,
+    CommandPreparedStatementUpdate, CommandStatementQuery, CommandStatementUpdate,
+    DoPutPreparedStatementResult, ProstMessageExt, SqlInfo, TicketStatementQuery,
 };
 use arrow_flight::{
-    Action, ActionType, FlightDescriptor, FlightEndpoint, FlightInfo, HandshakeRequest,
-    HandshakeResponse, Ticket,
+    Action, ActionType, CancelFlightInfoRequest, CancelFlightInfoResult, CancelStatus,
+    FlightDescriptor, FlightEndpoint, FlightInfo, HandshakeRequest, HandshakeResponse, Ticket,
 };
 use arrow_flight::{FlightData, IpcMessage, SchemaAsIpc};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use datafusion::common::ScalarValue;
-use futures::{Stream, TryStreamExt, stream};
+use futures::{Stream, StreamExt, TryStreamExt, stream};
 use nova_sql::ast::Statement;
 use nova_sql::error::NovaError;
 use nova_sql::features::Phase;
@@ -71,7 +71,9 @@ use tonic::{Request, Response, Status, Streaming};
 use crate::assertion::{AssertedIdentity, AssertionVerifier};
 use crate::audit::AuditRecord;
 use crate::auth::Authenticator;
+use crate::cancel::{self, Cancel};
 use crate::metrics::Metrics;
+use crate::pools::Admission;
 use crate::sessions::{GatewaySession, Prepared, SessionFactory, Sessions};
 use crate::status::{no_session, status, unauthenticated};
 
@@ -103,6 +105,7 @@ fn session_record<'a>(
         nova_session: asserted.map(|a| a.sid.as_str()),
         scv: asserted.map(|a| a.scv),
         purpose: asserted.and_then(|a| a.purpose.as_deref()),
+        pool: Some(&session.pool.name),
         ..AuditRecord::default()
     }
 }
@@ -131,6 +134,27 @@ fn statement_done(
         )
     }
     .emit();
+}
+
+/// Runs `work` in the workload pool of `session`: it waits for a place,
+/// then runs within the pool's statement timeout, counted from admission.
+/// Returns the place, to hold while rows are read, and the deadline.
+async fn in_pool<T>(
+    session: &GatewaySession,
+    work: impl std::future::Future<Output = Result<T, NovaError>>,
+) -> Result<(T, Admission, Option<tokio::time::Instant>), NovaError> {
+    let admission = session.pool.admit().await?;
+    let deadline = session
+        .pool
+        .statement_timeout()
+        .map(|t| tokio::time::Instant::now() + t);
+    let out = match deadline {
+        Some(at) => tokio::time::timeout_at(at, work)
+            .await
+            .map_err(|_| admission.timed_out())?,
+        None => work.await,
+    }?;
+    Ok((out, admission, deadline))
 }
 
 /// The active role of a Nova session, for metrics and audit.
@@ -234,6 +258,29 @@ impl FlightSqlGateway {
     }
 
     /// The session a request's bearer token names.
+    /// Cancels the statement of `info`'s ticket, in any session of the
+    /// caller's principal. Another principal's statement, or one whose rows
+    /// are all read, is not found, so a handle tells nothing about others.
+    fn cancel_statement(&self, session: &GatewaySession, info: &FlightInfo) -> Result<(), Status> {
+        let not_found =
+            || Status::not_found("no statement of yours with rows left has this handle");
+        let ticket = info
+            .endpoint
+            .first()
+            .and_then(|e| e.ticket.as_ref())
+            .ok_or_else(not_found)?;
+        let handle = Any::decode(&*ticket.ticket)
+            .ok()
+            .and_then(|any| any.unpack::<TicketStatementQuery>().ok().flatten())
+            .and_then(|t| String::from_utf8(t.statement_handle.to_vec()).ok())
+            .ok_or_else(not_found)?;
+        if self.sessions.cancel(&session.principal.user, &handle) {
+            Ok(())
+        } else {
+            Err(not_found())
+        }
+    }
+
     fn session(&self, metadata: &MetadataMap) -> Result<Arc<GatewaySession>, Status> {
         self.session_token(metadata).map(|(s, _)| s)
     }
@@ -251,8 +298,15 @@ fn basic_credentials(metadata: &MetadataMap) -> Option<(String, String)> {
     Some((user.to_owned(), password.to_owned()))
 }
 
+/// How long a sign-in handshake waits for the client's message, and then for
+/// the client to close its side. Bounds a client that does neither.
+const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
+
 /// Flight's session action.
 pub const CLOSE_SESSION: &str = "CloseSession";
+
+/// Flight's cancel action.
+pub const CANCEL_FLIGHT_INFO: &str = "CancelFlightInfo";
 
 /// Flight's `CloseSessionResult` with status `CLOSED` (field 1, value 1),
 /// encoded by hand: arrow-flight does not generate the session messages.
@@ -260,19 +314,77 @@ const CLOSED: [u8; 2] = [0x08, 0x01];
 
 type BoxStream<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send + 'static>>;
 
-/// Runs a statement in `session` and keeps its rows for one `DoGet`.
-async fn run(
+/// Counts and audits a statement stopped before its rows were read, for
+/// `reason` (see [`crate::cancel`]).
+fn cancelled(
     metrics: &Metrics,
     session: &GatewaySession,
+    role: &str,
+    query_id: Option<&str>,
+    reason: &'static str,
+) {
+    metrics.cancelled(reason);
+    AuditRecord {
+        query_id,
+        reason: Some(reason),
+        ..session_record("statement", "cancelled", session, role)
+    }
+    .emit();
+}
+
+/// A statement waiting for its pool or planning. If its call is dropped
+/// first (the client went away), it is counted and audited as cancelled.
+struct Pending<'a> {
+    metrics: &'a Metrics,
+    session: &'a GatewaySession,
+    role: &'a str,
+    done: bool,
+}
+
+impl<'a> Pending<'a> {
+    fn new(metrics: &'a Metrics, session: &'a GatewaySession, role: &'a str) -> Self {
+        Pending {
+            metrics,
+            session,
+            role,
+            done: false,
+        }
+    }
+
+    fn done(&mut self) {
+        self.done = true;
+    }
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            cancelled(
+                self.metrics,
+                self.session,
+                self.role,
+                None,
+                cancel::DISCONNECTED,
+            );
+        }
+    }
+}
+
+/// Runs a statement in `session` and keeps its rows for one `DoGet`.
+async fn run(
+    metrics: &Arc<Metrics>,
+    session: &Arc<GatewaySession>,
     sql: &str,
     parameters: &Parameters,
     descriptor: FlightDescriptor,
 ) -> Result<FlightInfo, Status> {
     let started = Instant::now();
-    let (output, query_id, notice) = {
+    let (output, query_id, notice, role) = {
         let mut nova = session.nova.lock().await;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
-        let output = nova.execute_stream_with(sql, parameters).await;
+        let mut pending = Pending::new(metrics, session, &role);
+        let output = in_pool(session, nova.execute_stream_with(sql, parameters)).await;
+        pending.done();
         let query_id = nova.query_id();
         statement_done(
             metrics,
@@ -282,11 +394,29 @@ async fn run(
             started,
             output.as_ref().err(),
         );
-        (output.map_err(|e| status(&e))?, query_id, nova.notice())
+        (
+            output.map_err(|e| status(&e))?,
+            query_id,
+            nova.notice(),
+            role.clone(),
+        )
     };
     let query_id = query_id.unwrap_or_default();
+    let (output, admission, deadline) = output;
     let (schema, rows): (SchemaRef, RowStream) = match output {
-        Output::Rows { schema, stream } => (schema, stream),
+        // The rows hold the statement's place until they are read, and
+        // can be cancelled until then.
+        Output::Rows { schema, stream } => {
+            let cancel = Arc::new(Cancel::default());
+            session.track(query_id.clone(), &cancel);
+            let stopped = {
+                let (metrics, session) = (metrics.clone(), session.clone());
+                let query_id = query_id.clone();
+                move |reason| cancelled(&metrics, &session, &role, Some(&query_id), reason)
+            };
+            let rows = admission.hold_with(stream, deadline, cancel, stopped);
+            (schema, rows)
+        }
         // A statement without rows carries its notice, if any, as a
         // warning in the result metadata.
         Output::Done => {
@@ -384,8 +514,10 @@ impl FlightSqlService for FlightSqlGateway {
         &self,
         request: Request<Streaming<HandshakeRequest>>,
     ) -> Result<Response<BoxStream<HandshakeResponse>>, Status> {
-        let assertion = request
-            .metadata()
+        let (metadata, _, mut incoming) = request.into_parts();
+        // Credentials come from the headers, so a refusal is immediate and
+        // never waits on the client's stream.
+        let assertion = metadata
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Nova-Assertion "))
@@ -393,7 +525,7 @@ impl FlightSqlService for FlightSqlGateway {
         let token = match assertion {
             Some(jws) => self.sign_in_asserted(&jws)?,
             None => {
-                let (user, password) = basic_credentials(request.metadata()).ok_or_else(|| {
+                let (user, password) = basic_credentials(&metadata).ok_or_else(|| {
                     Status::invalid_argument(
                         "sign in with authorization: Basic <user:password> or Nova-Assertion <jws>",
                     )
@@ -417,11 +549,31 @@ impl FlightSqlService for FlightSqlGateway {
                 token
             }
         };
-        let output: BoxStream<HandshakeResponse> =
-            Box::pin(stream::iter([Ok(HandshakeResponse {
-                protocol_version: 0,
-                payload: token.clone().into(),
-            })]));
+        // Signed in: read the client's handshake message, or its close,
+        // before answering. A Flight client that writes after the call has
+        // ended can wait out its whole deadline: pyarrow's client then asks
+        // for the call's status twice, and the second request never
+        // completes (apache/arrow#54685).
+        let _ = tokio::time::timeout(HANDSHAKE_WAIT, incoming.message()).await;
+        let reply = HandshakeResponse {
+            protocol_version: 0,
+            payload: token.clone().into(),
+        };
+        // End the call only once the client has closed its side, so the
+        // client's own close and status request never race the end.
+        // A client that never half-closes after reading the reply sees the
+        // end of the stream up to HANDSHAKE_WAIT late; arrow-rs, pyarrow and
+        // the JDBC driver all close their side.
+        let closed = async move {
+            let drained = async { while let Ok(Some(_)) = incoming.message().await {} };
+            let _ = tokio::time::timeout(HANDSHAKE_WAIT, drained).await;
+        };
+        let output: BoxStream<HandshakeResponse> = Box::pin(
+            stream::iter([Ok(reply)]).chain(
+                stream::once(closed)
+                    .filter_map(|()| async { None::<Result<HandshakeResponse, Status>> }),
+            ),
+        );
         let mut response = Response::new(output);
         let header = format!("Bearer {token}")
             .parse()
@@ -543,7 +695,14 @@ impl FlightSqlService for FlightSqlGateway {
         let started = Instant::now();
         let mut nova = session.nova.lock().await;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
-        let result = nova.execute_with(&prepared.sql, &prepared.parameters).await;
+        let mut pending = Pending::new(&self.metrics, &session, &role);
+        let result = in_pool(
+            &session,
+            nova.execute_with(&prepared.sql, &prepared.parameters),
+        )
+        .await
+        .map(|(batches, _, _)| batches);
+        pending.done();
         let query_id = nova.query_id();
         statement_done(
             &self.metrics,
@@ -595,7 +754,11 @@ impl FlightSqlService for FlightSqlGateway {
         let started = Instant::now();
         let mut nova = session.nova.lock().await;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
-        let result = nova.execute(&update.query).await;
+        let mut pending = Pending::new(&self.metrics, &session, &role);
+        let result = in_pool(&session, nova.execute(&update.query))
+            .await
+            .map(|(batches, _, _)| batches);
+        pending.done();
         let query_id = nova.query_id();
         statement_done(
             &self.metrics,
@@ -606,8 +769,7 @@ impl FlightSqlService for FlightSqlGateway {
             result.as_ref().err(),
         );
         let batches = result.map_err(|e| status(&e))?;
-        // Statements without rows report no count; DML is not served yet.
-        Ok(batches.iter().map(|b| b.num_rows() as i64).sum())
+        Ok(update_count(&batches))
     }
 
     async fn get_flight_info_catalogs(
@@ -705,6 +867,22 @@ impl FlightSqlService for FlightSqlGateway {
         &self,
         request: Request<Action>,
     ) -> Result<Response<<Self as FlightService>::DoActionStream>, Status> {
+        if request.get_ref().r#type == CANCEL_FLIGHT_INFO {
+            let session = self.session(request.metadata())?;
+            let info = CancelFlightInfoRequest::decode(&*request.get_ref().body)
+                .map_err(|_| Status::invalid_argument("the body is not a CancelFlightInfoRequest"))?
+                .info
+                .ok_or_else(|| Status::invalid_argument("the request names no FlightInfo"))?;
+            self.cancel_statement(&session, &info)?;
+            let result = CancelFlightInfoResult {
+                status: CancelStatus::Cancelled as i32,
+            };
+            let output: <Self as FlightService>::DoActionStream =
+                Box::pin(stream::iter([Ok(arrow_flight::Result {
+                    body: result.encode_to_vec().into(),
+                })]));
+            return Ok(Response::new(output));
+        }
         if request.get_ref().r#type != CLOSE_SESSION {
             return Err(Status::unimplemented(format!(
                 "the gateway does not serve the {} action",
@@ -723,11 +901,30 @@ impl FlightSqlService for FlightSqlGateway {
         Ok(Response::new(output))
     }
 
+    async fn do_action_cancel_query(
+        &self,
+        query: ActionCancelQueryRequest,
+        request: Request<Action>,
+    ) -> Result<ActionCancelQueryResult, Status> {
+        let session = self.session(request.metadata())?;
+        let info = FlightInfo::decode(query.info)
+            .map_err(|_| Status::invalid_argument("the request's info is not a FlightInfo"))?;
+        self.cancel_statement(&session, &info)?;
+        // CANCEL_RESULT_CANCELLED; arrow-flight does not export the enum.
+        Ok(ActionCancelQueryResult { result: 1 })
+    }
+
     async fn list_custom_actions(&self) -> Option<Vec<Result<ActionType, Status>>> {
-        Some(vec![Ok(ActionType {
-            r#type: CLOSE_SESSION.into(),
-            description: "Close the caller's session".into(),
-        })])
+        Some(vec![
+            Ok(ActionType {
+                r#type: CLOSE_SESSION.into(),
+                description: "Close the caller's session".into(),
+            }),
+            Ok(ActionType {
+                r#type: CANCEL_FLIGHT_INFO.into(),
+                description: "Cancel a statement of the caller whose rows are not all read".into(),
+            }),
+        ])
     }
 
     async fn register_sql_info(&self, _id: i32, _result: &SqlInfo) {}
@@ -765,4 +962,23 @@ fn listing_stream(
         .build(stream::iter([Ok(batch)]))
         .map_err(Status::from);
     Ok(Response::new(Box::pin(stream)))
+}
+
+/// The update count of a statement run through `DoPut`: the affected-row
+/// count a DML result names in its metadata, else the number of rows.
+fn update_count(batches: &[RecordBatch]) -> i64 {
+    use arrow::array::{Array, Int64Array};
+    let counted = batches.first().and_then(|b| {
+        let column = b
+            .schema()
+            .metadata()
+            .get(nova_sql::plan::dml::ROWS_AFFECTED)?
+            .clone();
+        let a = b
+            .column_by_name(&column)?
+            .as_any()
+            .downcast_ref::<Int64Array>()?;
+        (a.len() == 1).then(|| a.value(0))
+    });
+    counted.unwrap_or_else(|| batches.iter().map(|b| b.num_rows() as i64).sum())
 }

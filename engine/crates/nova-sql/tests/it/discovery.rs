@@ -33,6 +33,7 @@ impl PolicyProvider for Grants {
             ("analyst", "nova.public.emp") => Ok(TablePolicy {
                 row_filter: None,
                 column_masks: vec![("salary".into(), lit(ScalarValue::Null))],
+                bound: vec![],
             }),
             ("analyst", "nova.hr.pay") => Ok(TablePolicy::default()),
             _ => Err(NovaError::new(
@@ -213,7 +214,7 @@ async fn nsql_show_001_show_returns_its_information_schema_view_body() {
     );
 
     // The kinds without objects yet are refused, never empty.
-    let e = s.execute("show streams").await.unwrap_err();
+    let e = s.execute("show tasks").await.unwrap_err();
     assert_eq!(e.code, ErrorCode::FeatureUnsupported);
     // A scope the kind does not take is refused.
     let e = s

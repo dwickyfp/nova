@@ -31,14 +31,17 @@ impl PolicyProvider for Rules {
             "analyst" => Ok(TablePolicy {
                 row_filter: Some(col("dept").eq(lit("eng"))),
                 column_masks: vec![("salary".into(), lit(ScalarValue::Null))],
+                bound: vec![],
             }),
             "auditor" => Ok(TablePolicy {
                 row_filter: None,
                 column_masks: vec![("name".into(), lit("***"))],
+                bound: vec![],
             }),
             "misconfigured" => Ok(TablePolicy {
                 row_filter: None,
                 column_masks: vec![("nope".into(), lit(1))],
+                bound: vec![],
             }),
             "unreachable" => Err(NovaError::new(
                 ErrorCode::StorageUnavailable,
@@ -48,6 +51,7 @@ impl PolicyProvider for Rules {
             _ => Ok(TablePolicy {
                 row_filter: Some(lit(false)),
                 column_masks: vec![],
+                bound: vec![],
             }),
         }
     }

@@ -35,7 +35,7 @@ drop_stmt    ::= DROP kind [ IF EXISTS ] object_name [ CASCADE | RESTRICT ]   --
 -- Default is RESTRICT for every kind: the drop fails while another object
 -- depends on it. CASCADE drops the dependents in the same metadata commit.
 
-undrop_stmt  ::= UNDROP kind object_name [ RENAME TO object_name ]           -- [v1.x]
+undrop_stmt  ::= UNDROP kind object_name [ RENAME TO object_name ]           -- [v1] TABLE; other kinds [v1.x]
 -- Restores the most recently dropped object of that name while it is inside
 -- its RETENTION window. The target name must be free.
 
@@ -75,6 +75,25 @@ create_schema   ::= CREATE [ OR REPLACE ] SCHEMA [ IF NOT EXISTS ] schema_name
   only together with its database.
 - A linked database exposes a foreign source (through a connection) as a
   read-only database. Writes to it are `NOVA_FEATURE_UNSUPPORTED`.
+- Implemented now (ADR-002 "Schemas"): `CREATE SCHEMA [IF NOT EXISTS]
+  [database.]schema` with `COMMENT` and `RETENTION`, which needs `CREATE`
+  on the database, and `DROP SCHEMA [IF EXISTS] ... [RESTRICT | CASCADE]`,
+  which needs `DROP` or `OWNERSHIP` on the schema. `DROP SCHEMA` is
+  `RESTRICT` by default and fails with `NOVA_DEPENDENT_OBJECTS` while the
+  schema holds a table or view; `CASCADE` drops them, and the views in
+  other schemas that read them, in one metadata commit. A schema's
+  `RETENTION` is the default for its tables that set none. `SHOW SCHEMAS`
+  reads the owner, comment and creation time of schemas Nova made.
+- Not served yet: `CREATE DATABASE` and `DROP DATABASE` are
+  `NOVA_FEATURE_UNSUPPORTED`. A database is a catalog the deployment
+  configures; creating one is control-plane provisioning, so NSQL-NAME-003
+  (a new database contains `public`) stays pending until that exists.
+  `OR REPLACE`, `CLONE` and other properties on a schema are
+  `NOVA_FEATURE_UNSUPPORTED`.
+- Known limits: `UNDROP SCHEMA` is a follow-up. After `DROP SCHEMA ...
+  CASCADE`, create the schema again, then `UNDROP TABLE` restores each
+  table within its retention; views dropped with them must be created
+  again.
 
 ## 3. Table `[v1]`
 
@@ -136,11 +155,34 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
   passes.
 - There is no `TRANSIENT`, `TEMPORARY` or `ICEBERG` table kind in v1.
 - Implemented now (ADR-002 "Table DDL"): the column, `NOT NULL`, `COMMENT`
-  and `PARTITION BY` forms of `CREATE TABLE`, the column actions of `ALTER
-  TABLE` without defaults, and `DROP TABLE`. `ADD COLUMN` takes a nullable
+  and `PARTITION BY` forms of `CREATE TABLE` with the `COMMENT` and
+  `RETENTION` properties, the column actions of `ALTER TABLE` without
+  defaults, `ALTER TABLE ... SET | UNSET` of `COMMENT` and `RETENTION`, and
+  `DROP TABLE`, `UNDROP TABLE [RENAME TO]` in the table's own schema, and
+  `CREATE OR REPLACE TABLE`.
+  `RETENTION` takes whole days; another duration is
+  `NOVA_INVALID_PROPERTY`. A table without `RETENTION` can be restored for
+  1 day after `DROP`. Each table is created at a location of its own, so a
+  new table never shares a dropped table's files. `ADD COLUMN` takes a nullable
   column only. `DATE` to `TIMESTAMP` is `NOVA_FEATURE_UNSUPPORTED` until the
   Iceberg library promotes it. The other forms above are
   `NOVA_FEATURE_UNSUPPORTED`.
+- `CREATE OR REPLACE TABLE` on an existing table makes a new, empty table
+  from the definition, with a new object ID and a location of its own, and
+  drops the old table in the same metadata commit; the old table can be
+  restored with `UNDROP TABLE ... RENAME TO` within its retention. A
+  concurrent reader reads the old or the new table, never neither; a query
+  planned against the old table that runs after the swap fails with
+  `NOVA_CATALOG_CONFLICT` if the columns changed, as after a concurrent
+  `ALTER`. Replacing needs `CREATE` on the schema and `OWNERSHIP` of the
+  existing table; the replacing role owns the new table. Grants on the old
+  table do not carry over to the new one (`COPY GRANTS` is a follow-up);
+  this differs from `CREATE OR REPLACE VIEW`, which keeps the view's object
+  ID and grants. A table that a view reads is `NOVA_DEPENDENT_OBJECTS`
+  (drop or replace those views first), and so is a table whose columns a
+  row access or masking policy reads (unset the policy first), so no policy
+  is left pointing at a dropped column. Without a table of that name it
+  creates one. `OR REPLACE` on a schema stays `NOVA_FEATURE_UNSUPPORTED`.
 
 ## 4. View `[v1]`
 
@@ -155,6 +197,35 @@ view_action ::= SET SECURE | UNSET SECURE      -- [P2]
 A view stores its bound query. Column types are fixed at `CREATE`; a source
 change that breaks the view makes the view invalid (visible in `DESCRIBE`)
 instead of silently changing its result type.
+
+- A plain view has invoker rights: the reader needs a grant on the view and
+  on every object it reads, and the row filters and masks of those objects
+  apply to the reader's role. A view never widens access. `SECURE VIEW`
+  (phase 2) is the future owner-rights form.
+- Implemented now (ADR-002 "Views"): `CREATE VIEW [IF NOT EXISTS]` with
+  column names and `COMMENT`, reading, `DESCRIBE VIEW`, `SHOW VIEWS`, and
+  `DROP VIEW`. Sources are bound by object ID, so renaming a source keeps
+  the view. A view that no longer returns its recorded types fails with
+  `NOVA_TYPE_MISMATCH` and is marked invalid. `DROP` of an object a view
+  reads is `NOVA_DEPENDENT_OBJECTS` unless `CASCADE`, which drops those
+  views too. `SECURE`, column comments, views of another database or of
+  `information_schema`, and `AT`/`BEFORE` in a view are
+  `NOVA_FEATURE_UNSUPPORTED`.
+- `CREATE OR REPLACE VIEW` replaces an existing view in place, in one
+  metadata commit: a concurrent reader sees the old or the new view. The
+  view keeps its object ID, so its grants, its owner and the views that
+  read it stay bound. This differs from Snowflake, where a replaced view
+  is a new object without its grants, and it is intentional. Replacing
+  needs `CREATE` on the schema and `OWNERSHIP` of the view; without a view
+  of that name it creates one. The new columns are fixed like a new
+  view's: views that read it and no longer fit become invalid
+  (NSQL-DDL-019), and a replaced invalid view is valid again. A view may
+  not read itself or a view that reads it (`NOVA_DEPENDENT_OBJECTS`).
+- Known limits: `UNDROP TABLE` restores the table only; views that `DROP
+  ... CASCADE` dropped with it stay dropped and must be created again. An
+  invalid view is reported as `NOVA_TYPE_MISMATCH` (or
+  `NOVA_OBJECT_NOT_FOUND` for a dropped source); a dedicated error code is
+  a follow-up.
 
 ## 5. Connection `[v1.x]`
 

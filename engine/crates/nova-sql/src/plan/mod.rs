@@ -20,6 +20,7 @@ mod datetime;
 pub mod ddl;
 pub mod discovery;
 pub mod distributed;
+pub mod dml;
 mod explain;
 mod flatten;
 mod functions;
@@ -30,10 +31,13 @@ mod object;
 mod params;
 pub mod policy;
 mod sample;
+pub mod schemas;
 mod semantics;
+pub mod streams;
 pub mod travel;
 pub mod types;
 mod variant;
+pub mod views;
 
 use std::collections::BTreeMap;
 use std::pin::Pin;
@@ -112,6 +116,7 @@ pub struct NovaSession {
     show_limit: usize,
     /// Carries out table DDL.
     table_ddl: Option<Arc<dyn ddl::TableDdl>>,
+    table_write: Option<Arc<dyn dml::TableWrite>>,
     table_maintenance: Option<Arc<dyn maintenance::TableMaintenance>>,
     /// The latest statement's notice, if it left one.
     notice: std::sync::Mutex<Option<String>>,
@@ -187,6 +192,7 @@ impl NovaSession {
             time_travel: None,
             show_limit: discovery::SERVER_LIMIT,
             table_ddl: None,
+            table_write: None,
             table_maintenance: None,
             notice: std::sync::Mutex::new(None),
         }
@@ -227,6 +233,12 @@ impl NovaSession {
     /// `NOVA_FEATURE_UNSUPPORTED`.
     pub fn set_table_ddl(&mut self, ddl: Arc<dyn ddl::TableDdl>) {
         self.table_ddl = Some(ddl);
+    }
+
+    /// Serves `INSERT` (grammar/dml.md §1); without it a session refuses
+    /// writes.
+    pub fn set_table_write(&mut self, write: Arc<dyn dml::TableWrite>) {
+        self.table_write = Some(write);
     }
 
     /// Serves table maintenance (`ALTER TABLE t OPTIMIZE` and the other
@@ -363,6 +375,28 @@ impl NovaSession {
         };
         let mut query = query.as_ref().clone();
         params::bind_text(&mut query, params).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        self.expand_views(&mut query)
+            .await
+            .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        let streams = match self.lower_streams(&mut query).await {
+            Ok(s) => s,
+            Err(e) => {
+                streams::clear(&self.ctx);
+                return Err(e.at_if_unset(Some(stmt.position)));
+            }
+        };
+        let planned = self.plan_without_streams(stmt, query, params).await;
+        streams::clear(&self.ctx);
+        self.restore_stream_scans(planned, &streams)
+    }
+
+    /// Plans a query whose views are expanded and streams registered.
+    async fn plan_without_streams(
+        &self,
+        stmt: &ParsedStatement,
+        mut query: Query,
+        params: &Parameters,
+    ) -> Result<LogicalPlan> {
         let infos = discovery::lower(&mut query, &self.current().0)
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         if infos.is_empty() {
@@ -446,36 +480,7 @@ impl NovaSession {
                     format!("table {reference} has no history to travel in"),
                 ));
             };
-            let point = match &t.point {
-                crate::ast::Point::Snapshot(id) => {
-                    travel::TravelPoint::Snapshot(i64::try_from(*id).map_err(|_| {
-                        NovaError::new(ErrorCode::SnapshotExpired, "no such snapshot")
-                    })?)
-                }
-                crate::ast::Point::Offset(d) => {
-                    let unit = match d.unit {
-                        crate::ast::DurationUnit::Second => 1_000,
-                        crate::ast::DurationUnit::Minute => 60_000,
-                        crate::ast::DurationUnit::Hour => 3_600_000,
-                        crate::ast::DurationUnit::Day => 86_400_000,
-                    };
-                    let ms = (d.amount as i64).saturating_mul(unit);
-                    travel::TravelPoint::Instant(if d.negative {
-                        started.saturating_sub(ms)
-                    } else {
-                        started.saturating_add(ms)
-                    })
-                }
-                crate::ast::Point::Timestamp(e) => {
-                    travel::TravelPoint::Instant(Box::pin(self.instant(e, params)).await?)
-                }
-                crate::ast::Point::Query(_) => {
-                    return Err(NovaError::new(
-                        ErrorCode::FeatureUnsupported,
-                        "time travel to a query ID is not served yet",
-                    ));
-                }
-            };
+            let point = self.travel_point_at(&t.point, params, started).await?;
             let at = time_travel
                 .at(&reference, provider, point, t.before)
                 .await?;
@@ -485,6 +490,59 @@ impl NovaSession {
             names.push(reference);
         }
         Ok(names)
+    }
+
+    /// The point in a table's history `point` names, for a statement that
+    /// started now.
+    pub(crate) async fn travel_point(
+        &self,
+        point: &crate::ast::Point,
+        params: &Parameters,
+    ) -> Result<travel::TravelPoint> {
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        self.travel_point_at(point, params, started).await
+    }
+
+    /// The point in a table's history `point` names, for a statement that
+    /// started at `started` (UTC milliseconds).
+    async fn travel_point_at(
+        &self,
+        point: &crate::ast::Point,
+        params: &Parameters,
+        started: i64,
+    ) -> Result<travel::TravelPoint> {
+        Ok(match point {
+            crate::ast::Point::Snapshot(id) => travel::TravelPoint::Snapshot(
+                i64::try_from(*id)
+                    .map_err(|_| NovaError::new(ErrorCode::SnapshotExpired, "no such snapshot"))?,
+            ),
+            crate::ast::Point::Offset(d) => {
+                let unit = match d.unit {
+                    crate::ast::DurationUnit::Second => 1_000,
+                    crate::ast::DurationUnit::Minute => 60_000,
+                    crate::ast::DurationUnit::Hour => 3_600_000,
+                    crate::ast::DurationUnit::Day => 86_400_000,
+                };
+                let ms = (d.amount as i64).saturating_mul(unit);
+                travel::TravelPoint::Instant(if d.negative {
+                    started.saturating_sub(ms)
+                } else {
+                    started.saturating_add(ms)
+                })
+            }
+            crate::ast::Point::Timestamp(e) => {
+                travel::TravelPoint::Instant(Box::pin(self.instant(e, params)).await?)
+            }
+            crate::ast::Point::Query(_) => {
+                return Err(NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    "time travel to a query ID is not served yet",
+                ));
+            }
+        })
     }
 
     /// The instant a `TIMESTAMP` point names, in UTC milliseconds. It must
@@ -810,6 +868,20 @@ impl NovaSession {
                     stream: Box::pin(futures::stream::iter([Ok(batch)])),
                 })
             }
+            Statement::Show(show) if show.kind == ["STREAMS"] => {
+                let batch = self
+                    .show_streams(show)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
+            Statement::Describe(Describe::Object(crate::ast::ObjectKind::Stream, name)) => {
+                let batch = self
+                    .describe_stream(name)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
             Statement::Show(show) if show.kind == ["TABLE", "HEALTH"] => {
                 let batch = self
                     .show_table_health(show)
@@ -830,6 +902,52 @@ impl NovaSession {
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
+            }
+            Statement::Create(c)
+                if matches!(
+                    c.body,
+                    crate::ast::CreateBody::Schema { .. } | crate::ast::CreateBody::Database { .. }
+                ) =>
+            {
+                self.create_schema(c)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Drop(d)
+                if matches!(
+                    d.kind,
+                    crate::ast::ObjectKind::Schema | crate::ast::ObjectKind::Database
+                ) =>
+            {
+                self.drop_schema(d)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Create(c) if matches!(c.body, crate::ast::CreateBody::Stream { .. }) => {
+                self.create_stream(c, params)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Drop(d) if d.kind == crate::ast::ObjectKind::Stream => {
+                self.drop_stream(d)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Alter(a) if a.kind == crate::ast::ObjectKind::Stream => {
+                self.alter_stream(a)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Create(c) if matches!(c.body, crate::ast::CreateBody::View { .. }) => {
+                self.create_view(c)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
             }
             Statement::Create(c) => {
                 let planned = ddl::plan_create(c).map_err(|e| e.at(stmt.position))?;
@@ -857,6 +975,12 @@ impl NovaSession {
             Statement::Drop(d) => {
                 let planned = ddl::plan_drop(d).map_err(|e| e.at(stmt.position))?;
                 self.run_table_ddl(&d.name, planned)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Undrop(u) => {
+                self.undrop(u)
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)
@@ -898,6 +1022,16 @@ impl NovaSession {
             Statement::Commit | Statement::Rollback => {
                 self.transaction = None;
                 Ok(Output::Done)
+            }
+            Statement::InsertByName { .. } | Statement::Dml(_) => {
+                let batch = self
+                    .run_insert(stmt, params)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Rows {
+                    schema: batch.schema(),
+                    stream: Box::pin(futures::stream::iter([Ok(batch)])),
+                })
             }
             Statement::Explain(explain) => {
                 let batch = self
@@ -1106,9 +1240,14 @@ impl NovaSession {
     }
 
     /// Whether the active role holds `privilege` (or `OWNERSHIP`) on
-    /// `object`; `NOVA_PERMISSION_DENIED` otherwise. A session without a
-    /// policy provider is not governed.
-    fn authorize(&self, privilege: policy::Privilege, object: &policy::Securable) -> Result<()> {
+    /// `object`, granted or as the object's owner in the provider's
+    /// [`owners`](policy::PolicyProvider::owners); `NOVA_PERMISSION_DENIED`
+    /// otherwise. A session without a policy provider is not governed.
+    async fn authorize(
+        &self,
+        privilege: policy::Privilege,
+        object: &policy::Securable,
+    ) -> Result<()> {
         let Some(provider) = &self.policy else {
             return Ok(());
         };
@@ -1122,6 +1261,12 @@ impl NovaSession {
         if provider.may(role, privilege, object)?
             || (privilege != policy::Privilege::Create
                 && provider.may(role, policy::Privilege::Ownership, object)?)
+        {
+            return Ok(());
+        }
+        if privilege != policy::Privilege::Create
+            && let Some(owners) = provider.owners()
+            && owners.owner(object).await?.as_deref() == Some(role)
         {
             return Ok(());
         }
@@ -1142,7 +1287,9 @@ impl NovaSession {
         self.authorize(
             policy::Privilege::Alter,
             &policy::Securable::Table(reference.clone()),
-        )?;
+        )
+        .await?;
+        self.refuse_moving_a_policy(&reference, &a.action)?;
         let current = match &a.action {
             crate::ast::AlterAction::Table(crate::ast::TableAction::AlterColumn {
                 name,
@@ -1173,6 +1320,44 @@ impl NovaSession {
         self.run_table_ddl(&a.name, planned).await
     }
 
+    /// Refuses renaming, dropping or retyping a column a row access or
+    /// masking policy reads: policies bind columns by name, so the policy
+    /// would stop applying to the column's data (or move onto a later
+    /// column of that name). The policy is unset first. Other column
+    /// changes (`NOT NULL`, `DEFAULT`, `COMMENT`, the masking policy itself)
+    /// leave the column where it is.
+    fn refuse_moving_a_policy(
+        &self,
+        table: &datafusion::common::TableReference,
+        action: &crate::ast::AlterAction,
+    ) -> Result<()> {
+        use crate::ast::{AlterAction, ColumnChange, TableAction};
+        let column = match action {
+            AlterAction::Table(
+                TableAction::RenameColumn { from: name, .. }
+                | TableAction::DropColumn { name, .. }
+                | TableAction::AlterColumn {
+                    name,
+                    change: ColumnChange::SetDataType(_),
+                },
+            ) => ddl::column_name(name),
+            _ => return Ok(()),
+        };
+        let Some(provider) = &self.policy else {
+            return Ok(());
+        };
+        if provider.bound_columns(table)?.contains(&column) {
+            return Err(NovaError::new(
+                ErrorCode::DependentObjects,
+                format!(
+                    "column {column} of table {table} is read by a row access or masking policy"
+                ),
+            )
+            .with_hint("unset the policy on the column first"));
+        }
+        Ok(())
+    }
+
     /// A maintenance action on a table: its privilege first (`OPERATE` when
     /// destructive, else `ALTER`), then the checked action through the hook.
     /// `None` when `IF EXISTS` met no table.
@@ -1187,7 +1372,8 @@ impl NovaSession {
         self.authorize(
             maintenance::privilege(m),
             &policy::Securable::Table(reference.clone()),
-        )?;
+        )
+        .await?;
         let (action, dry_run) = maintenance::plan(m)?;
         let Some(hook) = &self.table_maintenance else {
             return Err(NovaError::new(
@@ -1238,21 +1424,30 @@ impl NovaSession {
     async fn run_table_ddl(&self, name: &ObjectName, planned: ddl::Planned) -> Result<()> {
         let reference = self.full_name(name)?;
         match &planned {
-            ddl::Planned::Create { .. } => self.authorize(
-                policy::Privilege::Create,
-                &policy::Securable::Schema {
-                    database: reference.catalog().unwrap_or_default().to_owned(),
-                    schema: reference.schema().unwrap_or_default().to_owned(),
-                },
-            )?,
-            ddl::Planned::Alter { .. } => self.authorize(
-                policy::Privilege::Alter,
-                &policy::Securable::Table(reference.clone()),
-            )?,
-            ddl::Planned::Drop { .. } => self.authorize(
-                policy::Privilege::Drop,
-                &policy::Securable::Table(reference.clone()),
-            )?,
+            ddl::Planned::Create { .. } => {
+                self.authorize(
+                    policy::Privilege::Create,
+                    &policy::Securable::Schema {
+                        database: reference.catalog().unwrap_or_default().to_owned(),
+                        schema: reference.schema().unwrap_or_default().to_owned(),
+                    },
+                )
+                .await?
+            }
+            ddl::Planned::Alter { .. } => {
+                self.authorize(
+                    policy::Privilege::Alter,
+                    &policy::Securable::Table(reference.clone()),
+                )
+                .await?
+            }
+            ddl::Planned::Drop { .. } => {
+                self.authorize(
+                    policy::Privilege::Drop,
+                    &policy::Securable::Table(reference.clone()),
+                )
+                .await?
+            }
         }
         let Some(hook) = &self.table_ddl else {
             return Err(NovaError::new(
@@ -1260,12 +1455,59 @@ impl NovaSession {
                 format!("the database of table {reference} does not take DDL"),
             ));
         };
+        // OR REPLACE of an existing table needs OWNERSHIP of it, and is
+        // refused while a row access or masking policy reads its columns:
+        // the policy would point at a dropped table's fields.
+        if let ddl::Planned::Create {
+            or_replace: true,
+            definition,
+            ..
+        } = &planned
+            && self.ctx.table_provider(reference.clone()).await.is_ok()
+        {
+            self.authorize(
+                policy::Privilege::Ownership,
+                &policy::Securable::Table(reference.clone()),
+            )
+            .await?;
+            if let Some(provider) = &self.policy
+                && !provider.bound_columns(&reference)?.is_empty()
+            {
+                return Err(NovaError::new(
+                    ErrorCode::DependentObjects,
+                    format!(
+                        "table {reference} cannot be replaced: a row access or masking policy reads it"
+                    ),
+                )
+                .with_hint("unset the policy first"));
+            }
+            let created = hook
+                .replace_table(
+                    &reference,
+                    &ddl::NewTable {
+                        owner_role: self.role.clone(),
+                        ..definition.clone()
+                    },
+                )
+                .await?;
+            self.leave_created(created);
+            return Ok(());
+        }
         let (result, tolerated, notice) = match &planned {
             ddl::Planned::Create {
                 if_not_exists,
                 definition,
+                ..
             } => (
-                hook.create_table(&reference, definition).await,
+                hook.create_table(
+                    &reference,
+                    &ddl::NewTable {
+                        owner_role: self.role.clone(),
+                        ..definition.clone()
+                    },
+                )
+                .await
+                .map(|created| self.leave_created(created)),
                 if_not_exists.then_some(ErrorCode::ObjectExists),
                 format!("table {reference} already exists; nothing was created"),
             ),
@@ -1274,10 +1516,23 @@ impl NovaSession {
                 if_exists.then_some(ErrorCode::ObjectNotFound),
                 format!("table {reference} does not exist; nothing was altered"),
             ),
-            ddl::Planned::Drop { if_exists } => (
-                hook.drop_table(&reference).await,
+            ddl::Planned::Drop {
+                if_exists,
+                cascade,
+                view: false,
+            } => (
+                hook.drop_table(&reference, *cascade).await,
                 if_exists.then_some(ErrorCode::ObjectNotFound),
                 format!("table {reference} does not exist; nothing was dropped"),
+            ),
+            ddl::Planned::Drop {
+                if_exists,
+                cascade,
+                view: true,
+            } => (
+                hook.drop_view(&reference, *cascade).await,
+                if_exists.then_some(ErrorCode::ObjectNotFound),
+                format!("view {reference} does not exist; nothing was dropped"),
             ),
         };
         match result {
@@ -1286,6 +1541,51 @@ impl NovaSession {
                 Ok(())
             }
             other => other,
+        }
+    }
+
+    /// `UNDROP TABLE t [RENAME TO u]`, after a `CREATE` privilege check on
+    /// the schema it restores into.
+    async fn undrop(&self, u: &crate::ast::Undrop) -> Result<()> {
+        if u.kind != crate::ast::ObjectKind::Table {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("UNDROP {} is not served yet", u.kind),
+            ));
+        }
+        let table = self.full_name(&u.name)?;
+        let target = match &u.rename_to {
+            Some(n) => self.full_name(n)?,
+            None => table.clone(),
+        };
+        if (target.catalog(), target.schema()) != (table.catalog(), table.schema()) {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                "UNDROP ... RENAME TO another schema is not served yet",
+            )
+            .with_hint("restore it in its own schema"));
+        }
+        self.authorize(
+            policy::Privilege::Create,
+            &policy::Securable::Schema {
+                database: target.catalog().unwrap_or_default().to_owned(),
+                schema: target.schema().unwrap_or_default().to_owned(),
+            },
+        )
+        .await?;
+        let Some(hook) = &self.table_ddl else {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("the database of table {table} does not take DDL"),
+            ));
+        };
+        hook.undrop_table(&table, &target).await
+    }
+
+    /// Leaves the warning a `CREATE` returned, if any, as the notice.
+    fn leave_created(&self, created: ddl::Created) {
+        if let Some(warning) = created.warning {
+            self.leave_notice(warning);
         }
     }
 
@@ -1336,6 +1636,21 @@ impl NovaSession {
             ));
         }
         let reference = self.full_name(name)?;
+        // A recorded view: the columns a read of it returns, or why it is
+        // invalid.
+        if let Some(hook) = &self.table_ddl
+            && let Some(view) = hook.view(&reference).await?
+        {
+            if kind == ObjectKind::Table {
+                return Err(NovaError::new(
+                    ErrorCode::ObjectNotFound,
+                    format!("{reference} is a view"),
+                )
+                .with_hint("use DESCRIBE VIEW"));
+            }
+            let columns = self.view_columns(&reference, &view).await?;
+            return discovery::describe(&columns);
+        }
         let provider = self.table_of(&reference).await?;
         let is_view = provider.table_type() == TableType::View;
         let plan = datafusion::logical_expr::LogicalPlanBuilder::scan(
@@ -1519,6 +1834,7 @@ pub fn engine_error(e: DataFusionError) -> NovaError {
             .with_hint("give each column a distinct alias"),
         },
         DataFusionError::ArrowError(a, _) => arrow_error(a),
+        DataFusionError::IoError(io) if spill_limit(io) => out_of_spill_space(),
         // A table's files cannot be read: missing, unreachable or refused by
         // the store. Never quotes paths or store details.
         DataFusionError::ObjectStore(_) | DataFusionError::IoError(_) => storage_unavailable(),
@@ -1645,8 +1961,24 @@ fn storage_unavailable() -> NovaError {
     .with_hint("try again; if it keeps failing, the table's files are missing or unreachable")
 }
 
+/// Whether an I/O error is DataFusion's spill files reaching the runtime's
+/// `max_temp_directory_size`, which it reports as a failed write.
+fn spill_limit(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::Other
+        && e.to_string()
+            .contains("used disk space during the spilling process has exceeded")
+}
+
+fn out_of_spill_space() -> NovaError {
+    NovaError::new(
+        ErrorCode::ResourceExhausted,
+        "the query ran out of spill space",
+    )
+}
+
 fn arrow_error(a: &ArrowError) -> NovaError {
     match a {
+        ArrowError::IoError(_, io) if spill_limit(io) => out_of_spill_space(),
         ArrowError::IoError(..) => storage_unavailable(),
         // A numeric value that does not fit its target type: Arrow reports
         // it as a cast error with this wording.
@@ -1739,5 +2071,34 @@ mod tests {
         assert_eq!(closest("salry", cols.into_iter()), Some("salary"));
         assert_eq!(closest("NAEM", cols.into_iter()), Some("name"));
         assert_eq!(closest("zzz", cols.into_iter()), None);
+    }
+
+    /// Spill files reaching their cap are the query running out of a
+    /// resource, not storage being unavailable; other I/O stays storage.
+    #[test]
+    fn the_spill_cap_is_resource_exhaustion() {
+        use crate::error::ErrorCode;
+        use arrow::error::ArrowError;
+        use datafusion::error::DataFusionError;
+        let cap = || {
+            std::io::Error::other(
+                "The used disk space during the spilling process has exceeded the allowable \
+                 limit of 64.0 KB. Please try increasing the config",
+            )
+        };
+        for e in [
+            DataFusionError::IoError(cap()),
+            DataFusionError::ArrowError(Box::new(ArrowError::IoError("w".into(), cap())), None),
+            DataFusionError::Context("spill".into(), Box::new(DataFusionError::IoError(cap()))),
+        ] {
+            let n = super::engine_error(e);
+            assert_eq!(n.code, ErrorCode::ResourceExhausted, "{n}");
+            assert!(n.message.contains("spill space"), "{n}");
+        }
+        let other = DataFusionError::IoError(std::io::Error::other("connection reset"));
+        assert_eq!(
+            super::engine_error(other).code,
+            ErrorCode::StorageUnavailable
+        );
     }
 }

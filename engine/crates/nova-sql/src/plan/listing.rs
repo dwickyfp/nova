@@ -8,6 +8,13 @@
 //! any other provider error, or a provider without an active role, fails
 //! the whole listing. A database or schema is listed only when it holds a
 //! listed table.
+//!
+//! Each table's owner, creation time and comment come from the session's
+//! table DDL hook ([`TableDdl::objects`](super::ddl::TableDdl::objects)),
+//! once per database; a table it has no record of has none.
+
+use std::collections::HashMap;
+use std::time::SystemTime;
 
 use arrow::datatypes::SchemaRef;
 use datafusion::common::TableReference;
@@ -28,6 +35,12 @@ pub struct ListedTable {
     pub table_type: &'static str,
     /// The columns a read returns under the role's policy.
     pub columns: SchemaRef,
+    /// The role that created the table, when Nova recorded it.
+    pub owner_role: Option<String>,
+    pub created_at: Option<SystemTime>,
+    pub comment: Option<String>,
+    /// What the object catalog records about the table's schema.
+    pub schema_record: Option<super::ddl::ObjectInfo>,
 }
 
 impl NovaSession {
@@ -52,6 +65,18 @@ impl NovaSession {
             let Some(catalog) = self.ctx.catalog(&database) else {
                 continue;
             };
+            let mut recorded: HashMap<(String, String), super::ddl::ObjectInfo> = HashMap::new();
+            let mut schemas_recorded: HashMap<String, super::ddl::ObjectInfo> = HashMap::new();
+            if let Some(hook) = &self.table_ddl {
+                for info in hook.objects(&database).await? {
+                    if info.kind == super::ddl::RecordKind::Schema {
+                        schemas_recorded.insert(info.schema.clone(), info);
+                    } else {
+                        recorded.insert((info.schema.clone(), info.name.clone()), info);
+                    }
+                }
+            }
+            let first = out.len();
             let mut schemas = catalog.schema_names();
             schemas.sort();
             for schema_name in schemas {
@@ -95,15 +120,56 @@ impl NovaSession {
                         }
                         _ => plan,
                     };
+                    let info = recorded.remove(&(schema_name.clone(), name.clone()));
                     out.push(ListedTable {
                         database: database.clone(),
                         schema: schema_name.clone(),
                         name,
                         table_type,
                         columns: plan.schema().inner().clone(),
+                        owner_role: info.as_ref().and_then(|i| i.owner_role.clone()),
+                        created_at: info.as_ref().and_then(|i| i.created_at),
+                        comment: info.and_then(|i| i.comment),
+                        schema_record: schemas_recorded.get(&schema_name).cloned(),
                     });
                 }
             }
+            // Recorded views, which the catalog does not hold: listed when
+            // the role may read them, with the columns a read returns.
+            let mut views: Vec<_> = recorded
+                .into_values()
+                .filter(|i| i.kind == super::ddl::RecordKind::View)
+                .collect();
+            views.sort_by(|a, b| (&a.schema, &a.name).cmp(&(&b.schema, &b.name)));
+            for info in views {
+                let reference = TableReference::full(
+                    database.as_str(),
+                    info.schema.as_str(),
+                    info.name.as_str(),
+                );
+                let Some(hook) = &self.table_ddl else { break };
+                let Some(view) = hook.view(&reference).await? else {
+                    continue;
+                };
+                let columns = match self.view_columns(&reference, &view).await {
+                    Ok(c) => c,
+                    Err(e) if e.code == ErrorCode::PermissionDenied => continue,
+                    // An invalid view stays visible, without columns.
+                    Err(_) => std::sync::Arc::new(arrow::datatypes::Schema::empty()),
+                };
+                out.push(ListedTable {
+                    database: database.clone(),
+                    schema_record: schemas_recorded.get(&info.schema).cloned(),
+                    schema: info.schema,
+                    name: info.name,
+                    table_type: "VIEW",
+                    columns,
+                    owner_role: info.owner_role,
+                    created_at: info.created_at,
+                    comment: info.comment,
+                });
+            }
+            out[first..].sort_by(|a, b| (&a.schema, &a.name).cmp(&(&b.schema, &b.name)));
         }
         Ok(out)
     }

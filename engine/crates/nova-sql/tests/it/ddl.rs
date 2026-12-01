@@ -1,29 +1,38 @@
 //! Table DDL in the session (grammar/ddl.md §1, §3): the privilege check
 //! comes first, each statement reaches the hook in the checked form, and
 //! what the table format cannot keep is refused, never dropped
-//! (NSQL-DDL-003; the session half of NSQL-DDL-001, NSQL-DDL-011,
-//! NSQL-DDL-012 and NSQL-DDL-014, whose catalog half the gateway's
-//! catalog-stack test checks).
+//! (NSQL-DDL-003; the session half of NSQL-DDL-001, NSQL-DDL-005,
+//! NSQL-DDL-011, NSQL-DDL-012 and NSQL-DDL-014, whose catalog half the
+//! gateway's catalog-stack test checks). Discovery reads the owner,
+//! creation time and comment the hook records.
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, UNIX_EPOCH};
 
-use arrow::array::{ArrayRef, Int32Array, RecordBatch};
+use arrow::array::{
+    Array, ArrayRef, Int32Array, RecordBatch, StringArray, TimestampMicrosecondArray,
+};
 use arrow::datatypes::{DataType, Field, Schema};
 use async_trait::async_trait;
 use datafusion::common::TableReference;
 use datafusion::datasource::MemTable;
 use nova_sql::ErrorCode;
 use nova_sql::error::{NovaError, Result};
-use nova_sql::plan::ddl::{NewColumn, NewTable, Partition, TableChange, TableDdl};
+use nova_sql::plan::ddl::{
+    Created, NewColumn, NewTable, ObjectInfo, Partition, PropertyChanges, RecordKind, TableChange,
+    TableDdl,
+};
 use nova_sql::plan::maintenance::{
     HEALTH_COLUMNS, HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy,
     TableMaintenance,
 };
-use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
+use nova_sql::plan::policy::{OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy};
 use nova_sql::plan::{NovaSession, Output};
 use nova_sql::types::NovaType;
 
-/// `builder` may create in `nova.public` and owns `nova.public.t`;
+/// `builder` may create in `nova.public` and owns `nova.public.t` and
+/// `nova.public.g`, whose column `n` a policy reads; `maker` may only
+/// create in `nova.public`;
 /// `janitor` may drop `nova.public.t`; `operator` holds `ALTER` and
 /// `OPERATE` on the tables of `nova.public`, `tuner` only `ALTER`; `reader`
 /// holds no DDL privilege.
@@ -50,13 +59,24 @@ impl PolicyProvider for Grants {
         };
         let t = Securable::Table(TableReference::full("nova", "public", "t"));
         Ok(match (role, privilege) {
-            ("builder", Privilege::Create) => object == &schema,
-            ("builder", Privilege::Ownership) => object == &t,
+            ("builder" | "maker", Privilege::Create) => object == &schema,
+            ("builder", Privilege::Ownership) => {
+                object == &t
+                    || object == &Securable::Table(TableReference::full("nova", "public", "g"))
+            }
             ("janitor", Privilege::Drop) => object == &t,
             ("operator", Privilege::Alter | Privilege::Operate) | ("tuner", Privilege::Alter) => {
                 matches!(object, Securable::Table(r) if r.schema() == Some("public"))
             }
             _ => false,
+        })
+    }
+
+    fn bound_columns(&self, table: &TableReference) -> Result<Vec<String>> {
+        Ok(if table.table() == "g" {
+            vec!["n".into()]
+        } else {
+            vec![]
         })
     }
 }
@@ -69,7 +89,7 @@ struct Recorder {
 
 #[async_trait]
 impl TableDdl for Recorder {
-    async fn create_table(&self, table: &TableReference, d: &NewTable) -> Result<()> {
+    async fn create_table(&self, table: &TableReference, d: &NewTable) -> Result<Created> {
         self.calls
             .lock()
             .unwrap()
@@ -77,7 +97,15 @@ impl TableDdl for Recorder {
         if table.table() == "t" {
             return Err(NovaError::new(ErrorCode::ObjectExists, "exists"));
         }
-        Ok(())
+        Ok(pending(table.table()))
+    }
+
+    async fn replace_table(&self, table: &TableReference, d: &NewTable) -> Result<Created> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("replace {table} {d:?}"));
+        Ok(pending(table.table()))
     }
 
     async fn alter_table(&self, table: &TableReference, c: &TableChange) -> Result<()> {
@@ -91,27 +119,72 @@ impl TableDdl for Recorder {
         Ok(())
     }
 
-    async fn drop_table(&self, table: &TableReference) -> Result<()> {
-        self.calls.lock().unwrap().push(format!("drop {table}"));
+    async fn drop_table(&self, table: &TableReference, cascade: bool) -> Result<()> {
+        let cascade = if cascade { " cascade" } else { "" };
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("drop {table}{cascade}"));
         if table.table() != "t" {
             return Err(NovaError::new(ErrorCode::ObjectNotFound, "missing"));
         }
         Ok(())
     }
+
+    async fn undrop_table(&self, table: &TableReference, target: &TableReference) -> Result<()> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("undrop {table} as {target}"));
+        Ok(())
+    }
+
+    async fn objects(&self, database: &str) -> Result<Vec<ObjectInfo>> {
+        assert_eq!(database, "nova");
+        Ok(vec![ObjectInfo {
+            schema: "public".into(),
+            name: "t".into(),
+            owner_role: Some("builder".into()),
+            created_at: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+            comment: Some("one row".into()),
+            kind: RecordKind::Table,
+        }])
+    }
 }
 
-fn session(role: &str, hook: Arc<Recorder>) -> NovaSession {
+/// A table named `late` is created without its owner yet: the hook
+/// returns the store's warning.
+fn pending(name: &str) -> Created {
+    Created {
+        warning: (name == "late").then(|| OWNERSHIP_PENDING.to_owned()),
+    }
+}
+
+const OWNERSHIP_PENDING: &str = "ownership pending; reconciler will apply it";
+
+fn session(role: &str, hook: Arc<Recorder>, tables: &[&str]) -> NovaSession {
+    session_with(Arc::new(Grants), role, hook, tables)
+}
+
+fn session_with(
+    policy: Arc<dyn PolicyProvider>,
+    role: &str,
+    hook: Arc<Recorder>,
+    tables: &[&str],
+) -> NovaSession {
     let mut s = NovaSession::new();
     let schema = Arc::new(Schema::new(vec![Field::new("n", DataType::Int32, true)]));
     let cols: Vec<ArrayRef> = vec![Arc::new(Int32Array::from(vec![1]))];
     let batch = RecordBatch::try_new(schema.clone(), cols).unwrap();
-    s.context()
-        .register_table(
-            "t",
-            Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap()),
-        )
-        .unwrap();
-    s.set_policy_provider(Arc::new(Grants));
+    for &name in tables {
+        s.context()
+            .register_table(
+                name,
+                Arc::new(MemTable::try_new(schema.clone(), vec![vec![batch.clone()]]).unwrap()),
+            )
+            .unwrap();
+    }
+    s.set_policy_provider(policy);
     s.set_role(role);
     s.set_table_ddl(hook);
     s
@@ -119,6 +192,33 @@ fn session(role: &str, hook: Arc<Recorder>) -> NovaSession {
 
 /// Runs `sql` as `role`; returns the outcome, the notice and the hook calls.
 fn run(role: &str, sql: &str) -> (Result<()>, Option<String>, Vec<String>) {
+    run_with(role, sql, &["t"])
+}
+
+/// [`run`] in a session with the tables `tables`.
+fn run_with(
+    role: &str,
+    sql: &str,
+    tables: &'static [&'static str],
+) -> (Result<()>, Option<String>, Vec<String>) {
+    run_in(Arc::new(Grants), role, sql, tables)
+}
+
+/// [`run`] under another policy provider.
+fn run_as(
+    policy: Arc<dyn PolicyProvider>,
+    role: &str,
+    sql: &str,
+) -> (Result<()>, Option<String>, Vec<String>) {
+    run_in(policy, role, sql, &["t"])
+}
+
+fn run_in(
+    policy: Arc<dyn PolicyProvider>,
+    role: &str,
+    sql: &str,
+    tables: &'static [&'static str],
+) -> (Result<()>, Option<String>, Vec<String>) {
     let (role, sql) = (role.to_owned(), sql.to_owned());
     std::thread::Builder::new()
         .stack_size(16 << 20)
@@ -128,7 +228,7 @@ fn run(role: &str, sql: &str) -> (Result<()>, Option<String>, Vec<String>) {
                 .build()
                 .unwrap();
             let hook = Arc::new(Recorder::default());
-            let mut s = session(&role, hook.clone());
+            let mut s = session_with(policy, &role, hook.clone(), tables);
             let out = rt.block_on(s.execute_stream(&sql)).map(|o| match o {
                 Output::Done => (),
                 Output::Rows { .. } => panic!("DDL returns no rows"),
@@ -186,6 +286,9 @@ fn create_table_reaches_the_hook_in_its_checked_form() {
             Partition::Day("at".into()),
             Partition::Bucket(16, "id".into()),
         ],
+        owner_role: Some("builder".into()),
+        comment: None,
+        retention_days: None,
     };
     assert_eq!(calls, [format!("create nova.public.events {expected:?}")]);
 }
@@ -238,6 +341,15 @@ fn the_privilege_is_checked_before_the_hook_is_asked() {
         .unwrap();
     run("builder", "drop table t").0.unwrap();
     run("janitor", "drop table t").0.unwrap();
+    // RESTRICT is the default; CASCADE reaches the hook (views.rs).
+    for (sql, call) in [
+        ("drop table t restrict", "drop nova.public.t"),
+        ("drop table t cascade", "drop nova.public.t cascade"),
+    ] {
+        let (out, _, calls) = run("janitor", sql);
+        out.unwrap();
+        assert_eq!(calls, [call], "{sql}");
+    }
 }
 
 #[test]
@@ -312,18 +424,14 @@ fn nsql_ddl_012_only_in_place_promotions_change_a_type() {
 #[test]
 fn what_the_table_cannot_keep_is_refused() {
     for sql in [
-        "create or replace table x (n INT)",
         "create table x (n INT DEFAULT 1)",
         "create table x (n INT, primary key (n))",
         "create table x (n INT) cluster by (n)",
-        "create table x (n INT) comment = 'c'",
-        "create table x (n INT) retention = 7 days",
         "create table x (s VARCHAR(10))",
         "create table x (v VARIANT)",
         "alter table t add column m INT NOT NULL",
         "alter table t alter column n set not null",
         "alter table t rename to u",
-        "drop table t cascade",
     ] {
         let (out, _, calls) = run("builder", sql);
         assert_eq!(code(&out), Some(ErrorCode::FeatureUnsupported), "{sql}");
@@ -444,7 +552,7 @@ fn maintain_in(
                 .build()
                 .unwrap();
             let upkeep = Arc::new(Upkeep::default());
-            let mut s = session(&role, Arc::new(Recorder::default()));
+            let mut s = session(&role, Arc::new(Recorder::default()), &["t"]);
             for t in &more {
                 let schema = Arc::new(Schema::new(vec![Field::new("n", DataType::Int32, true)]));
                 s.context()
@@ -701,4 +809,301 @@ fn show_table_health_warns_when_the_server_limit_cuts() {
     let rows = out.unwrap();
     assert_eq!(rows[0].num_rows(), 3);
     assert!(rows[0].schema().metadata().get("nova.warning").is_none());
+}
+
+#[test]
+fn nsql_ddl_005_comment_and_retention_are_set_and_unset() {
+    // CREATE records them with the creating role as owner.
+    let (out, _, calls) = run(
+        "builder",
+        "create table x (n INT) comment = 'daily load' retention = 48 hours",
+    );
+    out.unwrap();
+    assert!(
+        calls[0].contains(
+            r#"owner_role: Some("builder"), comment: Some("daily load"), retention_days: Some(2)"#
+        ),
+        "{calls:?}"
+    );
+    // SET changes only what it names; UNSET returns it to the default.
+    let (out, _, calls) = run(
+        "builder",
+        "alter table t set comment = 'c' retention = 7 days",
+    );
+    out.unwrap();
+    let set = PropertyChanges {
+        comment: Some(Some("c".into())),
+        retention_days: Some(Some(7)),
+    };
+    assert_eq!(
+        calls,
+        [format!(
+            "alter nova.public.t {:?}",
+            TableChange::SetProperties(set)
+        )]
+    );
+    let (out, _, calls) = run("builder", "alter table t unset comment, retention");
+    out.unwrap();
+    let unset = PropertyChanges {
+        comment: Some(None),
+        retention_days: Some(None),
+    };
+    assert_eq!(
+        calls,
+        [format!(
+            "alter nova.public.t {:?}",
+            TableChange::SetProperties(unset)
+        )]
+    );
+    // A retention that is not whole days is refused before the hook.
+    for sql in [
+        "create table x (n INT) retention = 90 minutes",
+        "alter table t set retention = 25 hours",
+    ] {
+        let (out, _, calls) = run("builder", sql);
+        assert_eq!(code(&out), Some(ErrorCode::InvalidProperty), "{sql}");
+        assert!(calls.is_empty(), "{sql}");
+    }
+    // Setting a property is an ALTER: a role without it learns nothing.
+    let (out, _, calls) = run("reader", "alter table t set comment = 'c'");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert!(calls.is_empty());
+}
+
+#[test]
+fn show_tables_reads_what_the_object_catalog_recorded() {
+    let batch = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let mut s = session("builder", Arc::new(Recorder::default()), &["t"]);
+            rt.block_on(s.execute("show tables")).unwrap().remove(0)
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    let text = |n: &str| {
+        let c = batch.column_by_name(n).unwrap();
+        c.as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap()
+            .value(0)
+            .to_owned()
+    };
+    assert_eq!(
+        (text("name"), text("owner_role"), text("comment")),
+        ("t".into(), "builder".into(), "one row".into())
+    );
+    let at = batch.column_by_name("created_at").unwrap();
+    let at = at
+        .as_any()
+        .downcast_ref::<TimestampMicrosecondArray>()
+        .unwrap();
+    assert_eq!(at.value(0), 1_700_000_000_000_000);
+}
+
+/// The session half of NSQL-DDL-009 and NSQL-DDL-010: `UNDROP TABLE [RENAME
+/// TO]` reaches the hook after a `CREATE` check on its own schema.
+#[test]
+fn undrop_needs_create_on_its_schema_and_stays_in_it() {
+    let (out, _, calls) = run("builder", "undrop table gone");
+    out.unwrap();
+    assert_eq!(calls, ["undrop nova.public.gone as nova.public.gone"]);
+    let (out, _, calls) = run("builder", "undrop table gone rename to back");
+    out.unwrap();
+    assert_eq!(calls, ["undrop nova.public.gone as nova.public.back"]);
+    // A role without CREATE learns nothing.
+    let (out, _, calls) = run("reader", "undrop table gone");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert!(calls.is_empty());
+    for sql in [
+        "undrop table gone rename to other.back",
+        "undrop view gone",
+        "undrop schema gone",
+    ] {
+        let (out, _, calls) = run("builder", sql);
+        assert_eq!(code(&out), Some(ErrorCode::FeatureUnsupported), "{sql}");
+        assert!(calls.is_empty(), "{sql}");
+    }
+}
+
+/// NSQL-DDL-002, table half (ddl.md §3): `CREATE OR REPLACE TABLE` on an
+/// existing table needs `CREATE` on the schema and `OWNERSHIP` of the
+/// table, and the new table is owned by the role that replaced it; on a
+/// missing table it is a plain `CREATE`. A table a row access or masking
+/// policy reads is not replaced, so no policy is left on a dropped column.
+#[test]
+fn nsql_ddl_002_create_or_replace_table() {
+    let (out, notice, calls) = run("builder", "create or replace table t (m VARCHAR)");
+    out.unwrap();
+    assert_eq!(notice, None);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0].starts_with("replace nova.public.t NewTable"),
+        "{calls:?}"
+    );
+    assert!(calls[0].contains(r#"name: "m""#), "{calls:?}");
+    assert!(
+        calls[0].contains(r#"owner_role: Some("builder")"#),
+        "{calls:?}"
+    );
+
+    // CREATE alone is not enough to replace a table someone owns.
+    let (out, _, calls) = run("maker", "create or replace table t (m VARCHAR)");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert!(calls.is_empty(), "{calls:?}");
+    // Nor OWNERSHIP without CREATE on the schema.
+    let (out, _, calls) = run("reader", "create or replace table t (m VARCHAR)");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert!(calls.is_empty(), "{calls:?}");
+
+    // A missing table is created.
+    let (out, _, calls) = run("maker", "create or replace table fresh (m VARCHAR)");
+    out.unwrap();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0].starts_with("create nova.public.fresh"),
+        "{calls:?}"
+    );
+
+    // A table a policy reads stays.
+    let (out, _, calls) = run_with(
+        "builder",
+        "create or replace table g (m VARCHAR)",
+        &["t", "g"],
+    );
+    let e = out.unwrap_err();
+    assert_eq!(e.code, ErrorCode::DependentObjects, "{e}");
+    assert!(calls.is_empty(), "{calls:?}");
+}
+
+/// A `CREATE` whose hook returns a warning (its ownership grant is pending)
+/// succeeds and leaves the warning as the statement's notice; without one
+/// there is no notice.
+#[test]
+fn a_create_leaves_the_warning_its_hook_returns() {
+    let (out, notice, _) = run("builder", "create table late (n INT)");
+    out.unwrap();
+    assert_eq!(notice.as_deref(), Some(OWNERSHIP_PENDING));
+    let (out, notice, _) = run("builder", "create or replace table late (n INT)");
+    out.unwrap();
+    assert_eq!(notice.as_deref(), Some(OWNERSHIP_PENDING));
+    let (out, notice, _) = run("builder", "create table early (n INT)");
+    out.unwrap();
+    assert_eq!(notice, None);
+}
+
+/// Grants no DDL privilege; ownership comes from [`Owners`].
+#[derive(Debug)]
+struct OwnedElsewhere(Arc<Owners>);
+
+impl PolicyProvider for OwnedElsewhere {
+    fn table_policy(&self, _: &TableReference, _: &str) -> Result<TablePolicy> {
+        Ok(TablePolicy::default())
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn revision(&self) -> Result<String> {
+        Ok("r".into())
+    }
+
+    fn owners(&self) -> Option<Arc<dyn OwnerLookup>> {
+        Some(self.0.clone())
+    }
+}
+
+/// `owner` owns `nova.public.t` and schema `nova.public`; `nova.public.x`
+/// has no owner. With `broken`, every lookup fails.
+#[derive(Debug, Default)]
+struct Owners {
+    broken: bool,
+    asked: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl OwnerLookup for Owners {
+    async fn owner(&self, object: &Securable) -> Result<Option<String>> {
+        self.asked.lock().unwrap().push(object.to_string());
+        if self.broken {
+            return Err(NovaError::new(
+                ErrorCode::StorageUnavailable,
+                "the policy store cannot be reached",
+            ));
+        }
+        let owned = [
+            Securable::Table(TableReference::full("nova", "public", "t")),
+            Securable::Schema {
+                database: "nova".into(),
+                schema: "public".into(),
+            },
+        ];
+        Ok(owned.contains(object).then(|| "owner".to_owned()))
+    }
+}
+
+#[test]
+fn the_owner_in_the_policy_store_holds_ownership() {
+    let owners = Arc::new(Owners::default());
+    let policy: Arc<dyn PolicyProvider> = Arc::new(OwnedElsewhere(owners.clone()));
+    // OWNERSHIP allows ALTER and DROP on the owned table, which reach the
+    // hook, and OPERATE (no maintenance hook here, so it stops after the
+    // privilege check).
+    for (sql, call) in [
+        ("alter table t add column m INT", "alter nova.public.t"),
+        ("drop table t", "drop nova.public.t"),
+    ] {
+        let (out, _, calls) = run_as(policy.clone(), "owner", sql);
+        out.unwrap();
+        assert!(
+            calls.len() == 1 && calls[0].starts_with(call),
+            "{sql}: {calls:?}"
+        );
+    }
+    let (out, _, _) = run_as(
+        policy.clone(),
+        "owner",
+        "alter table t expire snapshots retain last 3",
+    );
+    assert_ne!(code(&out), Some(ErrorCode::PermissionDenied), "{out:?}");
+    // Another role, and an object without an owner, are refused before the
+    // hook is asked.
+    for (role, sql) in [
+        ("reader", "alter table t add column m INT"),
+        ("reader", "drop table t"),
+        ("owner", "drop table if exists x"),
+    ] {
+        let (out, _, calls) = run_as(policy.clone(), role, sql);
+        assert_eq!(
+            code(&out),
+            Some(ErrorCode::PermissionDenied),
+            "{role}: {sql}"
+        );
+        assert!(calls.is_empty(), "{role}: {sql}: {calls:?}");
+    }
+    // Owning the schema is not CREATE on it: CREATE is only granted, and the
+    // store is not asked for it.
+    owners.asked.lock().unwrap().clear();
+    let (out, _, _) = run_as(policy.clone(), "owner", "create table y (n INT)");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert!(owners.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_unreachable_policy_store_grants_nothing() {
+    let policy: Arc<dyn PolicyProvider> = Arc::new(OwnedElsewhere(Arc::new(Owners {
+        broken: true,
+        ..Owners::default()
+    })));
+    let (out, _, calls) = run_as(policy.clone(), "owner", "drop table t");
+    assert_eq!(code(&out), Some(ErrorCode::StorageUnavailable));
+    assert!(calls.is_empty(), "{calls:?}");
+    // A role the policy grants is not held up by the store.
+    let granted: Arc<dyn PolicyProvider> = Arc::new(Grants);
+    run_as(granted, "janitor", "drop table t").0.unwrap();
 }

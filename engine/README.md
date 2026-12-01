@@ -15,8 +15,8 @@ ADR approves a cutover.
 |---|---|
 | `nova-sql` | The Nova SQL frontend: error catalog, `NovaDialect`, `NovaParser` and the Nova AST, the admission validator, the feature registry, the canonical function registry and `NovaSession`, which plans validated queries with DataFusion through the Nova planner hooks |
 | `nova-iceberg` | Iceberg scan: pins a snapshot, plans row-group-aligned ranges with filter pruning, the distributed scan exec (deletion vectors, position/equality deletes, row lineage), Ballista codecs, per-process storage profiles (plans carry profile names, never credentials) and REST catalog resolution |
-| `nova-iceberg-write` | Nova-internal Iceberg writes on iceberg-rust core types: snapshot producer, REST commit with outcome classification, durable intents, transaction coordinator (UNKNOWN_COMMIT reconciliation, recovery, orphan cleanup), distributed INSERT through Ballista, INSERT OVERWRITE, copy-on-write and merge-on-read DELETE/UPDATE (v3 deletion vectors, v2 position deletes), row lineage, binpack and sort (clustering) compaction (in process or on Ballista executors), manifest rewrite, delete-file compaction, row TTL, NDV statistics refresh (theta sketches in Puffin), table health (file sizes, deletes, manifests, planning time, snapshots, stream lag, recommended maintenance), the effective maintenance policy (Polaris policies within Nova safety floors), a durable maintenance scheduler (fenced leases, deduplication, compute-pool quotas), the maintenance service behind the maintenance statements (actions as jobs, dry runs, a policy-bound job runner, health rows, history). Partitioned tables with any single-column transform (identity, bucket, truncate, year, month, day, hour), written into the default spec |
-| `nova-gateway` | Client protocols over `NovaSession` (ADR-003 D2): the Flight SQL endpoint and the `nova-gateway` process. Sign-in through an `Authenticator`, opaque expiring bearer tokens, one session per sign-in with one active role, prepared statements, streamed results read once by their own session, catalog listings scoped to the active role, Iceberg catalogs as databases with table DDL behind a privilege check, and Nova errors as gRPC statuses with `nova-*` metadata. MySQL wire stays in the 4406 proxy, which reaches the gateway over Flight SQL (ADR-003 addendum). See "Run the gateway" below. Not yet: gateway transactions over Flight SQL, the PostgreSQL policy and user stores |
+| `nova-iceberg-write` | Nova-internal Iceberg writes on iceberg-rust core types: snapshot producer, REST commit with outcome classification, durable intents, transaction coordinator (UNKNOWN_COMMIT reconciliation, recovery, orphan cleanup), distributed INSERT through Ballista, INSERT OVERWRITE, copy-on-write and merge-on-read DELETE/UPDATE (v3 deletion vectors, v2 position deletes), row lineage, binpack and sort (clustering) compaction (in process or on Ballista executors), manifest rewrite, delete-file compaction, row TTL, NDV statistics refresh (theta sketches in Puffin), table health (file sizes, deletes, manifests, planning time, snapshots, stream lag, recommended maintenance), the effective maintenance policy (Polaris policies within Nova safety floors), a durable maintenance scheduler (fenced leases, deduplication, compute-pool quotas), the maintenance service behind the maintenance statements (actions as jobs, dry runs, a policy-bound job runner, health rows, history), change publication for change-tracked tables (event files and appended-file records behind a digest in the snapshot summary, refused commits without a record, a fail-closed change reader with stale and broken-source detection; M5-001/002; snapshot expiry keeps every stream's offset and later history), with a chaos gate that runs all of it at once beside Nova and external writers and pinned long queries, under lost responses, dropped requests, races and hung committers (M4-010). Partitioned tables with any single-column transform (identity, bucket, truncate, year, month, day, hour), written into the default spec |
+| `nova-gateway` | Client protocols over `NovaSession` (ADR-003 D2): the Flight SQL endpoint and the `nova-gateway` process. Sign-in through an `Authenticator`, opaque expiring bearer tokens, one session per sign-in with one active role, prepared statements, streamed results read once by their own session, catalog listings scoped to the active role, Iceberg catalogs as databases with table DDL behind a privilege check, each table recorded in the engine object catalog (owner, comment, retention, dropped tables' metadata files) that `SHOW` reads, views with invoker rights recorded there and bound to their sources by object ID, `CREATE SCHEMA` and `DROP SCHEMA [RESTRICT | CASCADE]` with the schema's owner, comment and retention recorded, streams on change-tracked tables (bound to the source by object ID and table UUID, read under the source's policy without moving the offset, kept from snapshot expiry, `SHOW STREAMS` with state and lag; migration 0016), `INSERT [OVERWRITE] INTO` with `VALUES` or a query through the transaction coordinator, under the `insert` and `delete` privileges and the inserting role's read policy (one snapshot, a `rows_inserted` count), and Nova errors as gRPC statuses with `nova-*` metadata. MySQL wire stays in the 4406 proxy, which reaches the gateway over Flight SQL (ADR-003 addendum). See "Run the gateway" below. Not yet: gateway transactions over Flight SQL, `INSERT` that consumes a stream (moves its offset), `UPDATE`, `DELETE` and `MERGE` statements, the PostgreSQL policy and user stores |
 | `nova-policy` | The Nova policy engine (ADR-003 D1) as the planner's `PolicyProvider`: loads roles, role grants, privileges, and row access and masking policies from Nova governance statements (such as the Ranger migration plan), compiles each policy branch through the Nova planner, and answers table policies, role activation and the store revision. It also answers DDL privileges (`may`) from grants and object ownership, and serves `nova-gateway` when its configuration names a `governance` script. Not yet: the PostgreSQL policy store |
 | `nova-testkit` | Dev-only test support: Iceberg Java fixture manifests, the canonical row form shared with the Java reference reader, in-process Ballista clusters, distribution and secret-leak checks, Polaris + MinIO test stack access |
 
@@ -43,8 +43,15 @@ in one JSON file, kept outside Git with the deployment's other files:
       "maintenance_credential": "<client_id>:<client_secret>",
       "engine_db": "host=pg dbname=nova_engine user=nova_engine password=<secret>"}}],
   "assertion_keys": {"app-2026-12": "<standard base64 Ed25519 public key>"},
+  "policy_store": {"db": "host=meta dbname=nova_control user=nova_meta_maintenance password=<secret> sslmode=verify-full sslrootcert=/run/nova/meta-ca.crt",
+                   "epoch": "<metadata epoch>", "reconcile_secs": 60},
+  "pools": [{"name": "default", "max_concurrent": 16, "queue_len": 64, "queue_timeout_ms": 30000,
+             "memory_bytes": 2147483648, "spill_bytes": 17179869184},
+            {"name": "etl", "max_concurrent": 2, "memory_bytes": 8589934592,
+             "spill_bytes": 68719476736, "statement_timeout_ms": 3600000}],
   "users": [{"name": "alice", "roles": ["analyst"]},
-            {"name": "refresher", "kind": "service", "purposes": ["refresh"], "roles": ["analyst"]}],
+            {"name": "refresher", "kind": "service", "purposes": ["refresh"], "roles": ["analyst"],
+             "pool": "etl"}],
   "roles": [{"name": "analyst", "grants": [{"table": "nova.public.emp",
              "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}]},
             {"name": "builder", "grants": [{"table": "lake.sales.orders"}],
@@ -78,11 +85,13 @@ in one JSON file, kept outside Git with the deployment's other files:
   audit record.
 - Audit: one JSON object per line on stderr after `nova-gateway audit: `,
   for each sign-in, statement and session close. Fields: `ts_ms`, `event`
-  (`sign_in`, `statement`, `session_closed`), `outcome`, and where they
+  (`sign_in`, `statement`, `session_closed`), `outcome` (a statement stopped
+  before its rows were read is `cancelled`, with its `reason`), and where they
   apply `principal`, `role`, `session` (a random session ID, not the
   token), `nova_session`, `scv` and `purpose` (from the assertion),
   `method` (`basic` or `assertion`), `query_id`, `code` and `sqlstate` of a
-  failed statement, `duration_ms`, and `reason`, `kid` and `jti` of a
+  failed statement, `duration_ms`, `pool` (the session's workload pool),
+  and `reason`, `kid` and `jti` of a
   refused assertion. A record never holds a password, a token, an
   assertion, a statement's text or a value it reads.
 - `metrics_listen` serves Prometheus metrics at `GET /metrics` (text format
@@ -90,8 +99,14 @@ in one JSON file, kept outside Git with the deployment's other files:
   `nova_gateway_statement_errors_total{role,code}`, the latency histogram
   `nova_gateway_statement_seconds{role}` (until the result is ready to
   read), `nova_gateway_sign_ins_total{method,outcome}` and
-  `nova_gateway_sessions_active`. Labels are roles, error codes, methods and
-  outcomes only. The endpoint has no authentication, so only a loopback
+  `nova_gateway_sessions_active`,
+  `nova_gateway_statements_cancelled_total{reason}`, and per workload pool
+  `nova_gateway_pool_running{pool}`, `nova_gateway_pool_queued{pool}`,
+  `nova_gateway_pool_rejected_total{pool,reason}` (`queue_full`,
+  `queue_timeout`), `nova_gateway_pool_timeouts_total{pool}`,
+  `nova_gateway_pool_memory_bytes{pool}` and
+  `nova_gateway_pool_spill_bytes{pool}`. Labels are roles, error codes,
+  methods, outcomes and pools only. The endpoint has no authentication, so only a loopback
   address is accepted; scrape it through the host. Without the setting, no
   metrics endpoint listens.
 - `users` are the principals: `kind` is `user` (default) or `service`,
@@ -108,21 +123,29 @@ in one JSON file, kept outside Git with the deployment's other files:
   table-scoped storage credentials: the file holds the catalog credential
   and no storage key (`storage` takes only `s3.region`, `s3.endpoint` and
   `s3.path-style-access`). Each query binds the table's current snapshot
-  and current columns. A table
-  with a row filter or masks keeps the columns its policy was compiled
-  against, at gateway start or when first used. Once its columns differ
-  (an `ALTER`, even before any new commit), queries of it are refused
-  (`NOVA_PERMISSION_DENIED`) until the gateway restarts, so the policy
-  always applies to the columns it was checked against. A table with a
-  plain grant follows its current columns. `AT` and `BEFORE` read earlier
+  and current columns. A row filter or mask is compiled at gateway start
+  or when first used, and bound to the columns it reads by name and
+  Iceberg field ID. Other column changes do not affect it. A scan where a
+  bound column was renamed, dropped or re-added is refused
+  (`NOVA_PERMISSION_DENIED`), so a policy never moves onto another column,
+  and Nova's `ALTER TABLE` refuses to rename, drop or retype a bound
+  column (`NOVA_DEPENDENT_OBJECTS`). `AT` and `BEFORE` read earlier
   snapshots under the same policy; a point the table no longer holds is
   `NOVA_SNAPSHOT_EXPIRED`.
 - Table DDL (`CREATE`/`ALTER`/`DROP TABLE` in a catalog database) needs
   `ddl_credential`, the catalog principal it is sent as, and `engine_db`,
   the engine database whose commit gate `ALTER TABLE` takes so a schema
-  change never races a data commit; they come together. A role's
-  `privileges` grant `create` on `database.schema`, and `alter`, `drop` or
-  `ownership` on a table, which may not exist yet. Everything else is
+  change never races a data commit, and whose object catalog records each
+  table's owner (the creating role), `COMMENT`, `RETENTION` and, after
+  `DROP`, its last metadata file, which `UNDROP TABLE [RENAME TO]`
+  registers again while its `RETENTION` lasts (1 day without one); they come
+  together. Each table is created at its own location under `lake_root`. A table created
+  outside Nova is recorded on its first DDL statement, with no owner. A role's
+  `privileges` grant `create` on a database (`CREATE SCHEMA`) or on
+  `database.schema`, `drop` or `ownership` on a schema or a table, and
+  `alter`, `insert` or `delete` on a table; the schema or table may not
+  exist yet. `INSERT` needs `insert` on the table (or `ownership`), and
+  `INSERT OVERWRITE` also needs `delete`. Everything else is
   refused (`NOVA_PERMISSION_DENIED`) before the catalog is contacted. A
   database without `ddl_credential` takes no DDL.
 - Table maintenance (`ALTER TABLE t OPTIMIZE | EXPIRE SNAPSHOTS | REMOVE
@@ -138,6 +161,56 @@ in one JSON file, kept outside Git with the deployment's other files:
   the gateway process; each applies the table's maintenance policy and the
   safety floors. A database without `maintenance_credential` takes no
   maintenance.
+- `policy_store` (optional) is the Nova policy store's object ownership
+  ([POLICY_STORE.md](../docs/architecture/native-engine/POLICY_STORE.md)):
+  `db` reaches the metadata database as the ownership service on the
+  `nova_meta_maintenance` login, with `sslmode=verify-full` and
+  `sslrootcert`, and `epoch` is the deployment's active metadata epoch;
+  the store refuses any other epoch, and ownership changes wait while it is
+  in maintenance. With it, the gateway runs the ownership reconciler over
+  the object catalog at start and every `reconcile_secs` (default 60, 5 to
+  86400). Every database's `engine_db` must then be the same object
+  catalog. The owner the store records for a table or schema then holds
+  `ownership` on it (`alter`, `drop` and maintenance) alongside the
+  configured `privileges`; DDL fails with `NOVA_STORAGE_UNAVAILABLE` when
+  the store cannot answer.
+- `pools` (optional) are workload pools; a user's `pool` names one, and a
+  user without one, or a principal signed in by assertion and not listed,
+  is in `default`. Without `pools`, everyone shares a built-in `default`
+  (16 at once, 64 queued for up to 30 s, 2 GiB memory, 16 GiB spill, no
+  statement timeout); with them, one must be named `default`. A pool runs
+  at most `max_concurrent` statements (1 to 1024). A statement holds its
+  place from planning until its rows are read to the end, the client stops
+  reading or the session drops them; a session keeps at most 8 unread
+  results and drops the oldest first. Beyond that, a statement waits in a
+  queue of `queue_len` (default 0) for up to `queue_timeout_ms` (default
+  30000, at most an hour); a full queue or a wait that runs out is refused
+  with `NOVA_RESOURCE_EXHAUSTED`, which is retryable (gRPC `UNAVAILABLE`).
+  The pool's statements share `memory_bytes` (at least 16 MiB) and spill to
+  temporary files up to `spill_bytes` in total (0: no spilling); a
+  statement past either fails with `NOVA_RESOURCE_EXHAUSTED` and the
+  process keeps serving. A sort keeps a quarter of the pool's memory,
+  split over its partitions, to merge what it spilled. DataFusion's final
+  merge of a sort's partitions does not spill, so a pool needs headroom
+  for it: in tests a 16 MiB pool sorted 25 MiB by spilling with two
+  partitions, while with eight partitions 64 MiB was not enough. With
+  `statement_timeout_ms`, a statement still planning or with rows unread
+  that long after admission is stopped with `NOVA_QUERY_CANCELLED`. A
+  statement of one session waits for that session's previous one, so a
+  session whose unread result holds the pool's only place cannot run
+  another until it reads or drops it.
+- Cancelling: Flight SQL `CancelFlightInfo` (and the older `CancelQuery`
+  action) with a statement's `FlightInfo` cancels it from any session of
+  the same principal while its rows are kept or being read. Kept rows are
+  dropped at once; rows being read end at the next read with
+  `NOVA_QUERY_CANCELLED`; either way the statement's pool place is freed.
+  A statement of another principal, or one whose rows are all read, is
+  `NOT_FOUND`, so a handle reveals nothing. Closing a session cancels its
+  statements, and a client that goes away while its statement waits,
+  plans or streams stops it too. Each is audited as `statement` /
+  `cancelled` and counted, with the reason `client`, `session_closed`,
+  `timeout`, `evicted` (a session keeping more than 8 unread results) or
+  `disconnected`.
 - This static policy and principal list stand in for the Nova policy store
   and user store (W3).
 - The process prints `nova-gateway listening on <address>` once it accepts
@@ -273,3 +346,13 @@ Print coverage per family with:
 ```sh
 cargo test -p nova-sql --test it conformance_registry::coverage_report -- --nocapture
 ```
+
+The registry has no reason column, so these IDs record why they stay open
+here:
+
+- NSQL-NAME-003 (`A-W5`): creating a database is control-plane
+  provisioning, which does not exist yet.
+- NSQL-FN-006 (`A-W5`): the engine has no result cache, so there is no
+  reuse for a volatile function to disable. The case closes with the cache.
+- NSQL-VAL-007 (`frontend`, `A-W4`): the `AT`/`BEFORE` and `SAMPLE` halves
+  are checked on the plan; the `CHANGES` half waits for streams.

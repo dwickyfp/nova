@@ -164,6 +164,16 @@ pub struct History {
     pub runs: Vec<MaintenanceRun>,
 }
 
+/// The offsets of the streams on a table, which snapshot expiry keeps
+/// (with every later snapshot of `main`). Implemented by the engine object
+/// catalog; an error fails the expiry rather than expire unprotected.
+#[async_trait::async_trait]
+pub trait StreamOffsets: Send + Sync {
+    /// The offset of each live stream on the table with Iceberg UUID
+    /// `table_uuid`; `None` is an offset before the table's first snapshot.
+    async fn stream_offsets(&self, table_uuid: &str) -> Result<Vec<Option<i64>>>;
+}
+
 /// The maintenance service of one engine process.
 pub struct Maintenance {
     /// Commits as the maintenance principal.
@@ -174,6 +184,9 @@ pub struct Maintenance {
     pub scheduler: Arc<MaintenanceScheduler>,
     /// The pool jobs are queued in.
     pub pool: String,
+    /// Stream offsets that snapshot expiry keeps; `None` where no stream
+    /// can exist (no object catalog).
+    pub streams: Option<Arc<dyn StreamOffsets>>,
 }
 
 fn now_ms() -> i64 {
@@ -225,6 +238,12 @@ fn classify(e: Error) -> Failure {
     ) && !msg.to_lowercase().contains("conflict")
         && !msg.contains(crate::intent::GATE_BUSY)
         && !msg.contains(crate::intent::GATE_FROZEN)
+        // A commit whose gate lease ran out was fenced off; recovery owns
+        // that transaction and a new attempt starts afresh.
+        && !msg.contains(crate::intent::FENCED)
+        // Recovery took the transaction over mid-run (its intent moved on):
+        // recovery resolves that one, and a new attempt starts afresh.
+        && !msg.contains(crate::intent::STALE_INTENT)
     {
         Failure::Fail(e)
     } else {
@@ -339,6 +358,15 @@ impl Maintenance {
             }
             Bound::Expire(mut o) => {
                 o.dry_run = dry_run;
+                if let Some(streams) = &self.streams {
+                    let md = c.load(&crate::txn::parse_ident(table)?).await?;
+                    let md = md.metadata();
+                    for offset in streams.stream_offsets(&md.uuid().to_string()).await? {
+                        if let Some(id) = offset.or_else(|| crate::changes::main_root(md)) {
+                            o.consumer_snapshots.push(id);
+                        }
+                    }
+                }
                 to_json(&expire_snapshots(c, &self.pins, table, &o).await?)
             }
             Bound::Orphans(mut o) => {
@@ -526,6 +554,41 @@ pub async fn drain(m: &Maintenance, owner: &str) -> Result<Vec<crate::scheduler:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn commit_gate_contention_is_retried_and_bad_input_is_not() {
+        use super::{Failure, classify};
+        use crate::intent::{FENCED, GATE_BUSY, GATE_FROZEN, STALE_INTENT};
+        use crate::orphan::ORPHAN_ABORTED;
+        let e = |kind, msg: &str| Error::new(kind, msg.to_string());
+        for msg in [
+            format!("{FENCED}: transaction t no longer owns the dispatch on s.t"),
+            format!("{GATE_BUSY}: transaction t is committing to s.t"),
+            format!("{GATE_FROZEN}: s.t has an unresolved commit of transaction t"),
+            format!("{STALE_INTENT}: transaction t is no longer at version 2; reload it"),
+            "commit conflict on s.t".to_owned(),
+        ] {
+            assert!(
+                matches!(classify(e(ErrorKind::DataInvalid, &msg)), Failure::Retry(_)),
+                "{msg}"
+            );
+        }
+        assert!(matches!(
+            classify(e(ErrorKind::DataInvalid, "TARGET_FILE_SIZE is too small")),
+            Failure::Fail(_)
+        ));
+        assert!(matches!(
+            classify(e(
+                ErrorKind::DataInvalid,
+                &format!("{ORPHAN_ABORTED}: listing")
+            )),
+            Failure::Hold(_)
+        ));
+        assert!(matches!(
+            classify(e(ErrorKind::Unexpected, "connection reset")),
+            Failure::Retry(_)
+        ));
+    }
+
     use super::*;
     use crate::policy::{
         DataCompaction, MetadataCompaction, OrphanRemoval, PrefixMismatch, SnapshotExpiry, Source,

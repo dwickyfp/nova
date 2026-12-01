@@ -9,26 +9,36 @@
 //!   ([`PolicyProvider::may`](super::policy::PolicyProvider::may), which
 //!   denies by default). A refused role gets `NOVA_PERMISSION_DENIED` and
 //!   learns nothing about whether the object exists.
-//! - **Only what the hook can keep.** A clause the table format cannot hold
-//!   without the Nova object store (`OR REPLACE`, `AS query`, `DEFAULT`,
-//!   `PRIMARY KEY`, `CLUSTER BY`, `COMMENT`, `RETENTION`, `VARCHAR(n)`,
-//!   `VARIANT`) is `NOVA_FEATURE_UNSUPPORTED`; nothing is dropped silently.
+//! - **Only what the hook can keep.** A clause it does not serve yet (`OR
+//!   REPLACE`, `AS query`, `DEFAULT`, `PRIMARY KEY`, `CLUSTER BY`,
+//!   `VARCHAR(n)`, `VARIANT`) is `NOVA_FEATURE_UNSUPPORTED`; nothing is
+//!   dropped silently.
+//! - **Object properties.** `COMMENT` and `RETENTION` (whole days) on
+//!   `CREATE TABLE`, and `ALTER TABLE ... SET | UNSET` of them, go to the
+//!   hook with the creating role as the table's owner. The hook keeps them
+//!   in the Nova object catalog, and [`TableDdl::objects`] gives them back
+//!   to discovery.
 //! - **Type changes.** `SET DATA TYPE` accepts `INT` to `BIGINT`, `REAL` to
 //!   `DOUBLE` and wider `DECIMAL` precision at the same scale; any other
 //!   change is `NOVA_TYPE_MISMATCH` with a `CREATE TABLE ... AS SELECT` hint.
 //!
 //! `IF NOT EXISTS` on an existing table and `IF EXISTS` on a missing one do
 //! nothing and leave a notice ([`NovaSession::notice`](super::NovaSession::notice)).
+//!
+//! `UNDROP TABLE t [RENAME TO u]` needs `CREATE` on the schema it restores
+//! into, which must be the schema `t` was dropped from; the hook restores
+//! the most recently dropped `t` while its `RETENTION` lasts.
 //! Each statement is one catalog commit.
 
 use std::fmt::Debug;
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use datafusion::common::TableReference;
 
 use crate::ast::{
     Alter, AlterAction, ColumnChange, ColumnDef, Create, CreateBody, Drop, DropBehavior,
-    ObjectKind, PartitionTransform, TableAction,
+    DurationUnit, ObjectKind, PartitionTransform, Property, PropertyValue, TableAction,
 };
 use crate::error::{ErrorCode, NovaError, Result};
 use crate::types::NovaType;
@@ -59,6 +69,53 @@ pub enum Partition {
 pub struct NewTable {
     pub columns: Vec<NewColumn>,
     pub partition_by: Vec<Partition>,
+    /// The role that creates the table, filled in by the session.
+    pub owner_role: Option<String>,
+    pub comment: Option<String>,
+    /// The time travel and undrop window, in days.
+    pub retention_days: Option<u32>,
+}
+
+/// `ALTER TABLE ... SET | UNSET` of object properties; `None` leaves one
+/// as it is, `Some(None)` unsets it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PropertyChanges {
+    pub comment: Option<Option<String>>,
+    pub retention_days: Option<Option<u32>>,
+}
+
+/// What the object catalog records about a table, view or schema, for
+/// discovery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectInfo {
+    pub schema: String,
+    /// The object's name; a schema's own name for a schema.
+    pub name: String,
+    /// `None` when Nova did not see the object's creation.
+    pub owner_role: Option<String>,
+    pub created_at: Option<SystemTime>,
+    pub comment: Option<String>,
+    pub kind: RecordKind,
+}
+
+/// The kind of a recorded object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordKind {
+    Table,
+    View,
+    Schema,
+    Stream,
+}
+
+/// A schema `CREATE SCHEMA` defines.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NewSchema {
+    /// The creating role.
+    pub owner_role: Option<String>,
+    pub comment: Option<String>,
+    /// Days a dropped table of the schema can be restored, for tables
+    /// without their own `RETENTION`.
+    pub retention_days: Option<u32>,
 }
 
 /// One `ALTER TABLE` change.
@@ -77,6 +134,16 @@ pub enum TableChange {
         to: NovaType,
     },
     DropNotNull(String),
+    /// Object properties; the table's columns do not change.
+    SetProperties(PropertyChanges),
+}
+
+/// What a `CREATE` left besides the new object: a warning the statement
+/// returns with its result, for example that the new object's ownership
+/// grant is pending.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Created {
+    pub warning: Option<String>,
 }
 
 /// Carries out table DDL in the store that holds the tables. The session
@@ -84,14 +151,166 @@ pub enum TableChange {
 #[async_trait]
 pub trait TableDdl: Debug + Send + Sync {
     /// Creates `table`; `NOVA_OBJECT_EXISTS` if it exists.
-    async fn create_table(&self, table: &TableReference, definition: &NewTable) -> Result<()>;
+    async fn create_table(&self, table: &TableReference, definition: &NewTable) -> Result<Created>;
 
     /// Changes `table`; `NOVA_OBJECT_NOT_FOUND` if it does not exist, and
     /// `NOVA_COLUMN_NOT_FOUND` for a column it does not have.
     async fn alter_table(&self, table: &TableReference, change: &TableChange) -> Result<()>;
 
-    /// Drops `table`; `NOVA_OBJECT_NOT_FOUND` if it does not exist.
-    async fn drop_table(&self, table: &TableReference) -> Result<()>;
+    /// Drops `table`; `NOVA_OBJECT_NOT_FOUND` if it does not exist. Views
+    /// that read it are `NOVA_DEPENDENT_OBJECTS` unless `cascade`, which
+    /// drops them in the same metadata commit.
+    async fn drop_table(&self, table: &TableReference, cascade: bool) -> Result<()>;
+
+    /// The object IDs of `objects` (tables or views), recording a table that
+    /// has no record yet. `NOVA_OBJECT_NOT_FOUND` for one that does not exist.
+    async fn object_ids(&self, objects: &[TableReference]) -> Result<Vec<String>> {
+        let _ = objects;
+        Err(unsupported("CREATE VIEW"))
+    }
+
+    /// Records the view `view`; `NOVA_OBJECT_EXISTS` if the name is taken.
+    async fn create_view(&self, view: &TableReference, new: &super::views::NewView) -> Result<()> {
+        let _ = (view, new);
+        Err(unsupported("CREATE VIEW"))
+    }
+
+    /// Replaces the table `table` with a new, empty one made from
+    /// `definition`, in one metadata commit: the new table has its own
+    /// object ID and location, and the old one is dropped (restorable with
+    /// `UNDROP TABLE ... RENAME TO` within its retention). A reader sees the
+    /// old or the new table. Views that read the old table are
+    /// `NOVA_DEPENDENT_OBJECTS`; `NOVA_OBJECT_NOT_FOUND` if there is no
+    /// table of the name.
+    async fn replace_table(
+        &self,
+        table: &TableReference,
+        definition: &NewTable,
+    ) -> Result<Created> {
+        let _ = (table, definition);
+        Err(unsupported("CREATE OR REPLACE TABLE"))
+    }
+
+    /// Replaces the live view `view` with `new` in one metadata commit: it
+    /// keeps its object ID, so its grants, owner and the views that read
+    /// it stay bound. `NOVA_OBJECT_NOT_FOUND` if no view has the name.
+    async fn replace_view(&self, view: &TableReference, new: &super::views::NewView) -> Result<()> {
+        let _ = (view, new);
+        Err(unsupported("CREATE OR REPLACE VIEW"))
+    }
+
+    /// The view named `name`, if there is one.
+    async fn view(&self, name: &TableReference) -> Result<Option<super::views::ViewDefinition>> {
+        let _ = name;
+        Ok(None)
+    }
+
+    /// Drops `view` (`cascade`: and the views that read it).
+    async fn drop_view(&self, view: &TableReference, cascade: bool) -> Result<()> {
+        let _ = (view, cascade);
+        Err(unsupported("DROP VIEW"))
+    }
+
+    /// Marks the view with object ID `id` invalid, for `reason`.
+    async fn invalidate_view(&self, id: &str, reason: &str) -> Result<()> {
+        let _ = (id, reason);
+        Ok(())
+    }
+
+    /// Restores the most recently dropped table named `table` as `target`
+    /// (`table` itself without `RENAME TO`) while it is inside its retention
+    /// window. `NOVA_OBJECT_NOT_FOUND` when no dropped table of that name
+    /// can be restored; `NOVA_OBJECT_EXISTS` when `target` is taken.
+    async fn undrop_table(&self, table: &TableReference, target: &TableReference) -> Result<()> {
+        let _ = (table, target);
+        Err(unsupported("UNDROP TABLE"))
+    }
+
+    /// Creates schema `schema` of `database`; `NOVA_OBJECT_EXISTS` if it
+    /// exists.
+    async fn create_schema(
+        &self,
+        database: &str,
+        schema: &str,
+        new: &NewSchema,
+    ) -> Result<Created> {
+        let _ = (database, schema, new);
+        Err(unsupported("CREATE SCHEMA"))
+    }
+
+    /// Drops schema `schema` of `database`; `NOVA_OBJECT_NOT_FOUND` if it
+    /// does not exist. While it holds a table or view that is
+    /// `NOVA_DEPENDENT_OBJECTS`, unless `cascade`, which drops them (and the
+    /// views elsewhere that read them) as `DROP TABLE` and `DROP VIEW` do.
+    async fn drop_schema(&self, database: &str, schema: &str, cascade: bool) -> Result<()> {
+        let _ = (database, schema, cascade);
+        Err(unsupported("DROP SCHEMA"))
+    }
+
+    /// The recorded tables of `database`. A table without a record is
+    /// absent; its owner, creation time and comment read as `NULL`.
+    async fn objects(&self, database: &str) -> Result<Vec<ObjectInfo>> {
+        let _ = database;
+        Ok(vec![])
+    }
+
+    /// Records the stream `stream` on `new.source`, starting after the
+    /// source's current snapshot or the one `new.at` names. With `replace`
+    /// the live stream of the name is dropped in the same metadata commit.
+    /// `NOVA_OBJECT_EXISTS` if the name is taken (without `replace`).
+    async fn create_stream(
+        &self,
+        stream: &TableReference,
+        new: &super::streams::NewStream,
+        replace: bool,
+    ) -> Result<()> {
+        let _ = (stream, new, replace);
+        Err(unsupported("CREATE STREAM"))
+    }
+
+    /// The stream named `name`, if there is one.
+    async fn stream(
+        &self,
+        name: &TableReference,
+    ) -> Result<Option<super::streams::StreamDefinition>> {
+        let _ = name;
+        Ok(None)
+    }
+
+    /// The changes `stream` returns now, after its offset, with the source's
+    /// columns then the `nova$` event columns. Reading never moves the
+    /// offset. A stream whose history is gone or whose source was dropped
+    /// is `NOVA_STREAM_STALE`.
+    async fn stream_rows(
+        &self,
+        stream: &super::streams::StreamDefinition,
+    ) -> Result<std::sync::Arc<dyn datafusion::catalog::TableProvider>> {
+        let _ = stream;
+        Err(unsupported("reading a stream"))
+    }
+
+    /// The state of the live streams of `database` (only `name` when
+    /// given), for `SHOW STREAMS` and `DESCRIBE STREAM`.
+    async fn stream_status(
+        &self,
+        database: &str,
+        name: Option<&TableReference>,
+    ) -> Result<Vec<super::streams::StreamStatus>> {
+        let _ = (database, name);
+        Ok(vec![])
+    }
+
+    /// Drops `stream`; `NOVA_OBJECT_NOT_FOUND` if no stream has the name.
+    async fn drop_stream(&self, stream: &TableReference) -> Result<()> {
+        let _ = stream;
+        Err(unsupported("DROP STREAM"))
+    }
+
+    /// Sets (`Some`) or unsets (`None`) the comment of `stream`.
+    async fn comment_stream(&self, stream: &TableReference, comment: Option<String>) -> Result<()> {
+        let _ = (stream, comment);
+        Err(unsupported("ALTER STREAM"))
+    }
 }
 
 /// A table DDL statement, checked and ready for the hook.
@@ -99,6 +318,8 @@ pub trait TableDdl: Debug + Send + Sync {
 pub(crate) enum Planned {
     Create {
         if_not_exists: bool,
+        /// `OR REPLACE`: an existing table of the name is replaced.
+        or_replace: bool,
         definition: NewTable,
     },
     Alter {
@@ -107,7 +328,59 @@ pub(crate) enum Planned {
     },
     Drop {
         if_exists: bool,
+        cascade: bool,
+        view: bool,
     },
+}
+
+/// `CREATE SCHEMA`'s properties: `COMMENT` and `RETENTION`.
+pub(crate) fn schema_properties(properties: &[Property]) -> Result<NewSchema> {
+    let p = table_properties(properties).map_err(|e| {
+        if e.code == ErrorCode::FeatureUnsupported {
+            unsupported(
+                &e.message
+                    .replace("the table property", "the schema property")
+                    .replace(" is not served yet", ""),
+            )
+        } else {
+            e
+        }
+    })?;
+    Ok(NewSchema {
+        owner_role: None,
+        comment: p.comment.flatten(),
+        retention_days: p.retention_days.flatten(),
+    })
+}
+
+/// `COMMENT` and `RETENTION`, the object properties a table takes.
+fn table_properties(properties: &[Property]) -> Result<PropertyChanges> {
+    let mut out = PropertyChanges::default();
+    for p in properties {
+        match (p.key.as_str(), &p.value) {
+            ("COMMENT", PropertyValue::String(c)) => out.comment = Some(Some(c.clone())),
+            ("RETENTION", PropertyValue::Duration(d)) => {
+                let days = match d.unit {
+                    DurationUnit::Day => Some(d.amount),
+                    DurationUnit::Hour if d.amount % 24 == 0 => Some(d.amount / 24),
+                    _ => None,
+                }
+                .filter(|_| !d.negative)
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| i32::try_from(*n).is_ok());
+                let Some(days) = days else {
+                    return Err(NovaError::new(
+                        ErrorCode::InvalidProperty,
+                        format!("RETENTION = {d} is not a whole number of days"),
+                    )
+                    .with_hint("write it in days, like RETENTION = 7 DAYS"));
+                };
+                out.retention_days = Some(Some(days));
+            }
+            (key, _) => return Err(unsupported(&format!("the table property {key}"))),
+        }
+    }
+    Ok(out)
 }
 
 fn unsupported(what: &str) -> NovaError {
@@ -177,9 +450,6 @@ pub(crate) fn plan_create(c: &Create) -> Result<Planned> {
             c.kind().keywords().join(" ")
         )));
     };
-    if c.or_replace {
-        return Err(unsupported("CREATE OR REPLACE TABLE"));
-    }
     if t.as_query.is_some() {
         return Err(unsupported("CREATE TABLE ... AS SELECT"));
     }
@@ -189,9 +459,7 @@ pub(crate) fn plan_create(c: &Create) -> Result<Planned> {
     if !t.cluster_by.is_empty() {
         return Err(unsupported("CLUSTER BY"));
     }
-    if let Some(p) = t.properties.first() {
-        return Err(unsupported(&format!("the table property {}", p.key)));
-    }
+    let properties = table_properties(&t.properties)?;
     if t.columns.is_empty() {
         return Err(NovaError::new(
             ErrorCode::SyntaxError,
@@ -229,9 +497,13 @@ pub(crate) fn plan_create(c: &Create) -> Result<Planned> {
     }
     Ok(Planned::Create {
         if_not_exists: c.if_not_exists,
+        or_replace: c.or_replace,
         definition: NewTable {
             columns,
             partition_by,
+            owner_role: None,
+            comment: properties.comment.flatten(),
+            retention_days: properties.retention_days.flatten(),
         },
     })
 }
@@ -287,8 +559,17 @@ pub(crate) fn plan_alter(a: &Alter, current: Option<&NovaType>) -> Result<Planne
             return Err(unsupported("partition evolution through ALTER TABLE"));
         }
         AlterAction::RenameTo(_) => return Err(unsupported("ALTER TABLE ... RENAME TO")),
-        AlterAction::Set(_) | AlterAction::Unset(_) => {
-            return Err(unsupported("table properties"));
+        AlterAction::Set(properties) => TableChange::SetProperties(table_properties(properties)?),
+        AlterAction::Unset(keys) => {
+            let mut out = PropertyChanges::default();
+            for key in keys {
+                match key.to_uppercase().as_str() {
+                    "COMMENT" => out.comment = Some(None),
+                    "RETENTION" => out.retention_days = Some(None),
+                    other => return Err(unsupported(&format!("the table property {other}"))),
+                }
+            }
+            TableChange::SetProperties(out)
         }
         _ => return Err(unsupported("this ALTER TABLE action")),
     };
@@ -328,20 +609,17 @@ fn promotable(column: &str, from: &NovaType, to: &NovaType) -> Result<()> {
     .with_hint("only INT to BIGINT, REAL to DOUBLE and wider DECIMAL precision change in place; use CREATE TABLE ... AS SELECT for others"))
 }
 
-/// Checks `DROP TABLE`.
+/// Checks `DROP TABLE | VIEW [CASCADE | RESTRICT]`; RESTRICT is the default.
 pub(crate) fn plan_drop(d: &Drop) -> Result<Planned> {
-    if d.kind != ObjectKind::Table {
+    if !matches!(d.kind, ObjectKind::Table | ObjectKind::View) {
         return Err(unsupported(&format!(
             "DROP {}",
             d.kind.keywords().join(" ")
         )));
     }
-    if d.behavior == Some(DropBehavior::Cascade) {
-        // No object depends on a table yet, but CASCADE must drop
-        // dependents in the same commit; it waits for views.
-        return Err(unsupported("DROP TABLE ... CASCADE"));
-    }
     Ok(Planned::Drop {
         if_exists: d.if_exists,
+        cascade: d.behavior == Some(DropBehavior::Cascade),
+        view: d.kind == ObjectKind::View,
     })
 }

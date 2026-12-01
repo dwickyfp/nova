@@ -126,6 +126,24 @@ Decision Q5: a policy body is one top-level `CASE` whose branches test only
 - Roles are identifiers, bound and checked at `CREATE`. A missing role is
   `NOVA_OBJECT_NOT_FOUND`.
 - One row access policy per table in v1.x.
+- A policy stays on the columns it was attached to. Applies to row access
+  and masking policies:
+  - `ALTER TABLE ... RENAME COLUMN`, `DROP COLUMN` or `ALTER COLUMN ... SET
+    DATA TYPE` on an attached column fails with `NOVA_DEPENDENT_OBJECTS`.
+    Detach the policy first. Other column changes (`NOT NULL`, `DEFAULT`,
+    `COMMENT`, setting or unsetting the masking policy) are not affected.
+  - A time-travel read (`AT` or `BEFORE`) of a snapshot that predates an
+    attached column is refused with `NOVA_PERMISSION_DENIED`.
+  - The Nova policy engine records each attached column with its Iceberg
+    field ID. If another writer changes the table so that the name no longer
+    holds that column, reads of the table fail with
+    `NOVA_PERMISSION_DENIED`. A table without field IDs is matched by name.
+  - A policy never applies to a different column that took the attached
+    column's name.
+  - A table re-created or undropped under a policed table's name has new
+    field IDs. Reads of it are refused until the policy is attached to it
+    again.
+  - Policies following a renamed column is a later extension.
 
 ## 4. Masking policy `[v1.x]`
 

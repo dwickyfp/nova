@@ -29,6 +29,7 @@ impl PolicyProvider for Grants {
             ("analyst", "nova.public.emp") => Ok(TablePolicy {
                 row_filter: None,
                 column_masks: vec![("salary".into(), lit(ScalarValue::Null))],
+                bound: vec![],
             }),
             ("broken", _) => Err(NovaError::new(
                 ErrorCode::StorageUnavailable,

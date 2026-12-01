@@ -109,6 +109,7 @@ jobs:
               "tests/integration/test_metadata_viz.py",
               "tests/integration/test_metadata_viz_assets.py",
               "tests/integration/test_metadata_nova_users.py",
+              "tests/integration/test_metadata_policy_ownership.py",
               "tests/integration/test_metadata_workspace_objects.py",
               "tests/integration/test_metadata_workspace_files.py",
               "tests/integration/test_metadata_workspace_service.py",
@@ -444,7 +445,9 @@ jobs:
           ./bootstrap.sh
 
       - name: Ignored gates (fixtures and stacks)
-        run: cargo test --workspace --locked -- --ignored --test-threads=1
+        # policy_store:: needs the metadata PG17 fixture and runs in the
+        # "Engine policy store (PostgreSQL 17)" job.
+        run: "cargo test --workspace --locked -- --ignored --test-threads=1 --skip policy_store::"
 
       # A stack that never started has no .env; there is nothing to remove.
       - name: Tear down the test stack
@@ -456,6 +459,69 @@ jobs:
         if: always()
         working-directory: engine/catalog-stack
         run: if [ -f .env ]; then docker compose down -v; fi
+
+  engine-policy-store:
+    # The gateway's policy store client against PostgreSQL 17 with the Nova
+    # metadata schema (docs/architecture/native-engine/POLICY_STORE.md): the
+    # metadata job's disposable TLS fixture, a deployment migrated and
+    # activated by engine/scripts/policy-store-pg17.py, and the ignored
+    # tests in nova-gateway tests/it/policy_store.rs. Secrets are generated
+    # per run and never printed.
+    name: Engine policy store (PostgreSQL 17)
+    needs: [changes]
+    if: needs.changes.outputs.engine == 'true' && needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --locked
+      - name: Install the pinned Rust toolchain
+        working-directory: engine
+        run: rustup toolchain install
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+          key: policy-store
+      - name: Build the gateway tests
+        id: build
+        working-directory: engine
+        run: |
+          binary=$(cargo test -p nova-gateway --test it --locked --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "it" and .executable != null) | .executable' \
+            | grep '/it-' | tail -1)
+          test -x "$binary"
+          echo "binary=$binary" >> "$GITHUB_OUTPUT"
+      - name: Build pinned metadata test runtime and transaction pooler
+        timeout-minutes: 8
+        run: docker build -f docker/metadata-test.Dockerfile -t nova-metadata-test:ci .
+      - name: Prepare private TLS fixture
+        working-directory: backend
+        run: uv run python tests/integration/prepare_metadata_fixture.py "$RUNNER_TEMP/nova-metadata-pg"
+      - name: Start disposable PostgreSQL
+        run: |
+          docker compose ls
+          docker ps --format '{{.Names}}'
+          docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" up -d --wait
+      - name: Policy store tests
+        working-directory: backend
+        env:
+          BINARY: ${{ steps.build.outputs.binary }}
+        run: |
+          NOVA_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
+          export NOVA_TEST_METADATA_ADMIN_DSN NOVA_TEST_METADATA_DISPOSABLE=acknowledged
+          uv run python ../engine/scripts/policy-store-pg17.py "$BINARY"
+      - name: Tear down PostgreSQL
+        if: always()
+        run: docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" down -v || true
 
   engine-catalog:
     # The production-shaped catalog (engine/catalog-stack): Polaris on
@@ -611,10 +677,22 @@ jobs:
         run: uv sync --locked
 
       - name: End-to-end tests
+        id: gateway-e2e
         working-directory: backend
         env:
           NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          # Each test's gateway log: timestamped audit records, no secrets.
+          NOVA_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
         run: uv run pytest tests/integration/test_nova_gateway_e2e.py -m gateway -v -rs
+
+      - name: Upload the gateway logs
+        if: failure() && steps.gateway-e2e.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gateway-e2e-logs
+          path: ${{ runner.temp }}/gateway-logs
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Policy equivalence (Ranger's policy engine against nova-policy)
         working-directory: backend

@@ -9,7 +9,11 @@
 //! compiled when the table is first seen: at start for Parquet tables and
 //! catalog tables that exist then (a policy that does not compile stops the
 //! start), otherwise on the first read, where one that does not compile
-//! refuses the table. The table then keeps those columns ([`Pins`]).
+//! refuses the table. A compiled policy is bound to the columns it reads by
+//! name and Iceberg field ID (`TablePolicy::bound`): the table keeps its
+//! current columns, a scan where a bound column was renamed, dropped or
+//! re-added is refused, and `ALTER TABLE` refuses to rename, drop or retype
+//! a column a grant's policy reads.
 //!
 //! [`config`]: crate::config
 
@@ -31,14 +35,14 @@ use nova_iceberg::StorageProfiles;
 use nova_policy::{Governance, NovaPolicy};
 use nova_sql::error::{ErrorCode, NovaError, Result as NovaResult};
 use nova_sql::plan::NovaSession;
-use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
+use nova_sql::plan::policy::{BoundColumn, PolicyProvider, Privilege, Securable, TablePolicy};
 use sha2::{Digest, Sha256};
 
 use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
 use crate::auth::{Authenticator, Principal};
 use crate::config::{GatewayConfig, hex};
 use crate::iceberg_source::{
-    IcebergDatabase, IcebergDdl, IcebergHistory, IcebergMaintenance, IcebergSource, Pins,
+    IcebergDatabase, IcebergDdl, IcebergHistory, IcebergMaintenance, IcebergSource, Readable,
     profile_name, read_profile,
 };
 use crate::sessions::SessionFactory;
@@ -63,7 +67,7 @@ pub struct StaticPolicy {
     grants: BTreeMap<String, BTreeMap<String, Grant>>,
     /// Compiled policies, by role and table.
     compiled: Mutex<HashMap<(String, String), TablePolicy>>,
-    pins: Arc<Pins>,
+    readable: Arc<Readable>,
     probe: SessionContext,
     /// Role name to (privilege, `database.schema` or full table name).
     privileges: BTreeMap<String, BTreeSet<(Privilege, String)>>,
@@ -88,12 +92,13 @@ fn cannot_apply(table: &str) -> NovaError {
 }
 
 impl StaticPolicy {
-    /// Compiles `role`'s grant on `table` against the table's pinned
-    /// columns. The error names the role, the table and what failed.
+    /// Compiles `role`'s grant on `table` against the table's current
+    /// columns, bound to the columns it reads. The error names the role, the
+    /// table and what failed.
     fn compile(&self, role: &str, table: &str, grant: &Grant) -> Result<TablePolicy, String> {
         let columns = self
-            .pins
-            .get(table)
+            .readable
+            .columns(table)
             .ok_or_else(|| format!("table {table} has not been seen"))?;
         let schema = DFSchema::try_from(columns.as_ref().clone())
             .map_err(|_| format!("table {table} has no usable schema"))?;
@@ -115,11 +120,45 @@ impl StaticPolicy {
             }
             column_masks.push((column.clone(), compile("mask", sql)?));
         }
+        let mut read: BTreeSet<String> = column_masks.iter().map(|(c, _)| c.clone()).collect();
+        for e in row_filter.iter().chain(column_masks.iter().map(|(_, e)| e)) {
+            read.extend(e.column_refs().into_iter().map(|c| c.name.clone()));
+        }
+        let bound = read
+            .iter()
+            .map(|c| {
+                columns
+                    .field_with_name(c)
+                    .map(BoundColumn::of)
+                    .map_err(|_| format!("table {table} has no column {c}"))
+            })
+            .collect::<Result<_, String>>()?;
         Ok(TablePolicy {
             row_filter,
             column_masks,
+            bound,
         })
     }
+}
+
+/// Every word of `sql` as a name would resolve (unquoted ones lowercased):
+/// a superset of the columns it reads.
+fn words(sql: &str) -> Vec<String> {
+    use datafusion::sql::sqlparser::dialect::GenericDialect;
+    use datafusion::sql::sqlparser::tokenizer::{Token, Tokenizer};
+    Tokenizer::new(&GenericDialect {}, sql)
+        .tokenize()
+        .map(|tokens| {
+            tokens
+                .into_iter()
+                .filter_map(|t| match t {
+                    Token::Word(w) if w.quote_style.is_some() => Some(w.value),
+                    Token::Word(w) => Some(w.value.to_lowercase()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 impl PolicyProvider for StaticPolicy {
@@ -164,8 +203,38 @@ impl PolicyProvider for StaticPolicy {
         Ok(self.revision.clone())
     }
 
+    /// Every column any role's row filter or masks on `table` read or
+    /// replace, as compiled against the table's current columns; a grant
+    /// not compiled yet is compiled now.
+    fn bound_columns(&self, table: &TableReference) -> NovaResult<Vec<String>> {
+        let name = table.to_string();
+        let mut columns = BTreeSet::new();
+        for (role, by_table) in &self.grants {
+            let Some(grant) = by_table.get(&name).filter(|g| !g.is_plain()) else {
+                continue;
+            };
+            // A grant that no longer compiles (its table is refused on read)
+            // guards every name its SQL mentions.
+            match self.table_policy(table, role) {
+                Ok(p) => columns.extend(p.bound.into_iter().map(|b| b.name)),
+                Err(_) => {
+                    columns.extend(grant.masks.iter().map(|(c, _)| c.clone()));
+                    for sql in grant
+                        .row_filter
+                        .iter()
+                        .chain(grant.masks.iter().map(|(_, e)| e))
+                    {
+                        columns.extend(words(sql));
+                    }
+                }
+            }
+        }
+        Ok(columns.into_iter().collect())
+    }
+
     fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> NovaResult<bool> {
         let on = match object {
+            Securable::Database(database) => database.clone(),
             Securable::Schema { database, schema } => format!("{database}.{schema}"),
             Securable::Table(t) => t.to_string(),
         };
@@ -223,6 +292,9 @@ pub struct Built {
     pub policy: Arc<dyn PolicyProvider>,
     /// The configured principals: kind, purposes and whether enabled.
     pub principals: Arc<dyn PrincipalStore>,
+    /// The policy store's object ownership, with `policy_store`; `None`
+    /// without a policy database.
+    pub ownership: Option<Arc<dyn nova_policy::ownership::OwnershipStore>>,
 }
 
 /// Opens the Parquet tables, connects to the catalog databases and
@@ -261,6 +333,8 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                     "create" => Privilege::Create,
                     "alter" => Privilege::Alter,
                     "drop" => Privilege::Drop,
+                    "insert" => Privilege::Insert,
+                    "delete" => Privilege::Delete,
                     _ => Privilege::Ownership,
                 };
                 (privilege, p.on.clone())
@@ -279,7 +353,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         }
         None => None,
     };
-    let pins = Arc::new(match &governance {
+    let readable = Arc::new(match &governance {
         // Listings open only tables some role of the script may read.
         Some(g) => {
             let governed = g
@@ -288,7 +362,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                 .map(|(d, s, t)| format!("{d}.{s}.{t}"))
                 .collect();
             let readable = g.clone();
-            Pins::granting(
+            Readable::granting(
                 Arc::new(
                     move |table: &str| match table.split('.').collect::<Vec<_>>()[..] {
                         [d, s, t] => readable.readable_by_any_role(&(d.into(), s.into(), t.into())),
@@ -298,7 +372,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                 governed,
             )
         }
-        None => Pins::new(granted, governed),
+        None => Readable::new(granted, governed),
     });
 
     let mut tables: BTreeMap<String, Arc<dyn TableProvider>> = BTreeMap::new();
@@ -307,7 +381,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         let table = parquet_table(&probe, &t.parquet.to_string_lossy())
             .await
             .map_err(|_| format!("table {} cannot be opened", t.name))?;
-        pins.check(&t.name, &table.schema());
+        readable.see(&t.name, &table.schema());
         tables.insert(t.name.clone(), table);
     }
 
@@ -316,16 +390,20 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         profiles = profiles.with_profile(profile_name(&d.name), read_profile(d));
     }
     let profiles = Arc::new(profiles);
+    let ownership = crate::ownership::open(config)?;
     let mut sources: BTreeMap<String, Arc<IcebergSource>> = BTreeMap::new();
     for d in &config.databases {
-        let source = Arc::new(IcebergSource::connect(d, profiles.clone(), pins.clone()).await?);
+        let source = Arc::new(
+            IcebergSource::connect(d, profiles.clone(), readable.clone(), ownership.clone())
+                .await?,
+        );
         sources.insert(d.name.clone(), source);
     }
     // Catalog tables with a policy that exist now are seen now, so a policy
     // that does not compile stops the start.
     for table in grants.values().flat_map(|g| g.keys()) {
         let parts: Vec<&str> = table.split('.').collect();
-        if let (true, Some(source)) = (pins.governs(table), sources.get(parts[0])) {
+        if let (true, Some(source)) = (readable.governs(table), sources.get(parts[0])) {
             let catalog = IcebergDatabase(source.clone());
             if let Some(schema) = catalog.schema(parts[1]) {
                 schema
@@ -366,7 +444,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
     let policy = Arc::new(StaticPolicy {
         grants,
         compiled: Mutex::new(HashMap::new()),
-        pins: pins.clone(),
+        readable: readable.clone(),
         probe,
         privileges,
         principals,
@@ -375,7 +453,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
     });
     for (role, by_table) in &policy.grants {
         for (table, grant) in by_table {
-            if !grant.is_plain() && pins.get(table).is_some() {
+            if !grant.is_plain() && readable.columns(table).is_some() {
                 policy.compile(role, table, grant)?;
             }
         }
@@ -446,6 +524,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         session.set_time_travel(Arc::new(IcebergHistory));
         if let Some(ddl) = &ddl {
             session.set_table_ddl(ddl.clone());
+            session.set_table_write(ddl.clone());
         }
         if let Some(m) = &maintenance {
             session.set_table_maintenance(m.clone());
@@ -472,6 +551,13 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         }
         None => policy.clone(),
     };
+    // With the policy store, an object's owner there holds OWNERSHIP on it,
+    // besides what the policy grants.
+    let ownership = crate::ownership::open(config)?;
+    let provider = match &ownership {
+        Some(store) => crate::ownership::with_store_owners(provider, store.clone(), config).await?,
+        None => provider,
+    };
     let session_policy = provider.clone();
     let factory: Arc<SessionFactory> = Arc::new(move |_: &Principal| {
         let mut session = open();
@@ -484,6 +570,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         factory,
         policy: provider,
         principals: policy,
+        ownership,
     })
 }
 

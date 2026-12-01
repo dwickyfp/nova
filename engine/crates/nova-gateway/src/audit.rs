@@ -49,6 +49,12 @@ pub struct AuditRecord<'a> {
     pub sqlstate: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<&'a str>,
+    /// An engine object, by its object catalog ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub object: Option<&'a str>,
+    /// The workload pool a statement ran in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pool: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kid: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]

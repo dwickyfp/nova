@@ -60,6 +60,65 @@ pub struct GatewayConfig {
     /// key. Without them, assertion sign-in is refused.
     #[serde(default)]
     pub assertion_keys: BTreeMap<String, String>,
+    /// The Nova policy store (POLICY_STORE.md): object ownership. With it,
+    /// the gateway grants each new object's owner there and runs the
+    /// ownership reconciler over the object catalog.
+    #[serde(default)]
+    pub policy_store: Option<PolicyStoreConfig>,
+    /// Workload pools (M6-003). Without them every user is in a built-in
+    /// `default` pool; with them, one must be named `default`.
+    #[serde(default)]
+    pub pools: Vec<PoolConfig>,
+}
+
+/// A workload pool: how many statements of its users run at once, how many
+/// wait and for how long, and the memory, spill space and time they get.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct PoolConfig {
+    pub name: String,
+    /// Statements running at once (1 to 1024).
+    pub max_concurrent: u32,
+    /// Statements waiting for a place, beyond which a statement is refused.
+    #[serde(default)]
+    pub queue_len: u32,
+    /// How long a statement waits for a place before it is refused.
+    #[serde(default = "default_queue_timeout_ms")]
+    pub queue_timeout_ms: u64,
+    /// Memory the pool's running statements share (at least 16 MiB); a
+    /// statement spills or fails past it.
+    pub memory_bytes: u64,
+    /// Spill file space the pool's statements share; 0 disables spilling.
+    #[serde(default)]
+    pub spill_bytes: u64,
+    /// Stops a statement still planning or producing rows after this long;
+    /// 0 for no limit.
+    #[serde(default)]
+    pub statement_timeout_ms: u64,
+}
+
+fn default_queue_timeout_ms() -> u64 {
+    30_000
+}
+
+/// The policy store in the Nova metadata database, reached as the
+/// ownership service.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyStoreConfig {
+    /// libpq `key=value` settings for the `nova_meta_maintenance` login,
+    /// with `sslmode=verify-full` and `sslrootcert`. Never printed.
+    pub db: String,
+    /// The metadata epoch this deployment activated; the store refuses
+    /// every other.
+    pub epoch: String,
+    /// Seconds between ownership reconciler passes; the first runs at start.
+    #[serde(default = "default_reconcile_secs")]
+    pub reconcile_secs: u64,
+}
+
+fn default_reconcile_secs() -> u64 {
+    60
 }
 
 fn default_ttl() -> u64 {
@@ -174,6 +233,9 @@ pub struct UserConfig {
     /// script, which grants them.
     #[serde(default)]
     pub roles: Vec<String>,
+    /// The user's workload pool; `default` when unset.
+    #[serde(default)]
+    pub pool: Option<String>,
 }
 
 fn default_kind() -> String {
@@ -194,8 +256,11 @@ pub struct RoleConfig {
     pub privileges: Vec<PrivilegeConfig>,
 }
 
-/// A DDL privilege: `create` on a schema (`database.schema`), or `alter`,
-/// `drop` or `ownership` on a table (`database.schema.table`). Table
+/// A DDL privilege: `create` on a catalog database (`database`, for
+/// CREATE SCHEMA) or on a schema (`database.schema`), `drop` or
+/// `ownership` on a schema or a table (`database.schema.table`), or
+/// `alter`, `insert` or `delete` on a table (`INSERT` needs `insert`, and
+/// `INSERT OVERWRITE` also `delete`). Table
 /// maintenance needs `alter`, and `ownership` when destructive; `OPERATE`
 /// is not grantable on a table.
 #[derive(Deserialize)]
@@ -292,6 +357,62 @@ impl GatewayConfig {
                 ));
             }
         }
+        let mut pools = BTreeSet::new();
+        for p in &self.pools {
+            if p.name.is_empty() || !pools.insert(p.name.as_str()) {
+                return Err(format!(
+                    "workload pool {:?} is empty or listed twice",
+                    p.name
+                ));
+            }
+            if !(1..=1024).contains(&p.max_concurrent)
+                || p.memory_bytes < 16 << 20
+                || p.queue_timeout_ms > 3_600_000
+            {
+                return Err(format!(
+                    "workload pool {}: max_concurrent must be 1 to 1024, memory_bytes at least \
+                     16 MiB and queue_timeout_ms at most an hour",
+                    p.name
+                ));
+            }
+        }
+        if !self.pools.is_empty() && !pools.contains(crate::pools::DEFAULT_POOL) {
+            return Err("the workload pools need one named default".into());
+        }
+        for u in &self.users {
+            if let Some(pool) = &u.pool
+                && pool != crate::pools::DEFAULT_POOL
+                && !pools.contains(pool.as_str())
+            {
+                return Err(format!(
+                    "user {}: workload pool {pool} is not configured",
+                    u.name
+                ));
+            }
+        }
+        if let Some(store) = &self.policy_store {
+            if uuid::Uuid::parse_str(store.epoch.trim()).is_err()
+                || !(5..=86_400).contains(&store.reconcile_secs)
+            {
+                return Err(
+                    "policy_store needs the deployment's epoch (a UUID) and reconcile_secs from 5 to 86400"
+                        .into(),
+                );
+            }
+            // One object catalog: the reconciler retires the owner of every
+            // object it does not find, so it must see all of them.
+            let catalogs: BTreeSet<&str> = self
+                .databases
+                .iter()
+                .filter_map(|d| d.iceberg.engine_db.as_deref())
+                .collect();
+            if catalogs.len() > 1 {
+                return Err(
+                    "policy_store needs every database's engine_db to be the same object catalog"
+                        .into(),
+                );
+            }
+        }
         let mut tables = BTreeSet::new();
         for t in &self.tables {
             let parts: Vec<&str> = t.name.split('.').collect();
@@ -348,26 +469,28 @@ impl GatewayConfig {
             }
             for p in &r.privileges {
                 let parts = p.on.split('.').count();
+                let in_database =
+                    p.on.split('.')
+                        .next()
+                        .is_some_and(|d| databases.contains(d));
                 let fits = match p.privilege.as_str() {
-                    "create" => {
-                        parts == 2
-                            && p.on
-                                .split('.')
-                                .next()
-                                .is_some_and(|d| databases.contains(d))
+                    "create" => (parts == 1 || parts == 2) && in_database,
+                    "drop" | "ownership" => {
+                        (parts == 2 && in_database) || (parts == 3 && known_table(&p.on))
                     }
-                    "alter" | "drop" | "ownership" => parts == 3 && known_table(&p.on),
+                    "alter" | "insert" | "delete" => parts == 3 && known_table(&p.on),
                     _ => {
                         return Err(format!(
-                            "role {}: privilege {} is not create, alter, drop or ownership",
+                            "role {}: privilege {} is not create, alter, drop, ownership, insert or delete",
                             r.name, p.privilege
                         ));
                     }
                 };
                 if !fits || p.on.split('.').any(str::is_empty) {
                     return Err(format!(
-                        "role {}: {} is held on a schema of a catalog database \
-                         (create) or on a table (alter, drop, ownership), not on {}",
+                        "role {}: {} is held on a catalog database (create), on a \
+                         schema of one (create, drop, ownership) or on a table (alter, \
+                         drop, ownership, insert, delete), not on {}",
                         r.name, p.privilege, p.on
                     ));
                 }
@@ -488,6 +611,119 @@ mod tests {
         }
     }
 
+    /// Pools need a `default`, unique names and sane limits; a user's pool
+    /// must exist.
+    #[test]
+    fn workload_pools_are_checked() {
+        let pool = |name: &str, extra: &str| {
+            format!(r#"{{"name": "{name}", "max_concurrent": 4, "memory_bytes": 33554432{extra}}}"#)
+        };
+        let file = |pools: &[String], user_pool: &str| {
+            config(
+                "127.0.0.1:0",
+                &format!(r#", "pools": [{}]"#, pools.join(", ")),
+            )
+            .replacen(
+                "\"roles\": [\"analyst\"]",
+                &format!("\"roles\": [\"analyst\"]{user_pool}"),
+                1,
+            )
+        };
+        let good = [
+            pool("default", ""),
+            pool(
+                "etl",
+                r#", "queue_len": 2, "spill_bytes": 0, "statement_timeout_ms": 1000"#,
+            ),
+        ];
+        let c = GatewayConfig::parse(&file(&good, r#", "pool": "etl""#)).unwrap();
+        assert_eq!(c.pools[0].queue_timeout_ms, 30_000);
+        assert_eq!(c.users[0].pool.as_deref(), Some("etl"));
+        // Without pools, only `default` may be named.
+        GatewayConfig::parse(&config("127.0.0.1:0", "")).unwrap();
+        for (pools, user_pool, why) in [
+            (vec![pool("etl", "")], "", "named default"),
+            (
+                vec![pool("default", ""), pool("default", "")],
+                "",
+                "listed twice",
+            ),
+            (
+                vec![pool("default", "").replace(": 4,", ": 0,")],
+                "",
+                "1 to 1024",
+            ),
+            (
+                vec![pool("default", "").replace(": 4,", ": 1025,")],
+                "",
+                "1 to 1024",
+            ),
+            (
+                vec![pool("default", "").replace("33554432", "1024")],
+                "",
+                "16 MiB",
+            ),
+            (
+                vec![pool("default", r#", "queue_timeout_ms": 3600001"#)],
+                "",
+                "an hour",
+            ),
+            (
+                vec![pool("default", "")],
+                r#", "pool": "etl""#,
+                "not configured",
+            ),
+            (
+                vec![pool("default", r#", "priority": 1"#)],
+                "",
+                "unknown field",
+            ),
+        ] {
+            let e = GatewayConfig::parse(&file(&pools, user_pool))
+                .err()
+                .unwrap_or_else(|| panic!("{why}"));
+            assert!(e.contains(why), "{why}: {e}");
+        }
+    }
+
+    /// The policy store needs an epoch, a sane interval and one object
+    /// catalog across databases.
+    #[test]
+    fn the_policy_store_needs_one_object_catalog() {
+        let database = |name: &str, db: &str| {
+            format!(
+                r#"{{"name": "{name}", "iceberg": {{
+                     "uri": "http://127.0.0.1:1/api/catalog", "warehouse": "w",
+                     "credential": "id:secret", "lake_root": "s3://b/w",
+                     "ddl_credential": "wid:wsecret", "engine_db": "{db}"}}}}"#
+            )
+        };
+        let store = |extra: &str| {
+            format!(
+                r#""policy_store": {{"db": "host=meta sslmode=verify-full", "epoch": "0190a0b1-0000-7000-8000-000000000001"{extra}}}"#
+            )
+        };
+        let file = |databases: &[String], store: &str| {
+            config(
+                "127.0.0.1:0",
+                &format!(r#", "databases": [{}], {store}"#, databases.join(", ")),
+            )
+        };
+        let one = [database("lake", "host=db"), database("sea", "host=db")];
+        let c = GatewayConfig::parse(&file(&one, &store(""))).unwrap();
+        assert_eq!(c.policy_store.unwrap().reconcile_secs, 60);
+        let two = [database("lake", "host=db"), database("sea", "host=other")];
+        let e = GatewayConfig::parse(&file(&two, &store(""))).err().unwrap();
+        assert!(e.contains("same object catalog"), "{e}");
+        for bad in [
+            store(r#", "reconcile_secs": 0"#),
+            r#""policy_store": {"db": "host=meta", "epoch": " "}"#.to_owned(),
+            store(r#", "enabled": false"#),
+        ] {
+            assert!(GatewayConfig::parse(&file(&one, &bad)).is_err(), "{bad}");
+        }
+    }
+
     /// A catalog database with vended credentials parses; a storage key in
     /// the file, a half-configured DDL writer, a Parquet table inside a
     /// catalog database or a misplaced privilege is refused.
@@ -521,11 +757,14 @@ mod tests {
                 ),
             ),
             r#"{"privilege": "create", "on": "lake.sales"},
-               {"privilege": "ownership", "on": "lake.sales.later"}"#,
+               {"privilege": "ownership", "on": "lake.sales.later"},
+               {"privilege": "create", "on": "lake"},
+               {"privilege": "drop", "on": "lake.staging"},
+               {"privilege": "ownership", "on": "lake.staging"}"#,
         );
         let c = GatewayConfig::parse(&ok).unwrap();
         assert_eq!(c.databases[0].iceberg.scope, "PRINCIPAL_ROLE:ALL");
-        assert_eq!(c.roles[0].privileges.len(), 2);
+        assert_eq!(c.roles[0].privileges.len(), 5);
         assert_eq!(c.databases[0].iceberg.maintenance_workers, 1);
 
         // Maintenance: its own principal with the engine database; a role
@@ -557,10 +796,28 @@ mod tests {
                 maintained.replacen(r#""on": "lake.sales.later""#, r#""on": "lake.sales""#, 1),
                 "not on",
             ),
+            // Ownership of a database, and CREATE in one the gateway does
+            // not serve, are not held.
+            (
+                maintained.replacen(
+                    r#"{"privilege": "alter", "on": "lake.sales.later"}"#,
+                    r#"{"privilege": "ownership", "on": "lake"}"#,
+                    1,
+                ),
+                "not on lake",
+            ),
+            (
+                maintained.replacen(
+                    r#"{"privilege": "alter", "on": "lake.sales.later"}"#,
+                    r#"{"privilege": "create", "on": "elsewhere"}"#,
+                    1,
+                ),
+                "not on elsewhere",
+            ),
             // `OPERATE` is not grantable on a table (governance.md).
             (
                 maintained.replacen(r#""privilege": "alter""#, r#""privilege": "operate""#, 1),
-                "is not create, alter, drop or ownership",
+                "is not create, alter, drop, ownership, insert or delete",
             ),
         ] {
             let e = GatewayConfig::parse(&bad).err().unwrap();
@@ -609,7 +866,11 @@ mod tests {
                 "not on",
             ),
             (
-                ok.replacen(r#""on": "lake.sales.later""#, r#""on": "lake.sales""#, 1),
+                ok.replacen(
+                    r#""on": "lake.sales.later""#,
+                    r#""on": "lake.sales.x.y""#,
+                    1,
+                ),
                 "not on",
             ),
             (

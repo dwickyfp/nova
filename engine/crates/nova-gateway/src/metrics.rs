@@ -10,9 +10,19 @@
 //!   start; the rows stream afterwards);
 //! - `nova_gateway_sign_ins_total{method,outcome}`: sign-ins by `basic` or
 //!   `assertion`, `ok` or `refused`;
-//! - `nova_gateway_sessions_active`: sessions that have not expired.
+//! - `nova_gateway_ownership_repairs_total{action}`: ownership reconciler
+//!   repairs, `granted`, `retired` or a `failed` pass;
+//! - `nova_gateway_statements_cancelled_total{reason}`: statements stopped
+//!   before their rows were read (reasons in [`crate::cancel`]);
+//! - `nova_gateway_sessions_active`: sessions that have not expired;
+//! - `nova_gateway_pool_{running,queued}{pool}`: statements running and
+//!   waiting, by workload pool; `nova_gateway_pool_rejected_total{pool,reason}`
+//!   (`queue_full` or `queue_timeout`) and
+//!   `nova_gateway_pool_timeouts_total{pool}`: refusals and statement
+//!   timeouts; `nova_gateway_pool_{memory,spill}_bytes{pool}`: memory
+//!   reserved and spill space in use.
 //!
-//! Labels are bounded: roles, error codes, methods and outcomes. A user name,
+//! Labels are bounded: roles, error codes, methods, outcomes and pools. A user name,
 //! a statement or a token is never a label. The endpoint is plain HTTP
 //! without authentication, so it listens only on a loopback address
 //! (configuration refuses any other); scrape it through the host.
@@ -46,6 +56,8 @@ struct Counts {
     errors: BTreeMap<(String, String), u64>,
     latency: BTreeMap<String, Histogram>,
     sign_ins: BTreeMap<(&'static str, &'static str), u64>,
+    ownership_repairs: BTreeMap<&'static str, u64>,
+    cancelled: BTreeMap<&'static str, u64>,
 }
 
 /// The gateway's counters; cheap to share.
@@ -82,6 +94,21 @@ impl Metrics {
         if let Ok(mut c) = self.counts.lock() {
             let outcome = if ok { "ok" } else { "refused" };
             *c.sign_ins.entry((method, outcome)).or_default() += 1;
+        }
+    }
+
+    /// One statement stopped before its rows were all read, for `reason`
+    /// (see [`crate::cancel`]).
+    pub fn cancelled(&self, reason: &'static str) {
+        if let Ok(mut c) = self.counts.lock() {
+            *c.cancelled.entry(reason).or_default() += 1;
+        }
+    }
+
+    /// One ownership reconciler repair: `granted`, `retired` or `failed`.
+    pub fn ownership_repair(&self, action: &'static str) {
+        if let Ok(mut c) = self.counts.lock() {
+            *c.ownership_repairs.entry(action).or_default() += 1;
         }
     }
 
@@ -146,6 +173,26 @@ impl Metrics {
                 "nova_gateway_sign_ins_total{{method=\"{method}\",outcome=\"{outcome}\"}} {n}"
             );
         }
+        out.push_str(
+            "# HELP nova_gateway_ownership_repairs_total Ownership reconciler repairs, by action.\n\
+             # TYPE nova_gateway_ownership_repairs_total counter\n",
+        );
+        for (action, n) in &c.ownership_repairs {
+            let _ = writeln!(
+                out,
+                "nova_gateway_ownership_repairs_total{{action=\"{action}\"}} {n}"
+            );
+        }
+        out.push_str(
+            "# HELP nova_gateway_statements_cancelled_total Statements stopped before their rows were read, by reason.\n\
+             # TYPE nova_gateway_statements_cancelled_total counter\n",
+        );
+        for (reason, n) in &c.cancelled {
+            let _ = writeln!(
+                out,
+                "nova_gateway_statements_cancelled_total{{reason=\"{reason}\"}} {n}"
+            );
+        }
         let _ = writeln!(
             out,
             "# HELP nova_gateway_sessions_active Signed-in sessions that have not expired.\n\
@@ -193,7 +240,11 @@ pub async fn serve(listener: TcpListener, metrics: Arc<Metrics>, sessions: Arc<S
             let mut parts = line.split(|b| *b == b' ');
             let response = match (parts.next(), parts.next()) {
                 (Some(b"GET"), Some(b"/metrics")) => {
-                    let body = metrics.render(sessions.active());
+                    let mut body = metrics.render(sessions.active());
+                    if !body.ends_with('\n') {
+                        body.push('\n');
+                    }
+                    sessions.pools().render(&mut body);
                     format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: text/plain; version=0.0.4\r\n\
                          content-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -224,6 +275,9 @@ mod tests {
         m.statement("we\"ird\\\n", Duration::ZERO, None);
         m.sign_in("basic", true);
         m.sign_in("assertion", false);
+        m.ownership_repair("granted");
+        m.ownership_repair("granted");
+        m.cancelled("client");
         let text = m.render(4);
         let has = |line: &str| assert!(text.lines().any(|l| l == line), "{line} in\n{text}");
         has("nova_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 2");
@@ -235,6 +289,8 @@ mod tests {
         has("nova_gateway_statement_seconds_bucket{role=\"analyst\",le=\"+Inf\"} 3");
         has("nova_gateway_statement_seconds_count{role=\"analyst\"} 3");
         has("nova_gateway_sign_ins_total{method=\"assertion\",outcome=\"refused\"} 1");
+        has("nova_gateway_ownership_repairs_total{action=\"granted\"} 2");
+        has("nova_gateway_statements_cancelled_total{reason=\"client\"} 1");
         has("nova_gateway_sessions_active 4");
         // Label values are escaped as the text format requires.
         has("nova_gateway_statements_total{role=\"we\\\"ird\\\\\\n\",outcome=\"ok\"} 1");
@@ -244,6 +300,8 @@ mod tests {
             "statement_errors_total",
             "statement_seconds",
             "sign_ins_total",
+            "ownership_repairs_total",
+            "statements_cancelled_total",
             "sessions_active",
         ] {
             assert!(

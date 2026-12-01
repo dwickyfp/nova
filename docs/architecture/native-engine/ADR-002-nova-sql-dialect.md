@@ -334,9 +334,12 @@ Rules:
   `comment` are `NULL` until the Nova object store records them. The other
   `SHOW` and `DESCRIBE` kinds are `NOVA_FEATURE_UNSUPPORTED` until their
   objects exist.
-- **Table DDL** (NSQL-DDL-001, -003, -011, -012, -014): `CREATE TABLE`
-  with columns, `NOT NULL`, `COMMENT` and `PARTITION BY` (identity, `YEAR`,
-  `MONTH`, `DAY`, `HOUR`, `BUCKET`, `TRUNCATE`); `ALTER TABLE ... ADD
+- **Table DDL** (NSQL-DDL-001, -002, -003, -005, -009, -010, -011, -012, -014): `CREATE TABLE`
+  with columns, `NOT NULL`, `COMMENT`, `PARTITION BY` (identity, `YEAR`,
+  `MONTH`, `DAY`, `HOUR`, `BUCKET`, `TRUNCATE`) and the table properties
+  `COMMENT` and `RETENTION` (whole days); `ALTER TABLE ... SET | UNSET` of
+  those properties, `UNDROP TABLE [RENAME TO]` (served ahead of v1.x, in
+  its own schema, with `CREATE` on it), `ADD
   COLUMN` (nullable), `DROP COLUMN`, `RENAME COLUMN`, `ALTER COLUMN ... SET
   DATA TYPE` and `DROP NOT NULL`; and `DROP TABLE [IF EXISTS]`. The session
   hands them to its `TableDdl` hook after a privilege check through the
@@ -344,12 +347,80 @@ Rules:
   on the table), which refuses by default. In the gateway a database is one
   Iceberg catalog, a schema one namespace and a table one Iceberg v3 table,
   so DDL goes straight to the catalog and the change is visible to the
-  next statement. `IF [NOT] EXISTS` on an object that does (not) exist does
-  nothing and returns a `nova.warning`. Forms that need the Nova object
-  store or more of the grammar (`OR REPLACE`, `AS query`, `DEFAULT`,
-  `PRIMARY KEY`, `CLUSTER BY`, properties, masking policies, views,
-  `UNDROP`, `CASCADE`, `DATE` to `TIMESTAMP`) are
+  next statement. The gateway records each table in the engine object
+  catalog (`nova_engine.engine_objects`): the creating role as owner, the
+  comment and retention, and on DROP the last metadata file, which `UNDROP`
+  registers again while the table's `RETENTION` lasts (1 day without one).
+  Each table gets its own location (`<schema>/<name>_<id>`), so a table
+  created under a dropped table's name never shares its files. `SHOW` and
+  `information_schema` read the owner, comment and creation time from it.
+  With a policy store, the creating role is granted ownership of the new
+  table or schema there after it is recorded; a failed grant leaves the
+  `nova.warning` `ownership pending; reconciler will apply it` and the
+  reconciler grants it later (POLICY_STORE.md). That ownership does not
+  authorize yet: `PolicyProvider::may` answers from governance grants, so
+  the creating role needs a granted `OWNERSHIP` (or `ALTER`/`DROP`) to
+  change its own table until `may` reads owners from the store.
+  `IF [NOT] EXISTS` on an object that does (not) exist does
+  nothing and returns a `nova.warning`. `CREATE OR REPLACE TABLE`
+  (NSQL-DDL-002) makes a new, empty table with its own object ID and
+  location and drops the old one in the same metadata commit, restorable
+  with `UNDROP TABLE ... RENAME TO` within its retention; a concurrent
+  reader reads the old or the new table. It needs `CREATE` on the schema
+  and `OWNERSHIP` of the existing table, the replacing role owns the new
+  one, and grants on the old table do not carry over (`COPY GRANTS` is a
+  follow-up). A table a view reads, or one whose columns a row access or
+  masking policy reads, is `NOVA_DEPENDENT_OBJECTS`. Forms that need more
+  of the object store or the grammar (`AS query`, `DEFAULT`,
+  `PRIMARY KEY`, `CLUSTER BY`, other properties, masking policies,
+  `UNDROP` of other kinds, `DATE` to `TIMESTAMP`) are
   `NOVA_FEATURE_UNSUPPORTED`.
+- **Views** (NSQL-DDL-007, -008, -019, NSQL-NAME-004): `CREATE VIEW [IF NOT
+  EXISTS] v [(columns)] [COMMENT = '...'] AS query`, reading a view,
+  `DESCRIBE VIEW`, `SHOW VIEWS` and `DROP VIEW [IF EXISTS]`. A plain view has
+  **invoker rights**: reading it needs a grant on the view and on every
+  object it reads, and those objects' row filters and masks apply to the
+  reader's role exactly as in a direct query, so a view never widens
+  access. A row filter or mask on the view itself is
+  `NOVA_FEATURE_UNSUPPORTED` (put it on the objects the view reads).
+  Owner-rights sharing is `SECURE VIEW`, a phase-2 feature; until then
+  `CREATE SECURE VIEW` is refused. `CREATE VIEW` needs `CREATE` on the
+  schema and is planned as the creating role, so a role that cannot read a
+  source cannot create a view of it. The gateway records a view only in the
+  engine object catalog, with its query stored with each source written as
+  its object ID (`"nova$object"."<id>"."s"`): a renamed source keeps the
+  view working and a table re-created under a dropped source's name is
+  never read. The view's column names and types are fixed at `CREATE`.
+  When its query no longer returns those types, or a column it reads is
+  gone, reading or describing it fails with `NOVA_TYPE_MISMATCH` (a dropped
+  source: `NOVA_OBJECT_NOT_FOUND`) and the view is marked invalid; it is
+  never retyped. There is no dedicated invalid-view error code yet. `DROP
+  TABLE` and `DROP VIEW` are `RESTRICT` by default and fail with
+  `NOVA_DEPENDENT_OBJECTS` while a view reads the object; `CASCADE` drops
+  the views that read it, directly or through other views, in the same
+  metadata commit. `UNDROP TABLE` does not bring back views dropped by
+  `CASCADE`. `CREATE OR REPLACE VIEW` (NSQL-DDL-002) replaces the view in
+  place, in one metadata commit, and keeps its object ID, so grants, owner
+  and dependent views stay bound (unlike Snowflake, by design); it needs
+  `OWNERSHIP` of the view. Column comments, other properties, views of
+  another database or of `information_schema`, and `AT`/`BEFORE` in a view
+  are `NOVA_FEATURE_UNSUPPORTED`; views read views at most 16 deep.
+- **Schemas**: `CREATE SCHEMA [IF NOT EXISTS] [database.]schema [COMMENT =
+  '...'] [RETENTION = n DAYS]` needs `CREATE` on the database, and the
+  creating role becomes its recorded owner. The gateway creates the Iceberg
+  namespace and records the schema in the engine object catalog; if the
+  record fails, the namespace is removed again. `DROP SCHEMA [IF EXISTS]
+  ... [RESTRICT | CASCADE]` needs `DROP` or `OWNERSHIP` on the schema. It is
+  `RESTRICT` by default (`NOVA_DEPENDENT_OBJECTS` while the schema holds a
+  table or view); `CASCADE` drops the schema's tables and views, and the
+  views elsewhere that read them, in one metadata commit, keeping each
+  table's metadata file so `UNDROP TABLE` restores it within its retention
+  once the schema exists again. A table without its own `RETENTION` uses
+  its schema's. Schema `public` is dropped only with its database.
+  `UNDROP SCHEMA` is a follow-up. `CREATE DATABASE` and `DROP DATABASE`
+  are `NOVA_FEATURE_UNSUPPORTED`: a database is a catalog the deployment
+  configures, so NSQL-NAME-003 stays pending until control-plane
+  provisioning exists.
 - **Unsigned integers** are not Nova types. External unsigned columns read as
   the next wider signed type, or `DECIMAL(20,0)` for 64-bit.
 

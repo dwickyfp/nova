@@ -25,10 +25,12 @@ import base64
 import json
 import os
 import subprocess
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
 import pyarrow as pa
+import pyarrow.flight as flight
 import pyarrow.parquet as pq
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -39,7 +41,7 @@ from app.core.metadata_scope import acting_as
 from app.core.security import encrypt_password
 from app.modules.access_control.security_context import SecurityContext
 from app.sql_frontend.engine import starrocks
-from app.sql_frontend.engine.assertion import AssertionKey
+from app.sql_frontend.engine.assertion import AssertionKey, authorization_header, sign_assertion
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.nova import NovaEngine, NovaSession
 
@@ -78,7 +80,9 @@ def gateway_ttl() -> int:
 
 
 @pytest.fixture
-def gateway(tmp_path: Path, gateway_audit: Path, gateway_ttl: int) -> Iterator[str]:
+def gateway(
+    tmp_path: Path, gateway_audit: Path, gateway_ttl: int, request: pytest.FixtureRequest
+) -> Iterator[str]:
     """The gateway on loopback: alice's analyst role reads eng rows, salary masked."""
     binary = _binary()
     emp = tmp_path / "emp.parquet"
@@ -118,6 +122,12 @@ def gateway(tmp_path: Path, gateway_audit: Path, gateway_ttl: int) -> Iterator[s
         process.terminate()
         process.wait(timeout=10)
         audit.close()
+        # CI keeps each gateway's log (timestamped audit records, no secrets)
+        # to read after a failure.
+        kept = os.environ.get("NOVA_GATEWAY_LOG_DIR")
+        if kept:
+            Path(kept).mkdir(parents=True, exist_ok=True)
+            (Path(kept) / f"{request.node.name}.log").write_text(gateway_audit.read_text())
 
 
 class RecordingNovaEngine(NovaEngine):
@@ -302,3 +312,36 @@ async def test_an_expired_gateway_session_is_renewed_by_a_new_assertion(
     assert second.error is None
     assert renewed == ["alice"]  # the held session, once
     assert "eyJ" not in gateway_audit.read_text()  # no assertion in its audit
+
+
+class _LateWriter(flight.ClientAuthHandler):
+    """Writes its handshake message only after a pause, like a loaded client."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.token = b""
+
+    def authenticate(self, outgoing, incoming) -> None:
+        time.sleep(0.5)
+        outgoing.write(b"")
+        self.token = incoming.read() or b""
+
+    def get_token(self) -> bytes:
+        return b""
+
+
+def test_sign_in_waits_for_a_client_that_writes_late(gateway: str) -> None:
+    # The gateway once ended the handshake before the client wrote. pyarrow's
+    # client then waited out its whole deadline (apache/arrow#54685): the
+    # Deadline Exceeded seen at random in this suite under CI load.
+    client = flight.FlightClient(f"grpc://{gateway}")
+    name, value = authorization_header(sign_assertion(
+        KEY, principal="alice", role="analyst", security_context_version=1, session="late",
+    ))
+    options = flight.FlightCallOptions(timeout=5, headers=[(name.encode(), value.encode())])
+    started = time.monotonic()
+    try:
+        client.authenticate(_LateWriter(), options)
+    finally:
+        client.close()
+    assert time.monotonic() - started < 3

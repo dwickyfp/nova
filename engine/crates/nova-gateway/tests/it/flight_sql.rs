@@ -11,11 +11,19 @@ use arrow::util::display::{ArrayFormatter, FormatOptions};
 use arrow_flight::flight_service_client::FlightServiceClient;
 use arrow_flight::flight_service_server::FlightServiceServer;
 use arrow_flight::sql::client::FlightSqlServiceClient;
-use arrow_flight::sql::{CommandStatementQuery, ProstMessageExt};
-use arrow_flight::{FlightDescriptor, FlightInfo, Ticket};
+use arrow_flight::sql::{
+    ActionCancelQueryRequest, ActionCancelQueryResult, CommandStatementQuery, ProstMessageExt,
+};
+use arrow_flight::{
+    CancelFlightInfoRequest, CancelFlightInfoResult, CancelStatus, FlightDescriptor, FlightInfo,
+    Ticket,
+};
 use async_trait::async_trait;
 use datafusion::datasource::MemTable;
+use datafusion::execution::session_state::SessionStateBuilder;
 use futures::TryStreamExt;
+use nova_gateway::config::PoolConfig;
+use nova_gateway::pools::{Pools, builtin_default};
 use nova_gateway::{Authenticator, FlightSqlGateway, Principal, Sessions};
 use nova_sql::ErrorCode;
 use nova_sql::plan::NovaSession;
@@ -66,6 +74,19 @@ where
     F: FnOnce(Channel) -> Fut + Send + 'static,
     Fut: Future<Output = ()>,
 {
+    with_gateway_on(
+        Arc::new(Sessions::new(Duration::from_secs(60))),
+        factory,
+        body,
+    )
+}
+
+/// [`with_gateway`] with the given sessions, e.g. in workload pools.
+fn with_gateway_on<F, Fut>(sessions: Arc<Sessions>, factory: fn(&Principal) -> NovaSession, body: F)
+where
+    F: FnOnce(Channel) -> Fut + Send + 'static,
+    Fut: Future<Output = ()>,
+{
     std::thread::Builder::new()
         .stack_size(16 << 20)
         .spawn(move || {
@@ -78,8 +99,8 @@ where
                 let addr = listener.local_addr().unwrap();
                 let gateway = FlightSqlGateway::new(
                     Arc::new(Users),
-                    Arc::new(factory),
-                    Arc::new(Sessions::new(Duration::from_secs(60))),
+                    Arc::new(move |p: &Principal| factory(p)),
+                    sessions,
                 );
                 tokio::spawn(
                     tonic::transport::Server::builder()
@@ -194,6 +215,83 @@ fn failed_sign_in_says_nothing_about_why() {
             assert!(e.contains("invalid user name or password"), "{e}");
             assert!(!e.contains(password), "{e}");
             assert!(c.token().is_none());
+        }
+    });
+}
+
+/// The sign-in handshake answers only after the client's message and ends
+/// only after the client closes its side. A server that ended the call first
+/// left pyarrow's client waiting out its deadline (apache/arrow#54685).
+#[test]
+fn the_handshake_waits_for_the_client() {
+    use arrow_flight::HandshakeRequest;
+    use base64::Engine;
+    use base64::prelude::BASE64_STANDARD;
+
+    with_gateway(|channel| async move {
+        let (send, requests) = tokio::sync::mpsc::channel(1);
+        let mut request = Request::new(tokio_stream::wrappers::ReceiverStream::new(requests));
+        let basic = format!("Basic {}", BASE64_STANDARD.encode("alice:alice-pw"));
+        request
+            .metadata_mut()
+            .insert("authorization", basic.parse().unwrap());
+        let mut client = FlightServiceClient::new(channel.clone());
+        let call = tokio::spawn(async move { client.handshake(request).await });
+
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!call.is_finished(), "answered before the client wrote");
+        send.send(HandshakeRequest::default()).await.unwrap();
+        let mut replies = call.await.unwrap().unwrap().into_inner();
+        let token = replies.message().await.unwrap().unwrap().payload;
+        assert!(!token.is_empty());
+
+        let open = tokio::time::timeout(Duration::from_millis(300), replies.message()).await;
+        assert!(open.is_err(), "ended before the client closed its side");
+        drop(send);
+        assert!(replies.message().await.unwrap().is_none());
+    });
+}
+
+/// Credentials are checked before the gateway waits for the client's
+/// message: a refused sign-in does not hold the call open.
+#[test]
+fn a_refused_handshake_does_not_wait_for_the_client() {
+    use arrow_flight::HandshakeRequest;
+    use base64::Engine;
+    use base64::prelude::BASE64_STANDARD;
+
+    with_gateway(|channel| async move {
+        for authorization in [
+            Some(format!(
+                "Basic {}",
+                BASE64_STANDARD.encode("alice:wrong-pw")
+            )),
+            None,
+        ] {
+            // The client never writes and never closes its side.
+            let (_send, requests) = tokio::sync::mpsc::channel::<HandshakeRequest>(1);
+            let mut request = Request::new(tokio_stream::wrappers::ReceiverStream::new(requests));
+            if let Some(a) = &authorization {
+                request
+                    .metadata_mut()
+                    .insert("authorization", a.parse().unwrap());
+            }
+            let mut client = FlightServiceClient::new(channel.clone());
+            let refused = tokio::time::timeout(Duration::from_secs(2), async {
+                match client.handshake(request).await {
+                    Ok(replies) => replies.into_inner().message().await.map(|_| ()),
+                    Err(e) => Err(e),
+                }
+            })
+            .await
+            .expect("refused promptly")
+            .unwrap_err();
+            let expected = if authorization.is_some() {
+                Code::Unauthenticated
+            } else {
+                Code::InvalidArgument
+            };
+            assert_eq!(refused.code(), expected, "{refused}");
         }
     });
 }
@@ -533,5 +631,369 @@ fn a_prepared_session_statement_runs_as_an_update() {
             query(&mut c, "select timestamptz '2024-07-01 12:00:00+00:00'").await,
             ["2024-07-01T19:00:00+07:00"]
         );
+    });
+}
+
+/// Sessions of alice and bob in one pool `p` (and an idle `default`).
+fn pooled(p: PoolConfig) -> Arc<Sessions> {
+    let pools = Pools::new(
+        &[builtin_default(), p],
+        ["alice", "bob"].map(|u| (u.to_owned(), "p".to_owned())),
+    )
+    .unwrap();
+    Arc::new(Sessions::with_pools(
+        Duration::from_secs(60),
+        Arc::new(pools),
+    ))
+}
+
+fn pool(max_concurrent: u32, queue_len: u32, queue_timeout_ms: u64) -> PoolConfig {
+    PoolConfig {
+        name: "p".into(),
+        max_concurrent,
+        queue_len,
+        queue_timeout_ms,
+        ..builtin_default()
+    }
+}
+
+fn nova_code(status: &tonic::Status) -> String {
+    let code = status.metadata().get("nova-code");
+    code.map(|c| c.to_str().unwrap().to_owned())
+        .unwrap_or_default()
+}
+
+/// A statement holds its place until its rows are read: another waits in
+/// the queue and runs once the place is free; past the queue timeout, or
+/// with the queue full, it is refused as retryable.
+#[test]
+fn a_full_pool_queues_then_refuses_as_retryable() {
+    with_gateway_on(pooled(pool(1, 1, 1000)), factory, |channel| async move {
+        let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+        let bob = signed_in(&channel, "bob", "bob-pw").await;
+        let bob_token = bob.token().unwrap().clone();
+        let held = alice.execute("select v from t".into(), None).await.unwrap();
+        let e = raw_info(&channel, Some(&bob_token), "select 1")
+            .await
+            .unwrap_err();
+        // Retryable Nova errors are gRPC UNAVAILABLE.
+        assert_eq!(e.code(), Code::Unavailable);
+        assert_eq!(nova_code(&e), ErrorCode::ResourceExhausted.as_str());
+        assert_eq!(
+            e.metadata()
+                .get("nova-retryable")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            ErrorCode::ResourceExhausted.retry().as_str()
+        );
+        assert!(
+            e.message().contains("no place came free"),
+            "{}",
+            e.message()
+        );
+        // Bob waits; alice reading her rows frees the place for him.
+        let waiting = tokio::spawn({
+            let channel = channel.clone();
+            let token = bob_token.clone();
+            async move { raw_info(&channel, Some(&token), "select 2").await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // The queue (one) is taken. Another session: statements of one
+        // session run one at a time.
+        let other = signed_in(&channel, "bob", "bob-pw").await;
+        let full = raw_info(&channel, Some(other.token().unwrap()), "select 3")
+            .await
+            .unwrap_err();
+        assert!(
+            full.message().contains("queue is full"),
+            "{}",
+            full.message()
+        );
+        assert_eq!(rows(&read(&mut alice, &held).await), ["1", "2", "3"]);
+        waiting.await.unwrap().unwrap();
+    });
+}
+
+/// Rows not read by the statement timeout stop with
+/// `NOVA_QUERY_CANCELLED`, and free the place.
+#[test]
+fn the_statement_timeout_cancels_and_frees_the_place() {
+    let p = PoolConfig {
+        statement_timeout_ms: 200,
+        ..pool(1, 0, 0)
+    };
+    with_gateway_on(pooled(p), factory, |channel| async move {
+        let mut c = signed_in(&channel, "alice", "alice-pw").await;
+        let info = c.execute("select v from t".into(), None).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let ticket = info.endpoint[0].ticket.clone().unwrap();
+        let result: Result<Vec<RecordBatch>, _> = match c.do_get(ticket).await {
+            Ok(stream) => stream.try_collect().await,
+            Err(e) => Err(e),
+        };
+        let arrow_flight::error::FlightError::Tonic(status) = result.unwrap_err() else {
+            panic!("not a status");
+        };
+        assert_eq!(nova_code(&status), ErrorCode::QueryCancelled.as_str());
+        assert_eq!(query(&mut c, "select v from t").await, ["1", "2", "3"]);
+    });
+}
+
+/// [`factory`] planning two partitions. DataFusion's final merge of sorted
+/// partitions cannot spill; with two, a 16 MiB pool holds it.
+fn two_partitions(p: &Principal) -> NovaSession {
+    let mut s = factory(p);
+    s.with_state(|state| {
+        let config = state.config().clone().with_target_partitions(2);
+        Ok(SessionStateBuilder::new_from_existing(state)
+            .with_config(config)
+            .build())
+    })
+    .unwrap();
+    s
+}
+
+/// 3^12 rows of 12 columns, about 25 MiB, sorted on one key: more than a
+/// 16 MiB pool holds, so the sort spills.
+const BIG_SORT: &str = "select a.v, b.v, c.v, d.v, e.v, f.v, g.v, h.v, i.v, j.v, k.v, l.v \
+     from t a, t b, t c, t d, t e, t f, t g, t h, t i, t j, t k, t l \
+     order by a.v * 177147 + b.v * 59049 + c.v * 19683 + d.v * 6561 + e.v * 2187 \
+     + f.v * 729 + g.v * 243 + h.v * 81 + i.v * 27 + j.v * 9 + k.v * 3 + l.v desc";
+
+async fn run_to_end(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> Result<usize, String> {
+    let info = c
+        .execute(sql.into(), None)
+        .await
+        .map_err(|e| e.to_string())?;
+    let ticket = info.endpoint[0].ticket.clone().unwrap();
+    let batches: Vec<RecordBatch> = match c.do_get(ticket).await {
+        Ok(stream) => stream.try_collect().await,
+        Err(e) => Err(e),
+    }
+    .map_err(|e| match e {
+        arrow_flight::error::FlightError::Tonic(s) => nova_code(&s),
+        e => e.to_string(),
+    })?;
+    Ok(batches.iter().map(|b| b.num_rows()).sum())
+}
+
+/// A sort larger than the pool's memory spills within the spill cap and
+/// finishes; without spill space, or past the cap, it fails as
+/// `NOVA_RESOURCE_EXHAUSTED` and the gateway keeps serving.
+#[test]
+fn memory_spills_within_the_cap_or_fails_structured() {
+    for (spill_bytes, expected) in [
+        (1u64 << 30, Ok(531_441)),
+        (0, Err(ErrorCode::ResourceExhausted.as_str().to_owned())),
+        (
+            64 << 10,
+            Err(ErrorCode::ResourceExhausted.as_str().to_owned()),
+        ),
+    ] {
+        let p = PoolConfig {
+            memory_bytes: 16 << 20,
+            spill_bytes,
+            ..pool(1, 0, 0)
+        };
+        with_gateway_on(pooled(p), two_partitions, move |channel| async move {
+            let mut c = signed_in(&channel, "alice", "alice-pw").await;
+            assert_eq!(
+                run_to_end(&mut c, BIG_SORT).await,
+                expected,
+                "spill {spill_bytes}"
+            );
+            assert_eq!(query(&mut c, "select v from t").await, ["1", "2", "3"]);
+        });
+    }
+}
+
+/// A raw `DoAction` with the caller's bearer token.
+async fn raw_action(
+    channel: &Channel,
+    token: &str,
+    kind: &str,
+    body: Vec<u8>,
+) -> Result<Vec<arrow_flight::Result>, tonic::Status> {
+    let mut request = Request::new(arrow_flight::Action::new(kind, body));
+    request
+        .metadata_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    FlightServiceClient::new(channel.clone())
+        .do_action(request)
+        .await?
+        .into_inner()
+        .try_collect()
+        .await
+}
+
+/// `CancelFlightInfo` for `info`, as the holder of `token`.
+async fn cancel_info(
+    channel: &Channel,
+    token: &str,
+    info: &FlightInfo,
+) -> Result<CancelStatus, tonic::Status> {
+    let body = CancelFlightInfoRequest {
+        info: Some(info.clone()),
+    }
+    .encode_to_vec();
+    let results = raw_action(channel, token, "CancelFlightInfo", body).await?;
+    let result = CancelFlightInfoResult::decode(results[0].body.clone()).unwrap();
+    Ok(CancelStatus::try_from(result.status).unwrap())
+}
+
+/// 3^14 rows: far more than a client reads before it cancels.
+const ENDLESS: &str =
+    "select a.v from t a, t b, t c, t d, t e, t f, t g, t h, t i, t j, t k, t l, t m, t n";
+
+/// Reads `info` until it ends: the batches read and the error, if any.
+async fn read_out(
+    c: &mut FlightSqlServiceClient<Channel>,
+    info: &FlightInfo,
+    then: impl Future<Output = ()>,
+) -> (usize, Option<tonic::Status>) {
+    let ticket = info.endpoint[0].ticket.clone().unwrap();
+    let mut stream = c.do_get(ticket).await.unwrap();
+    stream.try_next().await.unwrap().unwrap();
+    then.await;
+    let mut batches = 1;
+    loop {
+        match stream.try_next().await {
+            Ok(Some(_)) => batches += 1,
+            Ok(None) => return (batches, None),
+            Err(arrow_flight::error::FlightError::Tonic(s)) => return (batches, Some(*s)),
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
+
+/// A result kept unread is cancelled and dropped at once, freeing its
+/// place; another principal cannot cancel it, or learn that it exists.
+#[test]
+fn cancel_flight_info_drops_a_kept_result() {
+    with_gateway_on(pooled(pool(1, 0, 0)), factory, |channel| async move {
+        let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+        let token = alice.token().unwrap().clone();
+        let bob = signed_in(&channel, "bob", "bob-pw").await;
+        let info = alice.execute("select v from t".into(), None).await.unwrap();
+        let e = cancel_info(&channel, bob.token().unwrap(), &info)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), Code::NotFound);
+        assert_eq!(
+            cancel_info(&channel, &token, &info).await.unwrap(),
+            CancelStatus::Cancelled
+        );
+        assert_eq!(
+            cancel_info(&channel, &token, &info)
+                .await
+                .unwrap_err()
+                .code(),
+            Code::NotFound
+        );
+        let ticket = info.endpoint[0].ticket.clone().unwrap();
+        assert!(alice.do_get(ticket).await.is_err());
+        // The only place is free again.
+        assert_eq!(query(&mut alice, "select v from t").await, ["1", "2", "3"]);
+    });
+}
+
+/// Rows being read stop with `NOVA_QUERY_CANCELLED` when another session
+/// of the same principal cancels them, by `CancelFlightInfo` or the older
+/// `CancelQuery`, or when their session closes.
+#[test]
+fn rows_being_read_stop_when_cancelled_or_closed() {
+    for how in ["CancelFlightInfo", "CancelQuery", "CloseSession"] {
+        with_gateway_on(pooled(pool(1, 0, 0)), factory, move |channel| async move {
+            let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+            let token = alice.token().unwrap().clone();
+            let other = signed_in(&channel, "alice", "alice-pw").await;
+            let other = other.token().unwrap().clone();
+            let info = alice.execute(ENDLESS.into(), None).await.unwrap();
+            let (batches, error) = read_out(&mut alice, &info, async {
+                match how {
+                    "CancelFlightInfo" => {
+                        let status = cancel_info(&channel, &other, &info).await.unwrap();
+                        assert_eq!(status, CancelStatus::Cancelled);
+                    }
+                    "CancelQuery" => {
+                        let body = ActionCancelQueryRequest {
+                            info: info.encode_to_vec().into(),
+                        }
+                        .as_any()
+                        .encode_to_vec();
+                        let results = raw_action(&channel, &other, "CancelQuery", body)
+                            .await
+                            .unwrap();
+                        let any = arrow_flight::sql::Any::decode(results[0].body.clone()).unwrap();
+                        let result: ActionCancelQueryResult = any.unpack().unwrap().unwrap();
+                        assert_eq!(result.result, 1, "CANCEL_RESULT_CANCELLED");
+                    }
+                    _ => {
+                        raw_action(
+                            &channel,
+                            &token,
+                            nova_gateway::flight::CLOSE_SESSION,
+                            vec![],
+                        )
+                        .await
+                        .unwrap();
+                    }
+                }
+            })
+            .await;
+            let error = error.unwrap_or_else(|| panic!("{how}: read {batches} batches to the end"));
+            assert_eq!(
+                nova_code(&error),
+                ErrorCode::QueryCancelled.as_str(),
+                "{how}"
+            );
+            // The place is free again.
+            let mut fresh = signed_in(&channel, "alice", "alice-pw").await;
+            assert_eq!(query(&mut fresh, "select v from t").await, ["1", "2", "3"]);
+        });
+    }
+}
+
+/// A client that gives up while its statement waits in the queue leaves
+/// it: the queue gauge returns to 0 and the queue takes another statement.
+#[test]
+fn a_client_that_gives_up_in_the_queue_leaves_it() {
+    let sessions = pooled(pool(1, 1, 30_000));
+    let gauges = sessions.clone();
+    with_gateway_on(sessions, factory, move |channel| async move {
+        let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+        let bob = signed_in(&channel, "bob", "bob-pw").await;
+        let bob = bob.token().unwrap().clone();
+        let held = alice.execute("select v from t".into(), None).await.unwrap();
+        let queued = |n: usize| {
+            let mut out = String::new();
+            gauges.pools().render(&mut out);
+            out.lines()
+                .any(|l| l == format!("nova_gateway_pool_queued{{pool=\"p\"}} {n}"))
+        };
+        let gave_up = tokio::time::timeout(
+            Duration::from_millis(200),
+            raw_info(&channel, Some(&bob), "select 1"),
+        )
+        .await;
+        assert!(gave_up.is_err(), "still queued");
+        // The server sees the call reset shortly after.
+        for _ in 0..100 {
+            if queued(0) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(queued(0));
+        // The queue has room: this statement waits instead of being refused.
+        let waiting = tokio::spawn({
+            let channel = channel.clone();
+            async move { raw_info(&channel, Some(&bob), "select 2").await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(queued(1));
+        assert_eq!(rows(&read(&mut alice, &held).await), ["1", "2", "3"]);
+        waiting.await.unwrap().unwrap();
     });
 }

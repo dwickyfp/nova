@@ -30,6 +30,7 @@ roaring = "0.11"
 datasketches = { version = "0.6", default-features = false, features = ["theta"] }
 crc32fast = "1"
 uuid = { version = "1", features = ["v4", "v7"] }
+sha2 = { workspace = true }
 reqwest = { version = "0.13", default-features = false, features = ["json", "form"] }
 
 [dev-dependencies]

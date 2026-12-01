@@ -9,7 +9,8 @@
 //!   branch, the pinned snapshot and the current table still read;
 //! - after the pin is released s3 expires;
 //! - a stream consumer's snapshot is retained;
-//! - a lost response is resent and applied once;
+//! - a lost response is reconciled from the table, not resent, also when
+//!   more snapshots expire than remain; a dropped request is sent again;
 //! - a tag moved onto a candidate while the expiry runs (a concurrent ref
 //!   change) fails the commit; the expiry recomputes, keeps the newly
 //!   tagged snapshot and expires the one the tag left.
@@ -294,17 +295,31 @@ async fn expiry_keeps_refs_pins_and_consumers() {
     assert!(r.expired.is_empty(), "{r:?}");
     assert!(snapshots(&c.load(&ident).await.unwrap()).contains(&s[4]));
 
-    // A lost response: resent, applied once.
+    // A lost response: reconciled by reading the table, not resent.
     let s8 = append(&c, &table, 700..800).await;
-    maintenance.script([Some(Fault::LoseResponse)]);
     let keep_one = ExpireOptions {
         retain_last: Some(1),
         ..all_old()
     };
+    // A stream offset keeps every later snapshot of main too: the stream
+    // reads them all. Without the offset s5 and s7 would go here.
+    let r = expire_snapshots(
+        &m,
+        &pins,
+        &table,
+        &ExpireOptions {
+            consumer_snapshots: vec![s[4]],
+            ..keep_one.clone()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(r.expired.is_empty(), "{r:?}");
+    maintenance.script([Some(Fault::LoseResponse)]);
     let r = expire_snapshots(&m, &pins, &table, &keep_one)
         .await
         .unwrap();
-    assert_eq!(r.sends, 2, "{r:?}");
+    assert_eq!(r.sends, 1, "{r:?}");
     let mut want = vec![s[4], s[5], s7];
     want.sort();
     let mut got = r.expired.clone();
@@ -350,13 +365,49 @@ async fn expiry_keeps_refs_pins_and_consumers() {
     assert_eq!(snapshots(&t), [s[3], s8, s9].into());
     assert_eq!(rows_at(&t, s8).await, 800);
 
+    // A lost response when more snapshots expire (4) than remain (3: the
+    // branch, the tag and main), found by the M4-010 chaos run: resending
+    // them all made the catalog refuse the commit (HTTP 400). Reconciled
+    // instead: one send.
+    let mut more = vec![];
+    for k in 0..4 {
+        more.push(append(&c, &table, 900 + k * 100..1_000 + k * 100).await);
+    }
+    maintenance.script([Some(Fault::LoseResponse)]);
+    let keep_one = || ExpireOptions {
+        retain_last: Some(1),
+        ..all_old()
+    };
+    let r = expire_snapshots(&m, &pins, &table, &keep_one())
+        .await
+        .unwrap();
+    assert_eq!(r.sends, 1, "{r:?}");
+    let mut want = vec![s9, more[0], more[1], more[2]];
+    want.sort();
+    let mut got = r.expired.clone();
+    got.sort();
+    assert_eq!(got, want, "{r:?}");
+    let t = c.load(&ident).await.unwrap();
+    assert_eq!(snapshots(&t), [s[3], s8, more[3]].into());
+    // A dropped request: nothing landed, so it is sent again.
+    let last = append(&c, &table, 1_300..1_400).await;
+    maintenance.script([Some(Fault::DropRequest)]);
+    let r = expire_snapshots(&m, &pins, &table, &keep_one())
+        .await
+        .unwrap();
+    assert_eq!((r.sends, r.expired.clone()), (2, vec![more[3]]), "{r:?}");
+    let t = c.load(&ident).await.unwrap();
+    assert_eq!(snapshots(&t), [s[3], s8, last].into());
+    assert_eq!(rows_at(&t, last).await, 1_400);
+
     std::fs::write(
         nova_testkit::cluster::evidence_dir().join("expire.json"),
         serde_json::to_string_pretty(&serde_json::json!({
             "gate": "M4-005: snapshot expiry keeps refs, pins and consumers",
             "kept_by_pin": true,
             "dry_run_changes_nothing": true,
-            "lost_response_sends": 2,
+            "lost_response_sends": 1,
+            "dropped_request_sends": 2,
             "concurrent_ref_change_rounds": 2,
         }))
         .unwrap(),

@@ -4,8 +4,9 @@
 //! 1. **Candidates from metadata.** Every ref keeps its snapshot. A branch
 //!    also keeps the newest `min-snapshots-to-keep` of its ancestors and
 //!    every ancestor newer than its max age. Snapshots no ref reaches are
-//!    kept while newer than the cutoff, and so are snapshots a stream
-//!    consumer still needs (`consumer_snapshots`). Everything else is a
+//!    kept while newer than the cutoff. A stream consumer's offset
+//!    (`consumer_snapshots`) keeps that snapshot and every later snapshot
+//!    of `main`, since its next read starts there. Everything else is a
 //!    candidate. Retention comes from the ref, then the call
 //!    ([`ExpireOptions`]), then the table's `history.expire.*` properties,
 //!    then Iceberg's defaults (keep 1, 5 days).
@@ -22,10 +23,15 @@
 //! race Nova's own writers or ref changes. Iceberg REST has no requirement
 //! that asserts the set of refs, so a ref that another engine creates on a
 //! candidate is caught by a re-read of the refs just before the commit, but
-//! not within the last round trip (Iceberg Java's expiry has the same gap). An unknown outcome is resent, which is safe
-//! because removing snapshots moves no ref. If the outcome stays unknown,
-//! the expiry is left begun: new pins on the candidates stay refused, which
-//! is the conservative state until a later run resolves it.
+//! not within the last round trip (Iceberg Java's expiry has the same gap).
+//! An unknown outcome is reconciled before anything is resent: the table is
+//! read again, and only candidates it still lists are sent (none: the first
+//! send landed). Resending snapshots already removed is not harmless: the
+//! catalog sizes the remaining list as `snapshots - removed`, and refuses
+//! the commit when more were removed than remain. A resend is safe because
+//! removing snapshots moves no ref. If the outcome stays unknown, the expiry
+//! is left begun: new pins on the candidates stay refused, which is the
+//! conservative state until a later run resolves it.
 //!
 //! Every run, dry runs and failures included, is recorded in the
 //! maintenance audit (`maintenance_runs`).
@@ -66,7 +72,7 @@ pub struct ExpireOptions {
     /// Ancestors each branch keeps at least, unless the ref says otherwise;
     /// default `history.expire.min-snapshots-to-keep`.
     pub retain_last: Option<usize>,
-    /// Snapshots a stream consumer still reads from (kept).
+    /// Stream offsets: each is kept with every later snapshot of `main`.
     pub consumer_snapshots: Vec<i64>,
     /// Compute and report only; block no pins, commit nothing.
     pub dry_run: bool,
@@ -155,7 +161,8 @@ pub fn candidates(md: &TableMetadata, now_ms: i64, opts: &ExpireOptions) -> Resu
 
     let mut retained = BTreeSet::new();
     let mut on_branch = BTreeSet::new();
-    for r in refs(md)?.values() {
+    let refs = refs(md)?;
+    for r in refs.values() {
         retained.insert(r.snapshot_id);
         let SnapshotRetention::Branch {
             min_snapshots_to_keep,
@@ -196,6 +203,25 @@ pub fn candidates(md: &TableMetadata, now_ms: i64, opts: &ExpireOptions) -> Resu
             .iter()
             .filter(|id| md.snapshot_by_id(**id).is_some()),
     );
+    // A consumer reads every snapshot of `main` after its offset: the
+    // snapshots from the head of `main` down to the oldest offset stay.
+    if let Some(main) = refs.get(MAIN_BRANCH) {
+        let mut chain = Vec::new();
+        let mut next = Some(main.snapshot_id);
+        while let Some(id) = next {
+            let Some(s) = md.snapshot_by_id(id) else {
+                break;
+            };
+            chain.push(id);
+            next = s.parent_snapshot_id();
+        }
+        if let Some(oldest) = chain
+            .iter()
+            .rposition(|id| opts.consumer_snapshots.contains(id))
+        {
+            retained.extend(&chain[..=oldest]);
+        }
+    }
     let candidates = md
         .snapshots()
         .map(|s| s.snapshot_id())
@@ -377,14 +403,17 @@ async fn commit(
             sends: 0,
         });
     }
-    let updates = vec![TableUpdate::RemoveSnapshots {
-        snapshot_ids: plan.expirable.clone(),
-    }];
-    let gone = |t: &iceberg::table::Table| {
+    let still_listed = |t: &iceberg::table::Table| -> Vec<i64> {
         plan.expirable
             .iter()
-            .all(|id| t.metadata().snapshot_by_id(*id).is_none())
+            .copied()
+            .filter(|id| t.metadata().snapshot_by_id(*id).is_some())
+            .collect()
     };
+    let gone = |t: &iceberg::table::Table| still_listed(t).is_empty();
+    let mut updates = vec![TableUpdate::RemoveSnapshots {
+        snapshot_ids: plan.expirable.clone(),
+    }];
     let mut sends = 0;
     let mut unknown = false;
     loop {
@@ -396,8 +425,15 @@ async fn commit(
         {
             CommitOutcome::Committed => break,
             CommitOutcome::Unknown(m) if sends < 4 => {
-                log::warn!("expiry of {table}: outcome unknown ({m}); sending again");
                 unknown = true;
+                // Reconcile before resending (see the module notes).
+                let left = still_listed(&c.load(ident).await?);
+                if left.is_empty() {
+                    log::warn!("expiry of {table}: outcome unknown ({m}); it landed");
+                    break;
+                }
+                log::warn!("expiry of {table}: outcome unknown ({m}); sending again");
+                updates = vec![TableUpdate::RemoveSnapshots { snapshot_ids: left }];
             }
             CommitOutcome::Unknown(m) => {
                 return Err(Error::new(

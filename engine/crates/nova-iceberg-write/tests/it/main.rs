@@ -7,6 +7,8 @@
 //! ```
 
 mod alter;
+mod changes;
+mod chaos;
 mod clustering;
 mod commit_gate;
 mod compaction;
@@ -28,6 +30,7 @@ mod row_level;
 mod scheduler;
 mod snapshot_pin;
 mod stats;
+mod tokens;
 mod ttl;
 mod vended;
 mod write_amplification;

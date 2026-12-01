@@ -955,8 +955,7 @@ fn nsql_val_008_no_lookups_before_rejection() {
 #[test]
 fn release_gate() {
     for sql in [
-        "create stream s on table t",
-        "undrop table t",
+        "create task t schedule = every 5 minutes as select 1",
         "copy into t from @st",
     ] {
         let e = run(sql, Phase::V1, false).expect_err(sql);

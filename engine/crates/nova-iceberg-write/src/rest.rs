@@ -4,7 +4,9 @@
 //! the REST `CommitTableRequest` itself. That also gives the coordinator the
 //! raw outcome it needs: 200 is committed, 409 is a requirement conflict, and
 //! 5xx or a lost response is *unknown*: the commit may or may not have landed
-//! and must be reconciled, never blindly retried.
+//! and must be reconciled, never blindly retried. A 401 is different: the
+//! catalog refused the token before looking at the request, so the port
+//! drops that token and sends the request once more with a fresh one.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -16,8 +18,8 @@ use iceberg::table::Table;
 use iceberg::{Catalog, Error, ErrorKind, Result, TableIdent, TableRequirement, TableUpdate};
 use iceberg_catalog_rest::RestCatalog;
 use nova_iceberg::catalog::RestCatalogConfig;
+use nova_iceberg::tokens::{CatalogTokens, is_unauthorized};
 use serde::Deserialize;
-use tokio::sync::Mutex as AsyncMutex;
 
 /// What happened to one commit request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +53,7 @@ pub struct RestCommitPort {
     config: RestCatalogConfig,
     http: reqwest::Client,
     prefix: String,
-    token: AsyncMutex<Option<String>>,
+    tokens: Arc<CatalogTokens>,
 }
 
 impl fmt::Debug for RestCommitPort {
@@ -71,18 +73,14 @@ struct ConfigResponse {
     defaults: std::collections::HashMap<String, String>,
 }
 
-#[derive(Deserialize)]
-struct TokenResponse {
-    access_token: String,
-}
-
 fn rest_err(msg: impl Into<String>) -> Error {
     Error::new(ErrorKind::Unexpected, msg.into())
 }
 
 impl RestCommitPort {
     pub async fn connect(config: &RestCatalogConfig) -> Result<Self> {
-        let catalog = nova_iceberg::catalog::connect(config)
+        let tokens = CatalogTokens::new(config)?;
+        let catalog = nova_iceberg::catalog::connect_with_tokens(config, tokens.clone())
             .await
             .map_err(|e| rest_err(e.to_string()))?;
         let http = reqwest::Client::builder()
@@ -94,16 +92,17 @@ impl RestCommitPort {
             config: config.clone(),
             http,
             prefix: String::new(),
-            token: AsyncMutex::new(None),
+            tokens,
         };
-        let token = port.token().await?;
+        let url = format!("{}/v1/config", port.config.uri);
         let cfg: ConfigResponse = port
-            .http
-            .get(format!("{}/v1/config", port.config.uri))
-            .query(&[("warehouse", port.config.warehouse.as_str())])
-            .bearer_auth(token)
-            .send()
-            .await
+            .send(|token| {
+                port.http
+                    .get(&url)
+                    .query(&[("warehouse", port.config.warehouse.as_str())])
+                    .bearer_auth(token)
+            })
+            .await?
             .and_then(|r| r.error_for_status())
             .map_err(|e| rest_err(format!("catalog config: {}", e.without_url())))?
             .json()
@@ -118,35 +117,28 @@ impl RestCommitPort {
         Ok(port)
     }
 
-    async fn token(&self) -> Result<String> {
-        let mut cached = self.token.lock().await;
-        if let Some(t) = cached.as_ref() {
-            return Ok(t.clone());
+    /// Sends the request `build` makes with a token. When the catalog
+    /// answers 401, drops that token and sends once more with a fresh one.
+    /// The outer `Err` means no token could be had, so nothing was sent.
+    async fn send<F>(&self, build: F) -> Result<reqwest::Result<reqwest::Response>>
+    where
+        F: Fn(&str) -> reqwest::RequestBuilder,
+    {
+        let token = self.tokens.token().await?;
+        let first = build(&token).send().await;
+        match first {
+            Ok(r) if r.status() == reqwest::StatusCode::UNAUTHORIZED => {
+                self.tokens.invalidate(&token).await;
+                let token = self.tokens.token().await?;
+                Ok(build(&token).send().await)
+            }
+            other => Ok(other),
         }
-        let (id, secret) = self
-            .config
-            .credential
-            .split_once(':')
-            .ok_or_else(|| rest_err("credential must be client_id:client_secret"))?;
-        let resp: TokenResponse = self
-            .http
-            .post(format!("{}/v1/oauth/tokens", self.config.uri))
-            .form(&[
-                ("grant_type", "client_credentials"),
-                ("client_id", id),
-                ("client_secret", secret),
-                ("scope", self.config.scope.as_str()),
-            ])
-            .send()
-            .await
-            .and_then(|r| r.error_for_status())
-            // Never echo the request: it carries the secret.
-            .map_err(|e| rest_err(format!("token request failed: {:?}", e.status())))?
-            .json()
-            .await
-            .map_err(|_| rest_err("token response is not JSON"))?;
-        *cached = Some(resp.access_token.clone());
-        Ok(resp.access_token)
+    }
+
+    /// The tokens this port and its catalog client share.
+    pub fn tokens(&self) -> &Arc<CatalogTokens> {
+        &self.tokens
     }
 
     fn table_url(&self, ident: &TableIdent) -> String {
@@ -167,7 +159,14 @@ impl RestCommitPort {
 #[async_trait]
 impl CommitPort for RestCommitPort {
     async fn load(&self, ident: &TableIdent, file_io: &FileIO) -> Result<Table> {
-        let loaded = self.catalog.load_table(ident).await?;
+        let token = self.tokens.token().await?;
+        let loaded = match self.catalog.load_table(ident).await {
+            Err(e) if is_unauthorized(&e) => {
+                self.tokens.invalidate(&token).await;
+                self.catalog.load_table(ident).await?
+            }
+            other => other?,
+        };
         let location = loaded
             .metadata_location()
             .ok_or_else(|| rest_err("catalog returned no metadata location"))?
@@ -192,14 +191,10 @@ impl CommitPort for RestCommitPort {
             "requirements": requirements,
             "updates": updates,
         });
-        let token = self.token().await?;
+        let url = self.table_url(ident);
         let sent = self
-            .http
-            .post(self.table_url(ident))
-            .bearer_auth(token)
-            .json(&body)
-            .send()
-            .await;
+            .send(|token| self.http.post(&url).bearer_auth(token).json(&body))
+            .await?;
         let resp = match sent {
             Ok(r) => r,
             // A request that may have reached the server has an unknown outcome.
@@ -264,6 +259,11 @@ impl<P: CommitPort> FaultyPort<P> {
     /// Scripts the next commit calls; `None` forwards normally.
     pub fn script(&self, faults: impl IntoIterator<Item = Option<Fault>>) {
         self.faults.lock().unwrap().extend(faults);
+    }
+
+    /// Drops the faults scripted and not yet used: later commits forward.
+    pub fn clear(&self) {
+        self.faults.lock().unwrap().clear();
     }
 
     pub fn set_hook(&self, hook: Hook) {
@@ -362,14 +362,9 @@ impl crate::policy::PolicySource for RestCommitPort {
             if let Some(p) = &page {
                 query.push(("pageToken", p.clone()));
             }
-            let token = self.token().await?;
             let resp = self
-                .http
-                .get(&url)
-                .query(&query)
-                .bearer_auth(token)
-                .send()
-                .await
+                .send(|token| self.http.get(&url).query(&query).bearer_auth(token))
+                .await?
                 .map_err(|e| rest_err(format!("applicable policies: {}", e.without_url())))?;
             let status = resp.status();
             if !status.is_success() {

@@ -25,11 +25,16 @@
 pub mod assertion;
 pub mod audit;
 pub mod auth;
+pub mod cancel;
 pub mod config;
 pub mod flight;
 pub mod iceberg_source;
 pub mod metrics;
 pub mod objects;
+pub mod ownership;
+pub mod pg_tls;
+pub mod policy_store;
+pub mod pools;
 pub mod sessions;
 pub mod static_policy;
 pub mod status;

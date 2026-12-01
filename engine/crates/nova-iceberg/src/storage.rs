@@ -8,7 +8,9 @@
 //! A vended profile holds no storage key at all. The process authenticates to
 //! the catalog as its own principal and loads each table's short-lived,
 //! table-scoped storage credentials itself (ADR-003, M1 addendum Q2). They are
-//! cached per table until shortly before they expire.
+//! cached per table until shortly before they expire, and only for files
+//! under the table location they were vended for: a table made again under
+//! the same name gets credentials of its own.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -85,6 +87,9 @@ struct Vended {
     props: BTreeMap<String, String>,
     file_io: FileIO,
     expires_at_ms: u64,
+    /// The table's location when it was vended: the credential covers only
+    /// files under it. A table made again under the same name has a new one.
+    location: String,
 }
 
 impl StorageProfile {
@@ -162,17 +167,19 @@ impl StorageProfile {
     }
 
     /// The `FileIO` for one table: this profile's own for a keyed profile, or
-    /// the table's vended credentials for a vended one.
-    async fn table_file_io(&self, table: &str) -> Result<FileIO> {
+    /// the table's vended credentials for a vended one, to read `file` when
+    /// it is known.
+    async fn table_file_io(&self, table: &str, file: Option<&str>) -> Result<FileIO> {
         match &self.vending {
             None => self.file_io(),
-            Some(v) => Ok(self.load_vended(v, table).await?.file_io),
+            Some(v) => Ok(self.load_vended(v, table, file).await?.file_io),
         }
     }
 
     /// The table's vended credential, from the cache unless it expires within
-    /// the refresh margin.
-    async fn load_vended(&self, v: &Vending, table: &str) -> Result<Vended> {
+    /// the refresh margin or `file` is not under the location it was vended
+    /// for (the name now holds another table).
+    async fn load_vended(&self, v: &Vending, table: &str, file: Option<&str>) -> Result<Vended> {
         if VENDED_KEYS
             .iter()
             .any(|k| self.private_props.contains_key(*k))
@@ -185,6 +192,7 @@ impl StorageProfile {
         let margin = self.refresh_before.as_millis() as u64;
         if let Some(c) = cache.get(table)
             && c.expires_at_ms > now_ms().saturating_add(margin)
+            && file.is_none_or(|f| under(f, &c.location))
         {
             return Ok(c.clone());
         }
@@ -237,6 +245,7 @@ impl StorageProfile {
             file_io: self.build_file_io(props.clone()),
             props,
             expires_at_ms,
+            location,
         };
         cache.insert(table.to_string(), vended.clone());
         Ok(vended)
@@ -419,7 +428,7 @@ impl StorageProfiles {
     pub async fn table_file_io(&self, name: &str, table: &str, location: &str) -> Result<FileIO> {
         let profile = self.profile(name)?;
         profile.check_location(location)?;
-        profile.table_file_io(table).await
+        profile.table_file_io(table, Some(location)).await
     }
 
     /// How many tables hold a cached vended credential in profile `name`.
@@ -458,7 +467,7 @@ impl StorageProfiles {
     /// load its metadata). A vended profile checks the table's location against
     /// the root when it loads the credential; a keyed profile's caller checks it.
     pub async fn table_io(&self, name: &str, table: &str) -> Result<FileIO> {
-        self.profile(name)?.table_file_io(table).await
+        self.profile(name)?.table_file_io(table, None).await
     }
 
     /// How many times this process loaded vended credentials for profile `name`
@@ -503,7 +512,7 @@ impl StorageProfiles {
         match &profile.vending {
             None => profile.list_prefix(prefix, &profile.private_props).await,
             Some(v) => {
-                let vended = profile.load_vended(v, table).await?;
+                let vended = profile.load_vended(v, table, Some(prefix)).await?;
                 profile.list_prefix(prefix, &vended.props).await
             }
         }
@@ -523,7 +532,7 @@ impl StorageProfiles {
         match &profile.vending {
             None => profile.list_objects(prefix, &profile.private_props).await,
             Some(v) => {
-                let vended = profile.load_vended(v, table).await?;
+                let vended = profile.load_vended(v, table, Some(prefix)).await?;
                 profile.list_objects(prefix, &vended.props).await
             }
         }

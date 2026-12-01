@@ -47,7 +47,7 @@ macro_rules! features {
 
 features! {
     // DDL (ddl.md)
-    "ddl.undrop", V1x, "UNDROP", None;
+    "ddl.undrop", V1, "UNDROP", None;
     "ddl.create_or_alter", P2, "CREATE OR ALTER", Some("use CREATE OR REPLACE or ALTER");
     "ddl.clone", P2, "CLONE", Some("use CREATE TABLE ... AS SELECT");
     "ddl.swap_with", P2, "SWAP WITH", None;
@@ -71,7 +71,7 @@ features! {
     // Pipelines (pipelines.md)
     "pipeline.copy_into", V1x, "COPY INTO", None;
     "pipeline.pipe", V1x, "PIPE", None;
-    "pipeline.stream", V1x, "STREAM", None;
+    "pipeline.stream", V1, "STREAM", None;
     "pipeline.task", V1x, "TASK", None;
     "pipeline.dynamic_table", V1x, "DYNAMIC TABLE", None;
     "pipeline.file_format_object", P2, "FILE FORMAT", Some("use FORMAT = (TYPE = ...)");

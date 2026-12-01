@@ -607,3 +607,544 @@ fn ownership_has_one_holder() {
         );
     }
 }
+
+/// A table whose columns carry Iceberg field IDs, as the Iceberg source's
+/// do: `(name, field id, values)`.
+fn iceberg_table(columns: Vec<(&str, i32, ArrayRef)>) -> Arc<MemTable> {
+    use std::collections::HashMap;
+    let schema = Arc::new(Schema::new(
+        columns
+            .iter()
+            .map(|(n, id, a)| {
+                Field::new(*n, a.data_type().clone(), true).with_metadata(HashMap::from([(
+                    "PARQUET:field_id".to_owned(),
+                    id.to_string(),
+                )]))
+            })
+            .collect::<Vec<_>>(),
+    ));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        columns.into_iter().map(|(_, _, a)| a).collect(),
+    )
+    .unwrap();
+    Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap())
+}
+
+fn strings(values: &[&str]) -> ArrayRef {
+    Arc::new(StringArray::from(values.to_vec()))
+}
+
+/// The two governed tables as Iceberg tables: `orders(id #1, region #2)`
+/// and `customers(name #1, email #2)`.
+fn iceberg_orders() -> Arc<MemTable> {
+    iceberg_table(vec![
+        ("id", 1, Arc::new(Int64Array::from(vec![1, 2, 3]))),
+        ("region", 2, strings(&["north", "south", "north"])),
+    ])
+}
+
+fn iceberg_customers() -> Arc<MemTable> {
+    iceberg_table(vec![
+        ("name", 1, strings(&["ana"])),
+        ("email", 2, strings(&["ana@example.com"])),
+    ])
+}
+
+/// A session over `sales.public.orders` and `sales.public.customers`.
+fn session_with(orders: Arc<MemTable>, customers: Arc<MemTable>) -> NovaSession {
+    let session = NovaSession::new();
+    let catalog: Arc<dyn CatalogProvider> = Arc::new(MemoryCatalogProvider::new());
+    session.context().register_catalog("sales", catalog.clone());
+    let schema: Arc<dyn SchemaProvider> = Arc::new(MemorySchemaProvider::new());
+    catalog.register_schema("public", schema.clone()).unwrap();
+    schema.register_table("orders".into(), orders).unwrap();
+    schema
+        .register_table("customers".into(), customers)
+        .unwrap();
+    session
+}
+
+/// `sql` as `user` with `role`, on tables changed after the policy was
+/// compiled against [`iceberg_orders`] and [`iceberg_customers`].
+fn run_after_change(
+    script: &'static str,
+    orders: fn() -> Arc<MemTable>,
+    customers: fn() -> Arc<MemTable>,
+    user: &'static str,
+    role: &'static str,
+    sql: &'static str,
+) -> Result<Vec<String>> {
+    block_on(async move {
+        let governance = Governance::load(script)?;
+        let compiled_on = session_with(iceberg_orders(), iceberg_customers());
+        let policy = Arc::new(NovaPolicy::compile(governance, &compiled_on).await?);
+        let mut session = session_with(orders(), customers());
+        session.set_policy_provider(policy);
+        session.set_user(user);
+        session.set_role(role);
+        rows(session.collect(sql).await?)
+    })
+}
+
+fn rows(batches: Vec<RecordBatch>) -> Result<Vec<String>> {
+    let options = FormatOptions::default().with_null("NULL");
+    let mut rows = vec![];
+    for batch in &batches {
+        let formatters: Vec<_> = batch
+            .columns()
+            .iter()
+            .map(|c| ArrayFormatter::try_new(c.as_ref(), &options).unwrap())
+            .collect();
+        for row in 0..batch.num_rows() {
+            rows.push(
+                formatters
+                    .iter()
+                    .map(|f| f.value(row).to_string())
+                    .collect::<Vec<_>>()
+                    .join("|"),
+            );
+        }
+    }
+    Ok(rows)
+}
+
+#[test]
+fn a_mask_never_moves_onto_a_column_that_took_its_name() {
+    // RENAME COLUMN email TO email_x, then ADD COLUMN email: the masked
+    // data is now email_x (field 2); the new email (field 3) is empty.
+    fn renamed() -> Arc<MemTable> {
+        iceberg_table(vec![
+            ("name", 1, strings(&["ana"])),
+            ("email_x", 2, strings(&["ana@example.com"])),
+            ("email", 3, Arc::new(StringArray::from(vec![None::<&str>]))),
+        ])
+    }
+    let sql = "SELECT email_x FROM sales.public.customers";
+    let e = run_after_change(SCRIPT, iceberg_orders, renamed, "bob", "reader", sql).unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{}", e.message);
+    // Unchanged, the mask applies.
+    let sql = "SELECT email FROM sales.public.customers";
+    assert_eq!(
+        run_after_change(
+            SCRIPT,
+            iceberg_orders,
+            iceberg_customers,
+            "bob",
+            "reader",
+            sql
+        )
+        .unwrap(),
+        ["NULL"]
+    );
+}
+
+#[test]
+fn a_row_filter_never_moves_onto_a_column_that_took_its_name() {
+    // RENAME COLUMN region TO region_old, then ADD COLUMN region holding
+    // the value analyst's filter keeps.
+    fn renamed() -> Arc<MemTable> {
+        iceberg_table(vec![
+            ("id", 1, Arc::new(Int64Array::from(vec![1, 2, 3]))),
+            ("region_old", 2, strings(&["north", "south", "north"])),
+            ("region", 3, strings(&["north", "north", "north"])),
+        ])
+    }
+    let sql = "SELECT id FROM sales.public.orders ORDER BY id";
+    let e =
+        run_after_change(SCRIPT, renamed, iceberg_customers, "alice", "analyst", sql).unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{}", e.message);
+}
+
+#[test]
+fn a_column_changed_outside_nova_refuses_the_table() {
+    // Another writer dropped email and added a new email (field 9): the
+    // name is the same, the column is not.
+    fn replaced() -> Arc<MemTable> {
+        iceberg_table(vec![
+            ("name", 1, strings(&["ana"])),
+            ("email", 9, strings(&["ana@example.com"])),
+        ])
+    }
+    // Renamed with nothing in its place.
+    fn renamed_only() -> Arc<MemTable> {
+        iceberg_table(vec![
+            ("name", 1, strings(&["ana"])),
+            ("contact", 2, strings(&["ana@example.com"])),
+        ])
+    }
+    for customers in [replaced as fn() -> Arc<MemTable>, renamed_only] {
+        let sql = "SELECT name FROM sales.public.customers";
+        let e =
+            run_after_change(SCRIPT, iceberg_orders, customers, "bob", "reader", sql).unwrap_err();
+        assert_eq!(e.code, ErrorCode::PermissionDenied, "{}", e.message);
+    }
+}
+
+#[test]
+fn a_governed_table_follows_columns_its_policies_do_not_read() {
+    // ADD COLUMN phone and RENAME COLUMN name TO full_name: the policy still
+    // applies, and the table serves its current columns.
+    fn changed() -> Arc<MemTable> {
+        iceberg_table(vec![
+            ("full_name", 1, strings(&["ana"])),
+            ("email", 2, strings(&["ana@example.com"])),
+            ("phone", 3, strings(&["555"])),
+        ])
+    }
+    let sql = "SELECT full_name, email, phone FROM sales.public.customers";
+    assert_eq!(
+        run_after_change(SCRIPT, iceberg_orders, changed, "bob", "reader", sql).unwrap(),
+        ["ana|NULL|555"]
+    );
+}
+
+#[test]
+fn alter_table_refuses_moving_a_column_a_policy_reads() {
+    const OWNED: &str = "
+        CREATE ROLE IF NOT EXISTS analyst;
+        GRANT ROLE analyst TO USER alice;
+        GRANT USAGE ON DATABASE sales TO ROLE analyst;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE analyst;
+        GRANT OWNERSHIP ON TABLE sales.public.orders TO ROLE analyst;
+        GRANT OWNERSHIP ON TABLE sales.public.customers TO ROLE analyst;
+        CREATE ROW ACCESS POLICY sales.public.rap ON (region VARCHAR)
+          AS CASE WHEN CURRENT_ROLE() IN (analyst) THEN region = 'north' ELSE TRUE END;
+        ALTER TABLE sales.public.orders ADD ROW ACCESS POLICY sales.public.rap ON (region);
+        CREATE MASKING POLICY sales.public.m ON (val VARCHAR)
+          AS CASE WHEN CURRENT_ROLE() IN (analyst) THEN NULL ELSE val END;
+        ALTER TABLE sales.public.customers ALTER COLUMN email SET MASKING POLICY sales.public.m;";
+    let outcome = |sql: &'static str| {
+        block_on(async move {
+            let policy = Arc::new(
+                NovaPolicy::compile(
+                    Governance::load(OWNED).unwrap(),
+                    &session_with(iceberg_orders(), iceberg_customers()),
+                )
+                .await
+                .unwrap(),
+            );
+            let mut session = session_with(iceberg_orders(), iceberg_customers());
+            session.set_policy_provider(policy);
+            session.set_user("alice");
+            session.set_role("analyst");
+            session.execute(sql).await.map(|_| ())
+        })
+    };
+    for sql in [
+        "ALTER TABLE sales.public.customers RENAME COLUMN email TO contact",
+        "ALTER TABLE sales.public.customers DROP COLUMN email",
+        "ALTER TABLE sales.public.customers ALTER COLUMN email SET DATA TYPE VARCHAR",
+        "ALTER TABLE sales.public.orders RENAME COLUMN region TO area",
+        "ALTER TABLE sales.public.orders DROP COLUMN REGION",
+    ] {
+        let e = outcome(sql).unwrap_err();
+        assert_eq!(e.code, ErrorCode::DependentObjects, "{sql}: {}", e.message);
+        assert!(
+            e.hint.as_deref().unwrap_or("").contains("unset the policy"),
+            "{sql}"
+        );
+    }
+    // Columns no policy reads, and changes that leave a bound column where
+    // it is (including unsetting its masking policy), go on to the table's
+    // DDL, which this session does not have.
+    for sql in [
+        "ALTER TABLE sales.public.customers RENAME COLUMN name TO full_name",
+        "ALTER TABLE sales.public.orders DROP COLUMN id",
+        "ALTER TABLE sales.public.orders ADD COLUMN email VARCHAR",
+        "ALTER TABLE sales.public.customers ALTER COLUMN email DROP NOT NULL",
+        "ALTER TABLE sales.public.customers ALTER COLUMN email SET COMMENT = 'contact'",
+        "ALTER TABLE sales.public.customers ALTER COLUMN email UNSET MASKING POLICY",
+        "ALTER TABLE sales.public.orders ALTER COLUMN region DROP DEFAULT",
+    ] {
+        let e = outcome(sql).unwrap_err();
+        assert_ne!(e.code, ErrorCode::DependentObjects, "{sql}: {}", e.message);
+        assert_ne!(e.code, ErrorCode::SyntaxError, "{sql}: {}", e.message);
+    }
+}
+
+mod ownership {
+    //! The ownership reconciler and the CREATE path over the in-memory
+    //! store (the PostgreSQL store is migration 0066).
+
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use nova_policy::ownership::{
+        CatalogObject, CatalogObjects, CreateOwnership, Granted, MemoryOwnership, OwnershipStore,
+        Reconciler, RepairSink, Report, Source, grant_on_create,
+    };
+    use nova_sql::error::{ErrorCode, NovaError, Result};
+
+    /// A catalog with fixed objects; `fail` makes the next scan fail.
+    #[derive(Default)]
+    struct Catalog {
+        objects: Mutex<Vec<CatalogObject>>,
+        fail: Mutex<bool>,
+    }
+
+    impl Catalog {
+        fn with(objects: &[(&str, Option<&str>)]) -> Arc<Catalog> {
+            let mut objects: Vec<CatalogObject> = objects
+                .iter()
+                .map(|(id, owner)| CatalogObject {
+                    id: (*id).to_owned(),
+                    owner_role: owner.map(str::to_owned),
+                })
+                .collect();
+            objects.sort_by(|a, b| a.id.cmp(&b.id));
+            Arc::new(Catalog {
+                objects: Mutex::new(objects),
+                fail: Mutex::new(false),
+            })
+        }
+
+        fn purge(&self, id: &str) {
+            self.objects.lock().unwrap().retain(|o| o.id != id);
+        }
+    }
+
+    #[async_trait]
+    impl CatalogObjects for Catalog {
+        async fn scan(&self, after: Option<&str>, limit: i64) -> Result<Vec<CatalogObject>> {
+            if std::mem::take(&mut *self.fail.lock().unwrap()) {
+                return Err(NovaError::new(
+                    ErrorCode::StorageUnavailable,
+                    "the catalog is down",
+                ));
+            }
+            Ok(self
+                .objects
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|o| after.is_none_or(|a| o.id.as_str() > a))
+                .take(limit as usize)
+                .cloned()
+                .collect())
+        }
+
+        async fn missing(&self, ids: &[String]) -> Result<Vec<String>> {
+            let objects = self.objects.lock().unwrap();
+            Ok(ids
+                .iter()
+                .filter(|id| !objects.iter().any(|o| &o.id == *id))
+                .cloned()
+                .collect())
+        }
+    }
+
+    #[derive(Default)]
+    struct Sink {
+        events: Mutex<Vec<String>>,
+    }
+
+    impl RepairSink for Sink {
+        fn granted(&self, object: &str, role: &str) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("granted {object} {role}"));
+        }
+        fn retired(&self, object: &str) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("retired {object}"));
+        }
+        fn failed(&self, error: &NovaError) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("failed {}", error.code.as_str()));
+        }
+    }
+
+    impl Sink {
+        fn take(&self) -> Vec<String> {
+            std::mem::take(&mut *self.events.lock().unwrap())
+        }
+    }
+
+    /// A store whose grants fail while `down` is set.
+    #[derive(Default)]
+    struct Flaky {
+        inner: MemoryOwnership,
+        down: Mutex<bool>,
+    }
+
+    #[async_trait]
+    impl OwnershipStore for Flaky {
+        async fn grant_if_unowned(
+            &self,
+            object: &str,
+            role: &str,
+            source: Source,
+        ) -> Result<Granted> {
+            if *self.down.lock().unwrap() {
+                return Err(NovaError::new(
+                    ErrorCode::StorageUnavailable,
+                    "the policy store is down",
+                ));
+            }
+            self.inner.grant_if_unowned(object, role, source).await
+        }
+        async fn owners(&self, objects: &[String]) -> Result<Vec<(String, String)>> {
+            self.inner.owners(objects).await
+        }
+        async fn owned(&self, after: Option<&str>, limit: usize) -> Result<Vec<String>> {
+            self.inner.owned(after, limit).await
+        }
+        async fn retire(&self, objects: &[String]) -> Result<Vec<String>> {
+            self.inner.retire(objects).await
+        }
+        async fn revision(&self) -> Result<i64> {
+            self.inner.revision().await
+        }
+    }
+
+    fn rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn the_reconciler_grants_recorded_owners_the_store_lacks() {
+        rt().block_on(async {
+            let store = Arc::new(MemoryOwnership::default());
+            store
+                .grant_if_unowned("a", "builder", Source::Create)
+                .await
+                .unwrap();
+            // b: CREATE's grant failed; c: made outside Nova (no owner); d: a
+            // transfer moved it away from its creator.
+            store
+                .grant_if_unowned("d", "ops", Source::Create)
+                .await
+                .unwrap();
+            let catalog = Catalog::with(&[
+                ("a", Some("builder")),
+                ("b", Some("Analyst")),
+                ("c", None),
+                ("d", Some("builder")),
+            ]);
+            let sink = Arc::new(Sink::default());
+            let reconciler = Reconciler::new(store.clone(), catalog, sink.clone()).with_page(2);
+            let revision = store.revision().await.unwrap();
+            assert_eq!(
+                reconciler.run_once().await.unwrap(),
+                Report {
+                    granted: 1,
+                    retired: 0
+                }
+            );
+            assert_eq!(sink.take(), ["granted b Analyst"]);
+            assert_eq!(
+                store.owner("b"),
+                Some(("Analyst".into(), Source::Reconcile))
+            );
+            assert_eq!(store.owner("c"), None, "no recorded owner, none granted");
+            assert_eq!(
+                store.owner("d"),
+                Some(("ops".into(), Source::Create)),
+                "a later owner is never overridden"
+            );
+            assert_eq!(store.revision().await.unwrap(), revision + 1);
+            // Nothing left to repair.
+            assert_eq!(reconciler.run_once().await.unwrap(), Report::default());
+            assert!(sink.take().is_empty());
+        });
+    }
+
+    #[test]
+    fn the_reconciler_retires_owners_of_objects_the_catalog_no_longer_has() {
+        rt().block_on(async {
+            let store = Arc::new(MemoryOwnership::default());
+            let catalog = Catalog::with(&[
+                ("a", Some("builder")),
+                ("b", Some("builder")),
+                ("c", Some("builder")),
+            ]);
+            let sink = Arc::new(Sink::default());
+            let reconciler =
+                Reconciler::new(store.clone(), catalog.clone(), sink.clone()).with_page(2);
+            assert_eq!(reconciler.run_once().await.unwrap().granted, 3);
+            sink.take();
+            // A dropped object stays in the catalog and keeps its owner (for
+            // UNDROP); a purged one does not.
+            catalog.purge("b");
+            assert_eq!(
+                reconciler.run_once().await.unwrap(),
+                Report {
+                    granted: 0,
+                    retired: 1
+                }
+            );
+            assert_eq!(sink.take(), ["retired b"]);
+            assert_eq!(store.owner("b"), None);
+            assert!(store.owner("a").is_some() && store.owner("c").is_some());
+        });
+    }
+
+    #[test]
+    fn a_failed_create_grant_leaves_the_object_unowned_until_the_reconciler_runs() {
+        rt().block_on(async {
+            let store = Arc::new(Flaky::default());
+            *store.down.lock().unwrap() = true;
+            let outcome = grant_on_create(store.as_ref(), "t1", "builder").await;
+            let CreateOwnership::Pending(e) = outcome else {
+                panic!("expected a pending grant, got {outcome:?}");
+            };
+            assert_eq!(e.code, ErrorCode::StorageUnavailable);
+            assert_eq!(store.inner.owner("t1"), None, "fails closed: no owner");
+
+            *store.down.lock().unwrap() = false;
+            let sink = Arc::new(Sink::default());
+            let catalog = Catalog::with(&[("t1", Some("builder"))]);
+            Reconciler::new(store.clone(), catalog, sink.clone())
+                .run_once()
+                .await
+                .unwrap();
+            assert_eq!(sink.take(), ["granted t1 builder"]);
+            assert_eq!(
+                store.inner.owner("t1"),
+                Some(("builder".into(), Source::Reconcile))
+            );
+            // A retried CREATE changes nothing.
+            assert_eq!(
+                grant_on_create(store.as_ref(), "t1", "someone").await,
+                CreateOwnership::AlreadyOwned
+            );
+            assert_eq!(
+                grant_on_create(store.as_ref(), "t2", "builder").await,
+                CreateOwnership::Granted
+            );
+        });
+    }
+
+    #[test]
+    fn the_running_reconciler_reports_a_failed_pass_and_tries_again() {
+        rt().block_on(async {
+            let store = Arc::new(MemoryOwnership::default());
+            let catalog = Catalog::with(&[("a", Some("builder"))]);
+            *catalog.fail.lock().unwrap() = true;
+            let sink = Arc::new(Sink::default());
+            let task = Arc::new(Reconciler::new(store.clone(), catalog, sink.clone()))
+                .spawn(Duration::from_millis(20));
+            for _ in 0..100 {
+                if store.owner("a").is_some() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            task.abort();
+            assert_eq!(
+                sink.take(),
+                ["failed NOVA_STORAGE_UNAVAILABLE", "granted a builder"]
+            );
+        });
+    }
+}

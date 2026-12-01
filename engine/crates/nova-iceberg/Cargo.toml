@@ -26,6 +26,7 @@ futures = { workspace = true }
 async-trait = { workspace = true }
 tokio = { workspace = true }
 log = { workspace = true }
+reqwest = { version = "0.13", default-features = false, features = ["json", "form"] }
 
 [dev-dependencies]
 # Integration tests (tests/): fixtures, canonical rows and in-process clusters.

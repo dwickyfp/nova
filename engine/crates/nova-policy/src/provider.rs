@@ -35,7 +35,7 @@ use datafusion::logical_expr::{Expr, LogicalPlan};
 use nova_sql::ast::CreatePolicy;
 use nova_sql::error::{ErrorCode, NovaError, Result};
 use nova_sql::plan::NovaSession;
-use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
+use nova_sql::plan::policy::{BoundColumn, PolicyProvider, Privilege, Securable, TablePolicy};
 use nova_sql::{ValidationContext, validate};
 
 use crate::store::{Binding, Governance, Object, Policy, TableName};
@@ -70,6 +70,8 @@ enum Rank {
 struct Compiled {
     branches: Vec<Branch>,
     otherwise: Option<Expr>,
+    /// The table columns the policy's parameters read, as compiled.
+    bound: Vec<BoundColumn>,
 }
 
 impl Compiled {
@@ -266,6 +268,7 @@ async fn compile_policy(
     let mut compiled = Compiled {
         branches: vec![],
         otherwise: compile(body.otherwise.clone()).await?,
+        bound: bound_columns(session, table, binding).await?,
     };
     for branch in &body.branches {
         let expr = compile(branch.result.clone()).await?;
@@ -284,6 +287,41 @@ async fn compile_policy(
         compiled.branches.push(Branch { roles, expr, rank });
     }
     Ok(compiled)
+}
+
+/// The columns `binding` reads, with the field IDs the table has now.
+async fn bound_columns(
+    session: &NovaSession,
+    table: &TableName,
+    binding: &Binding,
+) -> Result<Vec<BoundColumn>> {
+    let reference = TableReference::full(table.0.as_str(), table.1.as_str(), table.2.as_str());
+    let provider = session
+        .context()
+        .table_provider(reference)
+        .await
+        .map_err(|_| {
+            invalid(format!(
+                "policy {} does not compile on table {}.{}.{}: the table cannot be read",
+                binding.policy, table.0, table.1, table.2
+            ))
+        })?;
+    let schema = provider.schema();
+    binding
+        .columns
+        .iter()
+        .map(|column| {
+            schema
+                .field_with_name(column)
+                .map(BoundColumn::of)
+                .map_err(|_| {
+                    invalid(format!(
+                        "policy {} does not compile on table {}.{}.{}: it has no column {column}",
+                        binding.policy, table.0, table.1, table.2
+                    ))
+                })
+        })
+        .collect()
 }
 
 /// The policy's expression over the table's own columns, from the plan of
@@ -369,17 +407,36 @@ impl PolicyProvider for NovaPolicy {
         }
         // The role and every role it inherits: the set its grants come from.
         let roles = self.governance.closure([role.to_owned()]);
-        let row_filter = self.rows.get(&name).and_then(|c| c.row_filter(&roles));
+        let mut bound: Vec<BoundColumn> = vec![];
+        let mut bind = |columns: &[BoundColumn]| {
+            for c in columns {
+                if !bound.contains(c) {
+                    bound.push(c.clone());
+                }
+            }
+        };
+        let row_filter = self.rows.get(&name).and_then(|c| {
+            let filter = c.row_filter(&roles);
+            if filter.is_some() {
+                bind(&c.bound);
+            }
+            filter
+        });
         let column_masks = self
             .masks
             .get(&name)
             .into_iter()
             .flatten()
-            .filter_map(|(column, c)| c.mask(&roles).map(|e| (column.clone(), e)))
+            .filter_map(|(column, c)| {
+                let mask = c.mask(&roles)?;
+                bind(&c.bound);
+                Some((column.clone(), mask))
+            })
             .collect();
         Ok(TablePolicy {
             row_filter,
             column_masks,
+            bound,
         })
     }
 
@@ -391,8 +448,25 @@ impl PolicyProvider for NovaPolicy {
         Ok(self.governance.revision().to_owned())
     }
 
+    fn bound_columns(&self, table: &TableReference) -> Result<Vec<String>> {
+        let Some(name) = full_name(table) else {
+            return Ok(vec![]);
+        };
+        let mut columns: Vec<String> = self
+            .rows
+            .get(&name)
+            .into_iter()
+            .chain(self.masks.get(&name).into_iter().flatten().map(|(_, c)| c))
+            .flat_map(|c| c.bound.iter().map(|b| b.name.clone()))
+            .collect();
+        columns.sort();
+        columns.dedup();
+        Ok(columns)
+    }
+
     fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
         let object = match object {
+            Securable::Database(database) => Object::Database(database.clone()),
             Securable::Schema { database, schema } => {
                 Object::Schema(database.clone(), schema.clone())
             }

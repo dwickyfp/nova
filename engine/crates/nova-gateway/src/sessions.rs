@@ -6,15 +6,22 @@
 //! unproduced, under a handle until the client reads them, once; only the
 //! same session can read them.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use arrow::datatypes::SchemaRef;
+use datafusion::execution::session_state::SessionStateBuilder;
 use nova_sql::plan::{NovaSession, Parameters, RowStream};
 
 use crate::assertion::AssertedIdentity;
 use crate::auth::Principal;
+use crate::cancel::{self, Cancel};
+use crate::pools::{Pool, Pools};
+
+/// Results a session keeps unread at most; keeping another drops the
+/// oldest, which frees its place in the workload pool.
+pub const MAX_KEPT_RESULTS: usize = 8;
 
 /// Builds the Nova session a principal signs in to: its catalogs and policy
 /// provider. The gateway then sets the user and the active role.
@@ -31,7 +38,12 @@ pub struct GatewaySession {
     pub asserted: Option<AssertedIdentity>,
     /// The Nova session; one statement at a time.
     pub nova: tokio::sync::Mutex<NovaSession>,
-    results: Mutex<HashMap<String, (SchemaRef, RowStream)>>,
+    /// The workload pool the session's statements run in.
+    pub pool: Arc<Pool>,
+    results: Mutex<VecDeque<(String, SchemaRef, RowStream)>>,
+    /// The cancellation of each statement whose rows are kept or being
+    /// read, by handle; gone once its rows are.
+    running: Mutex<HashMap<String, Weak<Cancel>>>,
     prepared: Mutex<HashMap<String, Prepared>>,
     expires: Instant,
 }
@@ -44,10 +56,67 @@ pub struct Prepared {
 }
 
 impl GatewaySession {
-    /// Keeps a query's rows until they are read.
+    /// Keeps a query's rows until they are read; beyond
+    /// [`MAX_KEPT_RESULTS`], the oldest unread result is dropped.
     pub fn keep(&self, handle: String, schema: SchemaRef, rows: RowStream) {
-        if let Ok(mut r) = self.results.lock() {
-            r.insert(handle, (schema, rows));
+        let evicted = {
+            let Ok(mut r) = self.results.lock() else {
+                return;
+            };
+            let mut out = Vec::new();
+            if let Some(at) = r.iter().position(|(h, _, _)| *h == handle) {
+                out.extend(r.remove(at));
+            }
+            while r.len() >= MAX_KEPT_RESULTS {
+                out.extend(r.pop_front());
+            }
+            r.push_back((handle.clone(), schema, rows));
+            out
+        };
+        // Dropped outside the lock: dropping rows reports their stop.
+        for (h, _, rows) in evicted {
+            // A result replaced under its own handle is not evicted.
+            if h != handle
+                && let Some(c) = self.cancel_of(&h)
+            {
+                c.cancel(cancel::EVICTED);
+            }
+            drop(rows);
+        }
+    }
+
+    /// Tracks the cancellation of the statement of `handle`.
+    pub fn track(&self, handle: String, cancel: &Arc<Cancel>) {
+        if let Ok(mut r) = self.running.lock() {
+            r.retain(|_, c| c.strong_count() > 0);
+            r.insert(handle, Arc::downgrade(cancel));
+        }
+    }
+
+    fn cancel_of(&self, handle: &str) -> Option<Arc<Cancel>> {
+        self.running.lock().ok()?.get(handle)?.upgrade()
+    }
+
+    /// Cancels the statement of `handle` for `reason`, whether its rows are
+    /// kept or being read; false if it has none left to read.
+    pub fn cancel(&self, handle: &str, reason: &'static str) -> bool {
+        let Some(c) = self.cancel_of(handle) else {
+            return false;
+        };
+        c.cancel(reason);
+        // Kept rows are dropped at once, which frees their place.
+        drop(self.take(handle));
+        true
+    }
+
+    /// Cancels every statement of the session that has rows left.
+    pub fn cancel_all(&self, reason: &'static str) {
+        let handles: Vec<String> = match self.running.lock() {
+            Ok(r) => r.keys().cloned().collect(),
+            Err(_) => return,
+        };
+        for h in handles {
+            self.cancel(&h, reason);
         }
     }
 
@@ -94,21 +163,32 @@ impl GatewaySession {
 
     /// Takes a result; a handle can be read once.
     pub fn take(&self, handle: &str) -> Option<(SchemaRef, RowStream)> {
-        self.results.lock().ok()?.remove(handle)
+        let mut r = self.results.lock().ok()?;
+        let at = r.iter().position(|(h, _, _)| h == handle)?;
+        r.remove(at).map(|(_, schema, rows)| (schema, rows))
     }
 }
 
 /// The signed-in sessions of a gateway.
 pub struct Sessions {
     ttl: Duration,
+    pools: Arc<Pools>,
     open: Mutex<HashMap<String, Arc<GatewaySession>>>,
 }
 
 impl Sessions {
-    /// Sessions that expire `ttl` after sign-in.
+    /// Sessions that expire `ttl` after sign-in, all in the built-in
+    /// `default` workload pool.
     pub fn new(ttl: Duration) -> Self {
+        Sessions::with_pools(ttl, Arc::new(Pools::builtin()))
+    }
+
+    /// Sessions that expire `ttl` after sign-in, each in its user's
+    /// workload pool.
+    pub fn with_pools(ttl: Duration, pools: Arc<Pools>) -> Self {
         Sessions {
             ttl,
+            pools,
             open: Mutex::new(HashMap::new()),
         }
     }
@@ -145,13 +225,36 @@ impl Sessions {
         if fixed {
             nova.fix_role();
         }
+        // The session's plans run on its pool's memory and spill limits.
+        let pool = self.pools.of(&principal.user);
+        let runtime = pool.runtime();
+        if nova
+            .with_state(|state| {
+                let mut config = state.config().clone();
+                let reserve = pool.sort_spill_reservation(config.target_partitions());
+                config.options_mut().execution.sort_spill_reservation_bytes = reserve;
+                Ok(SessionStateBuilder::new_from_existing(state)
+                    .with_config(config)
+                    .with_runtime_env(runtime)
+                    .build())
+            })
+            .is_err()
+        {
+            // The rebuild above cannot fail; say so if it ever does.
+            eprintln!(
+                "nova-gateway: workload pool {} runtime was not installed",
+                pool.name
+            );
+        }
         let token = uuid::Uuid::new_v4().simple().to_string();
         let session = Arc::new(GatewaySession {
             id: uuid::Uuid::new_v4().simple().to_string(),
             principal,
             asserted,
             nova: tokio::sync::Mutex::new(nova),
-            results: Mutex::new(HashMap::new()),
+            pool,
+            results: Mutex::new(VecDeque::new()),
+            running: Mutex::new(HashMap::new()),
             prepared: Mutex::new(HashMap::new()),
             expires: Instant::now() + self.ttl,
         });
@@ -160,6 +263,11 @@ impl Sessions {
             open.insert(token.clone(), session);
         }
         token
+    }
+
+    /// The workload pools sessions run in.
+    pub fn pools(&self) -> &Pools {
+        &self.pools
     }
 
     /// The live session of `token`. An expired session is closed.
@@ -176,7 +284,23 @@ impl Sessions {
     /// Closes a session; its unread results are dropped. Returns the
     /// session that was open.
     pub fn close(&self, token: &str) -> Option<Arc<GatewaySession>> {
-        self.open.lock().ok()?.remove(token)
+        let session = self.open.lock().ok()?.remove(token)?;
+        session.cancel_all(cancel::SESSION_CLOSED);
+        Some(session)
+    }
+
+    /// Cancels the statement of `handle` in any open session of `user`;
+    /// false if no such session has it with rows left.
+    pub fn cancel(&self, user: &str, handle: &str) -> bool {
+        let mine: Vec<Arc<GatewaySession>> = match self.open.lock() {
+            Ok(open) => open
+                .values()
+                .filter(|s| s.principal.user == user && s.expires > Instant::now())
+                .cloned()
+                .collect(),
+            Err(_) => return false,
+        };
+        mine.iter().any(|s| s.cancel(handle, cancel::CLIENT))
     }
 
     /// How many sessions have not expired.
@@ -264,5 +388,130 @@ mod tests {
         );
         assert!(s.take("q").is_some());
         assert!(s.take("q").is_none());
+    }
+
+    /// Unread results are capped; keeping one more drops the oldest, and
+    /// with it the statement's place in its pool.
+    #[test]
+    fn unread_results_are_capped_oldest_first() {
+        let live = Sessions::new(Duration::from_secs(60));
+        let s = live.find(&live.open(alice(), NovaSession::new())).unwrap();
+        let dropped = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        struct Count(Arc<std::sync::atomic::AtomicUsize>);
+        impl Drop for Count {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        for i in 0..=super::MAX_KEPT_RESULTS {
+            let guard = Count(dropped.clone());
+            let rows = futures::stream::poll_fn(move |_| {
+                let _ = &guard;
+                std::task::Poll::Ready(None)
+            });
+            s.keep(format!("q{i}"), Arc::new(Schema::empty()), Box::pin(rows));
+        }
+        assert_eq!(dropped.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(s.take("q0").is_none(), "the oldest was dropped");
+        for i in 1..=super::MAX_KEPT_RESULTS {
+            assert!(s.take(&format!("q{i}")).is_some(), "q{i}");
+        }
+    }
+
+    /// Rows that report why they stopped, for the cancellation tests.
+    fn tracked(
+        s: &super::GatewaySession,
+        handle: &str,
+        seen: &Arc<std::sync::Mutex<Vec<(String, &'static str)>>>,
+    ) {
+        let cancel = Arc::new(crate::cancel::Cancel::default());
+        s.track(handle.to_owned(), &cancel);
+        let admission = futures::executor::block_on(s.pool.admit()).unwrap();
+        let record = {
+            let (seen, handle) = (seen.clone(), handle.to_owned());
+            move |r| seen.lock().unwrap().push((handle, r))
+        };
+        let rows = admission.hold_with(Box::pin(futures::stream::pending()), None, cancel, record);
+        s.keep(handle.to_owned(), Arc::new(Schema::empty()), rows);
+    }
+
+    /// A kept result is cancelled by its handle, only by its own principal,
+    /// and closing a session cancels what it kept; an evicted one says so.
+    #[test]
+    fn kept_results_are_cancelled_by_handle_close_and_eviction() {
+        use crate::cancel::{CLIENT, EVICTED, SESSION_CLOSED};
+        let live = Sessions::new(Duration::from_secs(60));
+        let token = live.open(alice(), NovaSession::new());
+        let s = live.find(&token).unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        tracked(&s, "q1", &seen);
+        tracked(&s, "q2", &seen);
+        // Bob cannot cancel alice's statement, nor learn it exists.
+        assert!(!live.cancel("bob", "q1"));
+        assert!(!live.cancel("alice", "nope"));
+        // Another session of alice can.
+        let other = live.open(alice(), NovaSession::new());
+        assert!(live.find(&other).is_some());
+        assert!(live.cancel("alice", "q1"));
+        assert!(s.take("q1").is_none(), "cancelled rows are dropped");
+        assert!(!live.cancel("alice", "q1"), "only once");
+        for i in 0..super::MAX_KEPT_RESULTS {
+            tracked(&s, &format!("e{i}"), &seen);
+        }
+        live.close(&token).unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen[0], ("q1".into(), CLIENT));
+        assert_eq!(seen[1], ("q2".into(), EVICTED));
+        assert_eq!(seen.len(), 2 + super::MAX_KEPT_RESULTS);
+        assert!(
+            seen[2..].iter().all(|(_, r)| *r == SESSION_CLOSED),
+            "{seen:?}"
+        );
+        assert_eq!(s.pool.name, "default");
+    }
+
+    /// A session runs on its user's pool runtime.
+    #[test]
+    fn a_session_runs_on_its_pools_runtime() {
+        use crate::pools::{Pools, builtin_default};
+        let etl = crate::config::PoolConfig {
+            name: "etl".into(),
+            memory_bytes: 32 << 20,
+            ..builtin_default()
+        };
+        let pools = Arc::new(
+            Pools::new(
+                &[builtin_default(), etl],
+                [("alice".to_owned(), "etl".to_owned())],
+            )
+            .unwrap(),
+        );
+        let live = Sessions::with_pools(Duration::from_secs(60), pools.clone());
+        let s = live.find(&live.open(alice(), NovaSession::new())).unwrap();
+        assert_eq!(s.pool.name, "etl");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let nova = rt.block_on(s.nova.lock());
+        assert!(Arc::ptr_eq(
+            &nova.context().runtime_env(),
+            &pools.of("alice").runtime()
+        ));
+        let state = nova.context().state();
+        let partitions = state.config().target_partitions();
+        assert_eq!(
+            state
+                .config()
+                .options()
+                .execution
+                .sort_spill_reservation_bytes,
+            ((32 << 20) / 4 / partitions).clamp(64 << 10, 10 << 20)
+        );
+        let bob = Principal {
+            user: "bob".into(),
+            role: "analyst".into(),
+        };
+        let b = live.find(&live.open(bob, NovaSession::new())).unwrap();
+        assert_eq!(b.pool.name, "default");
     }
 }

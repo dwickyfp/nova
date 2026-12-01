@@ -45,8 +45,8 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-DDL-006 | v1 | An unknown property is `NOVA_INVALID_PROPERTY`; a repeated one is `NOVA_PROPERTY_CONFLICT` |
 | NSQL-DDL-007 | v1 | `DROP` defaults to `RESTRICT` and fails while a view depends on the table |
 | NSQL-DDL-008 | v1 | `DROP ... CASCADE` drops dependents in one metadata commit |
-| NSQL-DDL-009 | v1.x | `UNDROP TABLE` restores data and grants within retention; fails after it |
-| NSQL-DDL-010 | v1.x | `UNDROP ... RENAME TO` restores under a new name when the old one is taken |
+| NSQL-DDL-009 | v1 | `UNDROP TABLE` restores data and grants within retention; fails after it |
+| NSQL-DDL-010 | v1 | `UNDROP ... RENAME TO` restores under a new name when the old one is taken |
 | NSQL-DDL-011 | v1 | `PARTITION BY` with each Iceberg transform writes the matching partition spec |
 | NSQL-DDL-012 | v1 | Allowed type promotions succeed; others fail with a hint |
 | NSQL-DDL-013 | v1 | `ADD COLUMN ... DEFAULT` sets `initial-default`; old rows read the default |
@@ -207,13 +207,13 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 
 | ID | Phase | Case |
 |---|---|---|
-| NSQL-STRM-001 | v1.x | `SELECT` from a stream does not move its offset |
+| NSQL-STRM-001 | v1 | `SELECT` from a stream does not move its offset |
 | NSQL-STRM-002 | v1.x | Committed DML that reads a stream moves its offset; a rolled-back one does not |
-| NSQL-STRM-003 | v1.x | `MODE = ALL` reports an update as a delete and an insert with `nova$is_update` |
-| NSQL-STRM-004 | v1.x | `MODE = APPEND_ONLY` ignores deletes |
-| NSQL-STRM-005 | v1.x | `INITIAL_ROWS = TRUE` returns the existing rows first |
-| NSQL-STRM-006 | v1.x | A stream past source retention is `NOVA_STREAM_STALE` |
-| NSQL-STRM-007 | v1.x | `ALTER STREAM ... SET MODE` is rejected |
+| NSQL-STRM-003 | v1 | `MODE = ALL` reports an update as a delete and an insert with `nova$is_update` |
+| NSQL-STRM-004 | v1 | `MODE = APPEND_ONLY` ignores deletes |
+| NSQL-STRM-005 | v1 | `INITIAL_ROWS = TRUE` returns the existing rows first |
+| NSQL-STRM-006 | v1 | A stream past source retention is `NOVA_STREAM_STALE` |
+| NSQL-STRM-007 | v1 | `ALTER STREAM ... SET MODE` is rejected |
 
 ## TASK: tasks
 
