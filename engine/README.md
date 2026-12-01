@@ -363,8 +363,22 @@ produce `SAFE_HOLD`. After repair from the copy, restore must return
 
 This exercises loss of the checkpoint directory and the fixture table’s
 objects on one runner. PostgreSQL, Polaris, MinIO and the reader credentials
-remain available. Off-host backup retention, loss of the host or a service,
-and recovery of historical encryption keys require separate evidence.
+remain available.
+
+The CI step **Recover native metadata after PostgreSQL service loss** stops
+the source PostgreSQL and Polaris containers after a verified checkpoint.
+It initializes a PG17 cluster on tmpfs and checks that the cluster identifier
+changed and the application tables are absent. After provisioning the existing
+logins, it restores both dumps. The engine app must read both committed writes.
+Restore stays in `SAFE_HOLD` while Polaris is offline.
+
+A new Polaris process connects to the restored catalog database. With the
+source containers still stopped, a second scratch restore must return
+`VERIFIED`. A fresh native reader resolves the table by name through the
+replacement server, checks its UUID, metadata location and snapshot, and
+reads all 80 expected orders. The fixture retains the runner, checkpoint,
+MinIO data, service configuration and credentials. Off-host retention,
+object-store or host loss, and historical key recovery remain open.
 
 ## Build and check
 
@@ -386,7 +400,7 @@ Java 1.12 programs that write the test tables and act as the reference reader
 
 ```sh
 fixtures/generate.sh                     # test tables + reference rows in target/fixtures
-cargo test --workspace --locked -- --ignored
+cargo test --workspace --locked -- --ignored --skip postgres_service_loss::
 ```
 
 The stack tests (`write_append`, `write_distributed`, `write_gate`,
@@ -400,7 +414,7 @@ cd engine/test-stack
 ./init-env.sh                    # .env: generated secrets + connection settings (mode 600)
 docker compose up -d
 ./bootstrap.sh                   # waits for Polaris, creates the catalog and namespaces
-cd .. && cargo test --workspace --locked -- --ignored --test-threads=1
+cd .. && cargo test --workspace --locked -- --ignored --test-threads=1 --skip postgres_service_loss::
 docker compose -f test-stack/compose.yaml down -v   # by project, never the Nova stack
 ```
 
