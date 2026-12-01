@@ -231,6 +231,50 @@ fn the_handshake_waits_for_the_client() {
     });
 }
 
+/// Credentials are checked before the gateway waits for the client's
+/// message: a refused sign-in does not hold the call open.
+#[test]
+fn a_refused_handshake_does_not_wait_for_the_client() {
+    use arrow_flight::HandshakeRequest;
+    use base64::Engine;
+    use base64::prelude::BASE64_STANDARD;
+
+    with_gateway(|channel| async move {
+        for authorization in [
+            Some(format!(
+                "Basic {}",
+                BASE64_STANDARD.encode("alice:wrong-pw")
+            )),
+            None,
+        ] {
+            // The client never writes and never closes its side.
+            let (_send, requests) = tokio::sync::mpsc::channel::<HandshakeRequest>(1);
+            let mut request = Request::new(tokio_stream::wrappers::ReceiverStream::new(requests));
+            if let Some(a) = &authorization {
+                request
+                    .metadata_mut()
+                    .insert("authorization", a.parse().unwrap());
+            }
+            let mut client = FlightServiceClient::new(channel.clone());
+            let refused = tokio::time::timeout(Duration::from_secs(2), async {
+                match client.handshake(request).await {
+                    Ok(replies) => replies.into_inner().message().await.map(|_| ()),
+                    Err(e) => Err(e),
+                }
+            })
+            .await
+            .expect("refused promptly")
+            .unwrap_err();
+            let expected = if authorization.is_some() {
+                Code::Unauthenticated
+            } else {
+                Code::InvalidArgument
+            };
+            assert_eq!(refused.code(), expected, "{refused}");
+        }
+    });
+}
+
 #[test]
 fn every_call_needs_a_live_session() {
     with_gateway(|channel| async move {

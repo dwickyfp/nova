@@ -389,12 +389,8 @@ impl FlightSqlService for FlightSqlGateway {
         request: Request<Streaming<HandshakeRequest>>,
     ) -> Result<Response<BoxStream<HandshakeResponse>>, Status> {
         let (metadata, _, mut incoming) = request.into_parts();
-        // Read the client's handshake message, or its close, before
-        // answering. A Flight client that writes after the call has ended
-        // can wait out its whole deadline: pyarrow's client then asks for
-        // the call's status twice, and the second request never completes
-        // (apache/arrow#54685).
-        let _ = tokio::time::timeout(HANDSHAKE_WAIT, incoming.message()).await;
+        // Credentials come from the headers, so a refusal is immediate and
+        // never waits on the client's stream.
         let assertion = metadata
             .get("authorization")
             .and_then(|v| v.to_str().ok())
@@ -427,12 +423,21 @@ impl FlightSqlService for FlightSqlGateway {
                 token
             }
         };
+        // Signed in: read the client's handshake message, or its close,
+        // before answering. A Flight client that writes after the call has
+        // ended can wait out its whole deadline: pyarrow's client then asks
+        // for the call's status twice, and the second request never
+        // completes (apache/arrow#54685).
+        let _ = tokio::time::timeout(HANDSHAKE_WAIT, incoming.message()).await;
         let reply = HandshakeResponse {
             protocol_version: 0,
             payload: token.clone().into(),
         };
         // End the call only once the client has closed its side, so the
         // client's own close and status request never race the end.
+        // A client that never half-closes after reading the reply sees the
+        // end of the stream up to HANDSHAKE_WAIT late; arrow-rs, pyarrow and
+        // the JDBC driver all close their side.
         let closed = async move {
             let drained = async { while let Ok(Some(_)) = incoming.message().await {} };
             let _ = tokio::time::timeout(HANDSHAKE_WAIT, drained).await;
