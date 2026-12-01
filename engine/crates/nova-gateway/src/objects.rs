@@ -21,6 +21,7 @@ use tokio::sync::Mutex;
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, IsolationLevel, Row, Transaction};
 
+pub mod dynamic;
 mod graphs;
 pub mod tasks;
 
@@ -38,6 +39,7 @@ pub enum Kind {
     /// A stream on a table (migration `0016_streams.sql`).
     Stream,
     Task,
+    DynamicTable,
 }
 
 impl Kind {
@@ -48,6 +50,7 @@ impl Kind {
             Kind::Schema => "schema",
             Kind::Stream => "stream",
             Kind::Task => "task",
+            Kind::DynamicTable => "dynamic_table",
         }
     }
 
@@ -58,6 +61,7 @@ impl Kind {
             "schema" => Ok(Kind::Schema),
             "stream" => Ok(Kind::Stream),
             "task" => Ok(Kind::Task),
+            "dynamic_table" => Ok(Kind::DynamicTable),
             _ => Err(unreadable()),
         }
     }
@@ -131,6 +135,7 @@ pub enum NewKind {
     /// A stream on the live table `source_id`.
     Stream(NewStream),
     Task(Box<nova_sql::plan::tasks::NewTask>),
+    DynamicTable(Box<dynamic::Definition>),
 }
 
 /// What a stream returns.
@@ -729,12 +734,12 @@ impl ObjectCatalog {
     /// source that is not live is `NOVA_OBJECT_NOT_FOUND`.
     pub async fn create(&self, new: &NewObject) -> Result<Object> {
         let names = (self.objects(), self.dependencies(), self.streams());
-        let tasks = self.tasks();
+        let schema = self.schema.clone();
         self.serializable(|tx| {
-            let tasks = tasks.clone();
+            let schema = schema.clone();
             let names = names.clone();
             let new = new.clone();
-            Box::pin(async move { insert(tx, &names, &tasks, &new).await })
+            Box::pin(async move { insert(tx, &names, &schema, &new).await })
         })
         .await
     }
@@ -744,9 +749,9 @@ impl ObjectCatalog {
     /// STREAM`. A stale revision is `NOVA_CATALOG_CONFLICT`.
     pub async fn replace_stream(&self, id: &str, revision: i64, new: &NewObject) -> Result<Object> {
         let names = (self.objects(), self.dependencies(), self.streams());
-        let tasks = self.tasks();
+        let schema = self.schema.clone();
         self.serializable(|tx| {
-            let tasks = tasks.clone();
+            let schema = schema.clone();
             let names = names.clone();
             let new = new.clone();
             let id = id.to_string();
@@ -765,7 +770,7 @@ impl ObjectCatalog {
                 )
                 .await
                 .map_err(pg)?;
-                insert(tx, &names, &tasks, &new).await
+                insert(tx, &names, &schema, &new).await
             })
         })
         .await
@@ -1206,6 +1211,7 @@ impl ObjectCatalog {
         metadata_location: Option<&str>,
         new: &NewObject,
     ) -> Result<(Object, Object)> {
+        let namespace = self.schema.clone();
         let objects = self.objects();
         let dependencies = self.dependencies();
         self.serializable(|tx| {
@@ -1213,6 +1219,7 @@ impl ObjectCatalog {
             let id = id.to_string();
             let location = metadata_location.map(str::to_string);
             let new = new.clone();
+            let namespace = namespace.clone();
             Box::pin(async move {
                 let NewKind::Table { table_uuid } = &new.kind else {
                     return Err(NovaError::new(ErrorCode::Internal, "not a table"));
@@ -1224,6 +1231,7 @@ impl ObjectCatalog {
                 {
                     return Err(conflict());
                 }
+                dynamic::reject_live_readers(tx, &namespace, &id).await?;
                 let readers: Vec<String> = tx
                     .query(
                         &format!(
@@ -1416,16 +1424,23 @@ impl ObjectCatalog {
         cascade: bool,
         metadata_location: Option<&str>,
     ) -> Result<Vec<Object>> {
+        let namespace = self.schema.clone();
         let objects = self.objects();
         let dependencies = self.dependencies();
         self.serializable(|tx| {
             let (objects, dependencies) = (objects.clone(), dependencies.clone());
             let id = id.to_string();
             let metadata_location = metadata_location.map(str::to_string);
+            let namespace = namespace.clone();
             Box::pin(async move {
                 let current = locked_live(tx, &objects, &id).await?;
                 if current.revision != revision {
                     return Err(conflict());
+                }
+                dynamic::reject_live_readers(tx, &namespace, &id).await?;
+                if current.kind == Kind::DynamicTable {
+                    let dropping=format!("SELECT 1 FROM {namespace}.engine_dynamic_tables WHERE object_id=$1::text::uuid AND lifecycle='dropping'");
+                    if tx.query_opt(&dropping,&[&id]).await.map_err(pg)?.is_none(){return Err(conflict());}
                 }
                 // Every live view that reads the object, directly or not,
                 // locked so a concurrent change to one of them conflicts.
@@ -1507,6 +1522,7 @@ impl ObjectCatalog {
         cascade: bool,
         locations: &std::collections::HashMap<String, Option<String>>,
     ) -> Result<Vec<Object>> {
+        let namespace = self.schema.clone();
         let objects = self.objects();
         let dependencies = self.dependencies();
         self.serializable(|tx| {
@@ -1514,6 +1530,7 @@ impl ObjectCatalog {
             let (database, schema) = (database.to_string(), schema.to_string());
             let record = record.map(|(id, r)| (id.to_string(), r));
             let locations = locations.clone();
+            let namespace = namespace.clone();
             Box::pin(async move {
                 if let Some((id, revision)) = &record {
                     let current = locked_live(tx, &objects, id).await?;
@@ -1555,6 +1572,11 @@ impl ObjectCatalog {
                 }
                 let mut dropped = Vec::with_capacity(held.len() + 1);
                 for o in &held {
+                    if o.kind == Kind::DynamicTable {
+                        let message = format!("drop dynamic table {} before dropping its schema", o.name);
+                        return Err(NovaError::new(ErrorCode::DependentObjects, message));
+                    }
+                    dynamic::reject_live_readers(tx, &namespace, &o.id).await?;
                     let location = match o.kind {
                         Kind::Table => match locations.get(&o.id) {
                             Some(l) => l.clone(),
@@ -1654,7 +1676,7 @@ impl ObjectCatalog {
 async fn insert(
     tx: &Transaction<'_>,
     names: &(String, String, String),
-    tasks: &str,
+    schema: &str,
     new: &NewObject,
 ) -> Result<Object> {
     let (objects, dependencies, streams) = names;
@@ -1675,6 +1697,7 @@ async fn insert(
             sources.clone(),
         ),
         NewKind::Task(_) => (Kind::Task, None, None, None, vec![]),
+        NewKind::DynamicTable(_) => (Kind::DynamicTable, None, None, None, vec![]),
         NewKind::Schema => (Kind::Schema, None, None, None, vec![]),
         NewKind::Stream(_) => (Kind::Stream, None, None, None, vec![]),
     };
@@ -1773,8 +1796,11 @@ async fn insert(
         .await
         .map_err(pg)?;
     }
+    if let NewKind::DynamicTable(definition) = &new.kind {
+        dynamic::reserve_definition(tx, schema, &id, definition).await?;
+    }
     if let NewKind::Task(task) = &new.kind {
-        tasks::insert_definition(tx, objects, tasks, &id, task).await?;
+        tasks::insert_definition(tx, objects, &format!("{schema}.engine_tasks"), &id, task).await?;
     }
     read(&row)
 }

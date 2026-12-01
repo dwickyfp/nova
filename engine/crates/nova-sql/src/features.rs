@@ -73,7 +73,7 @@ features! {
     "pipeline.pipe", V1x, "PIPE", None;
     "pipeline.stream", V1, "STREAM", None;
     "pipeline.task", V1, "TASK", None;
-    "pipeline.dynamic_table", V1x, "DYNAMIC TABLE", None;
+    "pipeline.dynamic_table", V1, "DYNAMIC TABLE", None;
     "pipeline.file_format_object", P2, "FILE FORMAT", Some("use FORMAT = (TYPE = ...)");
     // Governance (governance.md)
     "gov.row_access_policy", V1x, "ROW ACCESS POLICY", None;

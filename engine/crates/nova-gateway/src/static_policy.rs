@@ -40,7 +40,7 @@ use sha2::{Digest, Sha256};
 
 use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
 use crate::auth::{Authenticator, Principal};
-use crate::config::{GatewayConfig, hex};
+use crate::config::{GatewayConfig, PrivilegeKind, hex};
 use crate::iceberg_source::{
     IcebergDatabase, IcebergDdl, IcebergHistory, IcebergMaintenance, IcebergSource, Readable,
     profile_name, read_profile,
@@ -70,7 +70,7 @@ pub struct StaticPolicy {
     readable: Arc<Readable>,
     probe: SessionContext,
     /// Role name to (privilege, `database.schema` or full table name).
-    privileges: BTreeMap<String, BTreeSet<(bool, Privilege, String)>>,
+    privileges: BTreeMap<String, BTreeSet<(Option<PrivilegeKind>, Privilege, String)>>,
     principals: BTreeMap<String, PrincipalRecord>,
     activations: BTreeMap<String, BTreeSet<String>>,
     revision: String,
@@ -192,6 +192,24 @@ impl PolicyProvider for StaticPolicy {
         Ok(compiled)
     }
 
+    fn dynamic_table_policy(&self, table: &TableReference, role: &str) -> NovaResult<TablePolicy> {
+        if !self.may(
+            role,
+            Privilege::Select,
+            &Securable::DynamicTable(table.clone()),
+        )? {
+            return Err(cannot_apply(&table.to_string()));
+        }
+        if self
+            .grants
+            .get(role)
+            .is_some_and(|tables| tables.contains_key(&table.to_string()))
+        {
+            return self.table_policy(table, role);
+        }
+        Ok(TablePolicy::default())
+    }
+
     fn may_activate(&self, user: &str, role: &str) -> NovaResult<bool> {
         Ok(self
             .activations
@@ -236,12 +254,17 @@ impl PolicyProvider for StaticPolicy {
         let on = match object {
             Securable::Database(database) => database.clone(),
             Securable::Schema { database, schema } => format!("{database}.{schema}"),
-            Securable::Table(t) | Securable::Task(t) => t.to_string(),
+            Securable::Table(t) | Securable::Task(t) | Securable::DynamicTable(t) => t.to_string(),
+        };
+        let kind = match object {
+            Securable::Task(_) => Some(PrivilegeKind::Task),
+            Securable::DynamicTable(_) => Some(PrivilegeKind::DynamicTable),
+            _ => None,
         };
         Ok(self
             .privileges
             .get(role)
-            .is_some_and(|p| p.contains(&(matches!(object, Securable::Task(_)), privilege, on))))
+            .is_some_and(|p| p.contains(&(kind, privilege, on))))
     }
 }
 
@@ -287,6 +310,7 @@ impl Authenticator for StaticUsers {
 /// What a configured gateway runs with.
 pub struct Built {
     pub auth: Arc<dyn Authenticator>,
+    pub(crate) refresh: Option<Arc<IcebergDdl>>,
     pub task_catalogs: Vec<(String, Arc<crate::objects::ObjectCatalog>)>,
     pub factory: Arc<SessionFactory>,
     /// The static policy, or the Nova policy engine with a governance script.
@@ -307,7 +331,8 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
     let mut grants: BTreeMap<String, BTreeMap<String, Grant>> = BTreeMap::new();
     let mut granted = BTreeSet::new();
     let mut governed = BTreeSet::new();
-    let mut privileges: BTreeMap<String, BTreeSet<(bool, Privilege, String)>> = BTreeMap::new();
+    let mut privileges: BTreeMap<String, BTreeSet<(Option<PrivilegeKind>, Privilege, String)>> =
+        BTreeMap::new();
     for r in &config.roles {
         let mut by_table = BTreeMap::new();
         for g in &r.grants {
@@ -330,9 +355,14 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
             .privileges
             .iter()
             .map(|p| {
+                if p.kind == Some(PrivilegeKind::DynamicTable) && p.privilege == "select" {
+                    granted.insert(p.on.clone());
+                }
                 let privilege = match p.privilege.as_str() {
                     "create" => Privilege::Create,
                     "create task" => Privilege::CreateTask,
+                    "select" => Privilege::Select,
+                    "create dynamic table" => Privilege::CreateDynamicTable,
                     "alter" => Privilege::Alter,
                     "drop" => Privilege::Drop,
                     "operate" => Privilege::Operate,
@@ -341,7 +371,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                     "delete" => Privilege::Delete,
                     _ => Privilege::Ownership,
                 };
-                (p.kind.is_some(), privilege, p.on.clone())
+                (p.kind, privilege, p.on.clone())
             })
             .collect();
         privileges.insert(r.name.clone(), held);
@@ -403,18 +433,33 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         );
         sources.insert(d.name.clone(), source);
     }
-    // Catalog tables with a policy that exist now are seen now, so a policy
-    // that does not compile stops the start.
-    for table in grants.values().flat_map(|g| g.keys()) {
-        let parts: Vec<&str> = table.split('.').collect();
-        if let (true, Some(source)) = (readable.governs(table), sources.get(parts[0])) {
-            let catalog = IcebergDatabase(source.clone());
-            if let Some(schema) = catalog.schema(parts[1]) {
-                schema
-                    .table(parts[2])
-                    .await
-                    .map_err(|_| format!("table {table} cannot be opened"))?;
-            }
+    let mut bindings = governance
+        .as_ref()
+        .map(Governance::governed_tables)
+        .unwrap_or_default();
+    for name in grants
+        .values()
+        .flat_map(|g| g.keys())
+        .filter(|name| readable.governs(name))
+    {
+        if let [d, s, t] = name.split('.').collect::<Vec<_>>().as_slice() {
+            bindings.insert(((*d).to_owned(), (*s).to_owned(), (*t).to_owned()));
+        }
+    }
+    let mut policy_schemas = BTreeMap::new();
+    for (db, schema, table) in bindings {
+        let name = format!("{db}.{schema}.{table}");
+        let columns = if let Some(source) = sources.get(&db) {
+            source
+                .policy_schema(&schema, &table)
+                .await
+                .map_err(|_| format!("table {name} cannot be opened"))?
+        } else {
+            readable.columns(&name)
+        };
+        if let Some(columns) = columns {
+            readable.see(&name, &columns);
+            policy_schemas.insert((db, schema, table), columns);
         }
     }
 
@@ -481,6 +526,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         .collect();
 
     let ddl = (!sources.is_empty()).then(|| Arc::new(IcebergDdl::new(sources.clone())));
+    let refresh = ddl.clone();
     let task_catalogs = ddl.as_ref().map(|d| d.task_catalogs()).unwrap_or_default();
     let maintenance = IcebergMaintenance::new(&sources).map(Arc::new);
     if let Some(m) = &maintenance {
@@ -539,7 +585,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
 
     let provider: Arc<dyn PolicyProvider> = match governance {
         Some(g) => {
-            let compiled = NovaPolicy::compile(g, &open())
+            let compiled = NovaPolicy::compile_schemas(g, &policy_schemas)
                 .await
                 .map_err(|e| format!("the governance policies do not compile: {}", e.message))?;
             for u in config.users.iter().filter(|u| u.enabled) {
@@ -572,6 +618,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
 
     Ok(Built {
         task_catalogs,
+        refresh,
         auth: Arc::new(StaticUsers { users }),
         factory,
         policy: provider,
