@@ -21,6 +21,8 @@ use sha2::{Digest, Sha256};
 use tonic::Code;
 use tonic::transport::Channel;
 
+mod dynamic_incremental_policy;
+
 fn dir() -> PathBuf {
     let d = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/test-evidence/nova-gateway-binary")
