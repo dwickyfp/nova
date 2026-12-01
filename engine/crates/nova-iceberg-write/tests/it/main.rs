@@ -20,6 +20,7 @@ mod intent_pg;
 mod manifests;
 mod merge;
 mod orphans;
+mod policy;
 mod reader_pins;
 mod recovery_sweep;
 mod row_level;
