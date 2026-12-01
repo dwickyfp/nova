@@ -139,6 +139,8 @@ impl Privilege {
 /// What a privilege is held on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Securable {
+    /// A database.
+    Database(String),
     /// `database.schema`.
     Schema { database: String, schema: String },
     /// A table by its full name.
@@ -148,6 +150,7 @@ pub enum Securable {
 impl std::fmt::Display for Securable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Securable::Database(database) => write!(f, "database {database}"),
             Securable::Schema { database, schema } => write!(f, "schema {database}.{schema}"),
             Securable::Table(t) => write!(f, "table {t}"),
         }

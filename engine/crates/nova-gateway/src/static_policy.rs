@@ -167,6 +167,7 @@ impl PolicyProvider for StaticPolicy {
 
     fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> NovaResult<bool> {
         let on = match object {
+            Securable::Database(database) => database.clone(),
             Securable::Schema { database, schema } => format!("{database}.{schema}"),
             Securable::Table(t) => t.to_string(),
         };

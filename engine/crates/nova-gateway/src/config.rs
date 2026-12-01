@@ -194,8 +194,10 @@ pub struct RoleConfig {
     pub privileges: Vec<PrivilegeConfig>,
 }
 
-/// A DDL privilege: `create` on a schema (`database.schema`), or `alter`,
-/// `drop` or `ownership` on a table (`database.schema.table`). Table
+/// A DDL privilege: `create` on a catalog database (`database`, for
+/// CREATE SCHEMA) or on a schema (`database.schema`), `drop` or
+/// `ownership` on a schema or a table (`database.schema.table`), or
+/// `alter` on a table. Table
 /// maintenance needs `alter`, and `ownership` when destructive; `OPERATE`
 /// is not grantable on a table.
 #[derive(Deserialize)]
@@ -348,15 +350,16 @@ impl GatewayConfig {
             }
             for p in &r.privileges {
                 let parts = p.on.split('.').count();
+                let in_database =
+                    p.on.split('.')
+                        .next()
+                        .is_some_and(|d| databases.contains(d));
                 let fits = match p.privilege.as_str() {
-                    "create" => {
-                        parts == 2
-                            && p.on
-                                .split('.')
-                                .next()
-                                .is_some_and(|d| databases.contains(d))
+                    "create" => (parts == 1 || parts == 2) && in_database,
+                    "drop" | "ownership" => {
+                        (parts == 2 && in_database) || (parts == 3 && known_table(&p.on))
                     }
-                    "alter" | "drop" | "ownership" => parts == 3 && known_table(&p.on),
+                    "alter" => parts == 3 && known_table(&p.on),
                     _ => {
                         return Err(format!(
                             "role {}: privilege {} is not create, alter, drop or ownership",
@@ -366,8 +369,9 @@ impl GatewayConfig {
                 };
                 if !fits || p.on.split('.').any(str::is_empty) {
                     return Err(format!(
-                        "role {}: {} is held on a schema of a catalog database \
-                         (create) or on a table (alter, drop, ownership), not on {}",
+                        "role {}: {} is held on a catalog database (create), on a \
+                         schema of one (create, drop, ownership) or on a table (alter, \
+                         drop, ownership), not on {}",
                         r.name, p.privilege, p.on
                     ));
                 }
@@ -521,11 +525,14 @@ mod tests {
                 ),
             ),
             r#"{"privilege": "create", "on": "lake.sales"},
-               {"privilege": "ownership", "on": "lake.sales.later"}"#,
+               {"privilege": "ownership", "on": "lake.sales.later"},
+               {"privilege": "create", "on": "lake"},
+               {"privilege": "drop", "on": "lake.staging"},
+               {"privilege": "ownership", "on": "lake.staging"}"#,
         );
         let c = GatewayConfig::parse(&ok).unwrap();
         assert_eq!(c.databases[0].iceberg.scope, "PRINCIPAL_ROLE:ALL");
-        assert_eq!(c.roles[0].privileges.len(), 2);
+        assert_eq!(c.roles[0].privileges.len(), 5);
         assert_eq!(c.databases[0].iceberg.maintenance_workers, 1);
 
         // Maintenance: its own principal with the engine database; a role
@@ -556,6 +563,24 @@ mod tests {
             (
                 maintained.replacen(r#""on": "lake.sales.later""#, r#""on": "lake.sales""#, 1),
                 "not on",
+            ),
+            // Ownership of a database, and CREATE in one the gateway does
+            // not serve, are not held.
+            (
+                maintained.replacen(
+                    r#"{"privilege": "alter", "on": "lake.sales.later"}"#,
+                    r#"{"privilege": "ownership", "on": "lake"}"#,
+                    1,
+                ),
+                "not on lake",
+            ),
+            (
+                maintained.replacen(
+                    r#"{"privilege": "alter", "on": "lake.sales.later"}"#,
+                    r#"{"privilege": "create", "on": "elsewhere"}"#,
+                    1,
+                ),
+                "not on elsewhere",
             ),
             // `OPERATE` is not grantable on a table (governance.md).
             (
@@ -609,7 +634,11 @@ mod tests {
                 "not on",
             ),
             (
-                ok.replacen(r#""on": "lake.sales.later""#, r#""on": "lake.sales""#, 1),
+                ok.replacen(
+                    r#""on": "lake.sales.later""#,
+                    r#""on": "lake.sales.x.y""#,
+                    1,
+                ),
                 "not on",
             ),
             (

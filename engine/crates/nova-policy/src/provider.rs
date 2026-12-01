@@ -466,6 +466,7 @@ impl PolicyProvider for NovaPolicy {
 
     fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
         let object = match object {
+            Securable::Database(database) => Object::Database(database.clone()),
             Securable::Schema { database, schema } => {
                 Object::Schema(database.clone(), schema.clone())
             }

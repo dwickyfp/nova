@@ -84,17 +84,37 @@ pub struct PropertyChanges {
     pub retention_days: Option<Option<u32>>,
 }
 
-/// What the object catalog records about a table, for discovery.
+/// What the object catalog records about a table, view or schema, for
+/// discovery.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectInfo {
     pub schema: String,
+    /// The object's name; a schema's own name for a schema.
     pub name: String,
-    /// `None` when Nova did not see the table's creation.
+    /// `None` when Nova did not see the object's creation.
     pub owner_role: Option<String>,
     pub created_at: Option<SystemTime>,
     pub comment: Option<String>,
-    /// A view rather than a table.
-    pub view: bool,
+    pub kind: RecordKind,
+}
+
+/// The kind of a recorded object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordKind {
+    Table,
+    View,
+    Schema,
+}
+
+/// A schema `CREATE SCHEMA` defines.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NewSchema {
+    /// The creating role.
+    pub owner_role: Option<String>,
+    pub comment: Option<String>,
+    /// Days a dropped table of the schema can be restored, for tables
+    /// without their own `RETENTION`.
+    pub retention_days: Option<u32>,
 }
 
 /// One `ALTER TABLE` change.
@@ -173,6 +193,22 @@ pub trait TableDdl: Debug + Send + Sync {
         Err(unsupported("UNDROP TABLE"))
     }
 
+    /// Creates schema `schema` of `database`; `NOVA_OBJECT_EXISTS` if it
+    /// exists.
+    async fn create_schema(&self, database: &str, schema: &str, new: &NewSchema) -> Result<()> {
+        let _ = (database, schema, new);
+        Err(unsupported("CREATE SCHEMA"))
+    }
+
+    /// Drops schema `schema` of `database`; `NOVA_OBJECT_NOT_FOUND` if it
+    /// does not exist. While it holds a table or view that is
+    /// `NOVA_DEPENDENT_OBJECTS`, unless `cascade`, which drops them (and the
+    /// views elsewhere that read them) as `DROP TABLE` and `DROP VIEW` do.
+    async fn drop_schema(&self, database: &str, schema: &str, cascade: bool) -> Result<()> {
+        let _ = (database, schema, cascade);
+        Err(unsupported("DROP SCHEMA"))
+    }
+
     /// The recorded tables of `database`. A table without a record is
     /// absent; its owner, creation time and comment read as `NULL`.
     async fn objects(&self, database: &str) -> Result<Vec<ObjectInfo>> {
@@ -197,6 +233,26 @@ pub(crate) enum Planned {
         cascade: bool,
         view: bool,
     },
+}
+
+/// `CREATE SCHEMA`'s properties: `COMMENT` and `RETENTION`.
+pub(crate) fn schema_properties(properties: &[Property]) -> Result<NewSchema> {
+    let p = table_properties(properties).map_err(|e| {
+        if e.code == ErrorCode::FeatureUnsupported {
+            unsupported(
+                &e.message
+                    .replace("the table property", "the schema property")
+                    .replace(" is not served yet", ""),
+            )
+        } else {
+            e
+        }
+    })?;
+    Ok(NewSchema {
+        owner_role: None,
+        comment: p.comment.flatten(),
+        retention_days: p.retention_days.flatten(),
+    })
 }
 
 /// `COMMENT` and `RETENTION`, the object properties a table takes.

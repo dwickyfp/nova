@@ -1370,6 +1370,116 @@ mod iceberg_stack {
         writer.drop_table(&ident(&old)).await.unwrap();
     }
 
+    /// Schemas through the gateway as `cy` (role builder, with `CREATE` on
+    /// database `lake` and `OWNERSHIP` of `lake.{sch}`): CREATE SCHEMA makes
+    /// the namespace and records owner, comment and retention; DROP SCHEMA
+    /// is RESTRICT by default, and CASCADE drops the schema's table and the
+    /// view elsewhere that reads it in one commit, keeping the table's
+    /// metadata file so UNDROP TABLE restores it once the schema is back.
+    async fn schemas(
+        cy: &mut FlightSqlServiceClient<Channel>,
+        bob: &mut FlightSqlServiceClient<Channel>,
+        writer: &iceberg_catalog_rest::RestCatalog,
+        objects: &ObjectCatalog,
+        sch: &str,
+        sv: &str,
+    ) {
+        cy.handshake("cy", "cy-pw").await.unwrap();
+        let ns = ::iceberg::NamespaceIdent::new(sch.to_owned());
+        let a = format!("lake.{sch}.a");
+        let create = format!("create schema lake.{sch} comment = 'scratch' retention = 2 days");
+        // A role without CREATE on the database changes nothing.
+        assert_eq!(nova_code(bob, &create).await, "NOVA_PERMISSION_DENIED");
+        assert!(!writer.namespace_exists(&ns).await.unwrap());
+        assert_eq!(warning(cy, &create).await, None);
+        let props = writer.get_namespace(&ns).await.unwrap();
+        assert_eq!(
+            props.properties().get("owner").map(String::as_str),
+            Some("builder")
+        );
+        let rec = objects.schema("lake", sch).await.unwrap().unwrap();
+        assert_eq!(
+            (
+                rec.owner_role.as_deref(),
+                rec.comment.as_deref(),
+                rec.retention_days
+            ),
+            (Some("builder"), Some("scratch"), Some(2))
+        );
+        assert!(
+            warning(cy, &format!("create schema if not exists lake.{sch}"))
+                .await
+                .unwrap()
+                .contains("already exists")
+        );
+        assert_eq!(nova_code(cy, &create).await, "NOVA_OBJECT_EXISTS");
+
+        // A table in it, and a view elsewhere that reads the table.
+        query(cy, &format!("create table {a} (id BIGINT)"))
+            .await
+            .unwrap();
+        query(cy, &format!("create view {sv} as select id from {a}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            query(
+                cy,
+                &format!(
+                    "select owner_role, comment from lake.information_schema.schemata \
+                     where name = '{sch}'"
+                )
+            )
+            .await,
+            Ok(vec!["builder|scratch".into()])
+        );
+
+        // RESTRICT names what the schema holds and what reads it.
+        let drop = format!("drop schema lake.{sch}");
+        assert_eq!(nova_code(bob, &drop).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(nova_code(cy, &drop).await, "NOVA_DEPENDENT_OBJECTS");
+        assert!(writer.namespace_exists(&ns).await.unwrap());
+
+        // CASCADE: the table, the view and the schema, in one commit.
+        let table_id = objects
+            .get(&ObjectName::new("lake", sch, "a"))
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
+        query(cy, &format!("{drop} cascade")).await.unwrap();
+        assert!(!writer.namespace_exists(&ns).await.unwrap());
+        assert_eq!(objects.schema("lake", sch).await.unwrap(), None);
+        let (_, view_name) = sv.rsplit_once('.').unwrap();
+        let view = objects
+            .dropped(&ObjectName::new("lake", WRITE_NS, view_name))
+            .await
+            .unwrap();
+        let table = objects
+            .dropped(&ObjectName::new("lake", sch, "a"))
+            .await
+            .unwrap();
+        assert_eq!(table[0].id, table_id);
+        assert!(table[0].metadata_location.is_some());
+        assert_eq!(view[0].dropped_at, table[0].dropped_at);
+        assert_eq!(
+            nova_code(cy, &format!("select * from {sv}")).await,
+            "NOVA_OBJECT_NOT_FOUND"
+        );
+
+        // UNDROP SCHEMA is not served: make the schema again, then restore
+        // the table within the schema's retention.
+        query(cy, &format!("create schema lake.{sch}"))
+            .await
+            .unwrap();
+        query(cy, &format!("undrop table {a}")).await.unwrap();
+        assert_eq!(
+            query(cy, &format!("select count(*) from {a}")).await,
+            Ok(vec!["0".into()])
+        );
+        query(cy, &format!("{drop} cascade")).await.unwrap();
+        assert!(!writer.namespace_exists(&ns).await.unwrap());
+    }
+
     /// Table maintenance through the gateway as `dee` (role operator, with
     /// `ALTER` on `t`), on the engine table `table` (NSQL-MNT-001,
     /// NSQL-MNT-004, NSQL-MNT-009): a role without the privilege is refused,
@@ -1530,6 +1640,10 @@ mod iceberg_stack {
             format!("lake.{WRITE_NS}.{parted}"),
             format!("lake.{WRITE_NS}.{outside}"),
         );
+        // A schema the builder makes, a table in it and a view of that
+        // table outside it.
+        let sch = format!("{made}_s");
+        let (sa, sv) = (format!("lake.{sch}.a"), format!("{m}_sv"));
         let (v, v2, w, vt, r) = (
             format!("{m}_v"),
             format!("{m}_v2"),
@@ -1569,8 +1683,13 @@ mod iceberg_stack {
                 {"name": "reader", "grants": []},
                 {"name": "builder", "grants": [{"table": m}, {"table": q}, {"table": v},
                                                {"table": v2}, {"table": w}, {"table": r},
-                                               {"table": vt}],
+                                               {"table": vt}, {"table": sa}, {"table": sv}],
                  "privileges": [{"privilege": "create", "on": format!("lake.{WRITE_NS}")},
+                                {"privilege": "create", "on": "lake"},
+                                {"privilege": "create", "on": format!("lake.{sch}")},
+                                {"privilege": "ownership", "on": format!("lake.{sch}")},
+                                {"privilege": "ownership", "on": sa},
+                                {"privilege": "ownership", "on": sv},
                                 {"privilege": "ownership", "on": m},
                                 {"privilege": "ownership", "on": p},
                                 {"privilege": "ownership", "on": q},
@@ -1770,6 +1889,18 @@ mod iceberg_stack {
             &m,
             &p,
             &q,
+        )
+        .await;
+
+        schemas(
+            &mut FlightSqlServiceClient::new(channel.clone()),
+            &mut bob,
+            &writer,
+            &ObjectCatalog::connect(&stack.engine_db_config())
+                .await
+                .unwrap(),
+            &sch,
+            &sv,
         )
         .await;
 

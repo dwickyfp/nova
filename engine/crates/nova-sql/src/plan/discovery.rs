@@ -193,7 +193,13 @@ fn rows(view: View, tables: &[ListedTable]) -> Vec<Row> {
             View::Schemata => {
                 let last = out.last().map(|r| (&r.database, &r.name));
                 if last != Some((&t.database, &t.schema)) {
-                    out.push(row(t.schema.clone(), None, None));
+                    let s = t.schema_record.as_ref();
+                    out.push(Row {
+                        owner_role: s.and_then(|s| s.owner_role.clone()),
+                        created_at: s.and_then(|s| s.created_at).and_then(micros),
+                        comment: s.and_then(|s| s.comment.clone()),
+                        ..row(t.schema.clone(), None, None)
+                    });
                 }
             }
             View::Tables if t.table_type == "TABLE" => {
