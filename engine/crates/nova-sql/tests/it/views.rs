@@ -418,6 +418,35 @@ fn with_view() -> Arc<Store> {
     store
 }
 
+/// NSQL-LEX-001 and NSQL-LEX-002: stored objects and CTEs use the same
+/// identifier rules at creation and lookup.
+#[test]
+fn quoted_and_unquoted_view_names_coexist() {
+    let store = Store::new();
+    ok(&store, "owner", "create view Orders as select 1 as n");
+    ok(&store, "owner", r#"create view "Orders" as select 2 as n"#);
+    for name in ["Orders", "ORDERS", "orders", r#""orders""#] {
+        assert_eq!(ok(&store, "owner", &format!("select n from {name}")), ["1"]);
+    }
+    assert_eq!(ok(&store, "owner", r#"select n from "Orders""#), ["2"]);
+    assert_eq!(
+        ok(
+            &store,
+            "owner",
+            r#"with "Orders" as (select n + 10 as n from ORDERS) select n from "Orders""#
+        ),
+        ["11"]
+    );
+    assert_eq!(
+        ok(
+            &store,
+            "owner",
+            r#"with Orders as (select n + 10 as n from "Orders") select n from orders"#
+        ),
+        ["12"]
+    );
+}
+
 #[test]
 fn a_view_stores_its_query_bound_to_object_ids() {
     let store = with_view();

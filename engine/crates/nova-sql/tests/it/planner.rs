@@ -240,6 +240,13 @@ fn nsql_qry_003_star_modifiers() {
         (vec!["who".into()], vec!["bo".into()])
     );
     assert_eq!(
+        run(
+            r#"with Orders as (select 1 as a), "Orders" as (select 2 as b)
+               select * ilike '%' from orders cross join "Orders""#
+        ),
+        (vec!["a".into(), "b".into()], vec!["1|2".into()])
+    );
+    assert_eq!(
         fails("select * rename (nope as x) from emp"),
         ErrorCode::ColumnNotFound
     );

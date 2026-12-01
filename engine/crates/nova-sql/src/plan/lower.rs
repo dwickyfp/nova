@@ -19,6 +19,7 @@ use sqlparser::ast::{
     WildcardAdditionalOptions, With, visit_expressions_mut, visit_relations,
 };
 
+use crate::ast::folded;
 use crate::error::{ErrorCode, NovaError};
 use crate::parser::TYPE_REF_PREFIX;
 use crate::types::NovaType;
@@ -172,7 +173,8 @@ pub(super) fn scoped_with(
         recursive |= with.recursive;
         for cte in &with.cte_tables {
             // An inner definition shadows an outer one with the same name.
-            ctes.retain(|c| c.alias.name != cte.alias.name);
+            let name = folded(&cte.alias.name);
+            ctes.retain(|c| folded(&c.alias.name) != name);
             ctes.push(cte.clone());
         }
     }
@@ -295,15 +297,6 @@ pub(crate) fn apply_expansion(query: &mut Query, columns: &DFSchemaRef) -> Resul
 
 fn quoted(s: &str) -> Ident {
     Ident::with_quote('"', s)
-}
-
-/// The name an identifier written in SQL resolves to.
-pub(super) fn folded(id: &Ident) -> String {
-    if id.quote_style.is_some() {
-        id.value.clone()
-    } else {
-        id.value.to_lowercase()
-    }
 }
 
 fn column_ref(qualifier: Option<&TableReference>, name: &str) -> Expr {

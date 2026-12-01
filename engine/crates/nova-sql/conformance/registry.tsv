@@ -1,6 +1,6 @@
 id	phase	status	evidence	closes
-NSQL-LEX-001	v1	frontend	tests/it/frontend.rs	A-W3
-NSQL-LEX-002	v1	frontend	tests/it/frontend.rs	A-W3
+NSQL-LEX-001	v1	pass	tests/it/views.rs	-
+NSQL-LEX-002	v1	pass	tests/it/views.rs	-
 NSQL-LEX-003	v1	pass	tests/it/frontend.rs	-
 NSQL-LEX-004	v1	pass	tests/it/planner.rs	-
 NSQL-LEX-005	v1	pass	tests/it/frontend.rs	-

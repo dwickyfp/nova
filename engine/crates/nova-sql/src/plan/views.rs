@@ -97,7 +97,7 @@ pub(crate) fn cte_names(query: &Query) -> HashSet<String> {
         fn pre_visit_query(&mut self, q: &Query) -> ControlFlow<()> {
             if let Some(with) = &q.with {
                 for cte in &with.cte_tables {
-                    self.0.insert(cte.alias.name.value.to_lowercase());
+                    self.0.insert(folded(&cte.alias.name));
                 }
             }
             ControlFlow::Continue(())
@@ -110,7 +110,7 @@ pub(crate) fn cte_names(query: &Query) -> HashSet<String> {
 
 pub(crate) fn is_cte(name: &ObjectName, ctes: &HashSet<String>) -> bool {
     match name.0.as_slice() {
-        [ObjectNamePart::Identifier(i)] => ctes.contains(&i.value.to_lowercase()),
+        [ObjectNamePart::Identifier(i)] => ctes.contains(&folded(i)),
         _ => false,
     }
 }
@@ -244,7 +244,7 @@ pub fn expand(query: &mut Query, views: &HashMap<String, (Query, Vec<String>)>) 
     let _ = query.visit(&mut e);
 }
 
-use crate::ast::{Create, CreateBody};
+use crate::ast::{Create, CreateBody, folded};
 use crate::error::{ErrorCode, NovaError, Result};
 use crate::parser::NovaParser;
 

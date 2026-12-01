@@ -746,7 +746,7 @@ impl Validator<'_> {
             if *recursive {
                 self.query(query)?;
             } else {
-                self.defining.push(alias.name.value.to_lowercase());
+                self.defining.push(folded(&alias.name));
                 let r = self.query(query);
                 self.defining.pop();
                 r?;
@@ -1221,8 +1221,8 @@ impl Validator<'_> {
                 index_hints,
             } => {
                 if let [ObjectNamePart::Identifier(id)] = name.0.as_slice()
-                    && id.quote_style.is_none()
-                    && self.defining.iter().any(|d| *d == id.value.to_lowercase())
+                    && !self.defining.is_empty()
+                    && self.defining.contains(&folded(id))
                 {
                     return Err(syntax(id.span, format!("{} refers to itself", id.value))
                         .with_hint("add RECURSIVE"));

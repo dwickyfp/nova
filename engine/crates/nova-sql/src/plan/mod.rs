@@ -2104,12 +2104,7 @@ fn parts(name: &ObjectName) -> Vec<String> {
     name.0
         .iter()
         .map(|p| match p {
-            ObjectNamePart::Identifier(Ident {
-                value,
-                quote_style: None,
-                ..
-            }) => value.to_lowercase(),
-            ObjectNamePart::Identifier(id) => id.value.clone(),
+            ObjectNamePart::Identifier(id) => crate::ast::folded(id),
             other => other.to_string(),
         })
         .collect()
