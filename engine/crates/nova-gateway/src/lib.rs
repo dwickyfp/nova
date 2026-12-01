@@ -30,6 +30,7 @@ pub mod flight;
 pub mod iceberg_source;
 pub mod metrics;
 pub mod objects;
+pub mod ownership;
 pub mod sessions;
 pub mod static_policy;
 pub mod status;

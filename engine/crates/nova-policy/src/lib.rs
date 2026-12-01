@@ -8,6 +8,7 @@
 //! store (ADR-003 D1.2) will feed the same state once its schema is approved.
 //! Nothing in the product uses this before the W5 cutover.
 
+pub mod ownership;
 pub mod provider;
 pub mod store;
 

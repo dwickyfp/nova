@@ -862,3 +862,289 @@ fn alter_table_refuses_moving_a_column_a_policy_reads() {
         assert_ne!(e.code, ErrorCode::SyntaxError, "{sql}: {}", e.message);
     }
 }
+
+mod ownership {
+    //! The ownership reconciler and the CREATE path over the in-memory
+    //! store (the PostgreSQL store is migration 0066).
+
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use nova_policy::ownership::{
+        CatalogObject, CatalogObjects, CreateOwnership, Granted, MemoryOwnership, OwnershipStore,
+        Reconciler, RepairSink, Report, Source, grant_on_create,
+    };
+    use nova_sql::error::{ErrorCode, NovaError, Result};
+
+    /// A catalog with fixed objects; `fail` makes the next scan fail.
+    #[derive(Default)]
+    struct Catalog {
+        objects: Mutex<Vec<CatalogObject>>,
+        fail: Mutex<bool>,
+    }
+
+    impl Catalog {
+        fn with(objects: &[(&str, Option<&str>)]) -> Arc<Catalog> {
+            let mut objects: Vec<CatalogObject> = objects
+                .iter()
+                .map(|(id, owner)| CatalogObject {
+                    id: (*id).to_owned(),
+                    owner_role: owner.map(str::to_owned),
+                })
+                .collect();
+            objects.sort_by(|a, b| a.id.cmp(&b.id));
+            Arc::new(Catalog {
+                objects: Mutex::new(objects),
+                fail: Mutex::new(false),
+            })
+        }
+
+        fn purge(&self, id: &str) {
+            self.objects.lock().unwrap().retain(|o| o.id != id);
+        }
+    }
+
+    #[async_trait]
+    impl CatalogObjects for Catalog {
+        async fn scan(&self, after: Option<&str>, limit: i64) -> Result<Vec<CatalogObject>> {
+            if std::mem::take(&mut *self.fail.lock().unwrap()) {
+                return Err(NovaError::new(
+                    ErrorCode::StorageUnavailable,
+                    "the catalog is down",
+                ));
+            }
+            Ok(self
+                .objects
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|o| after.is_none_or(|a| o.id.as_str() > a))
+                .take(limit as usize)
+                .cloned()
+                .collect())
+        }
+
+        async fn missing(&self, ids: &[String]) -> Result<Vec<String>> {
+            let objects = self.objects.lock().unwrap();
+            Ok(ids
+                .iter()
+                .filter(|id| !objects.iter().any(|o| &o.id == *id))
+                .cloned()
+                .collect())
+        }
+    }
+
+    #[derive(Default)]
+    struct Sink {
+        events: Mutex<Vec<String>>,
+    }
+
+    impl RepairSink for Sink {
+        fn granted(&self, object: &str, role: &str) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("granted {object} {role}"));
+        }
+        fn retired(&self, object: &str) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("retired {object}"));
+        }
+        fn failed(&self, error: &NovaError) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("failed {}", error.code.as_str()));
+        }
+    }
+
+    impl Sink {
+        fn take(&self) -> Vec<String> {
+            std::mem::take(&mut *self.events.lock().unwrap())
+        }
+    }
+
+    /// A store whose grants fail while `down` is set.
+    #[derive(Default)]
+    struct Flaky {
+        inner: MemoryOwnership,
+        down: Mutex<bool>,
+    }
+
+    #[async_trait]
+    impl OwnershipStore for Flaky {
+        async fn grant_if_unowned(
+            &self,
+            object: &str,
+            role: &str,
+            source: Source,
+        ) -> Result<Granted> {
+            if *self.down.lock().unwrap() {
+                return Err(NovaError::new(
+                    ErrorCode::StorageUnavailable,
+                    "the policy store is down",
+                ));
+            }
+            self.inner.grant_if_unowned(object, role, source).await
+        }
+        async fn owners(&self, objects: &[String]) -> Result<Vec<(String, String)>> {
+            self.inner.owners(objects).await
+        }
+        async fn owned(&self, after: Option<&str>, limit: usize) -> Result<Vec<String>> {
+            self.inner.owned(after, limit).await
+        }
+        async fn retire(&self, objects: &[String]) -> Result<Vec<String>> {
+            self.inner.retire(objects).await
+        }
+        async fn revision(&self) -> Result<i64> {
+            self.inner.revision().await
+        }
+    }
+
+    fn rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn the_reconciler_grants_recorded_owners_the_store_lacks() {
+        rt().block_on(async {
+            let store = Arc::new(MemoryOwnership::default());
+            store
+                .grant_if_unowned("a", "builder", Source::Create)
+                .await
+                .unwrap();
+            // b: CREATE's grant failed; c: made outside Nova (no owner); d: a
+            // transfer moved it away from its creator.
+            store
+                .grant_if_unowned("d", "ops", Source::Create)
+                .await
+                .unwrap();
+            let catalog = Catalog::with(&[
+                ("a", Some("builder")),
+                ("b", Some("Analyst")),
+                ("c", None),
+                ("d", Some("builder")),
+            ]);
+            let sink = Arc::new(Sink::default());
+            let reconciler = Reconciler::new(store.clone(), catalog, sink.clone()).with_page(2);
+            let revision = store.revision().await.unwrap();
+            assert_eq!(
+                reconciler.run_once().await.unwrap(),
+                Report {
+                    granted: 1,
+                    retired: 0
+                }
+            );
+            assert_eq!(sink.take(), ["granted b Analyst"]);
+            assert_eq!(
+                store.owner("b"),
+                Some(("Analyst".into(), Source::Reconcile))
+            );
+            assert_eq!(store.owner("c"), None, "no recorded owner, none granted");
+            assert_eq!(
+                store.owner("d"),
+                Some(("ops".into(), Source::Create)),
+                "a later owner is never overridden"
+            );
+            assert_eq!(store.revision().await.unwrap(), revision + 1);
+            // Nothing left to repair.
+            assert_eq!(reconciler.run_once().await.unwrap(), Report::default());
+            assert!(sink.take().is_empty());
+        });
+    }
+
+    #[test]
+    fn the_reconciler_retires_owners_of_objects_the_catalog_no_longer_has() {
+        rt().block_on(async {
+            let store = Arc::new(MemoryOwnership::default());
+            let catalog = Catalog::with(&[
+                ("a", Some("builder")),
+                ("b", Some("builder")),
+                ("c", Some("builder")),
+            ]);
+            let sink = Arc::new(Sink::default());
+            let reconciler =
+                Reconciler::new(store.clone(), catalog.clone(), sink.clone()).with_page(2);
+            assert_eq!(reconciler.run_once().await.unwrap().granted, 3);
+            sink.take();
+            // A dropped object stays in the catalog and keeps its owner (for
+            // UNDROP); a purged one does not.
+            catalog.purge("b");
+            assert_eq!(
+                reconciler.run_once().await.unwrap(),
+                Report {
+                    granted: 0,
+                    retired: 1
+                }
+            );
+            assert_eq!(sink.take(), ["retired b"]);
+            assert_eq!(store.owner("b"), None);
+            assert!(store.owner("a").is_some() && store.owner("c").is_some());
+        });
+    }
+
+    #[test]
+    fn a_failed_create_grant_leaves_the_object_unowned_until_the_reconciler_runs() {
+        rt().block_on(async {
+            let store = Arc::new(Flaky::default());
+            *store.down.lock().unwrap() = true;
+            let outcome = grant_on_create(store.as_ref(), "t1", "builder").await;
+            let CreateOwnership::Pending(e) = outcome else {
+                panic!("expected a pending grant, got {outcome:?}");
+            };
+            assert_eq!(e.code, ErrorCode::StorageUnavailable);
+            assert_eq!(store.inner.owner("t1"), None, "fails closed: no owner");
+
+            *store.down.lock().unwrap() = false;
+            let sink = Arc::new(Sink::default());
+            let catalog = Catalog::with(&[("t1", Some("builder"))]);
+            Reconciler::new(store.clone(), catalog, sink.clone())
+                .run_once()
+                .await
+                .unwrap();
+            assert_eq!(sink.take(), ["granted t1 builder"]);
+            assert_eq!(
+                store.inner.owner("t1"),
+                Some(("builder".into(), Source::Reconcile))
+            );
+            // A retried CREATE changes nothing.
+            assert_eq!(
+                grant_on_create(store.as_ref(), "t1", "someone").await,
+                CreateOwnership::AlreadyOwned
+            );
+            assert_eq!(
+                grant_on_create(store.as_ref(), "t2", "builder").await,
+                CreateOwnership::Granted
+            );
+        });
+    }
+
+    #[test]
+    fn the_running_reconciler_reports_a_failed_pass_and_tries_again() {
+        rt().block_on(async {
+            let store = Arc::new(MemoryOwnership::default());
+            let catalog = Catalog::with(&[("a", Some("builder"))]);
+            *catalog.fail.lock().unwrap() = true;
+            let sink = Arc::new(Sink::default());
+            let task = Arc::new(Reconciler::new(store.clone(), catalog, sink.clone()))
+                .spawn(Duration::from_millis(20));
+            for _ in 0..100 {
+                if store.owner("a").is_some() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            task.abort();
+            assert_eq!(
+                sink.take(),
+                ["failed NOVA_STORAGE_UNAVAILABLE", "granted a builder"]
+            );
+        });
+    }
+}

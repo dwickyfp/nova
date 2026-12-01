@@ -12,6 +12,8 @@ nova-sql = { path = "../nova-sql" }
 datafusion = { workspace = true }
 sqlparser = { workspace = true }
 sha2 = { workspace = true }
+async-trait = { workspace = true }
+tokio = { workspace = true }
 
 [dev-dependencies]
 arrow = { workspace = true }

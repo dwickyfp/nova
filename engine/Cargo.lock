@@ -3602,6 +3602,7 @@ name = "nova-policy"
 version = "0.0.0"
 dependencies = [
  "arrow",
+ "async-trait",
  "datafusion",
  "nova-sql",
  "serde",
