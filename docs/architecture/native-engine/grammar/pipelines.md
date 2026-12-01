@@ -100,6 +100,12 @@ Semantics:
   stream read twice in one statement is one range. Not yet: `INSERT
   OVERWRITE` that reads a stream, `UPDATE`, `DELETE` and `MERGE` that read
   one, and an `INSERT` into a table of another database than the stream.
+- Inside an explicit Flight SQL transaction, one INSERT may select directly
+  from one stream in the target database. The staged rows are private and
+  the shared cursor stays at its previous offset through rollback or disconnect.
+  COMMIT claims the captured range. A competing consumer that moved the
+  cursor causes a serialization conflict. If the outcome is unknown, use
+  DESCRIBE QUERY with the COMMIT query ID to settle that range.
 - The offset starts at the source's current snapshot, or at the snapshot an
   `AT` point names. `CREATE STREAM` turns on change tracking on the source
   (table property `nova.change-tracking`); commits before that are not

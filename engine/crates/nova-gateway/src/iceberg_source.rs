@@ -3188,12 +3188,19 @@ impl TableWrite for IcebergDdl {
         txn_id: &str,
     ) -> NovaResult<Option<nova_sql::plan::dml::VerifiedWrite>> {
         use nova_sql::plan::dml::VerifiedWrite;
-        let writer = &self.database_writer(catalog)?.coordinator;
+        let writer = self.database_writer(catalog)?;
         let report = writer
+            .coordinator
             .observe_append(table_uuid, txn_id)
             .await
             .map_err(|_| unavailable("verify the original append intent"))?;
         if let Some(proof) = verified_write(report, table_uuid, txn_id) {
+            consume::finish_verified(
+                &writer.objects,
+                txn_id,
+                matches!(proof, MergeOutcome::Committed { .. }),
+            )
+            .await?;
             return Ok(Some(VerifiedWrite::Append(proof)));
         }
         if let Some(proof) = self.observed_merge(catalog, table_uuid, txn_id).await? {
@@ -3447,7 +3454,11 @@ impl TableWrite for IcebergDdl {
         let claimed = if consumes.is_empty() {
             vec![]
         } else {
-            claim_consumed(writer, table, &ident, consumes).await?
+            let sink = c
+                .load(&ident)
+                .await
+                .map_err(|_| unavailable("load the table"))?;
+            claim_consumed(writer, table, &sink.metadata().uuid().to_string(), consumes).await?
         };
         let mut txn = match c.begin(&name, "append").await {
             Ok(txn) => txn,
@@ -3456,31 +3467,7 @@ impl TableWrite for IcebergDdl {
                 return Err(write_failed(&e));
             }
         };
-        if !claimed.is_empty() {
-            let ids: Vec<String> = claimed.iter().map(|b| b.batch_id.clone()).collect();
-            match writer
-                .objects
-                .record_sink_txn(&ids, &txn.intent.txn_id)
-                .await
-            {
-                Ok(true) => {}
-                // A later statement released the claim after its lease ran
-                // out: this write must not commit.
-                Ok(false) => {
-                    let _ = c.abort(&mut txn, "the stream batch was released").await;
-                    return Err(NovaError::new(
-                        ErrorCode::CatalogConflict,
-                        "the stream was released to another statement",
-                    )
-                    .with_hint("run the statement again"));
-                }
-                Err(e) => {
-                    let _ = c.abort(&mut txn, "the stream batch was not recorded").await;
-                    consume::release(&writer.objects, &claimed).await;
-                    return Err(e);
-                }
-            }
-        }
+        record_consumption(writer, &mut txn, &claimed).await?;
         let (files, count) = match write_rows(c, &mut txn, rows).await {
             Ok(written) => written,
             Err(e) => {
@@ -3524,12 +3511,51 @@ impl TableWrite for IcebergDdl {
     }
 }
 
+async fn record_consumption(
+    writer: &Writer,
+    txn: &mut nova_iceberg_write::txn::Txn,
+    claimed: &[nova_objects::StreamBatch],
+) -> NovaResult<()> {
+    if !claimed.is_empty() {
+        let ids: Vec<String> = claimed.iter().map(|b| b.batch_id.clone()).collect();
+        match writer
+            .objects
+            .record_sink_txn(&ids, &txn.intent.txn_id)
+            .await
+        {
+            Ok(true) => {}
+            // A later statement released the claim after its lease ran
+            // out: this write must not commit.
+            Ok(false) => {
+                let _ = writer
+                    .coordinator
+                    .abort(txn, "the stream batch was released")
+                    .await;
+                return Err(NovaError::new(
+                    ErrorCode::CatalogConflict,
+                    "the stream was released to another statement",
+                )
+                .with_hint("run the statement again"));
+            }
+            Err(e) => {
+                let _ = writer
+                    .coordinator
+                    .abort(txn, "the stream batch was not recorded")
+                    .await;
+                consume::release(&writer.objects, claimed).await;
+                return Err(e);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Claims the stream ranges an `INSERT` into `table` consumes. The streams
 /// and the sink must be in one database, whose object catalog holds both.
 async fn claim_consumed(
     writer: &Writer,
     table: &TableReference,
-    ident: &TableIdent,
+    sink_uuid: &str,
     consumes: &[ConsumedStream],
 ) -> NovaResult<Vec<nova_objects::StreamBatch>> {
     if let Some(other) = consumes
@@ -3544,11 +3570,6 @@ async fn claim_consumed(
             ),
         ));
     }
-    let sink = writer
-        .coordinator
-        .load(ident)
-        .await
-        .map_err(|_| unavailable("load the table"))?;
     let claims: Vec<nova_objects::BatchClaim> = consumes
         .iter()
         .map(|s| nova_objects::BatchClaim {
@@ -3562,7 +3583,7 @@ async fn claim_consumed(
         &writer.objects,
         &writer.coordinator,
         &claims,
-        &sink.metadata().uuid().to_string(),
+        sink_uuid,
         consume::BATCH_LEASE,
     )
     .await

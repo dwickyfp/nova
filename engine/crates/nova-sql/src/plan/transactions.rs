@@ -14,6 +14,7 @@ use futures::{Stream, StreamExt};
 use tokio::sync::watch;
 
 use super::merge::{MergeBase, MergeTarget};
+use super::streams::ConsumedStream;
 use super::{NovaSession, engine_error, policy};
 use crate::error::{ErrorCode, NovaError, Result};
 
@@ -34,6 +35,7 @@ pub trait TransactionalAppend: Send + Sync {
         table: &TableReference,
         base: MergeBase,
         batches: Vec<RecordBatch>,
+        consumed: Option<ConsumedStream>,
         query_id: &str,
     ) -> Result<()>;
 }
@@ -160,6 +162,7 @@ struct Staged {
     base: MergeBase,
     context: (String, String, String),
     batches: Vec<RecordBatch>,
+    consumed: Option<ConsumedStream>,
     bytes: usize,
 }
 
@@ -179,12 +182,14 @@ impl Transaction {
         base: MergeBase,
         context: (String, String, String),
         mut rows: SendableRecordBatchStream,
+        consumed: Option<ConsumedStream>,
     ) -> Result<u64> {
         let staged = self.staged.get_or_insert_with(|| Staged {
             table: table.clone(),
             base,
             context: context.clone(),
             batches: vec![],
+            consumed: None,
             bytes: 0,
         });
         if staged.context != context {
@@ -192,6 +197,15 @@ impl Transaction {
                 ErrorCode::PermissionDenied,
                 "the transaction's security context changed",
             ));
+        }
+        if let Some(range) = consumed {
+            if staged.consumed.is_some() {
+                return Err(NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    "an explicit transaction can consume one stream range",
+                ));
+            }
+            staged.consumed = Some(range);
         }
         let mut count = 0;
         while let Some(batch) = rows.next().await {
@@ -231,6 +245,14 @@ pub fn conflict() -> NovaError {
     NovaError::new(
         ErrorCode::SerializationConflict,
         "the transaction's write target changed",
+    )
+    .with_hint("retry the whole transaction")
+}
+
+pub fn stream_conflict() -> NovaError {
+    NovaError::new(
+        ErrorCode::SerializationConflict,
+        "the stream changed or another statement claimed its range",
     )
     .with_hint("retry the whole transaction")
 }
@@ -287,11 +309,42 @@ impl NovaSession {
             &policy::Securable::Table(staged.table.clone()),
         )
         .await?;
+        if let Some(range) = &staged.consumed {
+            self.check_stream_grant(&range.stream.name)?;
+            let source = range.stream.source.as_ref().ok_or_else(|| {
+                NovaError::new(ErrorCode::StreamStale, "the stream source is unavailable")
+            })?;
+            self.policy
+                .as_ref()
+                .expect("verified security context")
+                .table_policy(source, &staged.context.1)?;
+            let current = self
+                .table_ddl
+                .as_ref()
+                .expect("bound stream")
+                .stream(&range.stream.name)
+                .await?;
+            if current.as_ref() != Some(&range.stream) {
+                return Err(stream_conflict());
+            }
+            if staged.batches.is_empty()
+                && !range.stream.initial_rows
+                && range.stream.offset == range.through
+            {
+                return Ok(());
+            }
+        }
         let query_id = self
             .query_id()
             .ok_or_else(|| NovaError::new(ErrorCode::Internal, "COMMIT has no query ID"))?;
         self.append_store()?
-            .commit_append(&staged.table, staged.base, staged.batches, &query_id)
+            .commit_append(
+                &staged.table,
+                staged.base,
+                staged.batches,
+                staged.consumed,
+                &query_id,
+            )
             .await
     }
 

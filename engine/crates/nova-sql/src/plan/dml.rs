@@ -346,23 +346,26 @@ impl NovaSession {
                 format!("the database of {reference} does not take writes"),
             )
         })?;
+        let mut stream_source = None;
         let binding = if let Some(txn) = &self.transaction {
-            if insert.overwrite
-                || !matches!(insert.source.body.as_ref(), SetExpr::Values(_))
-                || insert.source.with.is_some()
-            {
+            if insert.overwrite || insert.source.with.is_some() {
                 return Err(unsupported("this write inside an explicit transaction"));
+            }
+            if !matches!(insert.source.body.as_ref(), SetExpr::Values(_)) {
+                let name = super::streams::direct_source(&insert.source)
+                    .ok_or_else(|| unsupported("this query inside a transactional INSERT"))?;
+                stream_source = Some(self.full_name(name)?);
             }
             let store = hook
                 .transactional_append()
                 .ok_or_else(|| unsupported("transactional append for this database"))?;
             let target = store.append_target(&reference).await?;
             txn.check_target(&reference, &target.base)?;
-            Some(target)
+            Some((target, self.refresh_context()?))
         } else {
             None
         };
-        let target = if let Some(b) = &binding {
+        let target = if let Some((b, _)) = &binding {
             Some(b.columns.clone())
         } else {
             hook.insert_target(&reference).await?
@@ -404,7 +407,19 @@ impl NovaSession {
             ..stmt.clone()
         };
         let (plan, consumes, access) = self.plan_consuming(&parsed, params).await?;
-        if binding.is_some() {
+        if let Some(stream) = &stream_source {
+            if !matches!(consumes.as_slice(), [range] if range.stream.name == *stream && stream.catalog() == reference.catalog())
+            {
+                return Err(unsupported(
+                    "transactional INSERT from anything other than one stream in the target database",
+                ));
+            }
+        } else if binding.is_some() {
+            if !consumes.is_empty() {
+                return Err(unsupported(
+                    "transactional VALUES containing a stream query",
+                ));
+            }
             use datafusion::common::tree_node::TreeNodeRecursion;
             plan.apply_with_subqueries(|p| {
                 if matches!(p, datafusion::logical_expr::LogicalPlan::TableScan(_)) {
@@ -513,15 +528,26 @@ impl NovaSession {
                 RecordBatch::try_new(schema.clone(), b.columns().to_vec()).map_err(Into::into)
             })
         };
-        if let Some(target) = binding {
-            let context = self.refresh_context()?;
+        if let Some((target, context)) = binding {
             let rows = Box::pin(RecordBatchStreamAdapter::new(schema, shaped));
             let count = self
                 .transaction
                 .as_mut()
                 .expect("bound transaction")
-                .stage(reference, target.base, context, rows)
+                .stage(
+                    reference,
+                    target.base,
+                    context.clone(),
+                    rows,
+                    consumes.into_iter().next(),
+                )
                 .await?;
+            if self.refresh_context()? != context {
+                return Err(NovaError::new(
+                    ErrorCode::PermissionDenied,
+                    "the transaction's security context changed",
+                ));
+            }
             return rows_result(ROWS_INSERTED, count);
         }
         let rows = hook

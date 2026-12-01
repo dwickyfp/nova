@@ -3,7 +3,7 @@ use nova_iceberg_write::intent::{Intent, TxnState};
 use nova_iceberg_write::merge::BeforeMergeCommit;
 use nova_iceberg_write::producer::{Change, WriteBase};
 use nova_iceberg_write::txn::{Begun, EXPLICIT_APPEND};
-use nova_sql::plan::transactions::{TransactionalAppend, conflict};
+use nova_sql::plan::transactions::{TransactionalAppend, conflict, stream_conflict};
 
 fn outcome(state: Option<TxnState>) -> NovaResult<()> {
     match state {
@@ -53,6 +53,7 @@ impl TransactionalAppend for IcebergDdl {
         table: &TableReference,
         base: MergeBase,
         batches: Vec<RecordBatch>,
+        consumed: Option<ConsumedStream>,
         query_id: &str,
     ) -> NovaResult<()> {
         let (writer, ident) = self.writer(table)?;
@@ -69,7 +70,22 @@ impl TransactionalAppend for IcebergDdl {
             .map_err(|_| unavailable("begin the transaction commit"))?
         {
             Begun::New(txn) => txn,
-            Begun::Existing(intent) => return verified_intent(*intent),
+            Begun::Existing(intent) => {
+                if matches!(
+                    intent.state,
+                    TxnState::Done | TxnState::Committed | TxnState::Aborted
+                ) && consume::finish_verified(
+                    &writer.objects,
+                    &intent.txn_id,
+                    intent.state != TxnState::Aborted,
+                )
+                .await
+                .is_err()
+                {
+                    return outcome(None);
+                }
+                return verified_intent(*intent);
+            }
         };
         let expected = WriteBase {
             table_uuid: base.table_uuid,
@@ -91,17 +107,51 @@ impl TransactionalAppend for IcebergDdl {
                 return Err(write_failed(&e));
             }
         };
-        let change = Change {
+        let mut change = Change {
             added_data: files,
             write_base: Some(expected),
             ..Default::default()
         };
+        let claimed = if let Some(range) = consumed {
+            let claims = match claim_consumed(
+                writer,
+                table,
+                &txn.base.metadata().uuid().to_string(),
+                &[range],
+            )
+            .await
+            {
+                Ok(claims) => claims,
+                Err(e) => {
+                    let _ = c
+                        .abort(&mut txn, "the staged stream range could not be claimed")
+                        .await;
+                    return Err(if e.code == ErrorCode::CatalogConflict {
+                        stream_conflict()
+                    } else {
+                        e
+                    });
+                }
+            };
+            record_consumption(writer, &mut txn, &claims)
+                .await
+                .map_err(|e| {
+                    if e.code == ErrorCode::CatalogConflict {
+                        stream_conflict()
+                    } else {
+                        e
+                    }
+                })?;
+            let (key, marker) = consume::marker(&claims);
+            change.summary.insert(key, marker);
+            change.operation = Some(iceberg::spec::Operation::Append);
+            claims
+        } else {
+            Vec::new()
+        };
         let observer = receipt.clone().map(|r| r as Arc<dyn BeforeMergeCommit>);
         let result = match c.commit_recorded(&mut txn, change, observer).await {
-            Ok(report) => {
-                outcome(Some(report.state))?;
-                committed(table, report)
-            }
+            Ok(report) => outcome(Some(report.state)).and_then(|()| committed(table, report)),
             Err(error) => match c.store.get(&txn.intent.txn_id).await {
                 Ok(intent)
                     if intent.state == TxnState::Open || intent.state == TxnState::Aborted =>
@@ -119,6 +169,21 @@ impl TransactionalAppend for IcebergDdl {
                 Err(_) => outcome(None),
             },
         };
+        if !claimed.is_empty() {
+            if result.is_ok() {
+                let ids: Vec<_> = claimed.iter().map(|b| b.batch_id.clone()).collect();
+                if writer.objects.complete_batches(&ids).await.is_err() {
+                    return outcome(None);
+                }
+            } else if c
+                .store
+                .get(&txn.intent.txn_id)
+                .await
+                .is_ok_and(|i| i.state == TxnState::Aborted)
+            {
+                consume::release(&writer.objects, &claimed).await;
+            }
+        }
         if result.is_ok()
             && let Some(receipt) = receipt
         {

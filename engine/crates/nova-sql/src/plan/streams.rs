@@ -263,6 +263,45 @@ fn read_names(query: &Query) -> Vec<(ObjectName, bool)> {
     n.0
 }
 
+/// The direct relation of a single-source SELECT. Nested relation reads require
+/// their own authorization and consumption tracking.
+pub(super) fn direct_source(query: &Query) -> Option<&ObjectName> {
+    use sqlparser::ast::SetExpr;
+    let SetExpr::Select(select) = query.body.as_ref() else {
+        return None;
+    };
+    let [from] = select.from.as_slice() else {
+        return None;
+    };
+    let TableFactor::Table {
+        name,
+        args: None,
+        version: None,
+        ..
+    } = &from.relation
+    else {
+        return None;
+    };
+    struct SingleQuery(bool);
+    impl Visitor for SingleQuery {
+        type Break = ();
+        fn pre_visit_query(&mut self, _: &Query) -> ControlFlow<()> {
+            if std::mem::replace(&mut self.0, true) {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        }
+    }
+    if query.with.is_some()
+        || !from.joins.is_empty()
+        || query.visit(&mut SingleQuery(false)).is_break()
+    {
+        return None;
+    }
+    Some(name)
+}
+
 /// Points each read of a stream in `renames` (by the name as written) at
 /// its per-statement table. A read without an alias gets the stream's own
 /// name as one, so the query's column qualifiers still resolve.
