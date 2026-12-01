@@ -36,10 +36,10 @@ use uuid::Uuid;
 
 const UP: &str = concat!(
     include_str!("../../migrations/0018_gateway_queries.sql"),
-    include_str!("../../migrations/0021_query_snapshots.sql")
+    include_str!("../../migrations/0023_query_snapshots.sql")
 );
 const DOWN: &str = concat!(
-    include_str!("../../migrations/down/0021_query_snapshots.sql"),
+    include_str!("../../migrations/down/0023_query_snapshots.sql"),
     include_str!("../../migrations/down/0018_gateway_queries.sql")
 );
 

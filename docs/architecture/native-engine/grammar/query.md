@@ -147,7 +147,7 @@ changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
   A hidden, missing or unfinished query returns `NOVA_OBJECT_NOT_FOUND`.
   A visible query without a retained snapshot for that table returns
   `NOVA_SNAPSHOT_EXPIRED`. Multiple read snapshots for the same table
-  return `NOVA_AMBIGUOUS_NAME`. Query records predating migration 0021
+  return `NOVA_AMBIGUOUS_NAME`. Query records predating migration 0023
   contain no snapshots. SQL `CHANGES` remains held at admission.
 
 ### 2.2 Sampling `[v1]`
