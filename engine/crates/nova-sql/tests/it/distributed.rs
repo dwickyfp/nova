@@ -239,6 +239,17 @@ fn nsql_val_009_local_and_distributed_parity() {
         let shown = displayable(plan.as_ref()).indent(false).to_string();
         assert!(shown.contains("DistributedQueryExec"), "{shown}");
 
+        // NSQL-QRY-018: even a nested ASOF is refused before dispatch.
+        let err = distributed
+            .execute(
+                "select * from (select a.id from sales a asof join sales b \
+             match_condition (a.id >= b.id) on a.region = b.region) q",
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::FeatureUnsupported);
+        assert_eq!(err.feature_id.as_deref(), Some("query.asof_join"));
+
         for sql in PARITY {
             let here = outcome(&mut local, sql).await;
             let there = outcome(&mut distributed, sql).await;

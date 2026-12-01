@@ -96,9 +96,9 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-QRY-013 | v1 | `TABLESAMPLE` is `NOVA_SYNONYM_NOT_ALLOWED` |
 | NSQL-QRY-014 | v1 | `IGNORE NULLS` on `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE` |
 | NSQL-QRY-015 | v1 | Positional arguments to a table function are rejected |
-| NSQL-QRY-016 | P2 | `ASOF JOIN` with each `MATCH_CONDITION` operator matches a reference result |
+| NSQL-QRY-016 | v1 | Single-node `ASOF JOIN` matches a reference result for all four operators under the active role's policies and memory limit |
 | NSQL-QRY-017 | v1 | `PIVOT` with a value list, `ANY ORDER BY` and a subquery; `UNPIVOT [INCLUDE NULLS]`; the role's policies apply to the source and to the values `ANY` finds |
-| NSQL-QRY-018 | v1 | `ASOF JOIN` is rejected with `NOVA_FEATURE_UNSUPPORTED` before P2 |
+| NSQL-QRY-018 | v1 | Distributed execution rejects `ASOF JOIN` with `NOVA_FEATURE_UNSUPPORTED` before submission |
 | NSQL-QRY-019 | P2 | `SEMANTIC_VIEW(...)` returns the declared dimensions and metrics |
 
 ## TT: time travel and changes (LANG-005)

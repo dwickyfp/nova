@@ -62,7 +62,7 @@ features! {
     "query.changes", V1x, "CHANGES", None;
     "query.pivot", V1, "PIVOT", None;
     "query.unpivot", V1, "UNPIVOT", None;
-    "query.asof_join", P2, "ASOF JOIN", None;
+    "query.asof_join", V1, "ASOF JOIN", None;
     "query.semantic_view", P2, "SEMANTIC_VIEW(...)", None;
     "query.match_recognize", P3, "MATCH_RECOGNIZE", None;
     // DML (dml.md)
