@@ -47,7 +47,7 @@ macro_rules! features {
 
 features! {
     // DDL (ddl.md)
-    "ddl.undrop", V1x, "UNDROP", None;
+    "ddl.undrop", V1, "UNDROP", None;
     "ddl.create_or_alter", P2, "CREATE OR ALTER", Some("use CREATE OR REPLACE or ALTER");
     "ddl.clone", P2, "CLONE", Some("use CREATE TABLE ... AS SELECT");
     "ddl.swap_with", P2, "SWAP WITH", None;

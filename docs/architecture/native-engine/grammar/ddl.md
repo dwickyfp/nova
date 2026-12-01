@@ -35,7 +35,7 @@ drop_stmt    ::= DROP kind [ IF EXISTS ] object_name [ CASCADE | RESTRICT ]   --
 -- Default is RESTRICT for every kind: the drop fails while another object
 -- depends on it. CASCADE drops the dependents in the same metadata commit.
 
-undrop_stmt  ::= UNDROP kind object_name [ RENAME TO object_name ]           -- [v1.x]
+undrop_stmt  ::= UNDROP kind object_name [ RENAME TO object_name ]           -- [v1] TABLE; other kinds [v1.x]
 -- Restores the most recently dropped object of that name while it is inside
 -- its RETENTION window. The target name must be free.
 
@@ -139,8 +139,11 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
   and `PARTITION BY` forms of `CREATE TABLE` with the `COMMENT` and
   `RETENTION` properties, the column actions of `ALTER TABLE` without
   defaults, `ALTER TABLE ... SET | UNSET` of `COMMENT` and `RETENTION`, and
-  `DROP TABLE`. `RETENTION` takes whole days; another duration is
-  `NOVA_INVALID_PROPERTY`. `ADD COLUMN` takes a nullable
+  `DROP TABLE`, and `UNDROP TABLE [RENAME TO]` in the table's own schema.
+  `RETENTION` takes whole days; another duration is
+  `NOVA_INVALID_PROPERTY`. A table without `RETENTION` can be restored for
+  1 day after `DROP`. Each table is created at a location of its own, so a
+  new table never shares a dropped table's files. `ADD COLUMN` takes a nullable
   column only. `DATE` to `TIMESTAMP` is `NOVA_FEATURE_UNSUPPORTED` until the
   Iceberg library promotes it. The other forms above are
   `NOVA_FEATURE_UNSUPPORTED`.

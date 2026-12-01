@@ -21,12 +21,20 @@
 //!
 //! The Iceberg catalog and the object catalog commit separately:
 //!
-//! - `CREATE TABLE` writes the owner and comment as the table's `owner` and
+//! - `CREATE TABLE` places each table at a location of its own under the
+//!   lake root (`<schema>/<name>_<id>`), never the location of a dropped
+//!   table of the same name, and writes the owner and comment as the table's `owner` and
 //!   `comment` properties, in the same catalog commit, then records the
 //!   table. If the record fails, the new table is dropped again. If that
 //!   drop fails too, the table stays without a record.
 //! - `DROP TABLE` marks the record dropped, with the metadata file, before
 //!   the catalog drop; a refused catalog drop restores the record.
+//! - `UNDROP TABLE` restores the record first, then registers the table's
+//!   last metadata file in the catalog under the restored name; a refused
+//!   registration marks the record dropped again. It restores only while
+//!   the table's `RETENTION` lasts ([`DEFAULT_RETENTION_DAYS`] without
+//!   one), only the table Nova dropped (same table UUID), and never over a
+//!   taken name.
 //! - A table without a record (created outside Nova, or left by a failed
 //!   record) is recorded on its next DDL statement, from its own properties
 //!   and metadata log; its owner is unknown unless the `owner` property names
@@ -81,6 +89,9 @@ use crate::objects::{
 const OWNER_PROPERTY: &str = "owner";
 const COMMENT_PROPERTY: &str = "comment";
 const RETENTION_PROPERTY: &str = "nova.retention-days";
+
+/// The undrop window of a table without `RETENTION`.
+pub const DEFAULT_RETENTION_DAYS: u64 = 1;
 
 /// Whether some role is granted a table, by full name.
 pub type Granted = Arc<dyn Fn(&str) -> bool + Send + Sync>;
@@ -179,6 +190,8 @@ struct Writer {
     catalog: Arc<RestCatalog>,
     coordinator: Coordinator,
     objects: Arc<ObjectCatalog>,
+    /// The location every table lives under.
+    lake_root: String,
 }
 
 /// One database's catalog connection and storage profile.
@@ -269,6 +282,7 @@ impl IcebergSource {
                 Some(Writer {
                     catalog,
                     objects: Arc::new(objects),
+                    lake_root: config.iceberg.lake_root.clone(),
                     coordinator: Coordinator {
                         port: Arc::new(port),
                         store,
@@ -1149,8 +1163,19 @@ impl TableDdl for IcebergDdl {
         if let Some(days) = definition.retention_days {
             properties.push((RETENTION_PROPERTY.to_owned(), days.to_string()));
         }
+        // Each table gets a location of its own, so a table created under the
+        // name of a dropped one never shares its files: the dropped table
+        // stays restorable and no sweep of the new one reaches its files.
+        let location = format!(
+            "{}/{}/{}_{}",
+            writer.lake_root.trim_end_matches('/'),
+            ident.namespace().join("/"),
+            ident.name(),
+            uuid::Uuid::now_v7().simple()
+        );
         let creation = TableCreation::builder()
             .name(ident.name().to_owned())
+            .location(location)
             .schema(schema)
             .partition_spec(spec)
             .properties(properties)
@@ -1325,6 +1350,96 @@ impl TableDdl for IcebergDdl {
             Err(_) => {
                 restore().await;
                 Err(unavailable("drop the table"))
+            }
+        }
+    }
+
+    async fn undrop_table(
+        &self,
+        table: &TableReference,
+        target: &TableReference,
+    ) -> NovaResult<()> {
+        let (writer, _) = self.writer(table)?;
+        let (_, target_ident) = self.writer(target)?;
+        let gone = || {
+            NovaError::new(
+                ErrorCode::ObjectNotFound,
+                format!("no dropped table {table} can be restored"),
+            )
+            .with_hint("a table can be restored only within its RETENTION after DROP TABLE")
+        };
+        let Some(last) = writer
+            .objects
+            .dropped(&object_name(table))
+            .await?
+            .into_iter()
+            .find(|o| o.kind == Kind::Table)
+        else {
+            return Err(gone());
+        };
+        let (Some(dropped_at), Some(location), Some(uuid)) = (
+            last.dropped_at,
+            last.metadata_location.clone(),
+            last.table_uuid.clone(),
+        ) else {
+            return Err(gone());
+        };
+        let days = last
+            .retention_days
+            .map_or(DEFAULT_RETENTION_DAYS, |d| d.max(0) as u64);
+        let until = dropped_at + std::time::Duration::from_secs(days * 86_400);
+        if std::time::SystemTime::now() >= until {
+            return Err(gone());
+        }
+        let taken = || {
+            NovaError::new(
+                ErrorCode::ObjectExists,
+                format!("table {target} already exists"),
+            )
+            .with_hint("restore it under another name with UNDROP TABLE ... RENAME TO")
+        };
+        match writer.catalog.table_exists(&target_ident).await {
+            Ok(false) => {}
+            Ok(true) => return Err(taken()),
+            Err(_) => return Err(unavailable("load the table")),
+        }
+        // The record first: it holds the name, so a concurrent CREATE of it
+        // fails on the record rather than racing the registration.
+        let rename = (target.table() != table.table()).then_some(target.table());
+        let restored = match writer.objects.undrop(&last.id, last.revision, rename).await {
+            Err(e) if e.code == ErrorCode::ObjectExists => return Err(taken()),
+            other => other?,
+        };
+        let redrop = || async {
+            if writer
+                .objects
+                .drop_object(&restored.id, restored.revision, false, Some(&location))
+                .await
+                .is_err()
+            {
+                log::warn!(
+                    "table {target}: the catalog refused the restore and its record could not be marked dropped again"
+                );
+            }
+        };
+        match writer
+            .catalog
+            .register_table(&target_ident, location.clone())
+            .await
+        {
+            Ok(t) if t.metadata().uuid().to_string() == uuid => Ok(()),
+            Ok(_) => {
+                // Not the table that was dropped: take it out again.
+                let _ = writer.catalog.drop_table(&target_ident).await;
+                redrop().await;
+                Err(gone())
+            }
+            Err(e) => {
+                redrop().await;
+                Err(match e.kind() {
+                    ErrorKind::TableAlreadyExists => taken(),
+                    _ => unavailable("restore the table"),
+                })
             }
         }
     }

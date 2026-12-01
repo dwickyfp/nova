@@ -954,11 +954,7 @@ fn nsql_val_008_no_lookups_before_rejection() {
 /// Forms of a later phase are rejected by the release gate.
 #[test]
 fn release_gate() {
-    for sql in [
-        "create stream s on table t",
-        "undrop table t",
-        "copy into t from @st",
-    ] {
+    for sql in ["create stream s on table t", "copy into t from @st"] {
         let e = run(sql, Phase::V1, false).expect_err(sql);
         assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{sql}");
         assert!(e.feature_id.is_some(), "{sql}");
