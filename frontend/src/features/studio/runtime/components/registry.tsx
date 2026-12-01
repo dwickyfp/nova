@@ -57,17 +57,17 @@ export function DatavizChart({
   }, [props.chart]);
   return (
     <section
-      className="nova-chat-item min-w-0 rounded-xl border bg-card p-4"
+      className="nova-chat-item min-w-0 rounded-xl border bg-card px-3.5 py-3"
       aria-label={props.title}
       data-component="DatavizChart"
     >
-      <div className="mb-2 flex min-h-7 items-center gap-2">
-        <h3 className="min-w-0 flex-1 truncate text-sm font-medium">{props.title}</h3>
+      <div className="mb-2 flex min-h-6 items-center gap-2">
+        <h3 className="min-w-0 flex-1 truncate type-body-medium">{props.title}</h3>
         {action ?? <AddToDatavizButton locator={ready ? dataviz : null} />}
       </div>
-      <div className="flex h-72 min-w-0 flex-col">
+      <div className="flex h-60 min-w-0 flex-col">
         {!chart ? (
-          <p className="m-auto text-sm text-muted-foreground">This chart cannot be shown.</p>
+          <p className="m-auto type-body text-muted-foreground">This chart cannot be shown.</p>
         ) : ready ? (
           <NativeChart chart={chart} draft draftRef={props.draft_ref} />
         ) : (
@@ -75,7 +75,7 @@ export function DatavizChart({
           <div
             role="status"
             aria-label={`Preparing ${props.title}`}
-            className="min-h-0 flex-1 rounded-lg bg-muted/60 motion-safe:animate-pulse"
+            className="min-h-0 flex-1 rounded-lg bg-muted motion-safe:animate-pulse"
           />
         )}
       </div>
@@ -86,7 +86,7 @@ export function DatavizChart({
 export function KpiTiles({ props }: { props: KpiTilesProps }) {
   return (
     <section className="nova-chat-item min-w-0" aria-label={props.title || "Key figures"} data-component="KpiTiles">
-      {props.title ? <h3 className="mb-2 text-sm font-medium">{props.title}</h3> : null}
+      {props.title ? <h3 className="mb-2 type-body-medium">{props.title}</h3> : null}
       <dl className={FIGURE_GRID}>
         {props.items.map((item) => (
           <FigureTile key={`${item.evidence_id}:${item.column}`} figure={item} />
@@ -115,7 +115,7 @@ export function GeoMap({ props }: { props: GeoMapProps }) {
     <div className="nova-chat-item min-w-0" data-component="GeoMap">
       <UiRuntimeContext.Provider value={MAP_RUNTIME}>
         <MapFieldContext.Provider value={useLocalMapField}>
-          <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Loading map…</p>}>
+          <Suspense fallback={<p role="status" className="type-body text-muted-foreground">Loading map…</p>}>
             <GeoMapView p={p} />
           </Suspense>
         </MapFieldContext.Provider>

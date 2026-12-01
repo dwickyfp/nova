@@ -123,7 +123,7 @@ export function classifyTool(
     return { kind: "chart", name: plain, source: "Dataviz" };
   }
   if (toolName === "web_search") return { kind: "web", name: plain, source: "Web" };
-  return { kind: "other", name: plain, source: "Nova" };
+  return { kind: "other", name: plain, source: "LakeSpace" };
 }
 
 const SECRET_FIELD =

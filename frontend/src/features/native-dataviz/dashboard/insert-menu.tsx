@@ -15,6 +15,9 @@ import * as insert from './insert'
  * A toolbar button's words: shown when the toolbar row has room, otherwise
  * only the icon shows and the words stay for screen readers (and the name).
  */
+/** An insert bar item (LakeSpace D4): 28 high, Caption label, 14 px icon. */
+export const INSERT_ITEM = 'h-7 shrink-0 gap-[5px] rounded-sm px-[7px] type-caption text-ink-secondary hover:bg-emphasis hover:text-foreground [&_svg]:size-3.5'
+
 export function ToolLabel({ children }: { children: React.ReactNode }) {
   return <span className='sr-only @[60rem]/toolbar:not-sr-only'>{children}</span>
 }
@@ -26,7 +29,7 @@ const SHAPE_ICONS: Record<insert.ShapeKind, LucideIcon> = {
 /** Insert a shape: rectangle, ellipse, line, pill or triangle. */
 export function ShapeMenu({ disabled, onAdd }: { disabled: boolean; onAdd: (shape: insert.ShapeKind) => void }) {
   return <DropdownMenu>
-    <DropdownMenuTrigger asChild><Button variant='ghost' size='sm' disabled={disabled}><Shapes /><ToolLabel>Shape</ToolLabel></Button></DropdownMenuTrigger>
+    <DropdownMenuTrigger asChild><Button variant='ghost' size='sm' className={INSERT_ITEM} disabled={disabled}><Shapes /><ToolLabel>Shape</ToolLabel></Button></DropdownMenuTrigger>
     <DropdownMenuContent align='start'>
       {(Object.keys(insert.SHAPE_NAMES) as insert.ShapeKind[]).map(shape => {
         const Icon = SHAPE_ICONS[shape]
@@ -39,7 +42,7 @@ export function ShapeMenu({ disabled, onAdd }: { disabled: boolean; onAdd: (shap
 export function IconButton({ disabled, onAdd }: { disabled: boolean; onAdd: (icon: insert.IconName) => void }) {
   const [open, setOpen] = useState(false)
   return <>
-    <Button variant='ghost' size='sm' disabled={disabled} onClick={() => setOpen(true)}><Sticker /><ToolLabel>Icon</ToolLabel></Button>
+    <Button variant='ghost' size='sm' className={INSERT_ITEM} disabled={disabled} onClick={() => setOpen(true)}><Sticker /><ToolLabel>Icon</ToolLabel></Button>
     {open && <IconPicker open onOpenChange={setOpen} onPick={onAdd} />}
   </>
 }
@@ -73,7 +76,7 @@ export function IconPicker({ open, onOpenChange, onPick, current }: {
     <DialogContent className='sm:max-w-md'>
       <DialogHeader>
         <DialogTitle>{current ? 'Change icon' : 'Add an icon'}</DialogTitle>
-        <DialogDescription>Icons come from Nova’s icon set, so they match the rest of the dashboard.</DialogDescription>
+        <DialogDescription>Icons come from the LakeSpace icon set, so they match the rest of the dashboard.</DialogDescription>
       </DialogHeader>
       <Input aria-label='Search icons' placeholder='Search icons' value={query} onChange={event => setQuery(event.target.value)}
         onKeyDown={event => {
@@ -87,7 +90,7 @@ export function IconPicker({ open, onOpenChange, onPick, current }: {
           return <button key={icon} type='button' aria-label={words} title={words} aria-pressed={icon === current}
             onClick={() => choose(icon)}
             className={cn('flex aspect-square items-center justify-center rounded-md border border-transparent text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-              icon === current && 'border-brand bg-brand/10 text-brand')}>
+              icon === current && 'border-lake bg-selected text-lake')}>
             <Icon className='size-5' aria-hidden />
           </button>
         })}
@@ -104,7 +107,7 @@ export function ImageButton({ disabled, upload, onAdd }: {
 }) {
   const [open, setOpen] = useState(false)
   return <>
-    <Button variant='ghost' size='sm' disabled={disabled} onClick={() => setOpen(true)}><ImagePlus /><ToolLabel>Image</ToolLabel></Button>
+    <Button variant='ghost' size='sm' className={INSERT_ITEM} disabled={disabled} onClick={() => setOpen(true)}><ImagePlus /><ToolLabel>Image</ToolLabel></Button>
     {open && <ImageDialog open onOpenChange={setOpen} upload={upload} onAdd={onAdd} />}
   </>
 }
@@ -158,7 +161,7 @@ export function ImageDialog({ open, onOpenChange, upload, onAdd }: {
             placeholder='What the picture shows, such as “Jakarta warehouse at night”'
             onChange={event => setAlt(event.target.value)} />
         </div>
-        {problem && <p id='image-problem' role='alert' className='text-sm text-destructive'>{problem}</p>}
+        {problem && <p id='image-problem' role='alert' className='type-body text-status-danger'>{problem}</p>}
         <DialogFooter>
           <Button type='button' variant='outline' disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button type='submit' disabled={!file || !alt.trim() || busy}>{busy ? 'Adding…' : 'Add image'}</Button>

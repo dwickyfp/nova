@@ -1,5 +1,6 @@
 import { useClientDaypart } from "./use-client-daypart";
 import { threadTitle } from "./thread-title";
+import { relativeUpdatedAt } from "./thread-time";
 import { GREETING } from "./greeting";
 import {
   memo,
@@ -14,8 +15,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
+  BrainCircuit,
   FileText,
   ImageIcon,
+  MessageSquare,
   CornerDownRight,
   RefreshCcw,
   RotateCcw,
@@ -31,6 +34,7 @@ import {
   studioApi,
   type Agent,
   type AgentMessage,
+  type AgentThread,
   type DatavizTurnContext,
 } from "@/features/agents/api";
 import { ProcessRail, StopNotice, type RailStep } from "./thought-turn";
@@ -116,7 +120,7 @@ function nextTurnId(): string {
 }
 
 /**
- * Nova Studio's transcript.
+ * LakeStudio's transcript.
  *
  * Structurally this follows Snowflake CoWork: the question on the right, then
  * one grouped process rail, then the answer with its result blocks. It is not a
@@ -138,7 +142,13 @@ export function StudioChat({
   noAgents = false,
   variant = "full",
   datavizContext,
+  recentChats = [],
+  onOpenThread,
 }: {
+  /** The newest conversations, for "Continue where you left off" on the welcome page. */
+  recentChats?: AgentThread[];
+  /** Opens a conversation from the welcome page. */
+  onOpenThread?: (threadId: string) => void;
   agent: Agent | null;
   agents: Agent[];
   onSelectAgent: (id: string) => void | Promise<boolean | void>;
@@ -855,6 +865,56 @@ export function StudioChat({
       (turn) => turn.question.trim().split(/\s+/)[0] === CREATE_SKILL_COMMAND,
     );
 
+  const inlineComposer =
+    variant === "full" && Boolean(agent) && !loadingThread && turns.length === 0 && !creatingSkill;
+  // Sending the first message moves the composer from the welcome page to the
+  // bottom; keep the caret in it.
+  const wasInline = useRef(inlineComposer);
+  useEffect(() => {
+    if (wasInline.current && !inlineComposer && document.activeElement === document.body) textareaRef.current?.focus();
+    wasInline.current = inlineComposer;
+  }, [inlineComposer]);
+  // The welcome page holds the composer under the greeting (frame L1); a
+  // conversation pins it under the transcript.
+  const composer = (
+    <>
+        {research ? (
+          <div className="mx-auto mb-2 w-full max-w-[720px]">
+            <DeepResearchCard
+              agentId={research.agentId}
+              runId={research.runId}
+              onOpenReport={(threadId) => {
+                setResearch(null);
+                onThreadChange(threadId);
+              }}
+              onDismiss={() => setResearch(null)}
+            />
+          </div>
+        ) : null}
+        <Composer
+            ref={textareaRef}
+            value={input}
+            onChange={setInput}
+            onKeyDown={onKeyDown}
+            onSend={() => void send()}
+          onResearch={researchable && variant === "full" ? () => void startResearch() : undefined}
+          onStop={stop}
+          readingFiles={readingFiles}
+          attachments={attachments}
+          onAddFiles={(files) => void addFiles(files)}
+          onRemoveAttachment={(id) => setAttachments((current) => current.filter((item) => item.id !== id))}
+            streaming={streaming}
+            disabled={!agent}
+            sendDisabled={openingConversation}
+            agent={agent}
+            agents={agents}
+            onSelectAgent={(id) => void selectComposerAgent(id)}
+            agentPicker={variant !== "panel"}
+            note={inlineComposer ? null : undefined}
+          />
+    </>
+  );
+
   return (
     <div
       className={cn(
@@ -869,37 +929,30 @@ export function StudioChat({
       >
         <div
           ref={scrollRef}
-          className={cn(
-            "flex min-h-0 w-full flex-1 flex-col overflow-y-auto",
-            // Rows scrolled up fade out before they reach the floating workspace
-            // tabs instead of showing through around them. The first row sits
-            // below the fade (`pt-16`), so nothing at the top is hidden.
-            variant !== "panel" &&
-              "[mask-image:linear-gradient(to_bottom,transparent_2.75rem,black_4rem)]",
-          )}
+          className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto"
           onScroll={onTranscriptScroll}
         >
           <div
             ref={transcriptRef}
             className={cn(
-              "mx-auto w-full px-4 sm:px-6",
-              variant === "panel" ? "px-3 sm:px-4" : 'max-w-3xl',
-              welcome ? "my-auto shrink-0 py-6 sm:py-12" : "py-8 sm:py-10",
-              // The full Studio chat sits under the floating workspace tabs.
-              variant !== "panel" && "pt-16 sm:pt-16",
+              "mx-auto w-full",
+              variant === "panel" ? "px-3 sm:px-4" : "max-w-[752px] px-4",
+              variant === "panel"
+                ? welcome ? "my-auto shrink-0 py-6" : "py-6"
+                : welcome ? "pt-10 pb-5 sm:pt-[72px]" : "pt-6 pb-3",
             )}
           >
             {agent && loadingThread && empty ? (
-              <p className="pt-20 text-center text-sm text-muted-foreground">
+              <p className="pt-20 text-center type-body text-muted-foreground">
                 Opening the conversation
               </p>
             ) : agent && empty && creatingSkill ? (
-              <div className="py-12">
-                <h1 className="text-2xl leading-8 font-normal">
-                  Create a skill with Nova
+              <div className="flex flex-col items-center gap-1 py-12 text-center">
+                <h1 className="type-title-document text-foreground">
+                  Create a skill with Astro
                 </h1>
-                <p className="mt-3 max-w-lg text-sm leading-relaxed text-muted-foreground">
-                  Describe a task you repeat, what Nova should ask for, and how
+                <p className="max-w-lg type-body text-muted-foreground">
+                  Describe a task you repeat, what Astro should ask for, and how
                   the result should look. You can refine the draft here before
                   saving it to your skills.
                 </p>
@@ -912,14 +965,18 @@ export function StudioChat({
                 onPick={agent ? (text) => void send(text) : undefined}
               />
             ) : empty || !agent ? (
-              <>
+              <div className="flex flex-col items-center gap-[18px]">
                 <Greeting displayName={displayName} />
+                {inlineComposer ? <div data-testid="studio-composer" className="w-full">{composer}</div> : null}
                 {!creatingSkill && agent && agent.sample_questions.length > 0 ? (
                   <SuggestedQuestions questions={agent.sample_questions} onPick={(text) => void send(text)} />
                 ) : null}
-              </>
+                {!creatingSkill && agent && recentChats.length > 0 && onOpenThread ? (
+                  <ContinueWhereYouLeftOff threads={recentChats} onOpen={onOpenThread} />
+                ) : null}
+              </div>
             ) : (
-              <div className="flex flex-col gap-8">
+              <div className="flex flex-col gap-[18px]">
                 {olderCursor ? (
                   <Button type="button" variant="ghost" size="sm" className="h-auto min-h-11 self-center py-3 sm:min-h-0 sm:py-2"
                     disabled={loadingOlder || streaming || loadingThread} onClick={() => void loadOlderMessages()}>
@@ -959,47 +1016,11 @@ export function StudioChat({
         </div>
 
         <ArtifactSidePanel part={artifactPart} scope={panelScope} onClose={() => setArtifactOpen(null)} />
-        <div
-          data-testid="studio-composer"
-          className={cn(
-            "w-full shrink-0 px-4 sm:px-6",
-            "pb-6 pt-2",
-          )}
-        >
-        {research ? (
-          <div className="mx-auto w-full max-w-3xl">
-            <DeepResearchCard
-              agentId={research.agentId}
-              runId={research.runId}
-              onOpenReport={(threadId) => {
-                setResearch(null);
-                onThreadChange(threadId);
-              }}
-              onDismiss={() => setResearch(null)}
-            />
+        {inlineComposer ? null : (
+          <div data-testid="studio-composer" className="w-full shrink-0 px-4 pb-3">
+            {composer}
           </div>
-        ) : null}
-        <Composer
-            ref={textareaRef}
-            value={input}
-            onChange={setInput}
-            onKeyDown={onKeyDown}
-            onSend={() => void send()}
-          onResearch={researchable && variant === "full" ? () => void startResearch() : undefined}
-          onStop={stop}
-          readingFiles={readingFiles}
-          attachments={attachments}
-          onAddFiles={(files) => void addFiles(files)}
-          onRemoveAttachment={(id) => setAttachments((current) => current.filter((item) => item.id !== id))}
-            streaming={streaming}
-            disabled={!agent}
-            sendDisabled={openingConversation}
-            agent={agent}
-            agents={agents}
-            onSelectAgent={(id) => void selectComposerAgent(id)}
-            agentPicker={variant !== "panel"}
-          />
-        </div>
+        )}
       </div>
       {skillDraft ? (
         <SkillEditor
@@ -1022,13 +1043,13 @@ const STARTING: RailStep[] = [
  */
 function RoleChangeNotice({ role }: { role: string }) {
   return (
-    <div role="status" className="nova-chat-item flex items-center gap-3 text-xs text-muted-foreground">
-      <span aria-hidden="true" className="h-px flex-1 bg-border" />
+    <div role="status" className="nova-chat-item flex items-center gap-3 type-caption text-muted-foreground">
+      <span aria-hidden="true" className="h-px flex-1 bg-divider" />
       <span className="max-w-[80%] text-center">
-        Role changed to <span className="font-medium text-foreground">{role}</span>. Earlier messages
+        Role changed to <span className="type-caption-medium text-foreground">{role}</span>. Earlier messages
         are hidden because they belong to the previous role.
       </span>
-      <span aria-hidden="true" className="h-px flex-1 bg-border" />
+      <span aria-hidden="true" className="h-px flex-1 bg-divider" />
     </div>
   );
 }
@@ -1108,17 +1129,17 @@ const TurnView = memo(function TurnView({
   return (
     <div className="flex flex-col gap-3">
       {turn.origin === "reconsider" ? (
-        <div className="nova-chat-item flex items-center gap-2 text-sm text-muted-foreground">
+        <div className="nova-chat-item flex items-center gap-2 type-body text-muted-foreground">
           <RefreshCcw aria-hidden="true" className="size-3.5" />
           <span>Reconsidering the previous answer</span>
         </div>
       ) : (
         <div className="nova-chat-item flex flex-col items-end gap-1">
-          <div className="max-w-[85%] rounded-2xl bg-foreground px-4 py-2.5 text-sm text-white ring-1 ring-input dark:bg-accent">
+          <div className="max-w-[520px] rounded-[14px] bg-muted px-3.5 py-[9px] type-body text-foreground max-sm:max-w-[85%]">
             {turn.attachments?.length ? (
               <div className="mb-2 flex flex-wrap gap-1.5" aria-label="Attached files">
                 {turn.attachments.map((item, index) => (
-                  <span key={`${item.name}-${index}`} className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-background/20 px-2 py-1 text-xs">
+                  <span key={`${item.name}-${index}`} className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-shell bg-surface px-2 py-1 type-caption">
                     {item.mediaType.startsWith("image/") ? (
                       <ImageIcon aria-hidden="true" className="size-3.5 shrink-0" />
                     ) : (
@@ -1135,6 +1156,13 @@ const TurnView = memo(function TurnView({
         </div>
       )}
 
+      {/* SPEC "Agent" head: a lake icon tile and the agent's name. */}
+      <div className="nova-chat-item flex h-6 items-center gap-2">
+        <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-tile-lake-bg text-tile-lake">
+          <BrainCircuit className="size-3.5" />
+        </span>
+        <span className="truncate type-body-medium text-foreground">{agent.name}</span>
+      </div>
       <ArtifactProvider value={artifacts}>
       {segments.map((segment, index) =>
         segment.kind === "save" ? (
@@ -1250,33 +1278,27 @@ const TurnView = memo(function TurnView({
 function Greeting({ displayName }: { displayName?: string | null }) {
   const daypart = useClientDaypart();
   const name = displayName?.trim();
-  // One heading in two lines that rise a beat apart. The greeting carries the
-  // sky of its hour (sunrise, daylight, dusk); the question stays quiet.
   return (
-    <h1 className="text-left text-[2rem] leading-[1.15] font-normal tracking-[-0.02em] text-balance sm:text-[2.75rem]">
-      <span className="nova-welcome-line block">
-        <span className="nova-greeting-ink" data-daypart={daypart}>
-          {GREETING[daypart]}
-          {name ? `, ${name}` : ""}
-        </span>
-      </span>
-      <span className="nova-welcome-line block text-muted-foreground">
-        What would you like to work on?
-      </span>
-    </h1>
+    <div className="flex flex-col items-center gap-1 pt-6 pb-1 text-center">
+      <h1 className="type-title-document text-balance text-foreground">
+        {GREETING[daypart]}
+        {name ? `, ${name}` : ""}
+      </h1>
+      <p className="type-body text-muted-foreground">What would you like to work on?</p>
+    </div>
   );
 }
 
 function NoAgentState() {
   return (
-    <div className="text-left" role="status">
-      <h1 className="text-2xl leading-8 font-normal text-foreground">
+    <div className="flex flex-col items-center gap-1 pt-6 text-center" role="status">
+      <h1 className="type-title-document text-foreground">
         You have no agent yet
       </h1>
-      <p className="mt-3 max-w-lg text-sm leading-relaxed text-muted-foreground">
-        Studio chats through an agent. Create one, or ask an admin to share one with your role.
+      <p className="max-w-lg type-body text-muted-foreground">
+        LakeStudio chats through an agent. Create one, or ask an admin to share one with your role.
       </p>
-      <Button asChild className="mt-6">
+      <Button asChild className="mt-4">
         <Link to="/agents">Go to Agents</Link>
       </Button>
     </div>
@@ -1284,7 +1306,7 @@ function NoAgentState() {
 }
 
 /**
- * Neva's empty state beside a dashboard: what it can do here, then three
+ * Astro's empty state beside a dashboard: what it can do here, then three
  * starting points. Quiet on purpose; the dashboard is the subject.
  */
 function DatavizGreeting({
@@ -1300,18 +1322,18 @@ function DatavizGreeting({
   ];
   return (
     <section aria-label="Dataviz assistant" className="py-2">
-      <h1 className="text-base font-medium text-foreground">Work on this dashboard with Neva</h1>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Ask about its numbers, or ask for a chart, filter or layout change. Neva shows each change before saving it.
+      <h1 className="type-title-section text-foreground">Work on this dashboard with Astro</h1>
+      <p className="mt-1 type-caption text-muted-foreground">
+        Ask about its numbers, or ask for a chart, filter or layout change. Astro shows each change before saving it.
       </p>
       {onPick ? (
-        <div className="mt-4 grid gap-2">
+        <div className="mt-3 grid gap-1.5">
           {questions.map((question) => (
             <button
               key={question}
               type="button"
               onClick={() => onPick(question)}
-              className="flex min-h-10 items-center rounded-lg border bg-card px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="flex min-h-8 items-center rounded-md border bg-card px-2.5 py-1.5 text-left type-body text-ink-secondary transition-colors hover:bg-subtle hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               {question}
             </button>
@@ -1337,26 +1359,33 @@ function SuggestedQuestions({
 
   return (
     <>
-      {/* Shares the greeting's left edge: no padding of its own inside the transcript column. */}
-      <section aria-label="Suggested questions" className="nova-welcome-follow mt-8 w-full sm:mt-10">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <section aria-labelledby="suggested-questions" className="flex w-full flex-col gap-2">
+        <div className="flex h-5 items-center">
+          <h2 id="suggested-questions" className="flex-1 type-caption text-muted-foreground">Suggested questions</h2>
+          {questions.length > 4 ? (
+            <button
+              type="button"
+              onClick={() => setAllOpen(true)}
+              className="rounded-xs type-caption-medium text-lake hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              See all ({questions.length})
+            </button>
+          ) : null}
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {questions.slice(0, 4).map((question) => (
             <button
               key={question}
               type="button"
               title={question}
               onClick={() => pick(question)}
-              className="flex min-h-16 items-center rounded-xl border bg-card px-4 py-3 text-left text-sm leading-snug text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex min-h-16 items-start gap-2.5 rounded-lg border border-border bg-surface p-3 text-start transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
-              <span className="line-clamp-2">{question}</span>
+              <MessageSquare aria-hidden="true" className="mt-px size-[15px] shrink-0 text-muted-foreground" />
+              <span className="line-clamp-2 type-body text-foreground">{question}</span>
             </button>
           ))}
         </div>
-        {questions.length > 4 ? (
-          <Button type="button" variant="ghost" size="sm" className="mt-2 -ml-3 text-muted-foreground" onClick={() => setAllOpen(true)}>
-            View all ({questions.length})
-          </Button>
-        ) : null}
       </section>
       {questions.length > 4 ? (
         <Dialog open={allOpen} onOpenChange={setAllOpen}>
@@ -1371,7 +1400,7 @@ function SuggestedQuestions({
                   key={question}
                   type="button"
                   onClick={() => pick(question)}
-                  className="rounded-lg border bg-card px-3 py-3 text-left text-sm leading-snug text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="rounded-lg border border-border bg-surface p-3 text-start type-body text-foreground transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   {question}
                 </button>
@@ -1381,6 +1410,40 @@ function SuggestedQuestions({
         </Dialog>
       ) : null}
     </>
+  );
+}
+
+/** The newest conversations as compact cards on the welcome page (frame L1). */
+function ContinueWhereYouLeftOff({
+  threads,
+  onOpen,
+}: {
+  threads: AgentThread[];
+  onOpen: (threadId: string) => void;
+}) {
+  return (
+    <section aria-labelledby="continue-chats" className="flex w-full flex-col gap-2">
+      <h2 id="continue-chats" className="type-caption text-muted-foreground">Continue where you left off</h2>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        {threads.slice(0, 3).map((thread) => (
+          <button
+            key={thread.thread_id}
+            type="button"
+            title={thread.title || "Untitled"}
+            onClick={() => onOpen(thread.thread_id)}
+            className="flex h-[52px] min-w-0 items-center gap-2.5 rounded-lg border border-border bg-surface px-3 text-start transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-tile-lake-bg text-tile-lake">
+              <MessageSquare aria-hidden="true" className="size-4" />
+            </span>
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate type-body-medium text-foreground">{thread.title || "Untitled"}</span>
+              <span className="truncate type-caption text-muted-foreground">Chat · {relativeUpdatedAt(thread.updated_at)}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 

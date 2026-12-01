@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Plus, Trash2 } from 'lucide-react'
+import { BookOpen, Plus, Search, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { PageHeader } from '@/components/ui/page-header'
-import { Badge } from '@/components/ui/badge'
+import { StatusBadge } from '@/components/ui/status-badge'
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { ContextChip, IconTile, ListRow, ListRows, SegmentedFilter, SkeletonListRows, toneFor } from '@/features/intelligence/lake-kit'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -17,10 +19,8 @@ import {
 import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { ScrollArea } from '@/components/ui/scroll-area'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
-import { skillsApi } from './api'
+import { skillsApi, type Skill } from './api'
 
 const SKILL_TEMPLATE = `---
 name: my-skill
@@ -38,6 +38,9 @@ guardrails to respect. The model loads this when a task matches a trigger.
 export function SkillsRegistryPage() {
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const [scope, setScope] = useState<'all' | 'shared' | 'mine'>('all')
+  const [pendingDelete, setPendingDelete] = useState<Skill | null>(null)
   const [draft, setDraft] = useState({
     name: '',
     description: '',
@@ -74,84 +77,128 @@ export function SkillsRegistryPage() {
     onError: (e: Error) => toast.error(e.message),
   })
 
-  const skills = (skillsQuery.data?.skills ?? []).filter(
+  const all = (skillsQuery.data?.skills ?? []).filter(
     (skill) => skill.source !== 'builtin'
   )
+  const term = search.trim().toLowerCase()
+  const skills = all.filter((skill) => {
+    if (scope === 'shared' && skill.scope !== 'global') return false
+    if (scope === 'mine' && skill.scope !== 'user') return false
+    return !term || skill.name.toLowerCase().includes(term) || skill.description.toLowerCase().includes(term)
+  })
 
   return (
     <>
       <Header fixed />
-      <Main scroll>
+      <Main scroll className="gap-4">
         <PageHeader
-          className="mb-6"
-          title="Skill Registry"
-          description="Playbooks an agent loads before answering a task it covers. Add one as a SKILL.md document and any agent can pick it up."
+          title="Skills"
+          description="Playbooks an agent loads before answering a task it covers: steps, rules and examples."
           actions={
             <Button onClick={() => setOpen(true)}>
-              <Plus className="size-4" />
-              Add skill
+              <Plus />
+              New skill
             </Button>
           }
         />
 
-        <ScrollArea className="min-h-0 flex-1 pe-3">
-          <section>
-            {skillsQuery.isLoading ? (
-              <Skeleton className="h-32 w-full" />
-            ) : skills.length === 0 ? (
-              <EmptyState
-                icon={BookOpen}
-                title="No skills yet"
-                description="Add a SKILL.md playbook to teach your agents a specific task."
-                action={
-                  <Button onClick={() => setOpen(true)}>
-                    <Plus className="size-4" />
-                    Add skill
-                  </Button>
-                }
-              />
-            ) : (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {skills.map((skill) => (
-                  <div
-                    key={skill.skill_id}
-                    className="flex items-start justify-between gap-3 rounded-lg border p-4"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-sm font-medium">{skill.name}</span>
-                        <Badge variant="outline">
-                          {skill.scope}
-                        </Badge>
-                      </div>
-                      {skill.description ? (
-                        <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
-                          {skill.description}
-                        </p>
-                      ) : null}
-                    </div>
-                    {!skill.read_only ? (
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => remove.mutate(skill.skill_id)}
-                        aria-label={`Delete ${skill.name}`}
-                      >
-                        <Trash2 className="size-4" />
-                      </Button>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        </ScrollArea>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search aria-hidden="true" className="pointer-events-none absolute start-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input aria-label="Search skills" placeholder="Search skills" className="h-[26px] w-[220px] ps-7"
+              value={search} onChange={(event) => setSearch(event.target.value)} />
+          </div>
+          <SegmentedFilter label="Show skills" value={scope} onChange={setScope} items={[
+            { value: 'all', label: 'All', count: all.length },
+            { value: 'shared', label: 'Shared', count: all.filter((skill) => skill.scope === 'global').length },
+            { value: 'mine', label: 'Mine', count: all.filter((skill) => skill.scope === 'user').length },
+          ]} />
+          <span className="ms-auto type-caption text-muted-foreground tabular-nums">
+            {skills.length} skill{skills.length === 1 ? '' : 's'}
+          </span>
+        </div>
+
+        <section aria-label="Skills">
+          {skillsQuery.isLoading ? (
+            <SkeletonListRows count={4} />
+          ) : skillsQuery.isError ? (
+            <EmptyState
+              variant="error"
+              icon={BookOpen}
+              title="Could not load skills"
+              description="Check your connection, then try again."
+              action={<Button variant="outline" onClick={() => skillsQuery.refetch()}>Try again</Button>}
+            />
+          ) : all.length === 0 ? (
+            <EmptyState
+              icon={BookOpen}
+              title="No skills yet"
+              description="Add a SKILL.md playbook to teach your agents a specific task."
+              action={
+                <Button variant="outline" onClick={() => setOpen(true)}>
+                  <Plus />
+                  New skill
+                </Button>
+              }
+            />
+          ) : skills.length === 0 ? (
+            <EmptyState icon={Search} title="No skills match" description="Change the search or the filter to see more skills." />
+          ) : (
+            <ListRows role="list">
+              {skills.map((skill) => (
+                <ListRow
+                  key={skill.skill_id}
+                  role="listitem"
+                  tile={<IconTile icon={BookOpen} tone={toneFor(skill.skill_id)} />}
+                  name={<span className="font-mono">{skill.name}</span>}
+                  description={skill.description || undefined}
+                  chip={<ContextChip label="Owner" value={skill.owner_name} />}
+                  stats={[
+                    { label: 'Updated', value: new Date(skill.updated_at).toLocaleDateString(undefined, { month: 'short', day: '2-digit' }) },
+                    { label: 'Created', value: new Date(skill.created_at).toLocaleDateString(undefined, { month: 'short', day: '2-digit' }) },
+                  ]}
+                  end={
+                    <>
+                      <StatusBadge tone={skill.scope === 'global' ? 'success' : 'neutral'}>
+                        {skill.scope === 'global' ? 'Shared' : 'Private'}
+                      </StatusBadge>
+                      {!skill.read_only ? (
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          onClick={() => setPendingDelete(skill)}
+                          aria-label={`Delete ${skill.name}`}
+                        >
+                          <Trash2 />
+                        </Button>
+                      ) : <span className="size-[22px]" aria-hidden="true" />}
+                    </>
+                  }
+                />
+              ))}
+            </ListRows>
+          )}
+        </section>
       </Main>
 
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        onOpenChange={(next) => !next && setPendingDelete(null)}
+        title={`Delete ${pendingDelete?.name ?? 'skill'}?`}
+        desc="Agents that load this skill stop using it. This cannot be undone."
+        confirmText="Delete skill"
+        destructive
+        isLoading={remove.isPending}
+        handleConfirm={() => {
+          if (pendingDelete) remove.mutate(pendingDelete.skill_id)
+          setPendingDelete(null)
+        }}
+      />
+
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="sm:max-w-[600px]">
           <DialogHeader>
-            <DialogTitle>Add skill</DialogTitle>
+            <DialogTitle>New skill</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -186,14 +233,14 @@ export function SkillsRegistryPage() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>
+            <Button variant="ghost" onClick={() => setOpen(false)}>
               Cancel
             </Button>
             <Button
               disabled={!draft.name.trim() || create.isPending}
               onClick={() => create.mutate()}
             >
-              Add skill
+              Save skill
             </Button>
           </DialogFooter>
         </DialogContent>

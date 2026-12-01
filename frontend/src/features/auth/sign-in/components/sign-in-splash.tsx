@@ -1,8 +1,7 @@
 import { useEffect, useRef } from "react";
-import { Logo } from "@/assets/logo";
 import { Wordmark } from "@/assets/wordmark";
-import "./sign-in-splash.css";
 
+/** Shown for a moment after sign-in while the workspace opens. */
 export function SignInSplash({ onReady }: { onReady: () => void }) {
   const statusRef = useRef<HTMLDivElement>(null);
 
@@ -20,36 +19,14 @@ export function SignInSplash({ onReady }: { onReady: () => void }) {
     <div
       ref={statusRef}
       role="status"
-      aria-label="Opening Nova"
+      aria-label="Opening LakeSpace"
       tabIndex={-1}
-      className="nova-sign-in-splash fixed inset-0 z-50 flex flex-col items-center justify-center-safe gap-8 overflow-y-auto bg-background p-6 text-foreground"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center-safe gap-2 overflow-y-auto bg-background p-6 text-foreground outline-none"
     >
-      <div
-        className="nova-splash-phoenix relative size-36 max-h-[32dvh] max-w-[32dvh] shrink-0 sm:size-44"
-        aria-hidden="true"
-      >
-        <Logo
-          sizes="(min-width: 640px) 176px, 144px"
-          className="nova-splash-wing nova-splash-wing-left absolute inset-0 size-full"
-          fetchPriority="high"
-        />
-        <Logo
-          sizes="(min-width: 640px) 176px, 144px"
-          className="nova-splash-wing nova-splash-wing-right absolute inset-0 size-full"
-          fetchPriority="high"
-        />
-        <Logo
-          sizes="(min-width: 640px) 176px, 144px"
-          className="nova-splash-body absolute inset-0 size-full"
-          fetchPriority="high"
-        />
-      </div>
-      <div className="space-y-2 text-center">
-        <p className="flex justify-center">
-          <Wordmark size={28} />
-        </p>
-        <p className="text-sm text-muted-foreground">Opening your workspace…</p>
-      </div>
+      <Wordmark />
+      <p className="type-caption text-muted-foreground">
+        Opening your workspace…
+      </p>
     </div>
   );
 }

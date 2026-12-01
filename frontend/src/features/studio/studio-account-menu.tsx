@@ -1,20 +1,18 @@
 import { useRef, useState } from "react";
 import {
-  BookOpen,
+  Bookmark,
   Check,
-  ChevronsUpDown,
+  ChevronDown,
   LogOut,
   Monitor,
   Moon,
   Search,
-  SquareUser,
   Sun,
+  UserCog,
 } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/context/theme-provider";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Input } from "@/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -27,56 +25,49 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SignOutDialog } from "@/components/sign-out-dialog";
+import { UserAvatar } from "@/components/layout/nav-user";
 import type { StudioIdentity } from "@/features/agents/api";
-import { AgentMemoryDialog } from "./agent-memory-dialog";
 
-function getInitials(username: string): string {
-  const parts = username.split(/[_\s.-]+/).filter(Boolean);
-  if (parts.length > 1) {
-    return parts
-      .slice(0, 2)
-      .map((part) => part[0])
-      .join("")
-      .toUpperCase();
-  }
-  return username.slice(0, 2).toUpperCase();
-}
+const focusRing =
+  "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none";
+
+const THEME_LABEL = { light: "Light", dark: "Dark", system: "System" } as const;
 
 /**
- * Studio's account menu, pinned to the bottom of its rail.
+ * LakeStudio's account card and menu (frame L11), pinned to the bottom of its
+ * sidebar. The menu shows the active role as one row whose submenu searches and
+ * switches roles, then Appearance, Memory and Sign out.
  *
- * It mirrors Nova's own account menu so the two surfaces read as one product,
- * but it is fed by Studio's identity endpoint rather than the global store:
- * Studio runs outside the authenticated layout, so the store is not populated
- * on this route. Switching a role is a session operation, exactly as it is in
- * the main console, and the caller reloads Studio's identity afterwards.
+ * It is fed by Studio's identity endpoint rather than the global store: Studio
+ * runs outside the authenticated layout, so the store is not populated on this
+ * route. Switching a role is a session operation, exactly as it is in the
+ * console, and the caller reloads Studio's identity afterwards.
  */
-/** Up to this many roles are listed in the menu itself. */
-const INLINE_ROLES = 5;
-
 export function StudioAccountMenu({
   identity,
+  displayName,
   onIdentityChange,
   collapsed = false,
-  memoryAgentId,
+  onOpenMemory,
 }: {
   identity: StudioIdentity | undefined;
+  /** The preferred name; falls back to the username. */
+  displayName?: string | null;
   onIdentityChange: () => void;
   /** Icon-only mode, for the collapsed rail. */
   collapsed?: boolean;
-  memoryAgentId?: string | null;
+  /** Opens Capabilities › Memory. Omit to hide the shortcut. */
+  onOpenMemory?: () => void;
 }) {
-  const [roleOpen, setRoleOpen] = useState(false);
-  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [signOutOpen, setSignOutOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [roleSearch, setRoleSearch] = useState("");
   const { theme, setTheme } = useTheme();
 
   const username = identity?.username ?? "Loading account";
+  const name = displayName || username;
   const activeRole = identity?.active_role ?? "No role";
   const availableRoles = identity?.roles ?? [];
-  const initials = getInitials(username);
-
   const filteredRoles = availableRoles.filter((r) =>
     r.toLowerCase().includes(roleSearch.toLowerCase()),
   );
@@ -92,185 +83,124 @@ export function StudioAccountMenu({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button
-            ref={triggerRef}
-            type="button"
-            aria-label={collapsed ? username : undefined}
-            className={cn(
-              "sidebar-navigation-item flex items-center gap-2 rounded-md p-1.5 text-start transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-              collapsed ? "w-auto justify-center" : "w-full",
-            )}
-          >
-            <Avatar className="h-8 w-8 rounded-lg">
-              <AvatarFallback className="rounded-lg bg-muted font-medium">
-                {initials}
-              </AvatarFallback>
-            </Avatar>
-            {collapsed ? null : (
-              <>
-                <div className="grid min-w-0 flex-1 text-start text-sm leading-tight">
-                  <span className="truncate font-medium">{username}</span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {activeRole}
-                  </span>
-                </div>
-                <ChevronsUpDown className="ms-auto size-4 text-muted-foreground" />
-              </>
-            )}
-          </button>
+          {collapsed ? (
+            <button
+              ref={triggerRef}
+              type="button"
+              aria-label={`${name}, role ${activeRole}`}
+              className={cn("flex size-8 items-center justify-center rounded-(--radius-nav)", focusRing)}
+            >
+              <UserAvatar name={name} />
+            </button>
+          ) : (
+            <button
+              ref={triggerRef}
+              type="button"
+              aria-label={`${name}, role ${activeRole}`}
+              className={cn(
+                "flex h-[38px] w-full min-w-0 items-center gap-2 rounded-[9px] border border-shell px-2 text-start transition-colors hover:bg-emphasis data-[state=open]:bg-surface",
+                focusRing,
+              )}
+            >
+              <UserAvatar name={name} />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate type-body-medium text-foreground">{name}</span>
+                <span className="truncate type-caption text-muted-foreground">{activeRole}</span>
+              </span>
+              <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+            </button>
+          )}
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          className="w-56 rounded-lg"
-          side="top"
+          className="w-[260px]"
+          side={collapsed ? "right" : "top"}
           align="start"
           sideOffset={4}
-          onCloseAutoFocus={(event) => { if (memoryOpen) event.preventDefault(); }}
         >
-          <DropdownMenuLabel className="p-0 font-normal">
-            <div className="flex items-center gap-2 px-1 py-1.5 text-start text-sm">
-              <Avatar className="h-8 w-8 rounded-lg">
-                <AvatarFallback className="rounded-lg bg-muted font-medium">
-                  {initials}
-                </AvatarFallback>
-              </Avatar>
-              <div className="grid min-w-0 flex-1 text-start text-sm leading-tight">
-                <span className="truncate font-medium">{username}</span>
-                <span className="truncate text-xs text-muted-foreground">
-                  {activeRole}
-                </span>
-              </div>
-            </div>
-          </DropdownMenuLabel>
-          <DropdownMenuSeparator />
-
-          <div className="px-2">
-            <span className="text-xs font-medium text-muted-foreground">
-              Switch Role
+          <DropdownMenuLabel className="-mx-1 -mt-1 mb-1 flex h-11 items-center gap-2 border-b border-border px-3">
+            <UserAvatar name={name} />
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate type-body-medium text-foreground">{name}</span>
+              <span className="truncate type-caption text-muted-foreground">Signed in as {username}</span>
             </span>
-          </div>
-          {availableRoles.length <= INLINE_ROLES ? (
-            // A few roles are listed in place, so every role is visible when the
-            // menu opens; a longer list sits in a searchable submenu.
-            availableRoles.map((role) => (
-              <DropdownMenuItem
-                key={role}
-                className="gap-2"
-                title={role}
-                aria-current={role === activeRole ? "true" : undefined}
-                onSelect={() => void handleSwitchRole(role)}
-              >
-                <SquareUser className="size-4 shrink-0" />
-                <span className="min-w-0 flex-1 truncate">{role}</span>
-                {role === activeRole && <Check className="size-4 shrink-0 text-sidebar-accent-foreground" />}
-              </DropdownMenuItem>
-            ))
-          ) : (
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger className="gap-2 [&_svg]:shrink-0" title={activeRole}>
-              <SquareUser className="size-4" />
-              <span className="min-w-0 truncate">{activeRole}</span>
+          </DropdownMenuLabel>
+
+          <DropdownMenuSub onOpenChange={(open) => { if (!open) setRoleSearch(""); }}>
+            <DropdownMenuSubTrigger className="h-8" title={activeRole}>
+              <UserCog />
+              <span className="min-w-0 flex-1">Role</span>
+              <span className="max-w-28 truncate type-caption-medium text-ink-secondary">{activeRole}</span>
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="w-56">
-              <div className="px-2 py-1.5">
-                <div className="relative">
-                  <Search className="absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    placeholder="Search roles..."
-                    value={roleSearch}
-                    onChange={(e) => setRoleSearch(e.target.value)}
-                    className="h-7 pl-7 text-xs"
-                  />
-                </div>
-              </div>
-              <DropdownMenuSeparator />
+            <DropdownMenuSubContent className="w-[236px]">
+              <label className="-mx-1 -mt-1 mb-1 flex h-[30px] items-center gap-1.5 border-b border-border px-3">
+                <Search aria-hidden="true" className="size-[13px] shrink-0 text-muted-foreground" />
+                <input
+                  aria-label="Search roles"
+                  placeholder="Search roles..."
+                  value={roleSearch}
+                  onChange={(event) => setRoleSearch(event.target.value)}
+                  // Typing must not move focus to a matching item.
+                  onKeyDown={(event) => event.stopPropagation()}
+                  className="min-w-0 flex-1 bg-transparent type-body text-foreground outline-none placeholder:text-muted-foreground"
+                />
+              </label>
               {filteredRoles.length === 0 ? (
-                <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                <p className="flex h-7 items-center px-2 type-body text-muted-foreground">
                   No roles found
-                </div>
+                </p>
               ) : (
-                <div className="max-h-64 overflow-y-auto">
+                <div className="max-h-[174px] overflow-y-auto">
                   {filteredRoles.map((role) => (
                     <DropdownMenuItem
                       key={role}
-                      className="gap-2"
                       title={role}
+                      aria-current={role === activeRole ? "true" : undefined}
                       onSelect={() => void handleSwitchRole(role)}
                     >
-                      <SquareUser className="size-4" />
                       <span className="min-w-0 flex-1 truncate">{role}</span>
-                      {role === activeRole && (
-                        <Check className="size-4 text-sidebar-accent-foreground" />
-                      )}
+                      {role === activeRole ? <Check aria-hidden="true" className="text-lake" /> : null}
                     </DropdownMenuItem>
                   ))}
                 </div>
               )}
             </DropdownMenuSubContent>
           </DropdownMenuSub>
-          )}
 
           <DropdownMenuSeparator />
-
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger className="gap-2">
-              {theme === "dark" ? (
-                <Moon className="size-4" />
-              ) : theme === "light" ? (
-                <Sun className="size-4" />
-              ) : (
-                <Monitor className="size-4" />
-              )}
-              <span>Appearance</span>
+            <DropdownMenuSubTrigger>
+              {theme === "dark" ? <Moon /> : theme === "light" ? <Sun /> : <Monitor />}
+              <span className="flex-1">Appearance</span>
+              <span className="type-caption text-muted-foreground">{THEME_LABEL[theme]}</span>
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent className="w-36">
               {(["light", "dark", "system"] as const).map((t) => (
-                <DropdownMenuItem
-                  key={t}
-                  className="gap-2"
-                  onSelect={() => setTheme(t)}
-                >
-                  {t === "light" && <Sun className="size-4" />}
-                  {t === "dark" && <Moon className="size-4" />}
-                  {t === "system" && <Monitor className="size-4" />}
-                  <span className="flex-1 capitalize">{t}</span>
-                  {theme === t && <Check className="size-4" />}
+                <DropdownMenuItem key={t} onSelect={() => setTheme(t)}>
+                  {t === "light" && <Sun />}
+                  {t === "dark" && <Moon />}
+                  {t === "system" && <Monitor />}
+                  <span className="flex-1">{THEME_LABEL[t]}</span>
+                  {theme === t && <Check className="text-lake" />}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuSubContent>
           </DropdownMenuSub>
+          {onOpenMemory ? (
+            <DropdownMenuItem onSelect={onOpenMemory}>
+              <Bookmark />
+              Memory
+            </DropdownMenuItem>
+          ) : null}
 
           <DropdownMenuSeparator />
-          <DropdownMenuItem
-            disabled={!memoryAgentId}
-            title={!memoryAgentId ? "Select an agent to view its memory" : undefined}
-            onSelect={() => setMemoryOpen(true)}
-          >
-            <BookOpen />
-            Memory
-          </DropdownMenuItem>
-
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            variant="destructive"
-            onClick={() => setRoleOpen(true)}
-          >
+          <DropdownMenuItem onSelect={() => setSignOutOpen(true)}>
             <LogOut />
             Sign out
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <SignOutDialog open={roleOpen} onOpenChange={setRoleOpen} />
-      {memoryAgentId ? <AgentMemoryDialog
-        key={memoryAgentId}
-        agentId={memoryAgentId}
-        open={memoryOpen}
-        onOpenChange={setMemoryOpen}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          triggerRef.current?.focus();
-        }}
-      /> : null}
+      <SignOutDialog open={signOutOpen} onOpenChange={setSignOutOpen} />
     </>
   );
 }

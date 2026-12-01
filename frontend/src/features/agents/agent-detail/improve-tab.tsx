@@ -124,7 +124,7 @@ function ImproveWorkspace({
           liked that you can approve so the same question gets the same answer.
         </Intro>
         <section className="space-y-3">
-          <h2 className="text-base font-medium">What it remembers</h2>
+          <h2 className="type-title-section">What it remembers</h2>
           <p className="text-sm text-muted-foreground">
             Facts and business rules picked up from conversations. Review them,
             confirm the right ones, and remove the wrong ones.
@@ -153,7 +153,7 @@ function ImproveWorkspace({
       </TabsContent>
       <TabsContent value="suggestions" className="min-w-0 max-w-4xl space-y-8">
         <Intro>
-          Fixes Nova proposes from failed tests, and signals from real use such
+          Fixes LakeSpace proposes from failed tests, and signals from real use such
           as disliked answers. A fix you accept becomes a draft you test first.
         </Intro>
         <QualitySuggestions agentId={agentId} />
@@ -207,7 +207,7 @@ function Readiness({ agentId }: { agentId: string }) {
   return (
     <section aria-labelledby="readiness-heading" className="space-y-3">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h2 id="readiness-heading" className="text-base font-medium">
+        <h2 id="readiness-heading" className="type-title-section">
           Data checks
         </h2>
         {query.data && (
@@ -238,7 +238,7 @@ function Readiness({ agentId }: { agentId: string }) {
                   <a href="/semantic-views">Open Semantic Views</a>
                 </Button>
               </div>
-              <ul className="divide-y rounded-lg border">
+              <ul className="divide-y rounded-xl border">
                 {[...issues]
                   .sort((a, b) => (a.status === "fail" ? -1 : 0) - (b.status === "fail" ? -1 : 0))
                   .map((check) => (
@@ -250,7 +250,7 @@ function Readiness({ agentId }: { agentId: string }) {
             <p className="text-sm">Everything checks out.</p>
           )}
           {passing.length ? (
-            <details className="rounded-lg border">
+            <details className="rounded-xl border">
               <summary className="cursor-pointer px-4 py-3 text-sm text-muted-foreground">
                 {passing.length} check{passing.length === 1 ? "" : "s"} pass
               </summary>
@@ -323,7 +323,7 @@ function Candidates({ agentId }: { agentId: string }) {
   return (
     <section aria-labelledby="candidates-heading" className="space-y-3">
       <div>
-        <h2 id="candidates-heading" className="text-base font-medium">
+        <h2 id="candidates-heading" className="type-title-section">
           Liked answers to approve
         </h2>
         <p className="text-sm text-muted-foreground">
@@ -345,7 +345,7 @@ function Candidates({ agentId }: { agentId: string }) {
           No liked answers are waiting for review.
         </p>
       ) : (
-        <ul className="divide-y rounded-lg border">
+        <ul className="divide-y rounded-xl border">
           {candidates.map((candidate) => (
             <CandidateRow
               key={candidate.candidate_id}
@@ -412,7 +412,7 @@ function Suggestions({ agentId }: { agentId: string }) {
   const views = query.data?.materialized_views ?? [];
   return (
     <section aria-labelledby="suggestions-heading" className="space-y-3">
-      <h2 id="suggestions-heading" className="text-base font-medium">
+      <h2 id="suggestions-heading" className="type-title-section">
         Signals from real use
       </h2>
       {query.isLoading ? (
@@ -429,7 +429,7 @@ function Suggestions({ agentId }: { agentId: string }) {
           Nothing yet. Disliked answers and questions asked often appear here.
         </p>
       ) : (
-        <ul className="divide-y rounded-lg border">
+        <ul className="divide-y rounded-xl border">
           {feedback.map((item) => (
             <li
               key={`${item.semantic_model_id}-${item.kind}`}

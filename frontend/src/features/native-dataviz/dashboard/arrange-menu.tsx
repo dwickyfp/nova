@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import { INSERT_ITEM } from './insert-menu'
 import type { PageCanvas } from '../contracts'
 import * as commands from './commands'
 import * as insert from './insert'
@@ -66,7 +67,7 @@ export function ArrangeMenu({ page, selection, disabled, run }: Props) {
   return <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant='ghost' size='sm' disabled={disabled}>Arrange<ChevronDown className='opacity-60' /></Button>
+        <Button variant='ghost' size='sm' className={INSERT_ITEM} disabled={disabled}>Arrange<ChevronDown className='opacity-60' /></Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align='start' className='w-64'>
         {item('Align left', <AlignStartVertical />, () => commands.alignCommand(page, selection, 'left'), count > 0)}
@@ -95,17 +96,17 @@ export function ArrangeMenu({ page, selection, disabled, run }: Props) {
       </DropdownMenuContent>
     </DropdownMenu>
     <Tooltip><TooltipTrigger asChild>
-      <Button variant='ghost' size='icon' className={cn('size-8', canvas.grid.show && 'bg-accent text-accent-foreground')} aria-label='Show grid'
+      <Button variant='ghost' size='icon-sm' className={cn('text-ink-secondary', canvas.grid.show && 'bg-emphasis text-foreground')} aria-label='Show grid'
         aria-pressed={canvas.grid.show} disabled={disabled}
         onClick={() => setGrid({ show: !canvas.grid.show }, canvas.grid.show ? 'Grid hidden' : 'Grid shown')}><Grid3x3 /></Button>
     </TooltipTrigger><TooltipContent>Show grid</TooltipContent></Tooltip>
     <Tooltip><TooltipTrigger asChild>
-      <Button variant='ghost' size='icon' className={cn('size-8', canvas.grid.snap && 'bg-accent text-accent-foreground')} aria-label='Snap to grid'
+      <Button variant='ghost' size='icon-sm' className={cn('text-ink-secondary', canvas.grid.snap && 'bg-emphasis text-foreground')} aria-label='Snap to grid'
         aria-pressed={canvas.grid.snap} disabled={disabled}
         onClick={() => setGrid({ snap: !canvas.grid.snap }, canvas.grid.snap ? 'Snapping off' : 'Snapping on')}><Magnet /></Button>
     </TooltipTrigger><TooltipContent>Snap to grid (hold Alt or {MAC ? '⌘' : 'Ctrl'} to place freely)</TooltipContent></Tooltip>
     <Tooltip><TooltipTrigger asChild>
-      <Button variant='ghost' size='icon' className='size-8' aria-label='Page and grid settings' disabled={disabled} onClick={() => setSettingsOpen(true)}><Settings2 /></Button>
+      <Button variant='ghost' size='icon-sm' className='text-ink-secondary' aria-label='Page and grid settings' disabled={disabled} onClick={() => setSettingsOpen(true)}><Settings2 /></Button>
     </TooltipTrigger><TooltipContent>Page and grid settings</TooltipContent></Tooltip>
     {settingsOpen && <PageSettings page={page} open onOpenChange={setSettingsOpen} run={run} />}
   </>
@@ -187,7 +188,7 @@ function PageSettings({ page, open, onOpenChange, run }: { page: Page; open: boo
           </Select>
         </div>
         <fieldset className='grid grid-cols-2 gap-3'>
-          <legend className='mb-2 text-sm font-medium'>Grid</legend>
+          <legend className='mb-2 type-body-medium'>Grid</legend>
           {field('columns', 'Columns')}
           {field('gutter', 'Gutter (px)')}
           {field('margin', 'Margin (px)')}
@@ -197,7 +198,7 @@ function PageSettings({ page, open, onOpenChange, run }: { page: Page; open: boo
           <Label htmlFor='page-snap-elements'>Snap to other items’ edges and centres</Label>
           <Switch id='page-snap-elements' checked={draft.snapToElements} onCheckedChange={checked => set({ snapToElements: checked === true })} />
         </div>
-        {error && <p role='alert' className='text-sm text-destructive'>{error}</p>}
+        {error && <p role='alert' className='type-body text-status-danger'>{error}</p>}
         <DialogFooter>
           <Button type='button' variant='outline' onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button type='submit' disabled={Boolean(error)}>Save</Button>

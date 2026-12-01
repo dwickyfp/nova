@@ -86,34 +86,34 @@ export function LinkDialog({ open, onOpenChange, dashboardId, widgetId, chart, e
           People only see it if they can open that dashboard.
         </DialogDescription>
       </DialogHeader>
-      {!source ? <p className='text-sm text-muted-foreground'>This chart has no single grouping to link from.</p> : <div className='space-y-4'>
+      {!source ? <p className='type-body text-muted-foreground'>This chart has no single grouping to link from.</p> : <div className='space-y-4'>
         <div className='space-y-1.5'>
-          <Label htmlFor='link-target' className='text-xs text-muted-foreground'>Dashboard to open</Label>
+          <Label htmlFor='link-target' className='type-caption text-muted-foreground'>Dashboard to open</Label>
           <Select value={target} onValueChange={value => { setTarget(value); setField('') }}>
             <SelectTrigger id='link-target' className='w-full'><SelectValue placeholder='Choose a dashboard' /></SelectTrigger>
             <SelectContent>{choices.map(entry => <SelectItem key={entry.resource_id} value={entry.resource_id}>{entry.title}</SelectItem>)}</SelectContent>
           </Select>
         </div>
         <div className='space-y-1.5'>
-          <Label htmlFor='link-field' className='text-xs text-muted-foreground'>Narrow it by</Label>
+          <Label htmlFor='link-field' className='type-caption text-muted-foreground'>Narrow it by</Label>
           <Select value={field} onValueChange={setField} disabled={!chosen || definition.isPending}>
             <SelectTrigger id='link-field' className='w-full'>
               <SelectValue placeholder={!chosen ? 'Choose a dashboard first' : definition.isError ? 'That dashboard cannot be read' : 'Choose a field'} />
             </SelectTrigger>
             <SelectContent>{fields.map(item => <SelectItem key={JSON.stringify(item.binding)} value={JSON.stringify(item.binding)}>{item.label}</SelectItem>)}</SelectContent>
           </Select>
-          <p className='text-xs text-muted-foreground'>
+          <p className='type-caption text-muted-foreground'>
             {sourceName ? `Its values should match this chart's ${humanize(sourceName).toLowerCase()} values.` : 'Its values should match the values this chart groups by.'}
           </p>
         </div>
         <div className='space-y-1.5'>
-          <Label htmlFor='link-label' className='text-xs text-muted-foreground'>Menu label</Label>
+          <Label htmlFor='link-label' className='type-caption text-muted-foreground'>Menu label</Label>
           <Input id='link-label' value={label} maxLength={120} placeholder={chosen ? `Open ${chosen.title}` : 'Open the linked dashboard'}
             onChange={event => setLabel(event.target.value)} />
         </div>
       </div>}
       <DialogFooter className='gap-2 sm:justify-between'>
-        {existing ? <Button variant='ghost' className='text-destructive' disabled={saving} onClick={() => onSave(null)}>Remove link</Button> : <span />}
+        {existing ? <Button variant='ghost' className='text-status-danger' disabled={saving} onClick={() => onSave(null)}>Remove link</Button> : <span />}
         <div className='flex gap-2'>
           <Button variant='outline' onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button disabled={!source || !chosen || !field || saving} onClick={save}>{saving ? 'Saving…' : 'Save link'}</Button>

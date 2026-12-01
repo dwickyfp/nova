@@ -31,14 +31,14 @@ regions.df()
 It prints `rows 2` and displays a DataFrame containing the SQL result. A result
 name refers to live runtime state, so rerun the SQL cell after a restart.
 
-## Query Nova data
+## Query LakeSpace data
 
-SQL cells run in DuckDB inside the notebook. They can also read Nova tables:
-your Nova databases appear under the catalog name `nova`, so write
+SQL cells run in DuckDB inside the notebook. They can also read LakeSpace tables:
+your LakeSpace databases appear under the catalog name `nova`, so write
 `nova.<database>.<table>`. You see only data your active role can read.
 
 After you create the example table from
-[Query and change Nova data with novaduck](/docs/notebooks/novaduck) and insert
+[Query and change LakeSpace data with novaduck](/docs/notebooks/novaduck) and insert
 its first two rows, this SQL cell returns `id` 1 with `amount` 100 and `id` 2
 with `amount` 200:
 
@@ -46,7 +46,7 @@ with `amount` 200:
 SELECT * FROM nova.notebook_examples.orders
 ```
 
-The output says **Computed in DuckDB**. To run a query with Nova's own SQL
+The output says **Computed in DuckDB**. To run a query with LakeSpace's own SQL
 syntax, use DuckDB's `mysql_query('nova', ...)`, as described on that page.
 Use the SQL worksheet for database creation and administration.
 

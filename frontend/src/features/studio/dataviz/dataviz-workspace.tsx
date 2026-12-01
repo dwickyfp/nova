@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpRight, PanelRightClose, Sparkle, SquarePen } from "lucide-react";
+import { ArrowUpRight, MessageSquarePlus, Sparkle, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -48,7 +48,6 @@ export function DatavizWorkspace({
   onContinueInAgent,
   currentRole,
   displayName,
-  tabs,
 }: {
   /** Hand a deeper question to the Agent tab, where the user picks an agent. */
   onContinueInAgent: (prompt: string) => void;
@@ -56,8 +55,6 @@ export function DatavizWorkspace({
   displayName?: string | null;
   /** False while the Agent tab is shown; the workspace keeps its state. */
   visible?: boolean;
-  /** Studio's Agent/Dataviz switch. */
-  tabs?: React.ReactNode;
 }) {
   const isMobile = useIsMobile();
   const [panel, setPanel] = useState(readPanel);
@@ -123,36 +120,35 @@ export function DatavizWorkspace({
   const panelOpen = panel.open;
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col">
-      <div className="flex h-14 shrink-0 items-center justify-center gap-2 px-4 max-sm:justify-start max-sm:overflow-x-auto max-sm:px-2">
-        {tabs}
-        {!panelOpen ? (
-          <div className="nova-mode-switch rounded-full p-1">
-            <button
-              type="button"
-              aria-expanded={false}
-              aria-controls="dataviz-assistant"
-              onClick={() => setPanel((current) => ({ ...current, open: true }))}
-              className="flex h-8 items-center gap-2 rounded-full px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              <Sparkle aria-hidden="true" className="size-4" strokeWidth={1.5} />
-              <span className="max-sm:sr-only">Assistant</span>
-            </button>
-          </div>
-        ) : null}
-      </div>
-      <div className="flex min-h-0 flex-1 border-t">
-        <section aria-label="Dataviz" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+      {/* Studio's Agent/Dataviz switch lives in the LakeStudio top bar; this row only brings Astro back. */}
+      {!panelOpen ? (
+        <div className="flex h-10 shrink-0 items-center justify-end border-b border-border px-2.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-expanded={false}
+            aria-controls="dataviz-assistant"
+            onClick={() => setPanel((current) => ({ ...current, open: true }))}
+          >
+            <Sparkle aria-hidden="true" />
+            <span className="max-sm:sr-only">Astro</span>
+          </Button>
+        </div>
+      ) : null}
+      <div className="flex min-h-0 flex-1">
+        <section aria-label="Dataviz" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <NativeDataviz onContextChange={onNativeContext} onAskNeva={askNeva} />
         </section>
 
         {isMobile ? (
           <button
             type="button"
-            aria-label="Close assistant"
+            aria-label="Close Astro"
             tabIndex={panelOpen ? 0 : -1}
             aria-hidden={!panelOpen}
             className={cn(
-              "absolute inset-0 z-30 bg-background/70 transition-opacity duration-200 ease-in-out motion-reduce:transition-none",
+              "absolute inset-0 z-30 bg-foreground/20 transition-opacity duration-200 ease-in-out motion-reduce:transition-none",
               panelOpen ? "opacity-100" : "pointer-events-none opacity-0",
             )}
             onClick={() => setPanel((current) => ({ ...current, open: false }))}
@@ -166,7 +162,7 @@ export function DatavizWorkspace({
           className={cn(
             isMobile
               ? cn(
-                  "absolute inset-y-0 right-0 z-40 w-[min(100%,28rem)] shadow-lg transition-transform duration-200 ease-in-out motion-reduce:transition-none",
+                  "absolute inset-y-0 right-0 z-40 w-[min(100%,28rem)] shadow-[0_8px_24px_rgb(24_24_27/0.10)] transition-transform duration-200 ease-in-out motion-reduce:transition-none",
                   !panelOpen && "translate-x-full shadow-none",
                 )
               : cn(
@@ -179,7 +175,7 @@ export function DatavizWorkspace({
             <div
               role="separator"
               aria-orientation="vertical"
-              aria-label="Resize assistant"
+              aria-label="Resize Astro"
               aria-valuemin={MIN_WIDTH}
               aria-valuemax={MAX_WIDTH}
               aria-valuenow={panel.width}
@@ -199,19 +195,19 @@ export function DatavizWorkspace({
           ) : null}
           <aside
             id="dataviz-assistant"
-            aria-label="Dataviz assistant"
+            aria-label="Astro"
             inert={!panelOpen}
             style={isMobile ? undefined : { width: panel.width }}
-            className="flex h-full min-h-0 flex-col border-l bg-background"
+            className="flex h-full min-h-0 flex-col border-l border-border bg-surface"
           >
-            <header className="flex h-14 shrink-0 items-center gap-3 border-b pr-2 pl-4">
+            <header className="flex h-[50px] shrink-0 items-center gap-2 border-b border-border pr-2.5 pl-3.5">
+              <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-[7px] bg-primary text-primary-foreground">
+                <Sparkle className="size-[13px]" strokeWidth={1.75} />
+              </span>
               <div className="min-w-0 flex-1">
-                <h2 className="truncate text-sm font-medium text-foreground">Dataviz assistant</h2>
-                <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                  <span
-                    aria-hidden="true"
-                    className={cn("size-1.5 shrink-0 rounded-full", dashboardOpen ? "bg-success" : "bg-muted-foreground/40")}
-                  />
+                <h2 className="truncate type-body-medium text-foreground">Astro</h2>
+                <p className="flex min-w-0 items-center gap-1.5 type-caption text-muted-foreground">
+                  {!dashboardOpen ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-status-neutral" /> : null}
                   <span className="truncate">
                     {dashboardOpen ? "Can read and edit this dashboard" : "Open a dashboard to work on it together"}
                   </span>
@@ -225,16 +221,16 @@ export function DatavizWorkspace({
                     setNewChatNonce((value) => value + 1);
                   }}
                 >
-                  <SquarePen aria-hidden="true" className="size-4" strokeWidth={1.5} />
+                  <MessageSquarePlus aria-hidden="true" />
                 </HeaderAction>
                 <HeaderAction label="Continue in Agent" onClick={() => onContinueInAgent("")}>
-                  <ArrowUpRight aria-hidden="true" className="size-4" strokeWidth={1.5} />
+                  <ArrowUpRight aria-hidden="true" />
                 </HeaderAction>
                 <HeaderAction
-                  label="Close assistant"
+                  label="Close Astro"
                   onClick={() => setPanel((current) => ({ ...current, open: false }))}
                 >
-                  <PanelRightClose aria-hidden="true" className="size-4" strokeWidth={1.5} />
+                  <X aria-hidden="true" />
                 </HeaderAction>
               </div>
             </header>
@@ -276,9 +272,9 @@ function HeaderAction({
         <Button
           type="button"
           variant="ghost"
-          size="icon"
+          size="icon-sm"
           aria-label={label}
-          className="size-8 rounded-lg text-muted-foreground hover:text-foreground"
+          className="text-muted-foreground hover:text-foreground"
           onClick={onClick}
         >
           {children}

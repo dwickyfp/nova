@@ -301,7 +301,7 @@ export function CatalogMetadataSection({
         {header}
         <p className='text-sm text-muted-foreground'>
           {notSynced
-            ? 'This object is not in the Nova Catalog yet. Its metadata appears after the next catalog sync, or after a security admin refreshes the catalog.'
+            ? 'This object is not in the LakeSpace Catalog yet. Its metadata appears after the next catalog sync, or after a security admin refreshes the catalog.'
             : message(detail.error, 'Business metadata could not be loaded.')}
         </p>
       </section>
@@ -451,7 +451,7 @@ export function CatalogMetadataSection({
             </ul>
           ) : (
             <p className='text-sm text-muted-foreground'>
-              No lineage recorded. Lineage comes from INSERT ... SELECT and CREATE ... AS statements run through Nova.
+              No lineage recorded. Lineage comes from INSERT ... SELECT and CREATE ... AS statements run through LakeSpace.
             </p>
           )}
         </div>

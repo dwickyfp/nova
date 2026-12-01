@@ -34,12 +34,9 @@ import {
   type ProposedRewrite,
 } from "./query-attach";
 import {
-  ASSISTANT_OFFSET_Y_COOKIE,
-  assistantRestOffsetY,
   ASSISTANT_WIDTH_COOKIE,
   assistantCollapsedToPersist,
   clampAssistantWidth,
-  parseAssistantOffsetY,
   parseAssistantWidth,
 } from "./assistant-panel-state";
 
@@ -117,17 +114,11 @@ type AssistantContextType = {
   width: number;
   setWidth: (width: number) => void;
   /**
-   * Vertical offset in px for the floating toggle: 0 is the default lower-right
-   * position, positive is upward. Persisted in a cookie like the width.
-   */
-  offsetY: number;
-  setOffsetY: (offsetY: number) => void;
-  /**
    * The database/schema/role the panel's Run buttons execute against — the same
    * context a turn is sent with, so a card runs where the conversation is.
    */
   activeContext: TurnContext;
-  /** Label the header shows, e.g. the open worksheet's name; "Neva" when none. */
+  /** Label the header shows, e.g. the open worksheet's name; "New chat" when none. */
   headerTitle?: string;
   suggestedActions: readonly NevaSuggestedAction[];
 };
@@ -164,15 +155,6 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
   const [width, setWidthState] = useState(() =>
     parseAssistantWidth(getCookie(ASSISTANT_WIDTH_COOKIE)),
   );
-  // Same synchronous-read trick as the width: the toggle mounts at its stored
-  // offset on the first paint instead of jumping from the default.
-  const [offsetY, setOffsetYState] = useState(() => {
-    const stored = getCookie(ASSISTANT_OFFSET_Y_COOKIE);
-    // A position the user dragged to wins; otherwise rest at three quarters.
-    return stored
-      ? parseAssistantOffsetY(stored)
-      : assistantRestOffsetY(typeof window === "undefined" ? 0 : window.innerHeight);
-  });
   // Same key and fetcher as WorkspacesPage, so the two consumers share one
   // cache entry instead of issuing a second GET when both are mounted.
   const workspaceTreeQuery = useQuery<WorkspaceTreeResponse>({
@@ -394,14 +376,6 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
     setCookie(ASSISTANT_WIDTH_COOKIE, String(clamped));
   }, []);
 
-  // The toggle clamps against its own measured rect before calling this, so
-  // the provider only persists what it is given.
-  const setOffsetY = useCallback((next: number) => {
-    const rounded = Math.round(next);
-    setOffsetYState(rounded);
-    setCookie(ASSISTANT_OFFSET_Y_COOKIE, String(rounded));
-  }, []);
-
   const collapsedToPersist = useCallback(
     () => assistantCollapsedToPersist(open),
     [open],
@@ -448,8 +422,6 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
       newChatAndSend,
       width,
       setWidth,
-      offsetY,
-      setOffsetY,
       activeContext: context,
       headerTitle: activeBinding.title,
       suggestedActions: activeSurface?.suggestedActions ?? [],
@@ -478,8 +450,6 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
       newChatAndSend,
       width,
       setWidth,
-      offsetY,
-      setOffsetY,
       context,
       activeBinding.title,
       activeSurface?.suggestedActions,
@@ -522,8 +492,6 @@ export function useAssistantPanelProps(): AssistantPanelProps {
     newChat,
     width,
     setWidth,
-    offsetY,
-    setOffsetY,
     activeContext,
     headerTitle,
     suggestedActions,
@@ -533,6 +501,7 @@ export function useAssistantPanelProps(): AssistantPanelProps {
   // The greeting addresses the signed-in user by name; until `/auth/me` lands
   // the store is empty and the empty state falls back to a neutral salutation.
   const userName = useAuthStore((state) => state.auth.user?.username ?? null);
+  const activeRole = useAuthStore((state) => state.auth.user?.activeRole ?? null);
   // Keep the recent-list cache separate from the popover's infinite-query pages.
   const threadsQuery = useQuery({
     queryKey: ["assistant-threads", "recent"],
@@ -540,7 +509,7 @@ export function useAssistantPanelProps(): AssistantPanelProps {
     staleTime: 0,
   });
   const recentThreads = useMemo(
-    () => (threadsQuery.data?.threads ?? []).slice(0, 4),
+    () => (threadsQuery.data?.threads ?? []).slice(0, 3),
     [threadsQuery.data],
   );
   return useMemo(
@@ -549,6 +518,7 @@ export function useAssistantPanelProps(): AssistantPanelProps {
       onOpenChange: setOpen,
       title: headerTitle,
       userName,
+      activeRole,
       recentThreads,
       messages: conversation.messages,
       onSendMessage: sendMessage,
@@ -570,8 +540,6 @@ export function useAssistantPanelProps(): AssistantPanelProps {
       onLoadOlderMessages: conversation.loadOlderMessages,
       width,
       onResize: setWidth,
-      offsetY,
-      onOffsetYChange: setOffsetY,
       activeContext,
       suggestedActions,
       onExecutionEvent: publishApplicationEvent,
@@ -591,14 +559,13 @@ export function useAssistantPanelProps(): AssistantPanelProps {
       newChat,
       width,
       setWidth,
-      offsetY,
-      setOffsetY,
       activeContext,
       suggestedActions,
       publishApplicationEvent,
       askNeva,
       headerTitle,
       userName,
+      activeRole,
       recentThreads,
     ],
   );

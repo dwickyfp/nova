@@ -68,9 +68,9 @@ function Kpi({ chart, result }: { chart: ChartDefinition; result: DatasetQueryRe
     {value === null
       ? <p className='viz-numerals truncate text-3xl font-medium tabular-nums' data-testid='kpi-value'><span aria-hidden>–</span></p>
       : <KpiValue full={formatter.format(value)} short={measureFormatter(chart, 0, true).format(value)} />}
-    {value === null && <p className='text-sm text-muted-foreground' role='status'>No data for the current filters</p>}
-    {delta !== null && Number.isFinite(delta) && <p className={cn('flex items-center gap-1 text-sm',
-      delta >= 0 ? 'text-success-strong' : 'text-destructive')}>
+    {value === null && <p className='type-body text-muted-foreground' role='status'>No data for the current filters</p>}
+    {delta !== null && Number.isFinite(delta) && <p className={cn('flex items-center gap-1 type-body',
+      delta >= 0 ? 'text-success-strong' : 'text-status-danger')}>
       {delta >= 0 ? <ArrowUp className='size-4' aria-hidden /> : <ArrowDown className='size-4' aria-hidden />}
       <span>{`${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(1)}%`}</span>
       <span className='text-muted-foreground'>{comparison !== null ? `vs ${columnLabel(result.columns[1]).toLowerCase()}` : 'vs target'}</span>
@@ -132,7 +132,7 @@ function PivotTable({ chart, result }: { chart: ChartDefinition; result: Dataset
   const head = 'border-b px-2 py-1.5 font-medium text-muted-foreground whitespace-nowrap'
   return <div className='flex min-h-0 flex-1 flex-col'>
     <div className='min-h-0 flex-1 overflow-auto'>
-      <table className='w-full border-collapse text-sm'>
+      <table className='w-full border-collapse type-body'>
         <thead className='sticky top-0 bg-card'>
           <tr>
             {model.rowHeaders.map(header => <th key={header} scope='col' rowSpan={many ? 2 : 1} className={cn(head, 'text-left align-bottom')}>{header}</th>)}
@@ -165,7 +165,7 @@ function PivotTable({ chart, result }: { chart: ChartDefinition; result: Dataset
         </tbody>
       </table>
     </div>
-    {model.truncatedColumns && <p className='shrink-0 pt-1 text-xs text-muted-foreground'>
+    {model.truncatedColumns && <p className='shrink-0 pt-1 type-caption text-muted-foreground'>
       Showing the first {MAX_PIVOT_COLUMNS} column groups. Add a filter to narrow them.
     </p>}
   </div>
@@ -234,7 +234,7 @@ function ResultTable({ chart, result, paging, sort, onSort, totalsResult }: Tabl
   const range = `Rows ${(first + 1).toLocaleString()}–${(first + visible.length).toLocaleString()}`
   return <div className='flex min-h-0 flex-1 flex-col'>
     <div className='min-h-0 flex-1 overflow-auto'>
-      <table className='w-full border-collapse text-sm'>
+      <table className='w-full border-collapse type-body'>
         <thead className='sticky top-0 bg-card'>
           <tr>{result.columns.map(column => {
             const direction = sort?.column === column.key ? sort.direction : null
@@ -265,7 +265,7 @@ function ResultTable({ chart, result, paging, sort, onSort, totalsResult }: Tabl
         </tbody>
       </table>
     </div>
-    {(hasPrevious || hasNext) && <div className='flex shrink-0 items-center justify-end gap-1 pt-1 text-xs text-muted-foreground'>
+    {(hasPrevious || hasNext) && <div className='flex shrink-0 items-center justify-end gap-1 pt-1 type-caption text-muted-foreground'>
       <span className='viz-numerals'>{paging ? range : `${range} of ${result.rows.length.toLocaleString()}`}</span>
       <Button variant='ghost' size='icon' className='size-8' aria-label='Previous page' disabled={!hasPrevious || paging?.busy}
         onClick={() => paging ? paging.onPrevious() : setLocalPage(page - 1)}><ChevronLeft /></Button>
@@ -406,10 +406,10 @@ export function NativeChart({ chart, draft, context, parameters, onSelectValue, 
             </>}
     </div>
     {result.truncated && !hasNextPage && (chart.encoding.kind === 'category'
-      ? <p className='shrink-0 pt-1 text-xs text-muted-foreground'>
+      ? <p className='shrink-0 pt-1 type-caption text-muted-foreground'>
         {remainder !== null ? `Showing the top ${result.rows.length} and the rest as Other.` : `Showing the top ${result.rows.length} only.`}
       </p>
-      : <p className='shrink-0 pt-1 text-xs text-warning-strong'>
+      : <p className='shrink-0 pt-1 type-caption text-warning-strong'>
         Showing the first {(table.paged ? pageEnd : result.rows.length).toLocaleString()} rows. Add a filter to see everything.
       </p>)}
   </div>
@@ -431,7 +431,7 @@ function DataAlternative({ title, result }: { title: string; result: DatasetQuer
 
 function State({ text, tone, retry }: { text: string; tone: 'muted' | 'error'; retry?: () => void }) {
   return <div role={tone === 'error' ? 'alert' : undefined}
-    className='flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-3 text-center text-sm text-muted-foreground'>
+    className='flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-3 text-center type-body text-muted-foreground'>
     <p>{text}</p>
     {retry && <Button variant='outline' size='sm' onClick={retry}>Retry</Button>}
   </div>

@@ -110,7 +110,7 @@ function PromotionGateResults({ run }: { run: QualityRun }) {
                   <StatusBadge
                     className={
                       gate?.status === "failed"
-                        ? "bg-background dark:bg-background"
+                        ? "bg-surface dark:bg-background"
                         : undefined
                     }
                     tone={
@@ -248,7 +248,7 @@ export function QualityRunResults({
   return (
     <section className="min-w-0 space-y-4" aria-label="Evaluation results">
       <div className="space-y-1">
-        <h3 className="text-base font-medium">
+        <h3 className="type-title-section">
           {run.status === "passed" ? "Passed" : run.status === "failed" ? "Failed" : run.status === "running" ? "Running" : "Incomplete"} test run
         </h3>
         <p className="break-all text-sm text-muted-foreground">
@@ -410,7 +410,7 @@ export function QualityRunComparison({
     );
   return (
     <section className="min-w-0 space-y-3" aria-label="Release comparison">
-      <h3 className="text-base font-medium">Scorer comparison</h3>
+      <h3 className="type-title-section">Scorer comparison</h3>
       <p className="break-all text-sm text-muted-foreground">
         Baseline {left.version_id} compared with {right.version_id}
       </p>
@@ -586,7 +586,7 @@ export function ReleaseDependencies({
   if (!manifest)
     return (
       <p className="text-sm text-muted-foreground">
-        This version was saved before Nova recorded what it uses.
+        This version was saved before LakeSpace recorded what it uses.
       </p>
     );
   const dependencies = dependencyRefs(manifest);

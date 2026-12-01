@@ -7,12 +7,8 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { AppTitle } from "@/components/layout/app-title";
-import {
-  Sidebar,
-  SidebarHeader,
-  SidebarProvider,
-} from "@/components/ui/sidebar";
+import { AppSidebar } from "@/components/layout/app-sidebar";
+import { SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { StudioSidebar } from "@/features/studio/studio-sidebar";
 import { Wordmark } from "./wordmark";
@@ -21,13 +17,11 @@ import "@/styles/index.css";
 function consoleSidebar(open: boolean) {
   const root = createRootRoute({
     component: () => (
-      <SidebarProvider defaultOpen={open}>
-        <Sidebar collapsible="icon">
-          <SidebarHeader>
-            <AppTitle />
-          </SidebarHeader>
-        </Sidebar>
-      </SidebarProvider>
+      <TooltipProvider>
+        <SidebarProvider defaultOpen={open}>
+          <AppSidebar />
+        </SidebarProvider>
+      </TooltipProvider>
     ),
   });
   return createRouter({
@@ -54,56 +48,38 @@ function studioSidebar(open: boolean) {
 }
 
 describe("Wordmark", () => {
-  it("is one labelled image with the product name", async () => {
-    const screen = await render(<Wordmark label="Studio" />);
-    const images = screen.container.querySelectorAll("svg");
-    expect(images).toHaveLength(1);
-    await expect
-      .element(screen.getByRole("img", { name: "Nova Studio" }))
-      .toBeVisible();
-    // The visible label is decoration for the image's accessible name.
-    expect(screen.getByText("Studio").element()).toHaveAttribute(
-      "aria-hidden",
-      "true",
-    );
+  it("shows the mark and the product name", async () => {
+    const screen = await render(<Wordmark name="LakeStudio" />);
+    expect(screen.container.querySelectorAll("svg")).toHaveLength(1);
+    await expect.element(screen.getByText("LakeStudio")).toBeVisible();
   });
 
-  it("names itself Nova without a label", async () => {
+  it("names LakeSpace by default, 24 px mark 8 px from the name (SPEC Logo)", async () => {
     const screen = await render(<Wordmark />);
-    await expect
-      .element(screen.getByRole("img", { name: "Nova" }))
-      .toBeVisible();
+    await expect.element(screen.getByText("LakeSpace")).toBeVisible();
+    const mark = screen.container.querySelector(
+      "[data-slot=logo-mark]",
+    ) as SVGElement;
+    const name = screen.getByText("LakeSpace").element();
+    const m = mark.getBoundingClientRect();
+    expect(m.width).toBe(24);
+    expect(m.height).toBe(24);
+    expect(name.getBoundingClientRect().left - m.right).toBe(8);
   });
 
-  it("scales from the size prop and keeps the 76:28 proportion", async () => {
-    const screen = await render(<Wordmark size={28} />);
-    const svg = screen.getByRole("img", { name: "Nova" }).element();
-    const box = svg.getBoundingClientRect();
-    expect(box.height).toBe(28);
-    expect(box.width).toBe(76);
-  });
-
-  it("draws the strokes in the text colour and the spark in the LakeSpace logo ink", async () => {
-    const screen = await render(
-      <div style={{ color: "rgb(1, 2, 3)" }}>
-        <Wordmark />
-      </div>,
-    );
-    const svg = screen.getByRole("img", { name: "Nova" }).element();
-    const strokes = svg.querySelector("g") as SVGGElement;
-    expect(getComputedStyle(strokes).stroke).toBe("rgb(1, 2, 3)");
-    const spark = svg.querySelector(
-      "[data-slot=wordmark-spark]",
-    ) as SVGPathElement;
-    // The LakeSpace logo mark is filled with `ink` (SPEC.md, Logo mark).
-    const brandMark = getComputedStyle(document.documentElement)
+  it("fills the mark tile with the ink token", async () => {
+    const screen = await render(<Wordmark />);
+    const tile = screen.container.querySelector(
+      "[data-slot=logo-mark] rect",
+    ) as SVGRectElement;
+    const ink = getComputedStyle(document.documentElement)
       .getPropertyValue("--ink")
       .trim();
-    expect(brandMark).not.toBe("");
+    expect(ink).not.toBe("");
     const probe = document.createElement("span");
-    probe.style.color = brandMark;
+    probe.style.color = ink;
     document.body.append(probe);
-    expect(getComputedStyle(spark).fill).toBe(getComputedStyle(probe).color);
+    expect(getComputedStyle(tile).fill).toBe(getComputedStyle(probe).color);
     probe.remove();
   });
 });
@@ -113,39 +89,28 @@ describe("Wordmark in the sidebars", () => {
     await page.viewport(1280, 800);
   });
 
-  it("shows the Console wordmark next to the phoenix when expanded", async () => {
+  it("shows LakeSpace next to the mark in the expanded Console sidebar", async () => {
     const screen = await render(<RouterProvider router={consoleSidebar(true)} />);
-    await expect
-      .element(
-        screen.getByRole("img", { name: "Nova Enterprise Intelligence OS" }),
-      )
-      .toBeVisible();
-    expect(screen.container.querySelector("img")).not.toBeNull();
+    await expect.element(screen.getByText("LakeSpace")).toBeVisible();
   });
 
-  it("shows only the phoenix in the collapsed Console sidebar", async () => {
+  it("shows only the mark in the collapsed Console sidebar", async () => {
     const screen = await render(<RouterProvider router={consoleSidebar(false)} />);
-    const link = screen.getByRole("link").first();
+    const link = screen.getByRole("link", { name: "LakeSpace home" });
     await expect.element(link).toBeVisible();
-    const wordmark = screen.container.querySelector(
-      "[data-slot=wordmark]",
-    ) as HTMLElement;
-    expect(wordmark).not.toBeNull();
-    expect(wordmark.checkVisibility()).toBe(false);
-    const phoenix = Array.from(
-      screen.container.querySelectorAll("img"),
-    ).find((img) => img.checkVisibility());
-    expect(phoenix).toBeDefined();
+    expect(screen.container.querySelector("[data-slot=wordmark]")).toBeNull();
+    const mark = screen.container.querySelector(
+      "[data-slot=logo-mark]",
+    ) as SVGElement;
+    expect(mark.checkVisibility()).toBe(true);
   });
 
-  it("shows nova STUDIO in the expanded Studio sidebar", async () => {
+  it("shows LakeStudio in the expanded Studio sidebar", async () => {
     const screen = await render(studioSidebar(true));
-    await expect
-      .element(screen.getByRole("img", { name: "Nova Studio" }))
-      .toBeVisible();
+    await expect.element(screen.getByText("LakeStudio")).toBeVisible();
   });
 
-  it("shows only the phoenix in the collapsed Studio sidebar", async () => {
+  it("shows only the mark in the collapsed Studio sidebar", async () => {
     const screen = await render(studioSidebar(false));
     await expect
       .element(screen.getByRole("button", { name: "Expand sidebar" }))

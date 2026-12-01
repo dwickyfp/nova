@@ -1,50 +1,27 @@
-import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
-import { Separator } from '@/components/ui/separator'
-import { SidebarTrigger } from '@/components/ui/sidebar'
 
 type HeaderProps = React.HTMLAttributes<HTMLElement> & {
+  /** Kept for existing callers; the header no longer sticks or floats. */
   fixed?: boolean
   ref?: React.Ref<HTMLElement>
 }
 
-export function Header({ className, fixed, children, ...props }: HeaderProps) {
-  const [offset, setOffset] = useState(0)
-
-  useEffect(() => {
-    const onScroll = () => {
-      setOffset(document.body.scrollTop || document.documentElement.scrollTop)
-    }
-
-    // Add scroll listener to the body
-    document.addEventListener('scroll', onScroll, { passive: true })
-
-    // Clean up the event listener on unmount
-    return () => document.removeEventListener('scroll', onScroll)
-  }, [])
-
+/**
+ * The page header inside the content surface (SPEC "Page header": padding
+ * 16 20 14 20, gap 10). The breadcrumb, search, role and Astro live in the
+ * shell's top bar, so a header without content renders nothing.
+ */
+export function Header({ className, fixed: _fixed, children, ...props }: HeaderProps) {
+  if (children === undefined || children === null || children === false) return null
   return (
     <header
       className={cn(
-        'z-50 h-16 shrink-0',
-        fixed && 'header-fixed peer/header sticky top-0 w-[inherit]',
-        offset > 10 && fixed ? 'shadow' : 'shadow-none',
+        'flex min-h-0 shrink-0 items-center gap-2.5 px-5 pt-4 pb-3.5',
         className
       )}
       {...props}
     >
-      <div
-        className={cn(
-          'relative flex h-full items-center gap-3 p-4 sm:gap-4',
-          offset > 10 &&
-            fixed &&
-            'after:absolute after:inset-0 after:-z-10 after:bg-background/20 after:backdrop-blur-lg'
-        )}
-      >
-        <SidebarTrigger variant='outline' className='max-md:scale-125' />
-        <Separator orientation='vertical' className='h-6' />
-        {children}
-      </div>
+      {children}
     </header>
   )
 }

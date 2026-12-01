@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, Eye, EyeOff, ImagePlus, Lock, LockOpen, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, Eye, EyeOff, ImagePlus, Lock, LockOpen, Palette, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
+import { Segmented } from '../lake-kit'
 import type { ConnectorElement, ElementStyle, ImageElement, ImageFill, ShapeElement, Stroke, TextElement } from '../contracts'
 import { index } from './authoring'
 import * as commands from './commands'
@@ -40,7 +40,7 @@ function TokenSelect({ id, label, value, onChange, allowNone = true, disabled }:
   id: string; label?: string; value: insert.Token | undefined; onChange: (token: insert.Token | null) => void; allowNone?: boolean; disabled?: boolean
 }) {
   return <Select value={value ?? NONE} onValueChange={next => onChange(next === NONE ? null : next as insert.Token)} disabled={disabled}>
-    <SelectTrigger id={id} aria-label={label} className='h-8 w-full'><SelectValue /></SelectTrigger>
+    <SelectTrigger id={id} aria-label={label} className='w-full'><SelectValue /></SelectTrigger>
     <SelectContent>
       {allowNone && <SelectItem value={NONE}>None</SelectItem>}
       {insert.TOKENS.map(item => <SelectItem key={item.token} value={item.token}>
@@ -51,7 +51,7 @@ function TokenSelect({ id, label, value, onChange, allowNone = true, disabled }:
 }
 
 function Field({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
-  return <div className='grid gap-1.5'><Label htmlFor={id} className='type-caption text-foreground'>{label}</Label>{children}</div>
+  return <div className='grid gap-1'><Label htmlFor={id} className='type-caption text-muted-foreground'>{label}</Label>{children}</div>
 }
 
 /** A text field that saves when you leave it or press Enter, and goes back on Escape. */
@@ -61,7 +61,7 @@ function CommitInput({ id, value, onCommit, maxLength, disabled, placeholder }: 
   const [draft, setDraft] = useState(value)
   useEffect(() => setDraft(value), [value])
   const commit = () => { if (draft.trim() !== value) onCommit(draft.trim()) }
-  return <Input id={id} className='h-8' value={draft} maxLength={maxLength} disabled={disabled} placeholder={placeholder}
+  return <Input id={id} value={draft} maxLength={maxLength} disabled={disabled} placeholder={placeholder}
     onChange={event => setDraft(event.target.value)} onBlur={commit}
     onKeyDown={event => {
       if (event.key === 'Enter') { event.preventDefault(); commit() }
@@ -70,28 +70,30 @@ function CommitInput({ id, value, onCommit, maxLength, disabled, placeholder }: 
 }
 
 export function ItemPanel({ page, selection, onSelect, run, upload, disabled, onClose }: Props) {
-  const [tab, setTab] = useState('format')
-  return <aside aria-label='Format and layers' className='flex min-h-0 w-full flex-col'>
-    <header className='flex h-12 shrink-0 items-center justify-between gap-2 border-b pr-2 pl-3'>
-      <h2 className='truncate text-sm font-medium'>Format and layers</h2>
-      <Button variant='ghost' size='icon' className='size-8 text-muted-foreground hover:text-foreground' aria-label='Close format and layers' onClick={onClose}><X /></Button>
+  const [tab, setTab] = useState<'format' | 'layers' | 'tab-order'>('format')
+  const found = index(page)
+  const items = selection.flatMap(id => found.get(id)?.element ?? [])
+  // D14 pane title: what is being formatted, and where the style shows.
+  const subject = !items.length ? page.title : items.length === 1 ? insert.itemName(items[0]) : `${items.length} items`
+  return <aside aria-label='Format and layers' className='flex min-h-0 w-full flex-col bg-surface'>
+    <header className='flex h-12 shrink-0 items-center gap-2 border-b border-border ps-3.5 pe-2'>
+      <Palette aria-hidden className='size-3.5 shrink-0 text-lake' />
+      <div className='flex min-w-0 flex-1 flex-col'>
+        <h2 className='truncate type-body-medium text-foreground'>Format and layers</h2>
+        <p className='truncate type-caption text-muted-foreground'>{subject}</p>
+      </div>
+      <Button variant='ghost' size='icon-sm' className='text-muted-foreground hover:text-foreground' aria-label='Close format and layers' onClick={onClose}><X /></Button>
     </header>
-    <Tabs value={tab} onValueChange={setTab} className='flex min-h-0 flex-1 flex-col gap-0'>
-      <TabsList className='mx-3 mt-2 h-8'>
-        <TabsTrigger value='format'>Format</TabsTrigger>
-        <TabsTrigger value='layers'>Layers</TabsTrigger>
-        <TabsTrigger value='tab-order'>Tab order</TabsTrigger>
-      </TabsList>
-      <TabsContent value='format' className='min-h-0 flex-1 overflow-y-auto px-3 py-3'>
-        <FormatTab page={page} selection={selection} run={run} upload={upload} disabled={disabled} />
-      </TabsContent>
-      <TabsContent value='layers' className='min-h-0 flex-1 overflow-y-auto py-2'>
-        <LayersTab page={page} selection={selection} onSelect={onSelect} run={run} disabled={disabled} />
-      </TabsContent>
-      <TabsContent value='tab-order' className='min-h-0 flex-1 overflow-y-auto py-2'>
-        <TabOrderTab page={page} selection={selection} onSelect={onSelect} run={run} disabled={disabled} />
-      </TabsContent>
-    </Tabs>
+    <div className='flex h-10 shrink-0 items-center px-3.5'>
+      <Segmented role='tablist' label='Format and layers' value={tab} onChange={setTab}
+        items={[{ value: 'format', label: 'Format' }, { value: 'layers', label: 'Layers' }, { value: 'tab-order', label: 'Tab order' }]} />
+    </div>
+    <div role='tabpanel' aria-label={tab === 'format' ? 'Format' : tab === 'layers' ? 'Layers' : 'Tab order'}
+      className={cn('min-h-0 flex-1 overflow-y-auto', tab === 'format' ? 'px-3.5 pt-1 pb-3.5' : 'py-1')}>
+      {tab === 'format' ? <FormatTab page={page} selection={selection} run={run} upload={upload} disabled={disabled} />
+        : tab === 'layers' ? <LayersTab page={page} selection={selection} onSelect={onSelect} run={run} disabled={disabled} />
+          : <TabOrderTab page={page} selection={selection} onSelect={onSelect} run={run} disabled={disabled} />}
+    </div>
   </aside>
 }
 
@@ -121,7 +123,7 @@ function FormatTab({ page, selection, run, upload, disabled }: { page: Page; sel
   const setStroke = (next: Partial<Stroke> | null) => setStyle({ stroke: next === null ? null
     : { token: stroke?.token ?? 'border', width: stroke?.width ?? 1, dash: stroke?.dash ?? 'solid', ...next } }, next === null ? 'Outline removed' : 'Outline changed')
   const allDecorative = items.every(item => item.decorative)
-  return <div className='grid gap-4'>
+  return <div className='grid gap-3'>
     <p className='type-caption text-muted-foreground'>{one ? `${insert.kindName(one) ?? 'Item'} selected` : `${items.length} items selected; changes apply to each`}</p>
     {one && <Field id='format-name' label='Name in the layers list'>
       <CommitInput id='format-name' value={one.name ?? ''} maxLength={120} disabled={disabled} placeholder={insert.itemName(one)}
@@ -131,7 +133,7 @@ function FormatTab({ page, selection, run, upload, disabled }: { page: Page; sel
     {one?.kind === 'text' && <Field id='format-role' label='Text style'>
       <Select value={one.role ?? 'body'} disabled={disabled}
         onValueChange={value => run(insert.propertyCommand(page, one.element_id, { role: value as TextRole }, `Text style set to ${TEXT_ROLES[value as TextRole].toLowerCase()}`))}>
-        <SelectTrigger id='format-role' className='h-8 w-full'><SelectValue /></SelectTrigger>
+        <SelectTrigger id='format-role' className='w-full'><SelectValue /></SelectTrigger>
         <SelectContent>{Object.entries(TEXT_ROLES).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
       </Select>
     </Field>}
@@ -143,16 +145,16 @@ function FormatTab({ page, selection, run, upload, disabled }: { page: Page; sel
         onChange={token => setStyle({ fill: token ? { kind: 'solid', token, opacity: 100 } : null }, token ? 'Fill changed' : 'Fill removed')} />
     </Field>}
     <fieldset className='grid gap-2'>
-      <legend className='type-caption mb-1.5 text-foreground'>{one?.kind === 'icon' ? 'Colour and line' : one?.kind === 'connector' ? 'Line' : 'Outline'}</legend>
+      <legend className='type-caption mb-1 text-muted-foreground'>{one?.kind === 'icon' ? 'Colour and line' : one?.kind === 'connector' ? 'Line' : 'Outline'}</legend>
       <TokenSelect id='format-outline' label={one?.kind === 'icon' ? 'Icon colour' : one?.kind === 'connector' ? 'Line colour' : 'Outline colour'} value={stroke?.token} disabled={disabled} allowNone={one?.kind !== 'connector' && one?.kind !== 'icon'}
         onChange={token => setStroke(token ? { token } : null)} />
       <div className='grid grid-cols-2 gap-2'>
         <Select value={String(stroke?.width ?? 1)} onValueChange={value => setStroke({ width: Number(value) as Stroke['width'] })} disabled={disabled || !stroke}>
-          <SelectTrigger aria-label='Line width' className='h-8 w-full'><SelectValue /></SelectTrigger>
+          <SelectTrigger aria-label='Line width' className='w-full'><SelectValue /></SelectTrigger>
           <SelectContent>{[1, 2, 3, 4].map(width => <SelectItem key={width} value={String(width)}>{width} px</SelectItem>)}</SelectContent>
         </Select>
         <Select value={stroke?.dash ?? 'solid'} onValueChange={value => setStroke({ dash: value as Stroke['dash'] })} disabled={disabled || !stroke}>
-          <SelectTrigger aria-label='Line style' className='h-8 w-full'><SelectValue /></SelectTrigger>
+          <SelectTrigger aria-label='Line style' className='w-full'><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value='solid'>Solid</SelectItem><SelectItem value='dash'>Dashed</SelectItem><SelectItem value='dot'>Dotted</SelectItem>
           </SelectContent>
@@ -162,13 +164,13 @@ function FormatTab({ page, selection, run, upload, disabled }: { page: Page; sel
     {one?.kind !== 'connector' && one?.kind !== 'icon' && <div className='grid grid-cols-2 gap-2'>
       <Field id='format-radius' label='Corners'>
         <Select value={String(style.radius ?? 0)} onValueChange={value => setStyle({ radius: Number(value) as ElementStyle['radius'] }, 'Corners changed')} disabled={disabled}>
-          <SelectTrigger id='format-radius' className='h-8 w-full'><SelectValue /></SelectTrigger>
+          <SelectTrigger id='format-radius' className='w-full'><SelectValue /></SelectTrigger>
           <SelectContent>{RADII.map(item => <SelectItem key={item.value} value={String(item.value)}>{item.label}</SelectItem>)}</SelectContent>
         </Select>
       </Field>
       <Field id='format-shadow' label='Shadow'>
         <Select value={style.shadow ?? 'none'} onValueChange={value => setStyle({ shadow: value as ElementStyle['shadow'] }, 'Shadow changed')} disabled={disabled}>
-          <SelectTrigger id='format-shadow' className='h-8 w-full'><SelectValue /></SelectTrigger>
+          <SelectTrigger id='format-shadow' className='w-full'><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value='none'>None</SelectItem><SelectItem value='sm'>Soft</SelectItem><SelectItem value='md'>Raised</SelectItem></SelectContent>
         </Select>
       </Field>
@@ -179,7 +181,7 @@ function FormatTab({ page, selection, run, upload, disabled }: { page: Page; sel
           const padding = Number(value) as NonNullable<ElementStyle['padding']>
           setStyle({ padding }, padding ? `Padding set to ${padding} px` : 'Padding removed')
         }}>
-        <SelectTrigger id='format-padding' className='h-8 w-full'><SelectValue /></SelectTrigger>
+        <SelectTrigger id='format-padding' className='w-full'><SelectValue /></SelectTrigger>
         <SelectContent>{PADDINGS.map(value => <SelectItem key={value} value={String(value)}>{value ? `${value} px` : 'None'}</SelectItem>)}</SelectContent>
       </Select>
     </Field>}
@@ -207,7 +209,7 @@ function ShapeFields({ page, shape, run, disabled }: { page: Page; shape: ShapeE
     <Select value={shape.shape ?? 'rect'} disabled={disabled}
       onValueChange={value => run(insert.propertyCommand(page, shape.element_id, { shape: value as insert.ShapeKind },
         `Changed to a ${insert.SHAPE_NAMES[value as insert.ShapeKind].toLowerCase()}`))}>
-      <SelectTrigger id='format-shape' className='h-8 w-full'><SelectValue /></SelectTrigger>
+      <SelectTrigger id='format-shape' className='w-full'><SelectValue /></SelectTrigger>
       <SelectContent>{Object.entries(insert.SHAPE_NAMES).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
     </Select>
   </Field>
@@ -271,7 +273,7 @@ function PicturePick({ id, label, upload, onPicked, disabled }: {
     </Button>
     <input ref={input} type='file' accept={IMAGE_ACCEPT} className='hidden' tabIndex={-1} aria-hidden
       onChange={event => void send(event.target.files?.[0])} />
-    {problem && <p id={`${id}-problem`} role='alert' className='text-xs text-destructive'>{problem}</p>}
+    {problem && <p id={`${id}-problem`} role='alert' className='type-caption text-status-danger'>{problem}</p>}
   </div>
 }
 
@@ -289,7 +291,7 @@ function ImageFields({ page, element, run, upload, disabled }: { page: Page; ele
       <Select value={element.fit ?? 'contain'} disabled={disabled}
         onValueChange={value => run(insert.propertyCommand(page, element.element_id, { fit: value as 'contain' | 'cover' },
           value === 'cover' ? 'The picture now fills its box' : 'The whole picture now shows'))}>
-        <SelectTrigger id='format-fit' className='h-8 w-full'><SelectValue /></SelectTrigger>
+        <SelectTrigger id='format-fit' className='w-full'><SelectValue /></SelectTrigger>
         <SelectContent>{Object.entries(FITS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
       </Select>
     </Field>
@@ -303,14 +305,14 @@ function ConnectorFields({ page, element, run, disabled }: { page: Page; element
     <Field id='format-head' label='Ending'>
       <Select value={element.head ?? 'arrow'} disabled={disabled}
         onValueChange={value => run(insert.propertyCommand(page, element.element_id, { head: value as ConnectorElement['head'] }, 'Line ending changed'))}>
-        <SelectTrigger id='format-head' className='h-8 w-full'><SelectValue /></SelectTrigger>
+        <SelectTrigger id='format-head' className='w-full'><SelectValue /></SelectTrigger>
         <SelectContent><SelectItem value='arrow'>Arrow</SelectItem><SelectItem value='dot'>Dot</SelectItem><SelectItem value='none'>None</SelectItem></SelectContent>
       </Select>
     </Field>
     <Field id='format-curve' label='Path'>
       <Select value={element.curve ?? 'straight'} disabled={disabled}
         onValueChange={value => run(insert.propertyCommand(page, element.element_id, { curve: value as ConnectorElement['curve'] }, 'Line path changed'))}>
-        <SelectTrigger id='format-curve' className='h-8 w-full'><SelectValue /></SelectTrigger>
+        <SelectTrigger id='format-curve' className='w-full'><SelectValue /></SelectTrigger>
         <SelectContent><SelectItem value='straight'>Straight</SelectItem><SelectItem value='elbow'>Elbow</SelectItem><SelectItem value='arc'>Curved</SelectItem></SelectContent>
       </Select>
     </Field>
@@ -340,7 +342,7 @@ function PageFormat({ page, run, upload, disabled }: { page: Page; run: Run; upl
         else if (value === 'solid') run(insert.backgroundCommand(page, { kind: 'solid', token: gradient?.start ?? 'muted', opacity: 100 }))
         else if (value === 'gradient') run(insert.backgroundCommand(page, { kind: 'gradient', start: solid?.token ?? 'background', end: 'muted', angle: 180 }))
       }}>
-        <SelectTrigger id='page-background' className='h-8 w-full'><SelectValue /></SelectTrigger>
+        <SelectTrigger id='page-background' className='w-full'><SelectValue /></SelectTrigger>
         <SelectContent>
           <SelectItem value={NONE}>None</SelectItem><SelectItem value='solid'>Colour</SelectItem><SelectItem value='gradient'>Gradient</SelectItem>
           <SelectItem value='image'>Image</SelectItem>
@@ -353,14 +355,14 @@ function PageFormat({ page, run, upload, disabled }: { page: Page; run: Run; upl
       <Field id='page-fit' label='Fit'>
         <Select value={photo.fit ?? 'cover'} disabled={disabled}
           onValueChange={value => setPhoto({ fit: value as ImageFill['fit'] }, value === 'cover' ? 'The picture now fills the page' : 'The whole picture now shows')}>
-          <SelectTrigger id='page-fit' className='h-8 w-full'><SelectValue /></SelectTrigger>
+          <SelectTrigger id='page-fit' className='w-full'><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value='cover'>Fill the page</SelectItem><SelectItem value='contain'>Show the whole picture</SelectItem></SelectContent>
         </Select>
       </Field>
       <Field id='page-dim' label='Darken'>
         <Select value={String(photo.dim ?? 0)} disabled={disabled}
           onValueChange={value => setPhoto({ dim: Number(value) }, Number(value) ? `Picture darkened by ${value}%` : 'Picture no longer darkened')}>
-          <SelectTrigger id='page-dim' className='h-8 w-full'><SelectValue /></SelectTrigger>
+          <SelectTrigger id='page-dim' className='w-full'><SelectValue /></SelectTrigger>
           <SelectContent>{DIMS.map(value => <SelectItem key={value} value={String(value)}>{value ? `${value}%` : 'None'}</SelectItem>)}</SelectContent>
         </Select>
       </Field>
@@ -383,7 +385,7 @@ function PageFormat({ page, run, upload, disabled }: { page: Page; run: Run; upl
       <Field id='page-angle' label='Direction'>
         <Select value={String(gradient.angle ?? 180)} disabled={disabled}
           onValueChange={value => run(insert.backgroundCommand(page, { ...gradient, angle: Number(value) }))}>
-          <SelectTrigger id='page-angle' className='h-8 w-full'><SelectValue /></SelectTrigger>
+          <SelectTrigger id='page-angle' className='w-full'><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value='180'>Top to bottom</SelectItem><SelectItem value='90'>Left to right</SelectItem>
             <SelectItem value='135'>Diagonal, down</SelectItem><SelectItem value='45'>Diagonal, up</SelectItem>
@@ -432,7 +434,7 @@ function LayersTab({ page, selection, onSelect, run, disabled }: Omit<Props, 'on
         const selected = selection.includes(id)
         const position = onPage ? top - 1 - (page.elements ?? []).findIndex(item => item.element_id === id) : -1
         const name = insert.itemName(element)
-        return <li key={id} className={cn('group/row flex items-center gap-1 pr-2', selected ? 'bg-brand/10' : 'hover:bg-muted/60')}
+        return <li key={id} className={cn('group/row flex items-center gap-1 pr-2', selected ? 'bg-selected' : 'hover:bg-subtle')}
           style={{ paddingLeft: 12 + depth * 16 }}>
           <button type='button' aria-pressed={selected} onClick={event => pick(event, id, selection, onSelect)}
             onKeyDown={event => {
@@ -444,21 +446,21 @@ function LayersTab({ page, selection, onSelect, run, disabled }: Omit<Props, 'on
               run(insert.layerCommand(page, id, position + (event.key === 'ArrowUp' ? -1 : 1)))
             }}
             className={cn('type-body min-w-0 flex-1 truncate rounded-sm py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-              selected && 'text-brand', element.hidden && 'text-muted-foreground')}>
+              selected && 'text-lake', element.hidden && 'text-muted-foreground')}>
             <span className='type-caption text-muted-foreground mr-1'>{insert.kindName(element)} </span>{name}
           </button>
-          <Button variant='ghost' size='icon' className='size-7' disabled={disabled}
+          <Button variant='ghost' size='icon-sm' disabled={disabled}
             aria-label={`${element.hidden ? 'Show' : 'Hide'} ${name}`} onClick={() => run(commands.toggleCommand(page, [id], 'hidden'))}>
             {element.hidden ? <EyeOff /> : <Eye />}
           </Button>
-          <Button variant='ghost' size='icon' className='size-7' disabled={disabled}
+          <Button variant='ghost' size='icon-sm' disabled={disabled}
             aria-label={`${element.locked ? 'Unlock' : 'Lock'} ${name}`} onClick={() => run(commands.toggleCommand(page, [id], 'locked'))}>
             {element.locked ? <Lock /> : <LockOpen className='opacity-50' />}
           </Button>
           {onPage && <>
-            <Button variant='ghost' size='icon' className='size-7' disabled={disabled || position === 0}
+            <Button variant='ghost' size='icon-sm' disabled={disabled || position === 0}
               aria-label={`Bring ${name} forward`} onClick={() => run(insert.layerCommand(page, id, position - 1))}><ChevronUp /></Button>
-            <Button variant='ghost' size='icon' className='size-7' disabled={disabled || position === top - 1}
+            <Button variant='ghost' size='icon-sm' disabled={disabled || position === top - 1}
               aria-label={`Send ${name} backward`} onClick={() => run(insert.layerCommand(page, id, position + 1))}><ChevronDown /></Button>
           </>}
         </li>
@@ -483,7 +485,7 @@ function TabOrderTab({ page, selection, onSelect, run, disabled }: Omit<Props, '
         const id = element.element_id
         const selected = selection.includes(id)
         const name = insert.itemName(element)
-        return <li key={id} className={cn('flex items-center gap-1 pr-2 pl-3', selected ? 'bg-brand/10' : 'hover:bg-muted/60')}>
+        return <li key={id} className={cn('flex items-center gap-1 pr-2 pl-3', selected ? 'bg-selected' : 'hover:bg-subtle')}>
           <span className='type-caption text-muted-foreground w-6 shrink-0 tabular-nums'>{position + 1}</span>
           <button type='button' aria-pressed={selected} onClick={event => pick(event, id, selection, onSelect)}
             onKeyDown={event => {
@@ -495,12 +497,12 @@ function TabOrderTab({ page, selection, onSelect, run, disabled }: Omit<Props, '
               run(insert.tabOrderCommand(page, id, position + (event.key === 'ArrowUp' ? -1 : 1)))
             }}
             className={cn('type-body min-w-0 flex-1 truncate rounded-sm py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-              selected && 'text-brand', element.hidden && 'text-muted-foreground')}>
+              selected && 'text-lake', element.hidden && 'text-muted-foreground')}>
             {name}{element.hidden && <span className='type-caption text-muted-foreground'> (hidden)</span>}
           </button>
-          <Button variant='ghost' size='icon' className='size-7' disabled={disabled || position === 0}
+          <Button variant='ghost' size='icon-sm' disabled={disabled || position === 0}
             aria-label={`Move ${name} earlier`} onClick={() => run(insert.tabOrderCommand(page, id, position - 1))}><ChevronUp /></Button>
-          <Button variant='ghost' size='icon' className='size-7' disabled={disabled || position === order.length - 1}
+          <Button variant='ghost' size='icon-sm' disabled={disabled || position === order.length - 1}
             aria-label={`Move ${name} later`} onClick={() => run(insert.tabOrderCommand(page, id, position + 1))}><ChevronDown /></Button>
         </li>
       })}

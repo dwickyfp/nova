@@ -4,19 +4,10 @@ import { getRouteApi } from '@tanstack/react-router'
 import { z } from 'zod'
 import { useNevaSurface } from '@/features/assistant/neva-surface-hook'
 import { defineNevaCapability } from '@/features/assistant/surface-registry'
-import {
-  BookText,
-  FlaskConical,
-  FolderTree,
-  Gauge,
-  Inbox,
-  ListChecks,
-  Network,
-  PackageCheck,
-} from 'lucide-react'
+import { GitBranch, Plus } from 'lucide-react'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { Search } from '@/components/search'
+import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ontologyApi } from './api'
@@ -28,6 +19,7 @@ import { EvaluationTab } from './evaluation-tab'
 import { useOntologyKey } from './model'
 import { OverviewTab } from './overview-tab'
 import { ProposalsTab } from './proposals-tab'
+import { ConceptDialog } from './proposal-forms'
 import { ReleasesTab } from './releases-tab'
 
 const ONTOLOGY_TABS = [
@@ -60,6 +52,7 @@ export function BusinessOntology({
   onTabChange?: (tab: OntologyTab) => void
 }) {
   const [tab, setTab] = useState<OntologyTab>(initial)
+  const [proposing, setProposing] = useState(false)
   const pending = useQuery({
     queryKey: useOntologyKey('proposals', 'all'),
     queryFn: () => ontologyApi.proposals(),
@@ -93,78 +86,69 @@ export function BusinessOntology({
 
   return (
     <>
-      <Header fixed>
-        <Search />
-      </Header>
-      <Main scroll>
+      <Header fixed />
+      <Main fixed fluid className='p-0'>
         <PageHeader
-          className='mb-6'
+          className='shrink-0 px-5 pt-4 pb-2.5'
           title='Business Ontology'
-          description='The official meaning of business terms: what each concept means, who owns it, and which governed metric computes it. Studio answers with these definitions.'
+          description='What the business means by each term, how terms relate, and which governed metric computes it. Studio answers with these definitions.'
+          actions={
+            <>
+              <Button variant='outline' onClick={() => change('releases')}>
+                <GitBranch />
+                Releases
+              </Button>
+              <Button onClick={() => setProposing(true)}>
+                <Plus />
+                New concept
+              </Button>
+            </>
+          }
         />
-        <Tabs value={tab} onValueChange={change}>
-          <TabsList className='max-w-full overflow-x-auto'>
-            <TabsTrigger value='overview' className='gap-1.5'>
-              <Gauge className='size-3.5' />
-              Overview
-            </TabsTrigger>
-            <TabsTrigger value='concepts' className='gap-1.5'>
-              <BookText className='size-3.5' />
-              Concepts
-            </TabsTrigger>
-            <TabsTrigger value='derived' className='gap-1.5'>
-              <Network className='size-3.5' />
-              Derived
-            </TabsTrigger>
-            <TabsTrigger value='checks' className='gap-1.5'>
-              <ListChecks className='size-3.5' />
-              Checks
-            </TabsTrigger>
-            <TabsTrigger value='proposals' className='gap-1.5'>
-              <Inbox className='size-3.5' />
+        <Tabs value={tab} onValueChange={change} className='flex min-h-0 flex-1 flex-col gap-0'>
+          <TabsList className='h-8 w-full max-w-full shrink-0 justify-start gap-[18px] overflow-x-auto px-5 [scrollbar-width:none] [&>[role=tab]]:flex-none'>
+            <TabsTrigger value='overview'>Overview</TabsTrigger>
+            <TabsTrigger value='concepts'>Concepts</TabsTrigger>
+            <TabsTrigger value='derived'>Derived</TabsTrigger>
+            <TabsTrigger value='checks'>Checks</TabsTrigger>
+            <TabsTrigger value='proposals'>
               Proposals
               {inReview ? (
-                <span className='text-xs text-muted-foreground'>{inReview}</span>
+                <span className='type-caption text-muted-foreground tabular-nums'>{inReview}</span>
               ) : null}
             </TabsTrigger>
-            <TabsTrigger value='evaluation' className='gap-1.5'>
-              <FlaskConical className='size-3.5' />
-              Evaluation
-            </TabsTrigger>
-            <TabsTrigger value='releases' className='gap-1.5'>
-              <PackageCheck className='size-3.5' />
-              Releases
-            </TabsTrigger>
-            <TabsTrigger value='domains' className='gap-1.5'>
-              <FolderTree className='size-3.5' />
-              Domains
-            </TabsTrigger>
+            <TabsTrigger value='evaluation'>Evaluation</TabsTrigger>
+            <TabsTrigger value='releases'>Releases</TabsTrigger>
+            <TabsTrigger value='domains'>Domains</TabsTrigger>
           </TabsList>
-          <TabsContent value='overview' className='mt-4'>
-            <OverviewTab onOpen={change} />
-          </TabsContent>
-          <TabsContent value='concepts' className='mt-4'>
-            <ConceptsTab />
-          </TabsContent>
-          <TabsContent value='derived' className='mt-4'>
-            <DerivedTab />
-          </TabsContent>
-          <TabsContent value='checks' className='mt-4'>
-            <ChecksTab />
-          </TabsContent>
-          <TabsContent value='proposals' className='mt-4'>
-            <ProposalsTab />
-          </TabsContent>
-          <TabsContent value='evaluation' className='mt-4'>
-            <EvaluationTab />
-          </TabsContent>
-          <TabsContent value='releases' className='mt-4'>
-            <ReleasesTab />
-          </TabsContent>
-          <TabsContent value='domains' className='mt-4'>
-            <DomainsTab />
-          </TabsContent>
+          <div className='min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-4 pb-5'>
+            <TabsContent value='overview'>
+              <OverviewTab onOpen={change} />
+            </TabsContent>
+            <TabsContent value='concepts'>
+              <ConceptsTab />
+            </TabsContent>
+            <TabsContent value='derived'>
+              <DerivedTab />
+            </TabsContent>
+            <TabsContent value='checks'>
+              <ChecksTab />
+            </TabsContent>
+            <TabsContent value='proposals'>
+              <ProposalsTab />
+            </TabsContent>
+            <TabsContent value='evaluation'>
+              <EvaluationTab />
+            </TabsContent>
+            <TabsContent value='releases'>
+              <ReleasesTab />
+            </TabsContent>
+            <TabsContent value='domains'>
+              <DomainsTab />
+            </TabsContent>
+          </div>
         </Tabs>
+        <ConceptDialog open={proposing} onOpenChange={setProposing} />
       </Main>
     </>
   )

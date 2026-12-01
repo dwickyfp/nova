@@ -1,17 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft, BarChart3, CalendarClock, Check, Download, FileSpreadsheet, Filter, Hash, History, Layers, Loader2, Pencil, Plus,
+  ArrowLeft, BarChart3, Info, CalendarClock, Check, Download, FileSpreadsheet, Filter, Hash, History, Layers, Loader2, Pencil, Plus,
   MessageSquare, Printer, Redo2, RefreshCw, Share2, Sparkles, Table2, Type, Undo2, Upload,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { Badge } from '@/components/ui/badge'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { NativeViewFilter } from '@/features/agents/api'
@@ -47,7 +46,8 @@ import { countElements, tabOrder, type Arrow } from './frame'
 import { ArrangeMenu } from './arrange-menu'
 import * as commands from './commands'
 import * as insert from './insert'
-import { IconButton, ImageButton, ShapeMenu, ToolLabel } from './insert-menu'
+import { IconButton, ImageButton, INSERT_ITEM, ShapeMenu, ToolLabel } from './insert-menu'
+import { BarSeparator, InfoCallout, InitialsAvatar, Segmented, TileHeader } from '../lake-kit'
 import { addImageCommand, uploadImage } from './images'
 import { ItemPanel } from './item-panel'
 import { ShareDialog } from './share-dialog'
@@ -627,7 +627,7 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
   if (permissions.isError || snapshot.isError) {
     return <div className='flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center'>
       <p className='font-medium'>This dashboard is unavailable</p>
-      <p className='max-w-sm text-sm text-muted-foreground'>It may have been removed, or your current role does not have access.</p>
+      <p className='max-w-sm type-body text-muted-foreground'>It may have been removed, or your current role does not have access.</p>
       <Button variant='outline' onClick={onBack}><ArrowLeft />Back to dashboards</Button>
     </div>
   }
@@ -726,41 +726,46 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
   const compact = density === 'panel'
 
   const sideInspector = bodyWidth >= 960 && !compact
+  const fieldsPane = sideInspector && bodyWidth >= 1100
   const saveText = status === 'saving' ? 'Saving…' : status === 'conflict' ? 'Reloaded after someone else\u2019s change'
     : status === 'error' ? 'Last change not saved' : 'All changes saved'
   const label = '@max-3xl/editor:sr-only'
   return <div className='@container/editor flex min-h-0 min-w-0 flex-1 flex-col bg-background'>
     <p role='status' className='sr-only'>{announcement}</p>
     <p role='status' aria-label='Assistant' data-testid='neva-status' className='sr-only'>{nevaText?.sentence ?? ''}</p>
-    <header className={cn('flex h-14 shrink-0 items-center gap-3 border-b', compact ? 'px-3' : 'pr-4 pl-2')}>
-      {!compact && <Button variant='ghost' size='icon' className='size-9 shrink-0' aria-label='Back to dashboards' onClick={onBack}><ArrowLeft /></Button>}
-      <div className='flex min-w-0 flex-1 flex-col justify-center'>
+    <header className={cn('flex h-[52px] shrink-0 items-center gap-1.5 border-b border-border', compact ? 'px-3' : 'pr-3 pl-2.5')}>
+      {!compact && <Tooltip><TooltipTrigger asChild>
+        <Button variant='ghost' size='icon-sm' className='shrink-0' aria-label='Back to dashboards' onClick={onBack}><ArrowLeft /></Button>
+      </TooltipTrigger><TooltipContent>Back to dashboards</TooltipContent></Tooltip>}
+      <div className='flex min-w-0 shrink flex-col justify-center ps-0.5'>
         <div className='flex min-w-0 items-center gap-2'>
           {renaming && canEdit ? <Input autoFocus defaultValue={definition.title} maxLength={256} aria-label='Dashboard title'
-            className='h-8 max-w-md text-base font-medium'
+            className='h-[26px] max-w-md type-body-medium'
             onBlur={event => {
               setRenaming(false)
               const title = event.target.value.trim()
               if (title && title !== definition.title) void apply([{ op: 'dashboard.rename', title }])
             }}
             onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') setRenaming(false) }} />
-            : <h2 className='truncate text-base font-medium' title={canEdit ? 'Double-click to rename' : undefined}
+            : <h2 className='truncate type-body-medium text-foreground' title={canEdit ? 'Double-click to rename' : undefined}
               onDoubleClick={() => canEdit && setRenaming(true)}>{definition.title}</h2>}
-          <Badge variant={state === 'Published' ? 'secondary' : 'outline'} className='shrink-0 font-normal @max-md/editor:hidden'>{state}</Badge>
+          <StatusBadge tone={state === 'Published' ? 'success' : state === 'Draft' ? 'neutral' : 'warning'} className='@max-md/editor:hidden'>{state}</StatusBadge>
         </div>
-        <p aria-live='polite' className={cn('truncate text-xs text-muted-foreground', (status === 'conflict' || status === 'error') && 'text-destructive')}>
+        <p aria-live='polite' className={cn('truncate type-caption text-muted-foreground', (status === 'conflict' || status === 'error') && 'text-status-danger')}>
           <span className='@md/editor:hidden'>{state} · </span>{saveText}
         </p>
       </div>
-      <div className='flex shrink-0 items-center gap-1.5'>
+      {canEdit && <Segmented role='tablist' label='Dashboard view' className='ms-2 @max-xl/editor:hidden' value={tab} onChange={value => setTab(value)}
+        items={[{ value: 'canvas', label: 'Canvas' }, { value: 'data', label: 'Data' }]} />}
+      <div className='ms-auto flex shrink-0 items-center gap-1.5'>
         <PresenceAvatars others={presence.others} more={presence.more} />
-        {onAskNeva && <Button variant='ghost' size='sm' className='h-9 @max-md/editor:hidden' aria-label='Ask the assistant'
-          onClick={() => onAskNeva(`Help me improve the dashboard \u201c${definition.title}\u201d.`)}>
-          <Sparkles /><span className={label}>Ask the assistant</span>
+        {onAskNeva && <Button variant='ghost' size='sm' className='@max-md/editor:hidden' aria-label='Ask Astro'
+          onClick={() => onAskNeva(`Help me improve the dashboard “${definition.title}”.`)}>
+          <Sparkles /><span className={label}>Ask Astro</span>
         </Button>}
         {canExport && tab === 'canvas' && <DropdownMenu>
           <Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild>
-            <Button variant='ghost' size='icon' className='size-9' aria-label='Download' disabled={exporting}><Download /></Button>
+            <Button variant='ghost' size='icon-sm' aria-label='Download' disabled={exporting}><Download /></Button>
           </DropdownMenuTrigger></TooltipTrigger><TooltipContent>Download</TooltipContent></Tooltip>
           <DropdownMenuContent align='end'>
             <DropdownMenuItem onSelect={() => void downloadWorkbook()}><FileSpreadsheet />Data of this page (Excel)</DropdownMenuItem>
@@ -769,68 +774,50 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
             <DropdownMenuItem onSelect={() => setScheduleOpen(true)}><CalendarClock />Schedule Excel export…</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>}
-        <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon' className='size-9' aria-label='Refresh data'
+        <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon-sm' aria-label='Refresh data'
           onClick={() => void client.invalidateQueries({ queryKey: ['native-dataviz', 'chart-data'] })}><RefreshCw /></Button>
         </TooltipTrigger><TooltipContent>Refresh data</TooltipContent></Tooltip>
-        <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon' className='relative size-9'
+        <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon-sm' className='relative'
           aria-label={openComments ? `Comments, ${openComments} open` : 'Comments'} onClick={() => setCommentsOpen(true)}>
           <MessageSquare />
-          {openComments > 0 && <span aria-hidden className='absolute top-1 right-1 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-xs leading-4 text-primary-foreground tabular-nums'>{openComments > 99 ? '99+' : openComments}</span>}
+          {openComments > 0 && <span aria-hidden className='absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-1 text-[11px] leading-none text-primary-foreground tabular-nums'>{openComments > 99 ? '99+' : openComments}</span>}
         </Button></TooltipTrigger><TooltipContent>Comments</TooltipContent></Tooltip>
-        {canEdit && <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon' className='size-9' aria-label='Version history' onClick={() => setHistoryOpen(true)}><History /></Button></TooltipTrigger><TooltipContent>Version history</TooltipContent></Tooltip>}
-        {canManage && <Button variant='outline' size='sm' className='h-9' aria-label='Share' onClick={() => setShareOpen(true)}><Share2 /><span className={label}>Share</span></Button>}
-        {canEdit && <Button variant='outline' size='sm' className='h-9' aria-label={editing ? 'Done' : 'Edit'}
+        {canEdit && <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon-sm' aria-label='Version history' onClick={() => setHistoryOpen(true)}><History /></Button></TooltipTrigger><TooltipContent>Version history</TooltipContent></Tooltip>}
+        {canManage && <Button variant='ghost' size='sm' aria-label='Share' onClick={() => setShareOpen(true)}><Share2 /><span className={label}>Share</span></Button>}
+        {canEdit && <Button variant='outline' size='sm' aria-label={editing ? 'Done' : 'Edit'}
           onClick={() => { setEditing(!editing); clearSelection(); setInspector(null) }}>
           {editing ? <><Check /><span className={label}>Done</span></> : <><Pencil /><span className={label}>Edit</span></>}
         </Button>}
-        {canPublish && state !== 'Published' && <Button size='sm' className='h-9' aria-label='Publish' disabled={status === 'saving'} onClick={() => setPublishOpen(true)}>
-          <Upload /><span className={label}>Publish</span>
+        {canPublish && state !== 'Published' && <Button size='sm' aria-label='Publish' disabled={status === 'saving'} onClick={() => setPublishOpen(true)}>
+          <Upload className='@3xl/editor:hidden' /><span className={label}>Publish</span>
         </Button>}
       </div>
     </header>
+    {canEdit && <div className='flex h-9 shrink-0 items-center border-b border-border px-3 @xl/editor:hidden'>
+      <Segmented role='tablist' label='Dashboard view' value={tab} onChange={value => setTab(value)}
+        items={[{ value: 'canvas', label: 'Canvas' }, { value: 'data', label: 'Data' }]} />
+    </div>}
 
-    <div className='@container/toolbar flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-1.5'>
-      {canEdit && <Tabs value={tab} onValueChange={value => setTab(value as 'canvas' | 'data')}>
-        <TabsList className='h-8'><TabsTrigger value='canvas'>Canvas</TabsTrigger><TabsTrigger value='data'>Data</TabsTrigger></TabsList>
-      </Tabs>}
-      {tab === 'canvas' && <>
-        {canEdit && <span className='h-5 w-px bg-border' aria-hidden />}
-        <nav aria-label='Dashboard pages' className='flex min-w-0 flex-1 items-center gap-1 overflow-x-auto'>
-          {definition.pages.map(item => {
-            const current = item.page_id === page.page_id
-            return <button key={item.page_id} type='button' aria-current={current ? 'page' : undefined}
-              onClick={() => { setPageId(item.page_id); clearSelection() }}
-              className={cn('h-8 shrink-0 border-b-2 px-2 text-sm transition-colors focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                current ? 'border-brand font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>
-              {item.title}
-            </button>
-          })}
-          {editing && definition.pages.length < 15 && <Tooltip><TooltipTrigger asChild>
-            <Button variant='ghost' size='icon' className='size-8' aria-label='Add page' onClick={addPage}><Plus /></Button>
-          </TooltipTrigger><TooltipContent>Add page</TooltipContent></Tooltip>}
-        </nav>
-      </>}
-      {tab === 'canvas' && editing && <div role='toolbar' aria-label='Add to dashboard' className='flex flex-wrap items-center gap-1'>
-        <Button variant='ghost' size='sm' disabled={pageFull} {...dragged({ kind: 'chart', visual: 'bar' })} onClick={() => setInspector({ mode: 'new', visual: 'bar' })}><BarChart3 /><ToolLabel>Chart</ToolLabel></Button>
-        <Button variant='ghost' size='sm' disabled={pageFull} {...dragged({ kind: 'chart', visual: 'kpi' })} onClick={() => setInspector({ mode: 'new', visual: 'kpi' })}><Hash /><ToolLabel>KPI</ToolLabel></Button>
-        <Button variant='ghost' size='sm' disabled={pageFull} {...dragged({ kind: 'chart', visual: 'table' })} onClick={() => setInspector({ mode: 'new', visual: 'table' })}><Table2 /><ToolLabel>Table</ToolLabel></Button>
-        <Button variant='ghost' size='sm' disabled={pageFull} {...dragged({ kind: 'text' })} onClick={() => { setTextAt(null); setTextOpen(true) }}><Type /><ToolLabel>Text</ToolLabel></Button>
-        <ShapeMenu disabled={pageFull || status === 'saving'} onAdd={shape => run(insert.addShapeCommand(page, shape, crypto.randomUUID()))} />
-        <IconButton disabled={pageFull || status === 'saving'} onAdd={icon => run(insert.addIconCommand(page, icon, crypto.randomUUID()))} />
-        <ImageButton disabled={pageFull || status === 'saving'} upload={upload} onAdd={(image, alt) => run(addImageCommand(page, image, alt, crypto.randomUUID()))} />
-        <Button variant='ghost' size='sm' onClick={openFilters}><Filter /><ToolLabel>Filters</ToolLabel></Button>
-        <span className='mx-1 h-5 w-px bg-border' aria-hidden />
-        <ArrangeMenu page={page} selection={selection} disabled={status === 'saving'} run={run} />
-        <Tooltip><TooltipTrigger asChild>
-          <Button variant='ghost' size='icon' className={cn('size-8', panelOpen && 'bg-accent text-accent-foreground')} aria-label='Format and layers'
-            aria-pressed={panelOpen} onClick={() => setPanelOpen(!panelOpen)}><Layers /></Button>
-        </TooltipTrigger><TooltipContent>Format and layers</TooltipContent></Tooltip>
-        <span className='mx-1 h-5 w-px bg-border' aria-hidden />
-        <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon' className='size-8' aria-label='Undo' disabled={!undo.length || status === 'saving'} onClick={undoLast}><Undo2 /></Button></TooltipTrigger><TooltipContent>Undo</TooltipContent></Tooltip>
-        <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon' className='size-8' aria-label='Redo' disabled={!redo.length || status === 'saving'} onClick={redoLast}><Redo2 /></Button></TooltipTrigger><TooltipContent>Redo</TooltipContent></Tooltip>
-        {pageFull && <p role='status' className='text-xs text-muted-foreground'>{PAGE_FULL}</p>}
-      </div>}
-    </div>
+    {tab === 'canvas' && editing && <div role='toolbar' aria-label='Add to dashboard'
+      className='@container/toolbar flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border bg-subtle px-2.5 no-scrollbar'>
+      <Button variant='ghost' size='sm' className={INSERT_ITEM} disabled={pageFull} {...dragged({ kind: 'chart', visual: 'bar' })} onClick={() => setInspector({ mode: 'new', visual: 'bar' })}><BarChart3 /><ToolLabel>Chart</ToolLabel></Button>
+      <Button variant='ghost' size='sm' className={INSERT_ITEM} disabled={pageFull} {...dragged({ kind: 'chart', visual: 'kpi' })} onClick={() => setInspector({ mode: 'new', visual: 'kpi' })}><Hash /><ToolLabel>KPI</ToolLabel></Button>
+      <Button variant='ghost' size='sm' className={INSERT_ITEM} disabled={pageFull} {...dragged({ kind: 'chart', visual: 'table' })} onClick={() => setInspector({ mode: 'new', visual: 'table' })}><Table2 /><ToolLabel>Table</ToolLabel></Button>
+      <Button variant='ghost' size='sm' className={INSERT_ITEM} disabled={pageFull} {...dragged({ kind: 'text' })} onClick={() => { setTextAt(null); setTextOpen(true) }}><Type /><ToolLabel>Text</ToolLabel></Button>
+      <ShapeMenu disabled={pageFull || status === 'saving'} onAdd={shape => run(insert.addShapeCommand(page, shape, crypto.randomUUID()))} />
+      <IconButton disabled={pageFull || status === 'saving'} onAdd={icon => run(insert.addIconCommand(page, icon, crypto.randomUUID()))} />
+      <ImageButton disabled={pageFull || status === 'saving'} upload={upload} onAdd={(image, alt) => run(addImageCommand(page, image, alt, crypto.randomUUID()))} />
+      <Button variant='ghost' size='sm' className={INSERT_ITEM} onClick={openFilters}><Filter /><ToolLabel>Filters</ToolLabel></Button>
+      <BarSeparator />
+      <ArrangeMenu page={page} selection={selection} disabled={status === 'saving'} run={run} />
+      {pageFull && <p role='status' className='ms-2 truncate type-caption text-muted-foreground'>{PAGE_FULL}</p>}
+      <span className='ms-auto' />
+      <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon-sm' aria-label='Undo' disabled={!undo.length || status === 'saving'} onClick={undoLast}><Undo2 /></Button></TooltipTrigger><TooltipContent>Undo</TooltipContent></Tooltip>
+      <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon-sm' aria-label='Redo' disabled={!redo.length || status === 'saving'} onClick={redoLast}><Redo2 /></Button></TooltipTrigger><TooltipContent>Redo</TooltipContent></Tooltip>
+      <BarSeparator />
+      <Button variant='ghost' size='sm' className={cn(INSERT_ITEM, panelOpen && 'bg-emphasis text-foreground')} aria-label='Format and layers'
+        aria-pressed={panelOpen} onClick={() => setPanelOpen(!panelOpen)}><Layers /><span>Layers</span></Button>
+    </div>}
 
     {tab === 'data' && canEdit ? <DashboardDataTab dashboardId={dashboardId} workspaceId={workspaceId} revision={revision}
       onCommitted={receipt => { setRevision(receipt.new_revision); void reload(); void datasets.refetch() }} onReload={() => void reload()} />
@@ -863,24 +850,41 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
               return labels.length ? labels : null
             }}
             highlighted={nevaChanged} neva={nevaShown} onDownload={canExport ? (chart, context, format, root) => void downloadChart(chart, context, format, root) : undefined} />
+          <nav aria-label='Dashboard pages' className='flex h-[34px] shrink-0 items-center gap-0.5 overflow-x-auto border-t border-border px-2.5 no-scrollbar'>
+            {definition.pages.map(item => {
+              const current = item.page_id === page.page_id
+              return <button key={item.page_id} type='button' aria-current={current ? 'page' : undefined}
+                onClick={() => { setPageId(item.page_id); clearSelection() }}
+                className={cn('h-[26px] shrink-0 rounded-sm border px-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+                  current ? 'border-border bg-surface type-body-medium text-foreground' : 'border-transparent type-body text-ink-secondary hover:bg-subtle hover:text-foreground')}>
+                {item.title}
+              </button>
+            })}
+            {editing && definition.pages.length < 15 && <button type='button' onClick={addPage}
+              className='inline-flex h-[26px] shrink-0 items-center gap-1 rounded-sm px-2 type-caption text-muted-foreground outline-none hover:bg-subtle hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring'>
+              <Plus aria-hidden className='size-[13px]' />Add page
+            </button>}
+          </nav>
         </div>
-        {inspector && <div className={cn('flex min-h-0 border-l bg-card',
+        {inspector && <div className={cn('flex min-h-0 border-l border-border bg-surface',
           // A side column only when the canvas keeps room for a multi-column layout;
           // otherwise the inspector floats over the canvas instead of squeezing it.
-          sideInspector ? 'w-90 shrink-0' : 'absolute inset-y-0 right-0 z-20 w-[min(22.5rem,100%)] shadow-xl')}>
+          // A wide editor also shows the Data pane beside the Build pane (D4: 298 + 222).
+          sideInspector ? (fieldsPane ? 'w-[520px] shrink-0' : 'w-[298px] shrink-0') : 'absolute inset-y-0 right-0 z-20 w-[min(20rem,100%)] shadow-xl')}>
           <ChartInspector key={inspector.mode === 'edit' ? inspector.chart.chart_id : `new-${inspector.visual}`}
-            datasets={sources} chart={inspector.mode === 'edit' ? inspector.chart : null} initialVisual={inspector.mode === 'new' ? inspector.visual : undefined}
+            fieldsPane={fieldsPane} datasets={sources} chart={inspector.mode === 'edit' ? inspector.chart : null} initialVisual={inspector.mode === 'new' ? inspector.visual : undefined}
             saving={savingChart} error={inspectorError} onSave={chart => void saveChart(chart)} onClose={() => { setInspector(null); setInspectorError(undefined) }} />
         </div>}
-        {!inspector && panelOpen && editing && page && <div className={cn('flex min-h-0 border-l bg-card',
-          sideInspector ? 'w-80 shrink-0' : 'absolute inset-y-0 right-0 z-20 w-[min(20rem,100%)] shadow-xl')}>
+        {!inspector && panelOpen && editing && page && <div className={cn('flex min-h-0 border-l border-border bg-surface',
+          sideInspector ? 'w-[288px] shrink-0' : 'absolute inset-y-0 right-0 z-20 w-[min(18rem,100%)] shadow-xl')}>
           <ItemPanel page={page} selection={selection} onSelect={setSelection} run={run} upload={upload} disabled={status === 'saving'} onClose={() => setPanelOpen(false)} />
         </div>}
       </div>}
 
     {filtersOpen && <FilterBuilder open onOpenChange={closeFilters} definition={definition} datasets={sources} saving={status === 'saving'}
       onApply={(filters: FilterDefinition[]) => void apply([{ op: 'filters.replace', filters }]).then(ok => { if (ok) closeFilters(false) })} />}
-    <PublishDialog open={publishOpen} onOpenChange={setPublishOpen} onPublish={async notes => {
+    <PublishDialog open={publishOpen} onOpenChange={setPublishOpen} version={revision}
+      onManageSharing={canManage ? () => { setPublishOpen(false); setShareOpen(true) } : undefined} onPublish={async notes => {
       try {
         await documents.publish('dashboards', dashboardId, { operation_id: crypto.randomUUID(), expected_revision: revision, release_notes: notes })
         toast.success('Dashboard published. Viewers now see this version.')
@@ -898,27 +902,42 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
       widgetId={linking.widget.widget_id} chart={linking.chart} saving={savingLink}
       existing={linksFor(linking.widget)[0]} onSave={link => void saveLink(link)} />}
     <HistorySheet open={historyOpen} onOpenChange={setHistoryOpen} dashboardId={dashboardId} epoch={epoch}
-      current={revision} published={publicationId ? publishedRevision : undefined} />
+      current={revision} published={publicationId ? publishedRevision : undefined} title={definition.title} />
     <TextDialog open={textOpen} onOpenChange={open => { setTextOpen(open); if (!open) setTextAt(null) }} onAdd={addText} />
   </div>
 }
 
-function PublishDialog({ open, onOpenChange, onPublish }: { open: boolean; onOpenChange: (open: boolean) => void; onPublish: (notes: string) => Promise<void> }) {
+function PublishDialog({ open, onOpenChange, onPublish, version, onManageSharing }: {
+  open: boolean; onOpenChange: (open: boolean) => void; onPublish: (notes: string) => Promise<void>
+  /** The draft revision that becomes the published version. */
+  version: number
+  /** Opens Share; only for people who can manage access. */
+  onManageSharing?: () => void
+}) {
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent>
-      <DialogHeader>
-        <DialogTitle>Publish dashboard</DialogTitle>
+    <DialogContent className='sm:max-w-[560px]'>
+      <TileHeader tile={<Upload />}>
+        <DialogTitle>Publish changes</DialogTitle>
         <DialogDescription>Viewers will see this exact version, including the chart and dataset versions it uses. Later edits stay in your draft until you publish again. Each viewer still sees only the data their own role can read.</DialogDescription>
-      </DialogHeader>
-      <div className='space-y-1'>
+      </TileHeader>
+      <div className='flex flex-col gap-1'>
         <Label htmlFor='publish-notes'>What changed (optional)</Label>
-        <Textarea id='publish-notes' value={notes} maxLength={2000} onChange={event => setNotes(event.target.value)} />
+        <Textarea id='publish-notes' value={notes} maxLength={2000} placeholder='Moved the weekly revenue chart and added a city filter'
+          onChange={event => setNotes(event.target.value)} />
       </div>
+      {onManageSharing && <div className='flex min-h-[52px] items-center gap-2.5 rounded-lg border border-border px-3 py-2'>
+        <span className='flex min-w-0 flex-1 flex-col'>
+          <span className='type-body-medium text-foreground'>Who sees it</span>
+          <span className='type-caption text-muted-foreground'>The roles this dashboard is shared with. Change them in Share.</span>
+        </span>
+        <Button variant='ghost' size='sm' onClick={onManageSharing}><Share2 />Manage sharing</Button>
+      </div>}
+      <InfoCallout icon={<Info />}>People who have the dashboard open keep their view until they refresh. Row filters and masks follow each person’s role.</InfoCallout>
       <DialogFooter>
-        <Button variant='outline' onClick={() => onOpenChange(false)}>Cancel</Button>
-        <Button disabled={busy} onClick={async () => { setBusy(true); try { await onPublish(notes) } finally { setBusy(false) } }}>{busy ? 'Publishing…' : 'Publish'}</Button>
+        <Button variant='ghost' onClick={() => onOpenChange(false)}>Cancel</Button>
+        <Button disabled={busy} onClick={async () => { setBusy(true); try { await onPublish(notes) } finally { setBusy(false) } }}>{busy ? 'Publishing…' : `Publish version ${version}`}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>
@@ -945,8 +964,8 @@ function TextDialog({ open, onOpenChange, onAdd }: { open: boolean; onOpenChange
 
 const WHEN = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 
-function HistorySheet({ open, onOpenChange, dashboardId, epoch, current, published }: {
-  open: boolean; onOpenChange: (open: boolean) => void; dashboardId: string; epoch: number; current: number; published?: number
+function HistorySheet({ open, onOpenChange, dashboardId, epoch, current, published, title }: {
+  open: boolean; onOpenChange: (open: boolean) => void; dashboardId: string; epoch: number; current: number; published?: number; title: string
 }) {
   const history = useQuery({
     queryKey: ['native-dataviz', 'history', epoch, dashboardId, current],
@@ -955,21 +974,26 @@ function HistorySheet({ open, onOpenChange, dashboardId, epoch, current, publish
   })
   return <Sheet open={open} onOpenChange={onOpenChange}>
     <SheetContent className='flex min-h-0 flex-col gap-0'>
-      <SheetHeader className='border-b'><SheetTitle>Version history</SheetTitle>
-        <SheetDescription>Every saved change is kept. Viewers see the published version until you publish again.</SheetDescription></SheetHeader>
-      <ol className='min-h-0 flex-1 divide-y overflow-y-auto px-4'>
-        {history.isPending ? <li role='status' className='py-3 text-sm text-muted-foreground'>Loading…</li>
-          : history.isError ? <li role='alert' className='py-3 text-sm text-muted-foreground'>History is unavailable.</li>
-            : history.data.map(item => <li key={item.revision} className='flex items-center justify-between gap-3 py-3'>
-              <div className='min-w-0'>
-                <p className='text-sm'>Version {item.revision}</p>
-                <p className='truncate text-xs text-muted-foreground'>
+      <SheetHeader className='border-b border-border'>
+        <p className='truncate type-caption text-muted-foreground'>{title}</p>
+        <SheetTitle>Version history</SheetTitle>
+        <SheetDescription>Every saved change is kept. Viewers see the published version until you publish again.</SheetDescription>
+      </SheetHeader>
+      <ol className='flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-4'>
+        {history.isPending ? <li role='status' className='px-2.5 py-2 type-body text-muted-foreground'>Loading…</li>
+          : history.isError ? <li role='alert' className='px-2.5 py-2 type-body text-muted-foreground'>History is unavailable.</li>
+            : history.data.map(item => <li key={item.revision}
+              className={cn('flex items-start gap-2.5 rounded-lg px-2.5 py-2.5', item.revision === current && 'bg-selected')}>
+              <InitialsAvatar name={item.author_name} className='mt-px' />
+              <div className='flex min-w-0 flex-1 flex-col gap-0.5'>
+                <p className='type-body-medium text-foreground'>{item.revision === current ? 'Current draft' : `Version ${item.revision}`}</p>
+                <p className='truncate type-caption text-muted-foreground'>
                   {item.author_name} · <time className='tabular-nums' dateTime={item.created_at}>{WHEN.format(new Date(item.created_at))}</time>
                 </p>
               </div>
               <span className='flex shrink-0 gap-1.5'>
-                {item.revision === published && <Badge variant='secondary' className='font-normal'>Published</Badge>}
-                {item.revision === current && <Badge variant='outline' className='font-normal'>Current</Badge>}
+                {item.revision === published && <StatusBadge tone='success'>Published</StatusBadge>}
+                {item.revision === current && <StatusBadge tone='warning'>Current</StatusBadge>}
               </span>
             </li>)}
       </ol>

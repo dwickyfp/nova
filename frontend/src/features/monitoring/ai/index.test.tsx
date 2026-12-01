@@ -6,7 +6,6 @@ import { ApiError } from "@/lib/api-client";
 import { Main } from "@/components/layout/main";
 import { ThemeProvider } from "@/context/theme-provider";
 import { useAuthStore } from "@/stores/auth-store";
-import { MonitoringPageScroller } from "../index";
 import { MonitoringAI } from "./index";
 import {
   fetchAIUsage,
@@ -153,9 +152,9 @@ async function mount({
               Nova console test header
             </header>
             <Main fixed fluid className="min-h-0 p-0">
-              <MonitoringPageScroller>
+              <div className="minimal-scrollbar min-h-0 w-full flex-1 overflow-y-auto">
                 <MonitoringAI />
-              </MonitoringPageScroller>
+              </div>
             </Main>
           </div>
           {assistant && (

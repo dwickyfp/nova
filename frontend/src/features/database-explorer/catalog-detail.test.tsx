@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
+import { page, userEvent } from 'vitest/browser'
 import { ExplorerDetail } from './explorer-detail'
 import type { CatalogsResponse, ExplorerNode } from './types'
 
@@ -73,12 +74,18 @@ describe('catalog detail view', () => {
     expect(candidate.badges).toContain('Iceberg')
   })
 
-  it('offers Drop only for a Nova-managed catalog', async () => {
-    const managed = await renderCatalog('iceberg_managed')
-    const engineOnly = await renderCatalog('engine_only')
+  // Drop catalog sits in the object's ⋯ menu (frame 04i).
+  it('offers Drop only for a LakeSpace-managed catalog', async () => {
+    await renderCatalog('iceberg_managed')
+    await userEvent.click(page.getByRole('button', { name: 'More actions for iceberg_managed' }))
+    await expect.element(page.getByRole('menuitem', { name: 'Drop catalog' })).toBeVisible()
+    await userEvent.keyboard('{Escape}')
 
-    expect(managed.buttons).toContain('Drop catalog')
-    expect(engineOnly.buttons).not.toContain('Drop catalog')
+    await renderCatalog('engine_only')
+    await userEvent.click(page.getByRole('button', { name: 'More actions for engine_only' }))
+    await expect.element(page.getByRole('menuitem', { name: 'Copy name' })).toBeVisible()
+    expect(document.body.textContent).not.toContain('Drop catalog')
+    await userEvent.keyboard('{Escape}')
   })
 
   it('shows when metadata was last synced and where the catalog came from', async () => {
@@ -87,7 +94,7 @@ describe('catalog detail view', () => {
 
     expect(synced.text).toContain('Metadata synced')
     expect(synced.text).toContain('last sync failed')
-    expect(synced.text).toContain('created outside Nova')
+    expect(synced.text).toContain('created outside LakeSpace')
     expect(unsynced.text).toContain('Metadata not synced yet')
   })
 
@@ -115,7 +122,7 @@ describe('catalog detail view', () => {
 
     expect(text).toContain('sales')
     expect(text).not.toContain('lake')
-    // The engine's own catalog is never described as made outside Nova.
-    expect(text).not.toContain('created outside Nova')
+    // The engine's own catalog is never described as made outside LakeSpace.
+    expect(text).not.toContain('created outside LakeSpace')
   })
 })

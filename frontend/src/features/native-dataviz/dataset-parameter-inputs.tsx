@@ -29,7 +29,7 @@ export function ParameterScalarInput({ parameter, value, label, disabled, onChan
       type={parameter.type === 'date' ? 'date' : 'text'}
       inputMode={parameter.type === 'integer' ? 'numeric' : parameter.type === 'decimal' ? 'decimal' : 'text'}
       className='h-11 min-w-0 sm:h-9' onChange={event => onChange(event.target.value)} />}
-    {parameter.type === 'timestamp' && <p className='text-xs text-muted-foreground'>Include a UTC offset, for example 2026-01-01T09:00:00+07:00.</p>}
+    {parameter.type === 'timestamp' && <p className='type-caption text-muted-foreground'>Include a UTC offset, for example 2026-01-01T09:00:00+07:00.</p>}
   </div>
 }
 
@@ -44,15 +44,15 @@ export function DatasetParameterInputs({ parameters, drafts, disabled, onChange 
   }
   if (!parameters.length) return null
   return <div className='max-h-80 shrink-0 space-y-3 overflow-auto rounded-md border p-3' aria-label='Preview parameters'>
-    <h4 className='text-sm font-medium'>Preview parameters</h4>
+    <h4 className='type-body-medium'>Preview parameters</h4>
     {parameters.map((parameter, index) => {
       const draft = drafts[index]
       if (!draft) return null
       return <fieldset key={parameter.parameter_id} disabled={disabled} className='min-w-0 space-y-2 border-t pt-2'>
-        <legend className='max-w-full break-words px-1 font-mono text-sm'>{parameter.parameter_id}</legend>
-        <p className='text-xs text-muted-foreground'>{parameter.type} · {parameter.required === false ? 'Optional' : 'Required'}
+        <legend className='max-w-full break-words px-1 font-mono type-body'>{parameter.parameter_id}</legend>
+        <p className='type-caption text-muted-foreground'>{parameter.type} · {parameter.required === false ? 'Optional' : 'Required'}
           {parameter.multiple ? ' · Multiple values' : ''}</p>
-        {parameter.sensitive ? <p role='alert' className='text-sm text-muted-foreground'>Preview is unavailable for sensitive parameters.</p>
+        {parameter.sensitive ? <p role='alert' className='type-body text-muted-foreground'>Preview is unavailable for sensitive parameters.</p>
           : <>
             <Select value={draft.mode} disabled={disabled} onValueChange={mode => update(index, { mode: mode as ParameterDraft['mode'] })}>
               <SelectTrigger aria-label={`${parameter.parameter_id} input mode`} className='h-11 w-full sm:h-9'><SelectValue /></SelectTrigger>
@@ -73,7 +73,7 @@ export function DatasetParameterInputs({ parameters, drafts, disabled, onChange 
                   disabled={disabled || draft.values.length === 1} aria-label={`Remove ${parameter.parameter_id} value ${valueIndex + 1}`}
                   onClick={() => update(index, { values: draft.values.filter((_, position) => position !== valueIndex) })}><Trash2 /></Button>}
               </div>)}
-              {parameter.multiple && <Button type='button' variant='outline' className='h-11 sm:h-9'
+              {parameter.multiple && <Button type='button' variant='outline' className='h-11 sm:h-[26px]'
                 disabled={disabled || draft.values.length >= 500} onClick={() => update(index, { values: [...draft.values, ''] })}>
                 <Plus />Add {parameter.parameter_id} value
               </Button>}
@@ -81,6 +81,6 @@ export function DatasetParameterInputs({ parameters, drafts, disabled, onChange 
           </>}
       </fieldset>
     })}
-    <p className='text-xs text-muted-foreground'>Inputs apply only to this preview. They do not change the saved dataset.</p>
+    <p className='type-caption text-muted-foreground'>Inputs apply only to this preview. They do not change the saved dataset.</p>
   </div>
 }

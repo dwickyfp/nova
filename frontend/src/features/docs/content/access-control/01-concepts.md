@@ -1,6 +1,6 @@
 ---
 title: Access control concepts
-description: Understand users, roles, the active role, and how Nova decides what data a person can see.
+description: Understand users, roles, the active role, and how LakeSpace decides what data a person can see.
 ---
 
 ## The idea in one paragraph
@@ -21,19 +21,19 @@ what that role is allowed, no more.
 | Permission | What a role may do with a table: **Read**, **Add rows**, **Change rows**, **Delete rows**. | `SALES_JAKARTA` may read `orders`. |
 | Row limit | A rule that shows a person only some rows of a table, such as only their own cities. | Budi sees only Jakarta rows. |
 | Hidden column | A rule that replaces a column's real values with masked ones for a role. | Emails appear as `xxx@xxxxxxx.xxx`. |
-| Policy | One stored rule. Nova writes policies for you when you give access. | `Table access` on `orders` for `SALES_JAKARTA`. |
+| Policy | One stored rule. LakeSpace writes policies for you when you give access. | `Table access` on `orders` for `SALES_JAKARTA`. |
 
-## How Nova decides what you see
+## How LakeSpace decides what you see
 
-For every query, Nova checks three things:
+For every query, LakeSpace checks three things:
 
 1. **Who you are** (your user).
 2. **Your active role**, only that one.
 3. **The policies for that role**: which tables it may use, which rows are
    shown, and which columns are hidden.
 
-Nova uses Apache Ranger, an authorization service, to store and enforce these
-policies. Nova passes your user and active role along with every query it runs
+LakeSpace uses Apache Ranger, an authorization service, to store and enforce these
+policies. LakeSpace passes your user and active role along with every query it runs
 for you, so features built on top of SQL, such as AI agents, work within your
 access rather than around it.
 
@@ -49,7 +49,7 @@ how many changes are still syncing. Test a new rule after a short wait.
 
 ## The ACCOUNTADMIN role
 
-`ACCOUNTADMIN` is Nova's built-in administrator role. Nova protects it: it
+`ACCOUNTADMIN` is LakeSpace's built-in administrator role. LakeSpace protects it: it
 cannot be dropped, altered, renamed to, or taken away from its holders, from
 the console or from SQL. The Users and Roles pages mark protected items with a
 **Protected** badge and turn off their actions. See

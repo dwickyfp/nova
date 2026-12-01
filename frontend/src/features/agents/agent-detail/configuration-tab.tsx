@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { AgentModelSelect } from "./model-select";
 import { AgentResourceBindings } from "./resource-bindings";
@@ -9,6 +9,7 @@ import { agentVersionsApi } from "../api";
 import { toAgentDraft } from "./agent-draft";
 import { semanticViewsApi, type SemanticView } from "@/features/intelligence/semantic-views-api";
 import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { StateBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -117,7 +118,7 @@ export function AgentConfigurationTab({
     // scrolls below them, inside the agent page's fixed frame.
     <Tabs defaultValue="general" className="flex min-h-0 flex-1 flex-col gap-0">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <TabsList className="h-auto max-w-full justify-start overflow-x-auto [scrollbar-width:none] [&>[role=tab]]:flex-none">
+        <TabsList indicatorVariant="pill" className="max-w-full justify-start overflow-x-auto [scrollbar-width:none] [&>[role=tab]]:flex-none">
           <TabsTrigger value="general">General</TabsTrigger>
           <TabsTrigger value="instructions">Instructions</TabsTrigger>
           <TabsTrigger value="tools">Tools</TabsTrigger>
@@ -130,110 +131,132 @@ export function AgentConfigurationTab({
             before it is published. */}
         <div className="flex items-center gap-3">
           {isDirty ? (
-            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
+            <span className="flex items-center gap-1.5 type-caption text-muted-foreground">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-status-warning" />
               Unsaved changes
             </span>
           ) : null}
           <Button
-            size="sm"
-            className="min-w-20"
             disabled={!isDirty || save.isPending}
             onClick={() => save.mutate(draft)}
           >
-            {save.isPending ? "Saving…" : "Save"}
+            <Check />
+            {save.isPending ? "Saving…" : "Save changes"}
           </Button>
         </div>
       </div>
 
-      <div className="mt-6 min-h-0 flex-1 overflow-y-auto pb-6">
-        <TabsContent value="general" className="max-w-2xl space-y-5">
-          <div className="space-y-1.5">
-            <Label htmlFor="c-name">Display name</Label>
-            <Input
-              id="c-name"
-              value={draft.name ?? ""}
-              onChange={(e) => set("name", e.target.value)}
-              placeholder="What users will see in the agent picker"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="c-desc">Description</Label>
-            <Textarea
-              id="c-desc"
-              value={draft.description ?? ""}
-              onChange={(e) => set("description", e.target.value)}
-              placeholder="One line on what this agent is for"
-              className="min-h-24"
-            />
-            <p className="text-xs text-muted-foreground">
-              Shown to users in Nova Studio. It does not affect how the agent
-              answers; the Instructions tab does that.
-            </p>
-          </div>
-          <div className="rounded-lg border px-4 py-3">
-            <p className="text-sm font-medium">
-              Automatic runtime orchestration
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Nova adjusts routing, validation, and recovery to the provider and
-              task. No manual mode selection is required.
-            </p>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="c-profile">Analysis depth</Label>
-            <Select
-              value={draft.budget_profile ?? "analyst"}
-              onValueChange={(value) =>
-                set("budget_profile", value as "fast" | "analyst")
-              }
-            >
-              <SelectTrigger id="c-profile" className="max-w-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="analyst">Analyst: break down, compute, chart</SelectItem>
-                <SelectItem value="fast">Fast: one query, then answer</SelectItem>
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">
-              Analyst lets the agent run a few more read-only steps after the first
-              result, such as a breakdown or growth. Deep research questions use
-              their own longer limit.
-            </p>
-          </div>
+      <div className="mt-4 min-h-0 flex-1 overflow-y-auto pb-5">
+        <TabsContent value="general" className="flex max-w-3xl flex-col gap-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>General</CardTitle>
+              <CardDescription>What people see when they pick this agent.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3.5">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="c-name">Display name</Label>
+                <Input
+                  id="c-name"
+                  value={draft.name ?? ""}
+                  onChange={(e) => set("name", e.target.value)}
+                  placeholder="What users will see in the agent picker"
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="c-desc">Description</Label>
+                <Textarea
+                  id="c-desc"
+                  value={draft.description ?? ""}
+                  onChange={(e) => set("description", e.target.value)}
+                  placeholder="One line on what this agent is for"
+                  className="min-h-24"
+                />
+                <p className="type-caption text-muted-foreground">
+                  Shown to users in LakeStudio. It does not affect how the agent
+                  answers; the Instructions tab does that.
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle>Automatic runtime orchestration</CardTitle>
+              <CardDescription>
+                LakeSpace adjusts routing, validation, and recovery to the provider
+                and task. No manual mode selection is required.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-1.5">
+              <Label htmlFor="c-profile">Analysis depth</Label>
+              <Select
+                value={draft.budget_profile ?? "analyst"}
+                onValueChange={(value) =>
+                  set("budget_profile", value as "fast" | "analyst")
+                }
+              >
+                <SelectTrigger id="c-profile" className="max-w-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="analyst">Analyst: break down, compute, chart</SelectItem>
+                  <SelectItem value="fast">Fast: one query, then answer</SelectItem>
+                </SelectContent>
+              </Select>
+              <p className="type-caption text-muted-foreground">
+                Analyst lets the agent run a few more read-only steps after the first
+                result, such as a breakdown or growth. Deep research questions use
+                their own longer limit.
+              </p>
+            </CardContent>
+          </Card>
         </TabsContent>
 
-        <TabsContent value="instructions" className="max-w-3xl space-y-4">
-          <AgentModelSelect
-            providerId={draft.model_provider_id ?? null}
-            modelName={draft.model_name ?? null}
-            onChange={(model_provider_id, model_name) =>
-              setDraft((prev) => ({ ...prev, model_provider_id, model_name }))
-            }
-          />
-          <div className="space-y-2">
-            <Label htmlFor="c-orch">Orchestration instructions</Label>
-            <Textarea
-              id="c-orch"
-              value={draft.instructions_orchestration ?? ""}
-              onChange={(e) =>
-                set("instructions_orchestration", e.target.value)
-              }
-              placeholder="Define how the agent reasons through tasks and chooses tools."
-              className="min-h-48"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="c-resp">Response instructions</Label>
-            <Textarea
-              id="c-resp"
-              value={draft.instructions_response ?? ""}
-              onChange={(e) => set("instructions_response", e.target.value)}
-              placeholder="Set rules for how the agent should sound and respond to users."
-              className="min-h-32"
-            />
-          </div>
+        <TabsContent value="instructions" className="flex max-w-3xl flex-col gap-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Instructions</CardTitle>
+              <CardDescription>How the agent should think and answer. Plain language works best.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3.5">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="c-orch">Orchestration instructions</Label>
+                <Textarea
+                  id="c-orch"
+                  value={draft.instructions_orchestration ?? ""}
+                  onChange={(e) =>
+                    set("instructions_orchestration", e.target.value)
+                  }
+                  placeholder="Define how the agent reasons through tasks and chooses tools."
+                  className="min-h-[150px] px-3 py-2.5"
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="c-resp">Response instructions</Label>
+                <Textarea
+                  id="c-resp"
+                  value={draft.instructions_response ?? ""}
+                  onChange={(e) => set("instructions_response", e.target.value)}
+                  placeholder="Set rules for how the agent should sound and respond to users."
+                  className="min-h-32 px-3 py-2.5"
+                />
+              </div>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle>Model</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <AgentModelSelect
+                providerId={draft.model_provider_id ?? null}
+                modelName={draft.model_name ?? null}
+                onChange={(model_provider_id, model_name) =>
+                  setDraft((prev) => ({ ...prev, model_provider_id, model_name }))
+                }
+              />
+            </CardContent>
+          </Card>
         </TabsContent>
 
         <TabsContent value="tools">
@@ -347,7 +370,7 @@ function ToolsConfig({
       <p className="text-sm text-muted-foreground">
         Choose the tools this agent can use during conversations.
         {" "}Data questions use the agent’s bound Semantic Views and configured tools.
-        {" "}Use Neva for free-form SQL and database exploration.
+        {" "}Use Astro for free-form SQL and database exploration.
       </p>
 
       <WebSearchSwitch checked={webSearchOn} onCheckedChange={() => toggle(WEB_SEARCH)} />
@@ -614,7 +637,7 @@ function CustomToolsSection({
       </div>
       {tools.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          Add a StarRocks function or a Nova SQL procedure as a tool.
+          Add a StarRocks function or a LakeSpace SQL procedure as a tool.
         </p>
       ) : (
         <div className="space-y-2">
@@ -737,7 +760,7 @@ function SkillsConfig({
           No skills yet. Add one in the Skill Registry.
         </p>
       ) : (
-        <div className="divide-y rounded-lg border">
+        <div className="divide-y rounded-xl border">
           {skills.map((skill) => {
             // An agent with ML tools always has the ML playbook on demand
             // (agents.service), so its switch stays on.

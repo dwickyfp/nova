@@ -47,6 +47,7 @@ import { ProcessRail } from "@/features/studio/thought-turn";
 import { TurnContent } from "@/features/studio/turn-content";
 import { ToolChips } from "@/features/studio/tool-chips";
 import { cn } from "@/lib/utils";
+import { Initials } from "@/features/intelligence/lake-kit";
 
 type Pane = "conversation" | "thread" | "detail";
 type DetailKind =
@@ -193,23 +194,23 @@ export function ThreadTraceView({
   return (
     <FullScreen>
       <TraceHeader trace={trace} onClose={onClose} />
-      <div className="flex shrink-0 gap-1 border-b px-4 py-2 lg:hidden">
+      <div className="flex shrink-0 border-b border-border px-4 py-2 lg:hidden"><div className="inline-flex h-[26px] items-center gap-0.5 rounded-[7px] bg-muted p-0.5">
         {(["conversation", "thread", "detail"] as const).map((pane) => (
           <button
             key={pane}
             type="button"
             onClick={() => setMobilePane(pane)}
             className={cn(
-              "rounded-md px-3 py-1.5 text-xs capitalize transition-colors",
+              "h-[22px] rounded-sm px-2 capitalize transition-colors",
               mobilePane === pane
-                ? "bg-accent font-medium text-foreground"
-                : "text-muted-foreground hover:bg-muted",
+                ? "bg-surface type-caption-medium text-foreground shadow-[0_1px_2px_rgba(24,24,27,0.08)]"
+                : "type-caption text-ink-secondary hover:text-foreground",
             )}
           >
             {pane === "thread" ? "Thread details" : pane}
           </button>
         ))}
-      </div>
+      </div></div>
 
       <div className="flex min-h-0 flex-1 overflow-x-auto">
         <div
@@ -287,7 +288,9 @@ export function ThreadTraceView({
 
 function FullScreen({ children }: { children: React.ReactNode }) {
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-background">
+    // Frame O2: the trace opens inside the Observability tab, flush with the
+    // content surface under the agent's tab row.
+    <div data-slot="thread-trace" className="flex min-h-0 flex-1 flex-col bg-surface">
       {children}
     </div>
   );
@@ -301,31 +304,34 @@ function TraceHeader({
   onClose: () => void;
 }) {
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b px-4">
+    <header className="flex min-h-[50px] shrink-0 items-center justify-between gap-3 border-b border-border py-1.5 ps-3 pe-3">
       <div className="flex min-w-0 items-center gap-2">
-        <Button variant="ghost" size="icon" onClick={onClose} aria-label="Back">
-          <ChevronLeft className="size-4" />
+        <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Back">
+          <ChevronLeft />
         </Button>
         <div className="min-w-0">
-          <div className="truncate text-sm font-medium">{trace.title}</div>
-          <div className="truncate font-mono text-xs text-muted-foreground">
+          <div className="truncate type-body-medium text-foreground">{trace.title}</div>
+          <div className="truncate font-mono text-[11px] leading-4 text-muted-foreground">
             {trace.thread_id}
           </div>
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-4 text-xs text-muted-foreground">
-        <span className="hidden sm:inline">{trace.user_name}</span>
+      <div className="flex shrink-0 items-center gap-3 type-caption text-ink-secondary">
+        <span className="hidden items-center gap-1.5 sm:flex">
+          <Initials name={trace.user_name} />
+          <span className="type-body text-foreground">{trace.user_name}</span>
+        </span>
         <span className="flex items-center gap-1 tabular-nums">
           <Coins className="size-3.5" />
           {trace.total_tokens.toLocaleString()} tokens
         </span>
         <Button
           variant="ghost"
-          size="icon"
+          size="icon-sm"
           onClick={onClose}
           aria-label="Close"
         >
-          <X className="size-4" />
+          <X />
         </Button>
       </div>
     </header>
@@ -383,7 +389,7 @@ function ConversationPane({
                       }
                       className={cn(
                         // The same bubble Studio draws for a question.
-                        "max-w-[85%] rounded-2xl bg-foreground px-4 py-2.5 text-left text-sm text-white ring-1 ring-input outline-none dark:bg-accent",
+                        "max-w-[85%] rounded-[14px] bg-muted px-3.5 py-[9px] text-left type-body text-foreground outline-none",
                         "focus-visible:ring-2 focus-visible:ring-ring",
                         selected &&
                           selection?.nodeId === group.nodes[0].id &&
@@ -551,10 +557,10 @@ function TimelineRow({
       onClick={onClick}
       aria-pressed={selected}
       className={cn(
-        "relative grid min-h-10 w-full grid-cols-[minmax(0,1fr)_3.5rem_5rem] items-center gap-3 px-4 py-1.5 text-left text-xs outline-none transition-colors",
-        "hover:bg-muted/60 focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        // Selected: a surface step and a hairline at the edge, text unchanged.
-        selected && "bg-muted before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-brand",
+        "relative grid min-h-[42px] w-full grid-cols-[minmax(0,1fr)_3.5rem_5rem] items-center gap-3 px-3 py-1.5 text-left type-caption outline-none transition-colors",
+        "hover:bg-subtle focus-visible:bg-subtle focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        // Selected (O2, O3): the selected tint and a 2 px lake bar at the edge.
+        selected && "bg-selected hover:bg-selected before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-lake",
       )}
     >
       <RailLines rail={rail} depth={node.depth} />
@@ -564,23 +570,35 @@ function TimelineRow({
       >
         <span
           className={cn(
-            "grid size-6 shrink-0 place-items-center rounded-md border bg-background text-muted-foreground",
+            "grid size-6 shrink-0 place-items-center rounded-md border border-border bg-surface text-ink-secondary",
             node.status === "failed" &&
-              "border-destructive/50 text-destructive",
+              "border-status-danger text-status-danger",
           )}
         >
           <Icon className="size-3.5" />
         </span>
         <span className="min-w-0">
-          <span className="block truncate text-sm">{sentenceCase(node.label)}</span>
+          <span
+            className={cn(
+              "block truncate type-body text-foreground",
+              node.status === "failed" && "text-status-danger",
+            )}
+          >
+            {sentenceCase(node.label)}
+          </span>
           {node.description ? (
-            <span className="block truncate text-xs text-muted-foreground">
+            <span
+              className={cn(
+                "block truncate type-caption text-muted-foreground",
+                node.status === "failed" && "text-status-danger",
+              )}
+            >
               {node.description}
             </span>
           ) : null}
         </span>
       </span>
-      <span className="text-right tabular-nums text-muted-foreground">
+      <span className="text-right type-body tabular-nums text-foreground">
         {node.durationMs != null ? formatDuration(node.durationMs) : null}
       </span>
       <span className="relative h-1.5 overflow-hidden rounded-full bg-muted">
@@ -588,7 +606,7 @@ function TimelineRow({
           <span
             className={cn(
               "absolute top-0 h-full rounded-full",
-              node.status === "failed" ? "bg-destructive" : "bg-info-strong",
+              node.status === "failed" ? "bg-status-danger" : "bg-ink-secondary",
             )}
             style={{ left: `${left}%`, width: `${width}%` }}
           />
@@ -873,7 +891,7 @@ function SemanticDetail({
       </Panel>
       {stringValue(detail.error) ? (
         <Panel title="Error">
-          <p className="text-sm text-destructive">
+          <p className="rounded-lg bg-status-danger-bg px-3 py-2.5 type-body break-words text-status-danger">
             {stringValue(detail.error)}
           </p>
         </Panel>
@@ -924,7 +942,9 @@ function ToolDetail({ step }: { step?: TraceStep }) {
           ) : null}
           {step.error ? (
             <DetailField label="Error">
-              <p className="text-destructive">{step.error}</p>
+              <p className="rounded-lg bg-status-danger-bg px-3 py-2.5 type-body break-words text-status-danger">
+                {step.error}
+              </p>
             </DetailField>
           ) : null}
         </dl>
@@ -1126,7 +1146,7 @@ function PaneHeading({
   const CollapseIcon =
     collapseSide === "left" ? PanelLeftClose : PanelRightClose;
   return (
-    <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-2 pl-4 text-xs font-medium">
+    <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border ps-4 pe-2 type-body-medium text-foreground">
       <span className="flex min-w-0 items-center gap-2">
         {icon ? <FileJson className="size-3.5 text-muted-foreground" /> : null}
         <span className="truncate">{label}</span>
@@ -1134,8 +1154,8 @@ function PaneHeading({
       <Button
         type="button"
         variant="ghost"
-        size="icon"
-        className="hidden size-7 lg:inline-flex"
+        size="icon-sm"
+        className="hidden lg:inline-flex"
         onClick={onCollapse}
         aria-label={`Collapse ${label}`}
         title={`Collapse ${label}`}
@@ -1190,7 +1210,7 @@ function Panel({
   defaultOpen?: boolean;
 }) {
   return (
-    <Collapsible defaultOpen={defaultOpen} className="rounded-lg border">
+    <Collapsible defaultOpen={defaultOpen} className="rounded-xl border">
       <CollapsibleTrigger className="flex w-full items-center justify-between px-3 py-2 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
         {title}
         <ChevronDown className="size-4 text-muted-foreground transition-transform data-[state=open]:rotate-180" />

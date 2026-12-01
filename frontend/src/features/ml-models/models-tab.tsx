@@ -1,21 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import {
-  ChartScatter,
-  Loader2,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Trash2,
-} from 'lucide-react'
+import { Brain, ChartLine, Eye, Loader2, MoreHorizontal, Plus, Trash2, Zap } from 'lucide-react'
 import { toast } from 'sonner'
-import {
-  SimpleTableToolbar,
-  SimpleTableViewport,
-} from '@/components/data-table/simple-table-controls'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { StatusBadge } from '@/components/ui/status-badge'
 import {
   Dialog,
   DialogContent,
@@ -28,297 +14,142 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Separator } from '@/components/ui/separator'
-import { Textarea } from '@/components/ui/textarea'
+import { MetricCard } from '@/components/ui/metric-card'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { api } from '@/lib/api-client'
+import {
+  ContextChip,
+  IconTile,
+  ListRow,
+  ListRows,
+  SectionHeading,
+  SegmentedFilter,
+  SkeletonListRows,
+  toneFor,
+} from '@/features/intelligence/lake-kit'
+import { ModelDrawer } from './model-drawer'
+import {
+  algorithmLabel,
+  compactNumber,
+  formatMetric,
+  isTraining,
+  lowerIsBetter,
+  metricLabel,
+  modelStatus,
+  modelTypeLabel,
+  primaryMetric,
+  type ModelInfo,
+} from './model-format'
+import { listScopedAliases, type ScopedAlias } from './model-scope'
+import { TrainModelDialog } from './train-model-dialog'
 
-// ── Types ──────────────────────────────────────────────────────
+type Segment = 'all' | 'serving' | 'training'
 
-type ModelType = 'classification' | 'regression'
-
-type Algorithm =
-  | 'auto'
-  | 'linear'
-  | 'logistic'
-  | 'random_forest'
-  | 'extra_trees'
-  | 'gradient_boost'
-
-type ModelInfo = {
-  model_id: string
-  model_name: string
-  model_type: string
-  algorithm: string | null
-  target_column: string | null
-  feature_columns: string[] | null
-  hyperparameters: Record<string, unknown> | null
-  training_sql: string | null
-  database_name: string | null
-  created_at: string | null
-  created_by: string | null
-  latest_version: number | null
-  latest_status: string | null
-  latest_metrics: Record<string, unknown> | null
-  training_rows: number | null
-}
-
-type TrainResponse = {
-  model_id: string
-  model_name: string
-  model_type: string
-  algorithm: string
-  version: number
-  status: string
-  training_rows: number
-  feature_columns: string[]
-  metrics: Record<string, unknown>
-  message: string | null
-}
-
-// ── Constants ───────────────────────────────────────────────────
-
-const MODEL_TYPES: { value: ModelType; label: string }[] = [
-  { value: 'classification', label: 'Classification' },
-  { value: 'regression', label: 'Regression' },
-]
-
-// The algorithms the training engine accepts; anything else fails training.
-const ALGORITHMS: { value: Algorithm; label: string; description: string }[] = [
-  { value: 'auto', label: 'Auto', description: 'Best algorithm chosen automatically' },
-  { value: 'linear', label: 'Linear', description: 'Ridge regression (regression only)' },
-  { value: 'logistic', label: 'Logistic', description: 'Logistic regression (classification only)' },
-  { value: 'random_forest', label: 'Random Forest', description: 'Ensemble of decision trees' },
-  { value: 'extra_trees', label: 'Extra Trees', description: 'Randomized ensemble of decision trees' },
-  { value: 'gradient_boost', label: 'Gradient Boost', description: 'Histogram gradient boosted trees' },
-]
-
-
-
-const emptyTrainForm = {
-  model_name: '',
-  model_type: 'classification' as ModelType,
-  algorithm: 'auto' as Algorithm,
-  training_sql: '',
-  target_column: '',
-  feature_columns: '',
-  test_size: '0.2',
-  hyperparameters: '',
-  database_name: '',
-}
-
-// ── Helpers ─────────────────────────────────────────────────────
-
-function getAlgorithmLabel(algorithm: string): string {
-  return (
-    ALGORITHMS.find((a) => a.value === algorithm)?.label ??
-    algorithm
+/** The best score across models that report the most common headline metric. */
+function bestScore(models: ModelInfo[]) {
+  const scored = models
+    .map((m) => ({ model: m, metric: primaryMetric(m.latest_metrics) }))
+    .filter((s): s is { model: ModelInfo; metric: { key: string; value: number } } => !!s.metric)
+  if (scored.length === 0) return null
+  const counts = new Map<string, number>()
+  for (const s of scored) {
+    const label = metricLabel(s.metric.key)
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
+  const label = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0]
+  const same = scored.filter((s) => metricLabel(s.metric.key) === label)
+  const lower = lowerIsBetter(same[0].metric.key)
+  const best = same.reduce((a, b) =>
+    (lower ? b.metric.value < a.metric.value : b.metric.value > a.metric.value) ? b : a
   )
+  return { label, value: best.metric.value, model: best.model }
 }
 
-function formatMetricValue(key: string, value: unknown): string {
-  if (typeof value === 'number') {
-    if (key.includes('score') || key.includes('accuracy') || key.includes('precision') || key.includes('recall') || key.includes('f1')) {
-      return `${(value * 100).toFixed(1)}%`
-    }
-    if (key.includes('error') || key.includes('loss')) {
-      return value.toFixed(4)
-    }
-    return value.toFixed(3)
-  }
-  return String(value)
-}
-
-function getPrimaryMetric(metrics: Record<string, unknown> | null): { key: string; value: string } | null {
-  if (!metrics) return null
-  // Prefer accuracy for classification, r2 for regression
-  const priority = ['accuracy', 'r2', 'f1_macro', 'f1_weighted', 'rmse', 'mae', 'mse']
-  for (const key of priority) {
-    if (key in metrics) {
-      return { key, value: formatMetricValue(key, metrics[key]) }
-    }
-  }
-  // Fallback to first metric
-  const firstKey = Object.keys(metrics)[0]
-  if (firstKey) {
-    return { key: firstKey, value: formatMetricValue(firstKey, metrics[firstKey]) }
-  }
-  return null
-}
-
-function modelTypeLabel(type: string): string {
-  const labels: Record<string, string> = {
-    classification: 'Classification',
-    regression: 'Regression',
-    clustering: 'Clustering',
-    anomaly_detection: 'Anomaly detection',
-    forecast: 'Forecasting',
-  }
-  return labels[type] ?? type
-}
-
-function ModelStatus({ status }: { status: string | null }) {
-  status = status?.toLowerCase() ?? null
-  if (status === 'ready') return <StatusBadge tone='success'>Ready</StatusBadge>
-  if (status === 'failed') return <StatusBadge tone='danger'>Failed</StatusBadge>
-  if (status === 'training') return <StatusBadge tone='info' dot>Training</StatusBadge>
-  const label = status ? status.charAt(0).toUpperCase() + status.slice(1) : 'Unknown'
-  return <StatusBadge>{label}</StatusBadge>
-}
-
-// ── Component ───────────────────────────────────────────────────
-
-export function ModelsTab() {
+/**
+ * 20 ML Models, Models tab: three summary cards and the model list rows.
+ * Opening a row shows its versions (20b); Train model opens 20a.
+ */
+export function ModelsTab({
+  trainOpen: trainOpenProp,
+  onTrainOpenChange,
+}: {
+  trainOpen?: boolean
+  onTrainOpenChange?: (open: boolean) => void
+} = {}) {
   const [models, setModels] = useState<ModelInfo[]>([])
+  const [aliases, setAliases] = useState<ScopedAlias[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
-  const [typeFilter, setTypeFilter] = useState('')
-  const [algoFilter, setAlgoFilter] = useState('')
+  const [segment, setSegment] = useState<Segment>('all')
 
-  // Dialog state
-  const [trainDialogOpen, setTrainDialogOpen] = useState(false)
+  const [trainOpenState, setTrainOpenState] = useState(false)
+  const trainOpen = trainOpenProp ?? trainOpenState
+  const setTrainOpen = onTrainOpenChange ?? setTrainOpenState
+
+  const [openModel, setOpenModel] = useState<ModelInfo | null>(null)
   const [deleteDialog, setDeleteDialog] = useState<ModelInfo | null>(null)
-  const [detailDialog, setDetailDialog] = useState<ModelInfo | null>(null)
-
-  // Form state
-  const [trainForm, setTrainForm] = useState({ ...emptyTrainForm })
   const [submitting, setSubmitting] = useState(false)
-
-  // ── Data fetching ─────────────────────────────────────────────
 
   const fetchModels = useCallback(async () => {
     try {
-      const res = await api.get<{ models: ModelInfo[]; count: number }>(
-        '/ml/models'
-      )
+      const res = await api.get<{ models: ModelInfo[]; count: number }>('/ml/models')
       setModels(res.models)
+      setLoadError(null)
+      try {
+        setAliases(await listScopedAliases(res.models))
+      } catch {
+        setAliases([])
+      }
     } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : 'Failed to load ML models'
-      )
+      const message = err instanceof Error ? err.message : 'Failed to load ML models'
+      setLoadError(message)
+      toast.error(message)
     }
   }, [])
 
-  const fetchAll = useCallback(async () => {
-    setLoading(true)
-    await fetchModels()
-    setLoading(false)
+  useEffect(() => {
+    fetchModels().finally(() => setLoading(false))
   }, [fetchModels])
 
-  useEffect(() => {
-    fetchAll()
-  }, [fetchAll])
+  const servedVersions = useMemo(() => {
+    const map = new Map<string, number[]>()
+    for (const a of aliases) map.set(a.model_id, [...(map.get(a.model_id) ?? []), a.version])
+    return map
+  }, [aliases])
 
-  // ── Filtering ─────────────────────────────────────────────────
+  const servingCount = models.filter((m) => servedVersions.has(m.model_id)).length
+  const trainingCount = models.filter((m) => isTraining(m.latest_status)).length
+  const readyCount = models.filter((m) => m.latest_status?.toLowerCase() === 'ready').length
+  const failedCount = models.filter((m) => m.latest_status?.toLowerCase() === 'failed').length
+  const databases = new Set(aliases.map((a) => a.database_name ?? '')).size
+  const best = bestScore(models)
 
   const filtered = useMemo(() => {
     let result = models
-    if (typeFilter) {
-      result = result.filter((m) => m.model_type === typeFilter)
-    }
-    if (algoFilter) {
-      const algoValue = ALGORITHMS.find((a) => a.label === algoFilter)?.value
-      if (algoValue) {
-        result = result.filter((m) => m.algorithm === algoValue)
-      }
-    }
-    if (search.trim()) {
-      const q = search.toLowerCase()
-      result = result.filter(
-        (m) =>
-          m.model_name.toLowerCase().includes(q) ||
-          m.model_type.toLowerCase().includes(q) ||
-          (m.algorithm ?? '').toLowerCase().includes(q) ||
-          (m.target_column ?? '').toLowerCase().includes(q) ||
-          (m.created_by ?? '').toLowerCase().includes(q)
+    if (segment === 'serving') result = result.filter((m) => servedVersions.has(m.model_id))
+    if (segment === 'training') result = result.filter((m) => isTraining(m.latest_status))
+    const q = search.trim().toLowerCase()
+    if (q) {
+      result = result.filter((m) =>
+        [
+          m.model_name,
+          m.model_type,
+          modelTypeLabel(m.model_type),
+          m.algorithm ?? '',
+          algorithmLabel(m.algorithm),
+          m.target_column ?? '',
+          m.created_by ?? '',
+        ].some((v) => v.toLowerCase().includes(q))
       )
     }
     return result
-  }, [models, search, typeFilter, algoFilter])
-
-  // ── Summary stats ─────────────────────────────────────────────
-
-  const classificationCount = models.filter((m) => m.model_type === 'classification').length
-  const regressionCount = models.filter((m) => m.model_type === 'regression').length
-  const readyCount = models.filter((m) => m.latest_status?.toLowerCase() === 'ready').length
-
-  // ── Train Model Dialog ────────────────────────────────────────
-
-  const openTrainDialog = () => {
-    setTrainForm({ ...emptyTrainForm })
-    setTrainDialogOpen(true)
-  }
-
-  const handleTrainModel = async () => {
-    if (!trainForm.model_name.trim()) {
-      toast.error('Model name is required')
-      return
-    }
-    if (!trainForm.training_sql.trim()) {
-      toast.error('Training SQL query is required')
-      return
-    }
-    if (!trainForm.target_column.trim()) {
-      toast.error('Target column is required')
-      return
-    }
-
-    setSubmitting(true)
-    try {
-      const body: Record<string, unknown> = {
-        model_name: trainForm.model_name.trim(),
-        model_type: trainForm.model_type,
-        algorithm: trainForm.algorithm,
-        training_sql: trainForm.training_sql.trim(),
-        target_column: trainForm.target_column.trim(),
-        test_size: parseFloat(trainForm.test_size) || 0.2,
-      }
-
-      if (trainForm.feature_columns.trim()) {
-        body.feature_columns = trainForm.feature_columns
-          .split(',')
-          .map((c) => c.trim())
-          .filter(Boolean)
-      }
-
-      if (trainForm.hyperparameters.trim()) {
-        body.hyperparameters = JSON.parse(trainForm.hyperparameters)
-      }
-
-      if (trainForm.database_name.trim()) {
-        body.database_name = trainForm.database_name.trim()
-      }
-
-      const result = await api.post<TrainResponse>('/ml/train', body)
-
-      const metricSummary = getPrimaryMetric(result.metrics)
-      toast.success(
-        `Model '${result.model_name}' trained — ${result.training_rows} rows, ${result.feature_columns.length} features` +
-          (metricSummary ? `, ${metricSummary.key}: ${metricSummary.value}` : '')
-      )
-
-      setTrainDialogOpen(false)
-      await fetchModels()
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : 'Failed to train model'
-      )
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  // ── Delete ────────────────────────────────────────────────────
+  }, [models, search, segment, servedVersions])
 
   const handleDelete = async () => {
     if (!deleteDialog) return
@@ -329,658 +160,198 @@ export function ModelsTab() {
       setDeleteDialog(null)
       await fetchModels()
     } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : 'Failed to delete model'
-      )
+      toast.error(err instanceof Error ? err.message : 'Failed to delete model')
     } finally {
       setSubmitting(false)
     }
   }
 
-  // ── Filter options ────────────────────────────────────────────
-
-  const typeFilterOptions = useMemo(
-    () => MODEL_TYPES.map((mt) => mt.label),
-    []
-  )
-  const algoFilterOptions = useMemo(
-    () => ALGORITHMS.filter((a) => a.value !== 'auto').map((a) => a.label),
-    []
-  )
-
-  // ── Render ────────────────────────────────────────────────────
-
   return (
-    <div className='space-y-4'>
-      {/* Summary and actions */}
-      <div className='flex flex-wrap items-center gap-x-3 gap-y-2'>
-        <p className='text-sm text-muted-foreground tabular-nums'>
-          <span className='text-foreground'>{readyCount} of {models.length}</span>{' '}
-          ready · {classificationCount} classification · {regressionCount}{' '}
-          regression
-        </p>
-        <div className='ml-auto flex items-center gap-2'>
-          <Button variant='outline' size='sm' className='gap-1.5' onClick={fetchAll}>
-            <RefreshCw className='size-4' />
-            Refresh
-          </Button>
-          <Button size='sm' className='gap-1.5' onClick={openTrainDialog}>
-            <Plus className='size-4' />
-            Train model
-          </Button>
-        </div>
+    <div className='flex flex-col gap-4'>
+      <div className='grid gap-3 md:grid-cols-3'>
+        <MetricCard
+          label='Serving'
+          icon={Brain}
+          tone='primary'
+          value={loading ? '—' : servingCount}
+          hint={
+            aliases.length
+              ? `${aliases.length} ${aliases.length === 1 ? 'alias' : 'aliases'} · ${databases} ${databases === 1 ? 'database' : 'databases'}`
+              : 'No alias points at a model yet'
+          }
+        />
+        <MetricCard
+          label='Ready'
+          icon={Zap}
+          tone='success'
+          value={loading ? '—' : readyCount}
+          hint={`${trainingCount} training · ${failedCount} failed`}
+        />
+        <MetricCard
+          label={best ? `Best ${best.label}` : 'Best score'}
+          icon={ChartLine}
+          className='[&>div:first-child>span]:bg-tile-teal-bg [&>div:first-child>span]:text-tile-teal'
+          value={best ? formatMetric(best.value) : '—'}
+          hint={best ? `${best.model.model_name} v${best.model.latest_version ?? 1}` : 'No scored model yet'}
+        />
       </div>
 
-      {/* Filters */}
-      <SimpleTableToolbar
-        search={search}
-        onSearchChange={(value) => {
-          setSearch(value)
-        }}
-        searchPlaceholder='Search models'
-        resultLabel={`${filtered.length} model${filtered.length !== 1 ? 's' : ''}`}
-        filters={[
-          {
-            label: 'Model Type',
-            value:
-              typeFilter &&
-              MODEL_TYPES.find((mt) => mt.value === typeFilter)?.label
-                ? MODEL_TYPES.find((mt) => mt.value === typeFilter)!.label
-                : '',
-            options: typeFilterOptions,
-            onChange: (label) => {
-              const mt = MODEL_TYPES.find((m) => m.label === label)
-              setTypeFilter(mt?.value ?? '')
-            },
-          },
-          {
-            label: 'Algorithm',
-            value: algoFilter,
-            options: algoFilterOptions,
-            onChange: (label) => {
-              setAlgoFilter(label)
-            },
-          },
-        ]}
+      <SectionHeading
+        title='Models'
+        right={
+          <>
+            <Input
+              type='search'
+              aria-label='Search models'
+              placeholder='Search models'
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className='h-[26px] w-[200px]'
+            />
+            <SegmentedFilter<Segment>
+              label='Show models'
+              value={segment}
+              onChange={setSegment}
+              items={[
+                { value: 'all', label: 'All', count: models.length },
+                { value: 'serving', label: 'Serving', count: servingCount },
+                { value: 'training', label: 'Training', count: trainingCount },
+              ]}
+            />
+          </>
+        }
       />
 
-      {/* Table */}
-      <SimpleTableViewport>
-        <table className='w-full text-sm'>
-          <thead>
-            <tr>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Model
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Type
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Algorithm
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Target
-              </th>
-              <th className='px-4 py-3 text-center text-xs font-medium text-muted-foreground'>
-                Status
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Metrics
-              </th>
-              <th className='px-4 py-3 text-right text-xs font-medium text-muted-foreground'>
-                Rows
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Created
-              </th>
-              <th className='px-4 py-3 text-right text-xs font-medium text-muted-foreground'>
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading && (
-              <tr>
-                <td colSpan={9} className='px-4 py-12 text-center'>
-                  <Loader2 className='mx-auto size-5 animate-spin text-muted-foreground' />
-                </td>
-              </tr>
-            )}
-
-            {!loading && filtered.length === 0 && (
-              <tr>
-                <td colSpan={9} className='px-4 py-12 text-center'>
-                  <ChartScatter className='mx-auto mb-3 size-8 text-muted-foreground' />
-                  <p className='text-sm text-muted-foreground'>
-                    {models.length === 0 ? 'No models trained yet' : 'No models match these filters'}
-                  </p>
-                  <p className='mt-1 text-xs text-muted-foreground'>
-                    Train a classification or regression model from a SQL query
-                  </p>
-                  <Button
-                    variant='outline'
-                    size='sm'
-                    className='mt-3 gap-1.5'
-                    onClick={openTrainDialog}
-                  >
-                    <Plus className='size-4' />
-                    Train a model
-                  </Button>
-                </td>
-              </tr>
-            )}
-
-            {!loading &&
-              filtered.map((model) => {
-                const primaryMetric = getPrimaryMetric(model.latest_metrics)
-                return (
-                  <tr
-                    key={model.model_id}
-                    className='border-b border-border transition-colors hover:bg-muted/50'
-                  >
-                    <td className='px-4 py-3'>
-                      <div>
-                        <span className='font-medium'>{model.model_name}</span>
-                        {model.latest_version && model.latest_version > 1 && (
-                          <span className='ml-2 font-mono text-xs text-muted-foreground'>
-                            v{model.latest_version}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className='px-4 py-3'>
-                      <span className='text-muted-foreground'>
-                        {modelTypeLabel(model.model_type)}
-                      </span>
-                    </td>
-                    <td className='px-4 py-3'>
-                      <span className='text-muted-foreground'>
-                        {getAlgorithmLabel(model.algorithm ?? 'auto')}
-                      </span>
-                    </td>
-                    <td className='px-4 py-3'>
-                      <span className='font-mono text-xs text-muted-foreground'>
-                        {model.target_column ?? '—'}
-                      </span>
-                    </td>
-                    <td className='px-4 py-3 text-center'>
-                      <ModelStatus status={model.latest_status} />
-                    </td>
-                    <td className='px-4 py-3'>
-                      {primaryMetric ? (
-                        <div className='text-xs'>
-                          <span className='font-mono text-muted-foreground'>
-                            {primaryMetric.key}
-                          </span>
-                          <span className='ml-1 font-medium tabular-nums'>
-                            {primaryMetric.value}
-                          </span>
-                        </div>
-                      ) : (
-                        <span className='text-xs text-muted-foreground'>—</span>
-                      )}
-                    </td>
-                    <td className='px-4 py-3 text-right'>
-                      <span className='font-mono text-xs text-muted-foreground tabular-nums'>
-                        {model.training_rows != null
-                          ? model.training_rows.toLocaleString()
-                          : '—'}
-                      </span>
-                    </td>
-                    <td className='px-4 py-3'>
-                      <span className='text-xs text-muted-foreground'>
-                        {model.created_at
-                          ? new Date(model.created_at).toLocaleDateString()
-                          : '—'}
-                      </span>
-                    </td>
-                    <td className='px-4 py-3'>
-                      <div className='flex items-center justify-end'>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant='ghost'
-                              size='sm'
-                              className='h-7 w-7 p-0'
-                            >
-                              <MoreHorizontal className='size-4' />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align='end'>
-                            <DropdownMenuItem
-                              onClick={() => setDetailDialog(model)}
-                            >
-                              <Pencil className='mr-2 size-3.5' />
-                              View details
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              className='text-destructive focus:text-destructive'
-                              onClick={() => setDeleteDialog(model)}
-                            >
-                              <Trash2 className='mr-2 size-3.5' />
-                              Delete model
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
-          </tbody>
-        </table>
-      </SimpleTableViewport>
-
-      {/* Train Model Dialog */}
-      <Dialog open={trainDialogOpen} onOpenChange={setTrainDialogOpen}>
-        <DialogContent className='grid max-h-[88vh] grid-rows-[auto_auto_minmax(0,1fr)_auto_auto] overflow-hidden p-0 sm:max-w-[760px]'>
-          <DialogHeader className='px-6 pt-6 pb-4'>
-            <DialogTitle>Train model</DialogTitle>
-            <DialogDescription className='max-w-[620px]'>
-              Train a classification or regression model using data from a SQL
-              query. The model is stored as a managed resource and can be used
-              for predictions via model aliases.
-            </DialogDescription>
-          </DialogHeader>
-          <Separator />
-          <div className='min-h-0 overflow-y-auto px-6 py-5'>
-            <div className='flex flex-col gap-6'>
-              <section className='flex flex-col gap-3'>
-                <div>
-                  <h3 className='text-sm font-medium'>Model setup</h3>
-                  <p className='text-xs text-muted-foreground'>
-                    Name the model and choose the training strategy.
-                  </p>
-                </div>
-                <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)_minmax(0,1fr)]'>
-                  <div className='flex min-w-0 flex-col gap-2'>
-                    <Label htmlFor='model-name'>Model name</Label>
-                    <Input
-                      id='model-name'
-                      placeholder='e.g. churn_predictor'
-                      value={trainForm.model_name}
-                      onChange={(e) =>
-                        setTrainForm((f) => ({
-                          ...f,
-                          model_name: e.target.value,
-                        }))
-                      }
-                    />
-                  </div>
-                  <div className='flex min-w-0 flex-col gap-2'>
-                    <Label htmlFor='model-type'>Model type</Label>
-                    <Select
-                      value={trainForm.model_type}
-                      onValueChange={(v) =>
-                        setTrainForm((f) => ({
-                          ...f,
-                          model_type: v as ModelType,
-                          algorithm:
-                            v === 'regression' && f.algorithm === 'logistic'
-                              ? 'auto'
-                              : f.algorithm,
-                        }))
-                      }
-                    >
-                      <SelectTrigger id='model-type' className='w-full'>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {MODEL_TYPES.map((mt) => (
-                          <SelectItem key={mt.value} value={mt.value}>
-                            {mt.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className='flex min-w-0 flex-col gap-2 md:col-span-2 lg:col-span-1'>
-                    <Label htmlFor='algorithm'>Algorithm</Label>
-                    <Select
-                      value={trainForm.algorithm}
-                      onValueChange={(v) =>
-                        setTrainForm((f) => ({
-                          ...f,
-                          algorithm: v as Algorithm,
-                        }))
-                      }
-                    >
-                      <SelectTrigger id='algorithm' className='w-full'>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {ALGORITHMS.map((algo) => (
-                          <SelectItem key={algo.value} value={algo.value}>
-                            <span className='flex flex-col gap-0.5'>
-                              <span>{algo.label}</span>
-                              <span className='text-xs text-muted-foreground'>
-                                {algo.description}
-                              </span>
-                            </span>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-              </section>
-
-              <section className='flex flex-col gap-3'>
-                <div>
-                  <h3 className='text-sm font-medium'>Training data</h3>
-                  <p className='text-xs text-muted-foreground'>
-                    Define the query, target, and predictors used for training.
-                  </p>
-                </div>
-                <div className='flex flex-col gap-4'>
-                  <div className='flex min-w-0 flex-col gap-2'>
-                    <Label htmlFor='training-sql'>Training SQL Query</Label>
-                    <Textarea
-                      id='training-sql'
-                      placeholder='SELECT feature1, feature2, target_column FROM my_table WHERE ...'
-                      value={trainForm.training_sql}
-                      onChange={(e) =>
-                        setTrainForm((f) => ({
-                          ...f,
-                          training_sql: e.target.value,
-                        }))
-                      }
-                      rows={5}
-                      className='min-h-32 font-mono text-xs leading-relaxed'
-                    />
-                    <p className='text-xs text-muted-foreground'>
-                      Must return the target column and all feature columns.
-                    </p>
-                  </div>
-
-                  <div className='grid gap-4 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)_minmax(8rem,0.7fr)]'>
-                    <div className='flex min-w-0 flex-col gap-2'>
-                      <Label htmlFor='target-column'>Target column</Label>
-                      <Input
-                        id='target-column'
-                        placeholder='e.g. churned'
-                        value={trainForm.target_column}
-                        onChange={(e) =>
-                          setTrainForm((f) => ({
-                            ...f,
-                            target_column: e.target.value,
-                          }))
-                        }
-                      />
-                      <p className='text-xs text-muted-foreground'>
-                        Column to predict.
-                      </p>
-                    </div>
-                    <div className='flex min-w-0 flex-col gap-2'>
-                      <Label htmlFor='feature-columns'>
-                        Feature Columns (optional)
-                      </Label>
-                      <Input
-                        id='feature-columns'
-                        placeholder='e.g. age, tenure, usage'
-                        value={trainForm.feature_columns}
-                        onChange={(e) =>
-                          setTrainForm((f) => ({
-                            ...f,
-                            feature_columns: e.target.value,
-                          }))
-                        }
-                      />
-                      <p className='text-xs text-muted-foreground'>
-                        Comma-separated. Empty uses all columns except target.
-                      </p>
-                    </div>
-                    <div className='flex min-w-0 flex-col gap-2'>
-                      <Label htmlFor='test-size'>Test size</Label>
-                      <Input
-                        id='test-size'
-                        type='number'
-                        min={0}
-                        max={0.99}
-                        step={0.05}
-                        value={trainForm.test_size}
-                        onChange={(e) =>
-                          setTrainForm((f) => ({
-                            ...f,
-                            test_size: e.target.value,
-                          }))
-                        }
-                      />
-                      <p className='text-xs text-muted-foreground'>
-                        Fraction held out.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              <section className='flex flex-col gap-3'>
-                <div>
-                  <h3 className='text-sm font-medium'>Scale planning</h3>
-                  <p className='text-xs text-muted-foreground'>
-                    Scope the training database and optional tuning parameters.
-                  </p>
-                </div>
-                <div className='grid gap-4 md:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]'>
-                  <div className='flex min-w-0 flex-col gap-2'>
-                    <Label htmlFor='database-name'>Database (optional)</Label>
-                    <Input
-                      id='database-name'
-                      placeholder='e.g. analytics'
-                      value={trainForm.database_name}
-                      onChange={(e) =>
-                        setTrainForm((f) => ({
-                          ...f,
-                          database_name: e.target.value,
-                        }))
-                      }
-                    />
-                    <p className='text-xs text-muted-foreground'>
-                      Uses the current context when empty.
-                    </p>
-                  </div>
-                  <div className='flex min-w-0 flex-col gap-2'>
-                    <Label htmlFor='hyperparameters'>
-                      Hyperparameters (JSON, optional)
-                    </Label>
-                    <Textarea
-                      id='hyperparameters'
-                      placeholder='{"n_estimators": 100, "max_depth": 5}'
-                      value={trainForm.hyperparameters}
-                      onChange={(e) =>
-                        setTrainForm((f) => ({
-                          ...f,
-                          hyperparameters: e.target.value,
-                        }))
-                      }
-                      rows={3}
-                      className='min-h-20 font-mono text-xs leading-relaxed'
-                    />
-                  </div>
-                </div>
-              </section>
-            </div>
-          </div>
-          <Separator />
-          <DialogFooter className='px-6 pt-4 pb-6'>
-            <Button variant='outline' onClick={() => setTrainDialogOpen(false)}>
-              Cancel
+      {loading ? (
+        <SkeletonListRows label='Loading models' />
+      ) : loadError && models.length === 0 ? (
+        <EmptyState
+          variant='error'
+          icon={Brain}
+          title='Models did not load'
+          description={loadError}
+          action={
+            <Button variant='outline' onClick={() => fetchModels()}>
+              Try again
             </Button>
-            <Button onClick={handleTrainModel} disabled={submitting}>
-              {submitting && (
-                <Loader2 className='mr-2 size-3.5 animate-spin' />
-              )}
-              Train Model
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          }
+        />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          icon={Brain}
+          title={models.length === 0 ? 'No models trained yet' : 'No models match'}
+          description={
+            models.length === 0
+              ? 'Train a classification or regression model from a SQL query.'
+              : 'Clear the search or choose All to see every model.'
+          }
+          action={
+            models.length === 0 ? (
+              <Button variant='outline' onClick={() => setTrainOpen(true)}>
+                <Plus />
+                Train model
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <ListRows>
+          {filtered.map((model) => {
+            const metric = primaryMetric(model.latest_metrics)
+            const served = servedVersions.get(model.model_id)
+            const status = modelStatus(model.latest_status, !!served)
+            const training = isTraining(model.latest_status)
+            const version = served?.length ? Math.max(...served) : (model.latest_version ?? 1)
+            return (
+              <ListRow
+                key={model.model_id}
+                role='button'
+                tabIndex={0}
+                aria-label={`Open ${model.model_name}`}
+                onClick={() => setOpenModel(model)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    setOpenModel(model)
+                  }
+                }}
+                selected={openModel?.model_id === model.model_id}
+                tile={<IconTile icon={Brain} tone={toneFor(model.model_name)} />}
+                name={model.model_name}
+                description={`${modelTypeLabel(model.model_type)}${model.target_column ? ` · predicts ${model.target_column}` : ''}`}
+                chip={
+                  <ContextChip
+                    label='Version'
+                    value={`v${version} · ${training ? 'training' : algorithmLabel(model.algorithm).toLowerCase()}`}
+                  />
+                }
+                stats={[
+                  {
+                    label: metric ? metricLabel(metric.key) : 'Score',
+                    value: metric ? formatMetric(metric.value) : '—',
+                  },
+                  { label: 'Rows', value: compactNumber(model.training_rows) },
+                  { label: 'Features', value: model.feature_columns?.length ?? '—' },
+                ]}
+                end={
+                  <>
+                    <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant='ghost' size='icon-sm' aria-label={`More for ${model.model_name}`}>
+                          <MoreHorizontal />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align='end'>
+                        <DropdownMenuItem onClick={() => setOpenModel(model)}>
+                          <Eye />
+                          View versions
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem variant='destructive' onClick={() => setDeleteDialog(model)}>
+                          <Trash2 />
+                          Delete model
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </>
+                }
+              />
+            )
+          })}
+        </ListRows>
+      )}
 
-      {/* Model Detail Dialog */}
-      <Dialog
-        open={!!detailDialog}
-        onOpenChange={(open) => !open && setDetailDialog(null)}
-      >
-        <DialogContent className='max-w-lg'>
-          <DialogHeader>
-            <DialogTitle>{detailDialog?.model_name ?? 'Model'}</DialogTitle>
-            <DialogDescription>
-              Latest version, training data, and metrics
-            </DialogDescription>
-          </DialogHeader>
-          {detailDialog && (
-            <div className='space-y-3 py-2'>
-              <div className='grid grid-cols-2 gap-3 text-sm'>
-                <div>
-                  <span className='text-muted-foreground'>Model ID</span>
-                  <p className='font-mono text-xs'>{detailDialog.model_id}</p>
-                </div>
-                <div>
-                  <span className='text-muted-foreground'>Version</span>
-                  <p className='font-medium'>
-                    v{detailDialog.latest_version ?? 1}
-                  </p>
-                </div>
-                <div>
-                  <span className='text-muted-foreground'>Type</span>
-                  <p>
-                    {modelTypeLabel(detailDialog.model_type)}
-                  </p>
-                </div>
-                <div>
-                  <span className='text-muted-foreground'>Algorithm</span>
-                  <p>
-                    {getAlgorithmLabel(detailDialog.algorithm ?? 'auto')}
-                  </p>
-                </div>
-                <div>
-                  <span className='text-muted-foreground'>Target column</span>
-                  <p className='font-mono text-xs'>
-                    {detailDialog.target_column ?? '—'}
-                  </p>
-                </div>
-                <div>
-                  <span className='text-muted-foreground'>Training rows</span>
-                  <p className='font-mono text-xs'>
-                    {detailDialog.training_rows?.toLocaleString() ?? '—'}
-                  </p>
-                </div>
-                <div>
-                  <span className='text-muted-foreground'>Created by</span>
-                  <p className='text-xs'>{detailDialog.created_by ?? '—'}</p>
-                </div>
-                <div>
-                  <span className='text-muted-foreground'>Created</span>
-                  <p className='text-xs'>
-                    {detailDialog.created_at
-                      ? new Date(detailDialog.created_at).toLocaleString()
-                      : '—'}
-                  </p>
-                </div>
-              </div>
+      <TrainModelDialog
+        open={trainOpen}
+        onOpenChange={setTrainOpen}
+        models={models}
+        onTrained={fetchModels}
+      />
 
-              {detailDialog.feature_columns &&
-                detailDialog.feature_columns.length > 0 && (
-                  <div>
-                    <span className='text-xs font-medium text-muted-foreground'>
-                      Feature columns ({detailDialog.feature_columns.length})
-                    </span>
-                    <div className='mt-1 flex flex-wrap gap-1'>
-                      {detailDialog.feature_columns.map((col) => (
-                        <Badge
-                          key={col}
-                          variant='outline'
-                          className='font-mono text-xs font-normal'
-                        >
-                          {col}
-                        </Badge>
-                      ))}
-                    </div>
-                  </div>
-                )}
+      <ModelDrawer
+        model={openModel}
+        aliases={aliases}
+        onOpenChange={(open) => !open && setOpenModel(null)}
+        onDeployed={fetchModels}
+      />
 
-              {detailDialog.latest_metrics &&
-                Object.keys(detailDialog.latest_metrics).length > 0 && (
-                  <div>
-                    <span className='text-xs font-medium text-muted-foreground'>
-                      Metrics
-                    </span>
-                    <div className='mt-1 grid grid-cols-2 gap-2 rounded-md border p-2'>
-                      {Object.entries(detailDialog.latest_metrics).map(
-                        ([key, value]) => (
-                          <div key={key} className='flex justify-between text-xs'>
-                            <span className='font-mono text-muted-foreground'>
-                              {key}
-                            </span>
-                            <span className='font-medium tabular-nums'>
-                              {formatMetricValue(key, value)}
-                            </span>
-                          </div>
-                        )
-                      )}
-                    </div>
-                  </div>
-                )}
-
-              {detailDialog.training_sql && (
-                <div>
-                  <span className='text-xs font-medium text-muted-foreground'>
-                    Training SQL
-                  </span>
-                  <pre className='mt-1 max-h-32 overflow-auto rounded-md border bg-muted p-2 font-mono text-xs'>
-                    {detailDialog.training_sql}
-                  </pre>
-                </div>
-              )}
-
-              {detailDialog.hyperparameters &&
-                Object.keys(detailDialog.hyperparameters).length > 0 && (
-                  <div>
-                    <span className='text-xs font-medium text-muted-foreground'>
-                      Hyperparameters
-                    </span>
-                    <pre className='mt-1 rounded-md border bg-muted p-2 font-mono text-xs'>
-                      {JSON.stringify(detailDialog.hyperparameters, null, 2)}
-                    </pre>
-                  </div>
-                )}
-            </div>
-          )}
-          <DialogFooter>
-            <Button variant='outline' onClick={() => setDetailDialog(null)}>
-              Close
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Delete Confirmation */}
-      <Dialog
-        open={!!deleteDialog}
-        onOpenChange={(open) => !open && setDeleteDialog(null)}
-      >
-        <DialogContent className='max-w-md'>
+      <Dialog open={!!deleteDialog} onOpenChange={(open) => !open && setDeleteDialog(null)}>
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>Delete model</DialogTitle>
             <DialogDescription>
-              Delete ML model &ldquo;{deleteDialog?.model_name}&rdquo;? This
-              will permanently remove the model and all its versions. Any
-              aliases pointing to this model will also be removed.
+              Delete {deleteDialog?.model_name} and all its versions? Aliases that point at it are removed too.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant='outline' onClick={() => setDeleteDialog(null)}>
+            <Button variant='ghost' onClick={() => setDeleteDialog(null)}>
               Cancel
             </Button>
-            <Button
-              variant='destructive'
-              onClick={handleDelete}
-              disabled={submitting}
-            >
-              {submitting && (
-                <Loader2 className='mr-2 size-3.5 animate-spin' />
-              )}
-              Delete
+            <Button variant='destructive' onClick={handleDelete} disabled={submitting}>
+              {submitting ? <Loader2 className='animate-spin' /> : null}
+              Delete model
             </Button>
           </DialogFooter>
         </DialogContent>

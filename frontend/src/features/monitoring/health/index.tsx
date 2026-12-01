@@ -1,24 +1,29 @@
-import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMemo } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { AlertCircle, RefreshCw } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import { RefreshBanner } from '@/components/ui/loading-overlay'
+import { StatusBadge } from '@/components/ui/status-badge'
 import {
-  AlertCircle,
-  AlertTriangle,
-  CheckCircle2,
-  ClipboardCheck,
-  Info,
-  RefreshCw,
-  ShieldAlert,
-  Siren,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/ui/empty-state";
-import { LoadingLines, RefreshBanner } from "@/components/ui/loading-overlay";
-import { MetricCard } from "@/components/ui/metric-card";
-import { PageHeader } from "@/components/ui/page-header";
-import { StatusBadge } from "@/components/ui/status-badge";
-import { cn } from "@/lib/utils";
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import {
-  FINDING_TONE,
+  Callout,
+  type CalloutTone,
+  LakeEmpty,
+  LakePage,
+  SectionHeading,
+  SkeletonRows,
+  StatsStrip,
+  TableCard,
+} from '../components/lake-kit'
+import {
   OVERALL_LABEL,
   OVERALL_TONE,
   VERDICT_TONE,
@@ -29,279 +34,240 @@ import {
   sortFindings,
   verdictLabel,
   type Alert,
-  type AlertSeverity,
-} from "./api";
+  type FindingStatus,
+} from './api'
 
-const SEVERITY_ICON: Record<AlertSeverity, typeof AlertCircle> = {
-  critical: Siren,
-  warning: AlertTriangle,
-  info: Info,
-};
-
-function AlertRow({ alert }: { alert: Alert }) {
-  const Icon = SEVERITY_ICON[alert.severity];
-  const tone =
-    alert.status === "firing"
-      ? alert.severity === "critical"
-        ? "danger"
-        : "warning"
-      : alert.status === "unknown"
-        ? "neutral"
-        : "success";
-
-  return (
-    <div className="flex items-start gap-3 px-5 py-3">
-      <Icon
-        className={cn(
-          "mt-0.5 size-4 shrink-0",
-          tone === "danger"
-            ? "text-destructive"
-            : tone === "warning"
-              ? "text-warning-strong"
-              : tone === "success"
-                ? "text-success-strong"
-                : "text-muted-foreground",
-        )}
-      />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium">{alert.title}</span>
-          <StatusBadge tone={tone} dot={alert.status === "firing"}>
-            {alert.status === "firing"
-              ? alert.severity
-              : alert.status === "unknown"
-                ? "no data"
-                : "ok"}
-          </StatusBadge>
-          <span className="text-xs text-muted-foreground">
-            {alert.category}
-          </span>
-        </div>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {alert.description}
-        </p>
-        <p className="mt-1 font-mono text-xs text-muted-foreground">
-          {alert.detail} · threshold {alert.threshold}
-        </p>
-      </div>
-    </div>
-  );
+const FINDING_CALLOUT: Record<FindingStatus, CalloutTone> = {
+  PASS: 'success',
+  NEEDS_CHANGE: 'warning',
+  BLOCKED: 'danger',
+  REVIEW: 'info',
 }
 
-function FindingRow({
-  category,
-  name,
-  status,
-  detail,
-}: {
-  category: string;
-  name: string;
-  status: keyof typeof FINDING_TONE;
-  detail: string;
-}) {
+const FINDING_LABEL: Record<FindingStatus, string> = {
+  PASS: 'Pass',
+  NEEDS_CHANGE: 'Needs change',
+  BLOCKED: 'Blocked',
+  REVIEW: 'Review',
+}
+
+function alertState(alert: Alert): {
+  tone: 'danger' | 'warning' | 'success' | 'neutral' | 'info'
+  label: string
+} {
+  if (alert.status === 'unknown') return { tone: 'neutral', label: 'No data' }
+  if (alert.status === 'ok') return { tone: 'success', label: 'OK' }
+  if (alert.severity === 'critical') return { tone: 'danger', label: 'Critical' }
+  if (alert.severity === 'warning') return { tone: 'warning', label: 'Warning' }
+  return { tone: 'info', label: 'Info' }
+}
+
+function formatNow(value: Alert['value']) {
+  if (value === null || value === undefined || value === '') return '—'
+  return String(value)
+}
+
+function AlertTable({ alerts }: { alerts: Alert[] }) {
   return (
-    <div className="flex items-start gap-3 px-5 py-3">
-      <StatusBadge tone={FINDING_TONE[status]} className="mt-0.5">
-        {status.replace("_", " ")}
-      </StatusBadge>
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium">{name}</span>
-          <span className="text-xs text-muted-foreground">{category}</span>
-        </div>
-        <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
-      </div>
-    </div>
-  );
+    <TableCard>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead className='ps-2.5'>Rule</TableHead>
+            <TableHead className='hidden w-[240px] md:table-cell'>Signal</TableHead>
+            <TableHead className='hidden w-[120px] sm:table-cell'>Threshold</TableHead>
+            <TableHead className='w-[100px] text-right'>Now</TableHead>
+            <TableHead className='w-[120px] pe-2.5'>State</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {alerts.map((alert) => {
+            const state = alertState(alert)
+            return (
+              <TableRow key={alert.id}>
+                <TableCell className='ps-2.5'>
+                  <span className='block truncate type-body-medium' title={alert.description}>
+                    {alert.title}
+                  </span>
+                </TableCell>
+                <TableCell className='hidden md:table-cell'>
+                  <span className='block truncate type-mono text-ink-secondary'>
+                    {alert.detail}
+                  </span>
+                </TableCell>
+                <TableCell className='hidden truncate sm:table-cell'>{alert.threshold}</TableCell>
+                <TableCell className='text-right tabular-nums'>
+                  {formatNow(alert.value)}
+                </TableCell>
+                <TableCell className='pe-2.5'>
+                  <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
+                </TableCell>
+              </TableRow>
+            )
+          })}
+        </TableBody>
+      </Table>
+    </TableCard>
+  )
 }
 
 export function MonitoringHealth() {
   const alertsQuery = useQuery({
-    queryKey: ["monitoring-alerts"],
+    queryKey: ['monitoring-alerts'],
     queryFn: fetchAlerts,
     refetchInterval: 30_000,
-  });
+  })
   const readinessQuery = useQuery({
-    queryKey: ["monitoring-readiness"],
+    queryKey: ['monitoring-readiness'],
     queryFn: fetchReadiness,
-  });
+  })
 
-  const alerts = useMemo(
-    () => sortAlerts(alertsQuery.data?.alerts ?? []),
-    [alertsQuery.data],
-  );
+  const alerts = useMemo(() => sortAlerts(alertsQuery.data?.alerts ?? []), [alertsQuery.data])
   const findings = useMemo(
     () => sortFindings(readinessQuery.data?.findings ?? []),
-    [readinessQuery.data],
-  );
+    [readinessQuery.data]
+  )
 
-  const summary = alertsQuery.data?.summary;
-  const firing = useMemo(() => firingAlerts(alerts), [alerts]);
+  const summary = alertsQuery.data?.summary
+  const firing = useMemo(() => firingAlerts(alerts), [alerts])
   // Each section shows its own first load; the banner is only for a refresh
   // over data already on screen.
-  const isFirstLoad = alertsQuery.isLoading || readinessQuery.isLoading;
-  const isFetching = alertsQuery.isFetching || readinessQuery.isFetching;
+  const isFirstLoad = alertsQuery.isLoading || readinessQuery.isLoading
+  const isFetching = alertsQuery.isFetching || readinessQuery.isFetching
 
   const refetchAll = () => {
-    void alertsQuery.refetch();
-    void readinessQuery.refetch();
-  };
+    void alertsQuery.refetch()
+    void readinessQuery.refetch()
+  }
 
   return (
-    <div className="relative flex flex-col gap-6">
-      {isFetching && !isFirstLoad ? <RefreshBanner label="Refreshing" /> : null}
-      <PageHeader
-        title="Production Health"
-        description="Live alert rules and a read-only production readiness audit for this cluster."
-        actions={
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={refetchAll}
-            disabled={isFetching}
-          >
-            <RefreshCw className={cn("size-4", isFetching && "animate-spin")} />
-            Refresh
-          </Button>
-        }
-      />
+    <LakePage
+      title='Production Health'
+      description='Alert rules and the production readiness audit.'
+      badge={
+        summary ? (
+          <StatusBadge tone={OVERALL_TONE[summary.overall]} aria-label='Overall health'>
+            {OVERALL_LABEL[summary.overall]}
+          </StatusBadge>
+        ) : null
+      }
+      actions={
+        <Button variant='outline' onClick={refetchAll} disabled={isFetching}>
+          <RefreshCw className={cn(isFetching && 'animate-spin')} />
+          Refresh
+        </Button>
+      }
+      bodyClassName='relative'
+    >
+      {isFetching && !isFirstLoad ? <RefreshBanner label='Refreshing' /> : null}
 
       {alertsQuery.isLoading ? (
-        <LoadingLines rows={4} aria-label="Loading alert rules" />
+        <TableCard>
+          <SkeletonRows rows={4} label='Loading alert rules' />
+        </TableCard>
       ) : alertsQuery.isError ? (
-        <EmptyState
-          variant="error"
-          icon={AlertCircle}
-          title="Could not load alert rules"
-          description="The engine did not answer the alert probes. The cluster may still be serving queries."
-          action={
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void alertsQuery.refetch()}
-            >
-              Retry
-            </Button>
-          }
-        />
-      ) : (
-        <>
-          <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <MetricCard
-              weight="compact"
-              label="Overall"
-              value={
-                <StatusBadge
-                  tone={OVERALL_TONE[summary?.overall ?? "unavailable"]}
-                  dot={summary?.overall === "critical"}
-                >
-                  {OVERALL_LABEL[summary?.overall ?? "unavailable"]}
-                </StatusBadge>
-              }
-              icon={ShieldAlert}
-            />
-            <MetricCard
-              weight="compact"
-              label="Critical alerts"
-              value={summary?.counts.critical ?? 0}
-              icon={Siren}
-            />
-            <MetricCard
-              weight="compact"
-              label="Warnings"
-              value={summary?.counts.warning ?? 0}
-              icon={AlertTriangle}
-            />
-            <MetricCard
-              weight="compact"
-              label="No data"
-              value={summary?.unknown ?? 0}
-              icon={Info}
-            />
-          </section>
-
-          <section className="rounded-xl border border-surface-border bg-surface-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-border px-5 py-3">
-              <h3 className="text-sm font-medium">Alert rules</h3>
-              <span className="text-xs text-muted-foreground">
-                {firing.length} firing of {alerts.length}
-              </span>
-            </div>
-            <div className="divide-y divide-border">
-              {alerts.map((alert) => (
-                <AlertRow key={alert.id} alert={alert} />
-              ))}
-            </div>
-          </section>
-        </>
-      )}
-
-      <section
-        aria-label="Production readiness audit"
-        className="rounded-xl border border-surface-border bg-surface-2"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-border px-5 py-3">
-          <div className="flex items-center gap-2">
-            <ClipboardCheck className="size-4 text-muted-foreground" />
-            <h3 className="text-sm font-medium">Production readiness audit</h3>
-          </div>
-          {readinessQuery.data ? (
-            <StatusBadge
-              tone={VERDICT_TONE[readinessQuery.data.result] ?? "neutral"}
-            >
-              {verdictLabel(readinessQuery.data.result)}
-            </StatusBadge>
-          ) : null}
-        </div>
-        {readinessQuery.isLoading ? (
-          <LoadingLines
-            rows={4}
-            className="px-5 py-3"
-            aria-label="Loading readiness audit"
-          />
-        ) : readinessQuery.isError ? (
-          <EmptyState
-            variant="error"
+        <TableCard>
+          <LakeEmpty
             icon={AlertCircle}
-            className="m-5"
-            title="Could not load the readiness audit"
-            description="The engine did not answer the readiness probes. The cluster may still be serving queries."
+            title='Could not load alert rules'
+            description='The engine did not answer the alert probes. The cluster may still be serving queries.'
             action={
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void readinessQuery.refetch()}
-              >
+              <Button variant='outline' onClick={() => void alertsQuery.refetch()}>
                 Retry
               </Button>
             }
           />
+        </TableCard>
+      ) : (
+        <>
+          <StatsStrip
+            items={[
+              {
+                label: 'Critical',
+                value: summary?.counts.critical ?? 0,
+                tone: (summary?.counts.critical ?? 0) > 0 ? 'danger' : undefined,
+              },
+              {
+                label: 'Warnings',
+                value: summary?.counts.warning ?? 0,
+                tone: (summary?.counts.warning ?? 0) > 0 ? 'warning' : undefined,
+              },
+              { label: 'No data', value: summary?.unknown ?? 0 },
+              { label: 'Rules', value: alerts.length },
+            ]}
+          />
+          <section aria-label='Alert rules' className='flex flex-col gap-3'>
+            <SectionHeading
+              title='Alert rules'
+              count={alerts.length}
+              right={
+                <span className='sr-only'>{firing.length} firing</span>
+              }
+            />
+            {alerts.length > 0 ? (
+              <AlertTable alerts={alerts} />
+            ) : (
+              <TableCard>
+                <LakeEmpty title='No alert rules' description='The engine reported no alert rules.' />
+              </TableCard>
+            )}
+          </section>
+        </>
+      )}
+
+      <section aria-label='Production readiness audit' className='flex flex-col gap-3'>
+        <SectionHeading
+          title='Readiness audit'
+          description='Read only.'
+          right={
+            readinessQuery.data ? (
+              <StatusBadge tone={VERDICT_TONE[readinessQuery.data.result] ?? 'neutral'}>
+                {verdictLabel(readinessQuery.data.result)}
+              </StatusBadge>
+            ) : null
+          }
+        />
+        {readinessQuery.isLoading ? (
+          <SkeletonRows rows={3} height={40} label='Loading readiness audit' />
+        ) : readinessQuery.isError ? (
+          <Callout
+            tone='danger'
+            title='Could not load the readiness audit'
+            action={
+              <Button variant='outline' onClick={() => void readinessQuery.refetch()}>
+                Retry
+              </Button>
+            }
+          >
+            The engine did not answer the readiness probes. The cluster may still be serving
+            queries.
+          </Callout>
+        ) : findings.length === 0 ? (
+          <p className='type-caption text-muted-foreground'>The audit returned no findings.</p>
         ) : (
-          <>
-            <div className="divide-y divide-border">
-              {findings.map((finding, index) => (
-                <FindingRow
-                  key={`${finding.category}-${finding.name}-${index}`}
-                  category={finding.category}
-                  name={finding.name}
-                  status={finding.status}
-                  detail={finding.detail}
-                />
-              ))}
-            </div>
-            {findings.length > 0 ? (
-              <div className="flex items-start gap-2 border-t border-surface-border px-5 py-3 text-xs text-muted-foreground">
-                <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
-                <span>
-                  This audit is read-only. REVIEW findings are gates Nova cannot
-                  prove from inside the engine (backup restore, failure domains,
-                  alert delivery) and must be verified separately.
+          <div className='flex flex-col gap-2'>
+            {findings.map((finding, index) => (
+              <Callout
+                key={`${finding.category}-${finding.name}-${index}`}
+                tone={FINDING_CALLOUT[finding.status]}
+                role='group'
+              >
+                <span className='flex flex-wrap items-baseline gap-x-2'>
+                  <span className='text-foreground'>{finding.name}</span>
+                  <span>{finding.detail}</span>
+                  <span className='type-caption text-muted-foreground'>
+                    {FINDING_LABEL[finding.status]} · {finding.category}
+                  </span>
                 </span>
-              </div>
-            ) : null}
-          </>
+              </Callout>
+            ))}
+            <p className='type-caption text-muted-foreground'>
+              Review gates are things LakeSpace cannot prove from inside the engine, such as
+              backup restore, failure domains and alert delivery. Check them separately.
+            </p>
+          </div>
         )}
       </section>
-    </div>
-  );
+    </LakePage>
+  )
 }

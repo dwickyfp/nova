@@ -4,7 +4,7 @@ import { userEvent } from "vitest/browser";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@/styles/index.css";
 import { ApiError } from "@/lib/api-client";
-import { StudioTabs } from "../studio-tabs";
+import { StudioTabSwitch } from "../studio-tabs";
 import { AddToDatavizButton } from "./add-to-dataviz";
 
 const dataviz = vi.hoisted(() => ({ check: vi.fn(), dashboards: vi.fn(), publish: vi.fn() }));
@@ -37,7 +37,7 @@ const SUPPORTED = {
 describe("Studio's workspace tabs", () => {
   it("is one tab list that arrow keys move through", async () => {
     const onSelect = vi.fn();
-    const screen = await render(<StudioTabs tab="agent" onSelect={onSelect} />);
+    const screen = await render(<StudioTabSwitch tab="agent" onSelect={onSelect} />);
     const agent = screen.getByRole("tab", { name: "Agent" });
     await expect.element(agent).toHaveAttribute("aria-selected", "true");
     await expect.element(screen.getByRole("tab", { name: "Dataviz" })).toHaveAttribute("tabindex", "-1");
@@ -46,22 +46,19 @@ describe("Studio's workspace tabs", () => {
     expect(onSelect).toHaveBeenLastCalledWith("dataviz");
   });
 
-  it.each([
-    [700, false],
-    [1200, true],
-  ])("takes its own row above a page header in a %ipx Studio pane (floats: %s)", async (width, floats) => {
+  it("is the SPEC segmented control: a 26 px track with 22 px segments, in the flow of the top bar", async () => {
     const screen = await render(
-      <main className="@container/studio relative flex h-96 flex-col" style={{ width }}>
-        <StudioTabs tab="agent" onSelect={vi.fn()} reserveRow />
-        <header className="flex h-14 shrink-0 items-center justify-center">
-          <button type="button">Edit chart</button>
-        </header>
-      </main>,
+      <header className="flex h-11 items-center gap-2">
+        <span>Dashboards</span>
+        <StudioTabSwitch tab="dataviz" onSelect={vi.fn()} />
+      </header>,
     );
-    const tabs = screen.getByRole("tablist").element().getBoundingClientRect();
-    const button = screen.getByRole("button", { name: "Edit chart" }).element().getBoundingClientRect();
-    if (floats) expect(button.top).toBeLessThan(tabs.bottom);
-    else expect(tabs.bottom).toBeLessThanOrEqual(button.top);
+    const track = screen.getByRole("tablist").element() as HTMLElement;
+    expect(track.getBoundingClientRect().height).toBe(26);
+    expect(getComputedStyle(track).position).toBe("static");
+    const dataviz = screen.getByRole("tab", { name: "Dataviz" }).element().getBoundingClientRect();
+    expect(dataviz.height).toBe(22);
+    await expect.element(screen.getByRole("tab", { name: "Dataviz" })).toHaveAttribute("aria-selected", "true");
   });
 });
 
@@ -148,9 +145,9 @@ describe("the Dataviz assistant composer", () => {
       agent: DATAVIZ_ASSISTANT, agents: [DATAVIZ_ASSISTANT], onSelectAgent: () => {},
     };
     const panel = await render(<Composer {...props} agentPicker={false} />);
-    expect(panel.container.textContent).not.toContain("Nova Dataviz assistant");
+    expect(panel.container.textContent).not.toContain("Astro for dashboards");
     await panel.unmount();
     const agentTab = await render(<Composer {...props} />);
-    await expect.element(agentTab.getByText("Nova Dataviz assistant")).toBeVisible();
+    await expect.element(agentTab.getByText("Astro for dashboards")).toBeVisible();
   });
 });

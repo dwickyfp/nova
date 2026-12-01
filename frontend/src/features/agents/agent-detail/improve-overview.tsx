@@ -169,7 +169,7 @@ export function ImproveOverview({
   return (
     <section aria-labelledby="improve-overview-heading" className="max-w-3xl space-y-6">
       <div className="space-y-1">
-        <h2 id="improve-overview-heading" className="text-base font-medium">
+        <h2 id="improve-overview-heading" className="type-title-section">
           Make this agent better
         </h2>
         <p className="text-sm text-muted-foreground">

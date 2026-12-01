@@ -5,6 +5,7 @@ import {
   buildTaskFlow,
   NODE_HEIGHT,
   NODE_WIDTH,
+  V_GAP,
   taskFlowViewport,
 } from "./task-flow-layout";
 
@@ -33,44 +34,46 @@ function edge(
 }
 
 describe("buildTaskFlow", () => {
-  it("places a child one column to the right of its parent", () => {
+  it("places a child one row below its parent", () => {
     const { nodes } = buildTaskFlow([node("a"), node("b")], [edge("a", "b")]);
 
     const a = nodes.find((n) => n.id === "a")!;
     const b = nodes.find((n) => n.id === "b")!;
-    expect(a.position.x).toBe(0);
-    expect(b.position.x).toBe(NODE_WIDTH + 72);
-    expect(a.position.y).toBe(b.position.y);
+    expect(a.position.y).toBe(0);
+    expect(b.position.y).toBe(NODE_HEIGHT + V_GAP);
+    expect(a.position.x).toBe(b.position.x);
   });
 
   it("ranks a diamond by depth, not insertion order", () => {
-    // a -> b -> d, a -> c -> d: d must sit right of both b and c.
+    // a -> b -> d, a -> c -> d: d must sit below both b and c.
     const { nodes } = buildTaskFlow(
       [node("d"), node("a"), node("b"), node("c")],
       [edge("a", "b"), edge("a", "c"), edge("b", "d"), edge("c", "d")],
     );
 
     const rankOf = (name: string) =>
-      nodes.find((n) => n.id === name)!.position.x;
+      nodes.find((n) => n.id === name)!.position.y;
     expect(rankOf("a")).toBe(0);
     expect(rankOf("b")).toBe(rankOf("c"));
     expect(rankOf("d")).toBeGreaterThan(rankOf("b"));
   });
 
-  it("stacks siblings in separate rows", () => {
+  it("places siblings side by side in separate columns", () => {
     const { nodes } = buildTaskFlow(
       [node("a"), node("b"), node("c")],
       [edge("a", "b"), edge("a", "c")],
     );
 
-    const ys = ["b", "c"].map(
-      (name) => nodes.find((n) => n.id === name)!.position.y,
+    const xs = ["b", "c"].map(
+      (name) => nodes.find((n) => n.id === name)!.position.x,
     );
-    expect(new Set(ys).size).toBe(2);
-    expect(Math.abs(ys[0] - ys[1])).toBeGreaterThanOrEqual(NODE_HEIGHT);
+    expect(new Set(xs).size).toBe(2);
+    expect(Math.abs(xs[0] - xs[1])).toBeGreaterThanOrEqual(NODE_WIDTH);
+    // The row is centred under its parent.
+    expect(xs[0] + xs[1]).toBe(0);
   });
 
-  it("renders a finalizer to the right of its target without ranking the target", () => {
+  it("renders a finalizer below its target without ranking the target", () => {
     const { nodes, edges } = buildTaskFlow(
       [node("a"), node("f", { is_finalizer: true })],
       [edge("a", "f", "finalize")],
@@ -78,15 +81,15 @@ describe("buildTaskFlow", () => {
 
     const a = nodes.find((n) => n.id === "a")!;
     const f = nodes.find((n) => n.id === "f")!;
-    expect(a.position.x).toBe(0);
-    expect(f.position.x).toBeGreaterThan(a.position.x);
+    expect(a.position.y).toBe(0);
+    expect(f.position.y).toBeGreaterThan(a.position.y);
     expect(f.data.isFinalizer).toBe(true);
 
     const finalizerEdge = edges.find(
       (e) => e.source === "a" && e.target === "f",
     )!;
     expect(finalizerEdge.style?.strokeDasharray).toBeTruthy();
-    expect(finalizerEdge.label).toBe("FINALIZE");
+    expect(finalizerEdge.label).toBe("Finalize");
   });
 
   it("does not rank a downstream task behind a finalizer edge", () => {
@@ -98,9 +101,9 @@ describe("buildTaskFlow", () => {
     );
 
     const rankOf = (name: string) =>
-      nodes.find((n) => n.id === name)!.position.x;
-    expect(rankOf("b")).toBe(NODE_WIDTH + 72);
-    expect(rankOf("f")).toBe(NODE_WIDTH + 72);
+      nodes.find((n) => n.id === name)!.position.y;
+    expect(rankOf("b")).toBe(NODE_HEIGHT + V_GAP);
+    expect(rankOf("f")).toBe(NODE_HEIGHT + V_GAP);
   });
 
   it("terminates on a cycle instead of overflowing the stack", () => {

@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  AlertCircle,
-  BadgeCheck,
-  CheckCircle2,
   Loader2,
   MoreHorizontal,
   Pencil,
@@ -10,14 +7,25 @@ import {
   RefreshCw,
   Trash2,
   SquareFunction,
-  XCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
-  SimpleTableToolbar,
-  SimpleTableViewport,
-} from '@/components/data-table/simple-table-controls'
-import { Badge } from '@/components/ui/badge'
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import {
+  LakeEmpty,
+  Segmented,
+  SkeletonRows,
+  TableCard,
+  Toolbar,
+  ToolbarSearch,
+  ToolbarSpacer,
+} from '@/features/monitoring/components/lake-kit'
 import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/components/ui/status-badge'
 import {
@@ -404,301 +412,198 @@ export function FunctionsTab() {
 
   // ── Render ────────────────────────────────────────────────────
 
-  const typeFilterOptions = useMemo(
-    () => FUNCTION_TYPES.map((ft) => ft.label),
-    []
-  )
 
   return (
-    <div className='space-y-4'>
-      {/* UDF Status Summary Bar */}
-      <div className='flex items-center gap-3 rounded-lg border bg-card p-3'>
-        <div className='flex items-center gap-2'>
-          <SquareFunction className='size-4 text-muted-foreground' />
-          <span className='text-sm font-medium'>UDF Registration</span>
+    <div className='flex flex-col gap-4'>
+      <div className='flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface px-4 py-3'>
+        <div className='flex min-w-0 flex-col'>
+          <span className='type-body-medium text-foreground'>SQL function registration</span>
+          <span className='type-caption text-muted-foreground'>
+            {registeredCount} of {totalUDFCount} registered
+            {failedCount > 0 ? ` · ${failedCount} failed` : ''}
+          </span>
         </div>
-        <div className='flex items-center gap-2'>
-          <Badge variant='secondary' className='gap-1 font-mono text-xs'>
-            <BadgeCheck className='size-3 text-success-strong' />
-            {registeredCount}/{totalUDFCount} registered
-          </Badge>
-          {failedCount > 0 && (
-            <Badge
-              variant='destructive'
-              className='gap-1 font-mono text-xs'
-            >
-              <AlertCircle className='size-3' />
-              {failedCount} failed
-            </Badge>
-          )}
-        </div>
-        <div className='ml-auto flex items-center gap-2'>
-          <Button
-            variant='outline'
-            size='sm'
-            className='h-7 gap-1.5 text-xs'
-            onClick={() => setShowUdfStatus(!showUdfStatus)}
-          >
-            {showUdfStatus ? 'Hide Details' : 'Show Details'}
+        {failedCount > 0 ? <StatusBadge tone='danger'>{failedCount} failed</StatusBadge> : null}
+        <div className='ms-auto flex items-center gap-2'>
+          <Button variant='ghost' onClick={() => setShowUdfStatus(!showUdfStatus)}>
+            {showUdfStatus ? 'Hide details' : 'Show details'}
           </Button>
-          <Button
-            variant='outline'
-            size='sm'
-            className='h-7 gap-1.5 text-xs'
-            onClick={handleRegisterUDFs}
-            disabled={registering}
-          >
-            {registering ? (
-              <Loader2 className='size-3 animate-spin' />
-            ) : (
-              <RefreshCw className='size-3' />
-            )}
-            Register All UDFs
+          <Button variant='outline' onClick={handleRegisterUDFs} disabled={registering}>
+            {registering ? <Loader2 className='animate-spin' /> : <RefreshCw />}
+            Register all
           </Button>
         </div>
       </div>
 
-      {/* UDF Status Details (expandable) */}
       {showUdfStatus && udfStatuses.length > 0 && (
-        <div className='rounded-lg border bg-card'>
-          <div className='border-b px-4 py-2'>
-            <span className='text-xs font-medium text-muted-foreground'>
-              UDF status
-            </span>
-          </div>
-          <div className='divide-y'>
-            {udfStatuses.map((status) => (
-              <div
-                key={status.function_name}
-                className='flex items-center gap-3 px-4 py-2.5 text-sm'
-              >
-                {status.registered ? (
-                  <CheckCircle2 className='size-3.5 shrink-0 text-success-strong' />
-                ) : (
-                  <XCircle className='size-3.5 shrink-0 text-destructive' />
-                )}
-                <span className='font-mono text-xs font-medium'>
-                  {status.function_name}
-                </span>
-                <span className='text-xs text-muted-foreground'>
-                  {getFunctionTypeLabel(status.function_type)}
-                </span>
-                {status.provider_name && (
-                  <span className='text-xs text-muted-foreground'>
-                    {status.provider_name}
-                    {status.model_name ? ` → ${status.model_name}` : ''}
-                  </span>
-                )}
-                {!status.registered && status.error && (
-                  <span className='ml-auto truncate text-xs text-destructive'>
-                    {status.error}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
+        <TableCard>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className='ps-2.5'>Function</TableHead>
+                <TableHead className='w-[140px]'>Type</TableHead>
+                <TableHead className='hidden md:table-cell'>Provider and model</TableHead>
+                <TableHead className='w-[120px] pe-2.5'>State</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {udfStatuses.map((status) => (
+                <TableRow key={status.function_name}>
+                  <TableCell className='ps-2.5'>
+                    <span className='type-mono'>{status.function_name}</span>
+                  </TableCell>
+                  <TableCell>{getFunctionTypeLabel(status.function_type)}</TableCell>
+                  <TableCell className='hidden max-w-0 md:table-cell'>
+                    <span className='block truncate text-ink-secondary'>
+                      {status.provider_name
+                        ? `${status.provider_name}${status.model_name ? ` · ${status.model_name}` : ''}`
+                        : '—'}
+                    </span>
+                  </TableCell>
+                  <TableCell className='pe-2.5'>
+                    <StatusBadge
+                      tone={status.registered ? 'success' : 'danger'}
+                      title={!status.registered ? (status.error ?? undefined) : undefined}
+                    >
+                      {status.registered ? 'Registered' : 'Failed'}
+                    </StatusBadge>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableCard>
       )}
 
-      {/* Filters */}
-      <SimpleTableToolbar
-        search={search}
-        onSearchChange={(value) => {
-          setSearch(value)
-        }}
-        searchPlaceholder='Search functions'
-        resultLabel={`${filtered.length} alias${filtered.length !== 1 ? 'es' : ''}`}
-        filters={[
-          {
-            label: 'Function Type',
-            value:
-              typeFilter &&
-              FUNCTION_TYPES.find((ft) => ft.value === typeFilter)?.label
-                ? FUNCTION_TYPES.find((ft) => ft.value === typeFilter)!.label
-                : '',
-            options: typeFilterOptions,
-            onChange: (label) => {
-              const ft = FUNCTION_TYPES.find((f) => f.label === label)
-              setTypeFilter(ft?.value ?? '')
-            },
-          },
-        ]}
-      />
-
-      {/* Toolbar action */}
-      <div className='flex justify-end'>
-        <Button size='sm' className='gap-1.5' onClick={openCreateAliasDialog}>
-          <Plus className='size-3.5' />
-          Add Function Alias
+      <Toolbar>
+        <ToolbarSearch value={search} onChange={setSearch} placeholder='Search functions' />
+        <Segmented
+          label='Function type'
+          items={[
+            { value: '', label: 'All' },
+            ...FUNCTION_TYPES.map((ft) => ({ value: ft.value, label: ft.label })),
+          ]}
+          value={typeFilter}
+          onChange={setTypeFilter}
+        />
+        <ToolbarSpacer />
+        <span className='type-caption text-muted-foreground'>
+          {filtered.length} {filtered.length === 1 ? 'alias' : 'aliases'}
+        </span>
+        <Button variant='outline' onClick={openCreateAliasDialog}>
+          <Plus />
+          Add function alias
         </Button>
-      </div>
+      </Toolbar>
 
-      {/* Table */}
-      <SimpleTableViewport>
-        <table className='w-full text-sm'>
-          <thead>
-            <tr>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                SQL Function
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Type
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Alias Name
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Provider
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Model
-              </th>
-              <th className='px-4 py-3 text-center text-xs font-medium text-muted-foreground'>
-                Default
-              </th>
-              <th className='px-4 py-3 text-center text-xs font-medium text-muted-foreground'>
-                UDF Status
-              </th>
-              <th className='px-4 py-3 text-right text-xs font-medium text-muted-foreground'>
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading && (
-              <tr>
-                <td colSpan={8} className='px-4 py-12 text-center'>
-                  <Loader2 className='mx-auto size-5 animate-spin text-muted-foreground' />
-                </td>
-              </tr>
-            )}
-
-            {!loading && filtered.length === 0 && (
-              <tr>
-                <td colSpan={8} className='px-4 py-12 text-center'>
-                  <SquareFunction className='mx-auto mb-3 size-8 text-muted-foreground' />
-                  <p className='text-sm text-muted-foreground'>
-                    No function aliases configured yet.
-                  </p>
-                  <p className='mt-1 text-xs text-muted-foreground'>
-                    Create aliases to map SQL functions like AI_COMPLETE,
-                    AI_SENTIMENT to specific LLM providers and models.
-                  </p>
-                  <Button
-                    variant='outline'
-                    size='sm'
-                    className='mt-3 gap-1.5'
-                    onClick={openCreateAliasDialog}
-                  >
-                    <Plus className='size-3.5' />
-                    Create your first alias
-                  </Button>
-                </td>
-              </tr>
-            )}
-
-            {!loading &&
-              filtered.map((alias) => {
+      <TableCard>
+        {loading ? (
+          <SkeletonRows rows={4} label='Loading function aliases' />
+        ) : filtered.length === 0 ? (
+          <LakeEmpty
+            icon={SquareFunction}
+            title='No function aliases yet'
+            description='Map SQL functions such as AI_COMPLETE to a provider and model.'
+            action={
+              <Button variant='outline' onClick={openCreateAliasDialog}>
+                <Plus />
+                Create your first alias
+              </Button>
+            }
+          />
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className='ps-2.5'>SQL function</TableHead>
+                <TableHead className='hidden w-[120px] lg:table-cell'>Type</TableHead>
+                <TableHead>Alias</TableHead>
+                <TableHead className='hidden md:table-cell'>Provider</TableHead>
+                <TableHead className='hidden lg:table-cell'>Model</TableHead>
+                <TableHead className='w-[90px]'>Default</TableHead>
+                <TableHead className='w-[110px]'>Registration</TableHead>
+                <TableHead className='w-[52px] pe-2.5'>
+                  <span className='sr-only'>Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filtered.map((alias) => {
                 const udfStatus = udfStatusMap.get(alias.function_type)
                 const isRegistered = udfStatus?.registered ?? false
                 return (
-                  <tr
-                    key={alias.id}
-                    className={cn(
-                      'border-b border-border transition-colors hover:bg-muted/50',
-                      !alias.is_active && 'opacity-50'
-                    )}
-                  >
-                    <td className='px-4 py-3'>
-                      <span className='font-mono text-xs font-medium'>
-                        {getUDFName(alias.function_type)}
-                      </span>
-                    </td>
-                    <td className='px-4 py-3'>
-                      <span className='text-muted-foreground'>
-                        {getFunctionTypeLabel(alias.function_type)}
-                      </span>
-                    </td>
-                    <td className='px-4 py-3'>
-                      <span className='font-medium'>{alias.alias_name}</span>
-                    </td>
-                    <td className='px-4 py-3'>
-                      <span className='text-xs text-muted-foreground'>
+                  <TableRow key={alias.id} className={cn(!alias.is_active && 'opacity-50')}>
+                    <TableCell className='ps-2.5'>
+                      <span className='type-mono'>{getUDFName(alias.function_type)}</span>
+                    </TableCell>
+                    <TableCell className='hidden text-ink-secondary lg:table-cell'>
+                      {getFunctionTypeLabel(alias.function_type)}
+                    </TableCell>
+                    <TableCell className='max-w-0'>
+                      <span className='block truncate'>{alias.alias_name}</span>
+                    </TableCell>
+                    <TableCell className='hidden max-w-0 md:table-cell'>
+                      <span className='block truncate text-ink-secondary'>
                         {alias.provider_name ?? '—'}
                       </span>
-                    </td>
-                    <td className='px-4 py-3'>
-                      <span className='font-mono text-xs text-muted-foreground'>
+                    </TableCell>
+                    <TableCell className='hidden max-w-0 lg:table-cell'>
+                      <span className='block truncate type-mono text-ink-secondary'>
                         {alias.model_name ?? '—'}
                       </span>
-                    </td>
-                    <td className='px-4 py-3 text-center'>
+                    </TableCell>
+                    <TableCell>
                       {alias.is_default ? (
-                        <StatusBadge tone='primary'>Default</StatusBadge>
+                        <StatusBadge tone='info'>Default</StatusBadge>
                       ) : (
-                        <span className='text-xs text-muted-foreground'>—</span>
+                        <span className='text-muted-foreground'>—</span>
                       )}
-                    </td>
-                    <td className='px-4 py-3 text-center'>
+                    </TableCell>
+                    <TableCell>
                       {alias.is_default ? (
-                        isRegistered ? (
-                          <Badge
-                            variant='secondary'
-                            className='gap-1 border-success/25 bg-success/10 text-success-strong'
-                          >
-                            <CheckCircle2 className='size-3' />
-                            Registered
-                          </Badge>
-                        ) : (
-                          <Badge
-                            variant='secondary'
-                            className='gap-1 bg-destructive/10 text-destructive'
-                            title={udfStatus?.error ?? 'Not registered'}
-                          >
-                            <XCircle className='size-3' />
-                            Failed
-                          </Badge>
-                        )
+                        <StatusBadge
+                          tone={isRegistered ? 'success' : 'danger'}
+                          title={isRegistered ? undefined : (udfStatus?.error ?? 'Not registered')}
+                        >
+                          {isRegistered ? 'Registered' : 'Failed'}
+                        </StatusBadge>
                       ) : (
-                        <span className='text-xs text-muted-foreground'>—</span>
+                        <span className='text-muted-foreground'>—</span>
                       )}
-                    </td>
-                    <td className='px-4 py-3'>
-                      <div className='flex items-center justify-end'>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant='ghost'
-                              size='sm'
-                              className='h-7 w-7 p-0'
-                            >
-                              <MoreHorizontal className='size-4' />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align='end'>
-                            <DropdownMenuItem
-                              onClick={() => openEditAliasDialog(alias)}
-                            >
-                              <Pencil className='mr-2 size-3.5' />
-                              Edit Alias
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              className='text-destructive focus:text-destructive'
-                              onClick={() => setDeleteDialog(alias)}
-                            >
-                              <Trash2 className='mr-2 size-3.5' />
-                              Delete Alias
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </div>
-                    </td>
-                  </tr>
+                    </TableCell>
+                    <TableCell className='pe-2.5 text-right'>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            variant='ghost'
+                            size='icon-sm'
+                            aria-label={`Actions for ${alias.alias_name}`}
+                          >
+                            <MoreHorizontal />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align='end' className='rounded-lg'>
+                          <DropdownMenuItem onClick={() => openEditAliasDialog(alias)}>
+                            <Pencil />
+                            Edit alias
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            variant='destructive'
+                            onClick={() => setDeleteDialog(alias)}
+                          >
+                            <Trash2 />
+                            Delete alias
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </TableCell>
+                  </TableRow>
                 )
               })}
-          </tbody>
-        </table>
-      </SimpleTableViewport>
+            </TableBody>
+          </Table>
+        )}
+      </TableCard>
 
       {/* Alias Dialog (Create + Edit) */}
       <Dialog open={aliasDialogOpen} onOpenChange={setAliasDialogOpen}>
@@ -706,8 +611,8 @@ export function FunctionsTab() {
           <DialogHeader>
             <DialogTitle>
               {aliasEditMode === 'edit'
-                ? 'Edit Function Alias'
-                : 'Create Function Alias'}
+                ? 'Edit function alias'
+                : 'Create function alias'}
             </DialogTitle>
             <DialogDescription>
               {aliasEditMode === 'edit'
@@ -718,7 +623,7 @@ export function FunctionsTab() {
           <div className='space-y-4 py-2'>
             <div className='grid grid-cols-2 gap-4'>
               <div className='space-y-2'>
-                <Label htmlFor='alias-name'>Alias Name</Label>
+                <Label htmlFor='alias-name'>Alias name</Label>
                 <Input
                   id='alias-name'
                   placeholder='e.g. default_complete'
@@ -813,7 +718,7 @@ export function FunctionsTab() {
             </div>
 
             <div className='space-y-2'>
-              <Label htmlFor='alias-prompt'>System Prompt (optional)</Label>
+              <Label htmlFor='alias-prompt'>System prompt (optional)</Label>
               <Textarea
                 id='alias-prompt'
                 placeholder='Replaces the default system prompt'
@@ -831,7 +736,7 @@ export function FunctionsTab() {
 
             <div className='space-y-2'>
               <Label htmlFor='alias-params'>
-                Default Params (JSON, optional)
+                Default params (JSON, optional)
               </Label>
               <Input
                 id='alias-params'
@@ -872,7 +777,7 @@ export function FunctionsTab() {
               {submitting && (
                 <Loader2 className='mr-2 size-3.5 animate-spin' />
               )}
-              {aliasEditMode === 'edit' ? 'Save Changes' : 'Create Alias'}
+              {aliasEditMode === 'edit' ? 'Save changes' : 'Create alias'}
             </Button>
           </DialogFooter>
         </DialogContent>

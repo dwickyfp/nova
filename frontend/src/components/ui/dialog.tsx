@@ -37,7 +37,7 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot='dialog-overlay'
       className={cn(
-        'fixed inset-0 z-50 bg-black/50 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0',
+        'fixed inset-0 z-50 bg-[var(--scrim-dialog)] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0',
         className
       )}
       {...props}
@@ -49,17 +49,25 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  placement = 'center',
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
+  /** `top` anchors a tall dialog 56 px from the top, as the wizard frames do. */
+  placement?: 'center' | 'top'
 }) {
   return (
     <DialogPortal data-slot='dialog-portal'>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot='dialog-content'
+        // A dialog that sets its own zero padding lays out header and footer
+        // itself, so their full-bleed negative margins are switched off.
+        data-flush={/(^|\s)(p|px)-0(\s|$)/.test(className ?? '') || undefined}
         className={cn(
-          'fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg',
+          'group/dialog fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-3.5 overflow-hidden rounded-3xl border border-border bg-surface px-5 pb-[18px] shadow-xl duration-200 sm:max-w-[480px] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
+          placement === 'top' &&
+            'top-14 translate-y-0 data-[state=closed]:zoom-out-100 data-[state=open]:zoom-in-100',
           className
         )}
         {...props}
@@ -68,7 +76,7 @@ function DialogContent({
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot='dialog-close'
-            className="absolute inset-e-4 top-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+            className="absolute inset-e-3 top-4 inline-flex size-[22px] items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[13px]"
           >
             <XIcon />
             <span className='sr-only'>Close</span>
@@ -83,7 +91,11 @@ function DialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot='dialog-header'
-      className={cn('flex flex-col gap-2 text-center sm:text-start', className)}
+      className={cn(
+        // A visually hidden header keeps sr-only's zero padding and size.
+        !className?.includes('sr-only') && '-mx-5 flex flex-col gap-0.5 pt-4 pr-10 pl-5 text-start group-data-[flush]/dialog:mx-0',
+        className
+      )}
       {...props}
     />
   )
@@ -94,7 +106,7 @@ function DialogFooter({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot='dialog-footer'
       className={cn(
-        'flex flex-col-reverse gap-2 sm:flex-row sm:justify-end',
+        '-mx-5 -mb-[18px] mt-1 flex min-h-[52px] group-data-[flush]/dialog:mx-0 group-data-[flush]/dialog:mb-0 flex-col-reverse gap-2 border-t border-border py-3 pr-4 pl-5 sm:flex-row sm:items-center sm:justify-end sm:py-0',
         className
       )}
       {...props}
@@ -109,7 +121,7 @@ function DialogTitle({
   return (
     <DialogPrimitive.Title
       data-slot='dialog-title'
-      className={cn('text-lg leading-snug font-heading', className)}
+      className={cn('type-title-section text-foreground', className)}
       {...props}
     />
   )
@@ -122,7 +134,7 @@ function DialogDescription({
   return (
     <DialogPrimitive.Description
       data-slot='dialog-description'
-      className={cn('text-sm text-muted-foreground', className)}
+      className={cn('type-caption text-muted-foreground', className)}
       {...props}
     />
   )

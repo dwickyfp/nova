@@ -1,9 +1,11 @@
 import { memo, useMemo, useState } from 'react'
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
   Database,
-  FolderOpen,
-  LayoutGrid,
+  Info,
+  Layers,
   Search,
 } from 'lucide-react'
 import {
@@ -22,6 +24,8 @@ export type DatabaseSchemaSelectorProps = {
   selectedSchema: string
   onSelectDatabase: (database: string) => void
   onSelectSchema: (schema: string) => void
+  /** The active role: only what it can read is listed. */
+  role?: string
 }
 
 // Memoized: it sits in the editor toolbar, which re-renders on every keystroke.
@@ -32,140 +36,114 @@ export const DatabaseSchemaSelector = memo(function DatabaseSchemaSelector({
   selectedSchema,
   onSelectDatabase,
   onSelectSchema,
+  role,
 }: DatabaseSchemaSelectorProps) {
   const [open, setOpen] = useState(false)
-  const [dbSearch, setDbSearch] = useState('')
-  const [schemaSearch, setSchemaSearch] = useState('')
+  const [search, setSearch] = useState('')
 
-  const filteredDatabases = useMemo(() => {
-    if (!dbSearch) return databases
-    const q = dbSearch.toLowerCase()
-    return databases.filter((db) => db.toLowerCase().includes(q))
-  }, [databases, dbSearch])
+  const q = search.trim().toLowerCase()
+  const filteredDatabases = useMemo(
+    () => (q ? databases.filter((db) => db.toLowerCase().includes(q)) : databases),
+    [databases, q]
+  )
+  const filteredSchemas = useMemo(
+    () => (q ? schemas.filter((s) => s.name.toLowerCase().includes(q)) : schemas),
+    [schemas, q]
+  )
+  const label = selectedDatabase
+    ? `${selectedDatabase}${selectedSchema ? `.${selectedSchema}` : ''}`
+    : 'Choose a database'
 
-  const filteredSchemas = useMemo(() => {
-    if (!schemaSearch) return schemas
-    const q = schemaSearch.toLowerCase()
-    return schemas.filter((s) => s.name.toLowerCase().includes(q))
-  }, [schemas, schemaSearch])
+  const row = (active: boolean) =>
+    cn(
+      'flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left type-body outline-none transition-colors hover:bg-muted focus-visible:bg-muted',
+      active ? 'bg-selected type-body-medium text-foreground' : 'text-foreground'
+    )
 
   return (
-    <Popover open={open} onOpenChange={(v) => {
-      setOpen(v)
-      if (!v) {
-        setDbSearch('')
-        setSchemaSearch('')
-      }
-    }}>
+    <Popover
+      open={open}
+      onOpenChange={(v) => {
+        setOpen(v)
+        if (!v) setSearch('')
+      }}
+    >
       <PopoverTrigger asChild>
         <button
           type='button'
-          className='flex items-center gap-3 rounded-md px-3 py-1.5 text-sm transition-colors hover:bg-muted/60'
+          aria-label={`Database: ${label}`}
+          title='Catalog and database the query runs in'
+          className='flex h-6 min-w-0 items-center gap-[5px] rounded-sm px-1.5 outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted'
         >
-          <span className='flex items-center gap-1.5'>
-            <Database className='size-3.5 text-muted-foreground' />
-            <span className='font-medium'>{selectedDatabase || 'Database'}</span>
-          </span>
-          <span className='h-3.5 w-px bg-border' />
-          <span className='flex items-center gap-1.5'>
-            <LayoutGrid className='size-3.5 text-muted-foreground' />
-            <span>{selectedSchema || 'Schema'}</span>
-          </span>
+          <Database aria-hidden className='size-3 shrink-0 text-muted-foreground' />
+          <span className='truncate type-caption text-ink-secondary'>{label}</span>
+          <ChevronDown aria-hidden className='size-[11px] shrink-0 text-muted-foreground' />
         </button>
       </PopoverTrigger>
 
-      <PopoverContent
-        align='end'
-        className='w-[480px] p-0'
-        sideOffset={8}
-      >
-        <div className='flex'>
-          {/* ── Left pane: Databases ── */}
-          <div className='flex w-1/2 flex-col border-r border-border'>
-            <div className='p-2'>
-              <div className='relative'>
-                <Search className='absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground' />
-                <input
-                  value={dbSearch}
-                  onChange={(e) => setDbSearch(e.target.value)}
-                  placeholder='Databases'
-                  className='h-7 w-full rounded-md border border-border bg-background pl-8 pr-2 text-xs outline-none placeholder:text-muted-foreground focus:ring-1 focus:ring-ring'
-                />
-              </div>
-            </div>
-            <div className='max-h-[280px] overflow-auto py-1'>
-              {filteredDatabases.length === 0 && (
-                <div className='px-3 py-4 text-center text-xs text-muted-foreground'>
-                  No databases found
-                </div>
-              )}
-              {filteredDatabases.map((db) => {
-                const isActive = db === selectedDatabase
-                return (
-                  <button
-                    key={db}
-                    type='button'
-                    onClick={() => onSelectDatabase(db)}
-                    className={cn(
-                      'flex w-full items-center gap-2 px-3 py-1.5 text-sm transition-colors hover:bg-muted/50',
-                      isActive ? 'text-brand' : 'text-foreground'
-                    )}
-                  >
-                    <Database className='size-3.5 shrink-0' />
-                    <span className='truncate'>{db}</span>
-                    {isActive && (
-                      <Check className='ml-auto size-3.5 shrink-0 text-brand' />
-                    )}
-                  </button>
-                )
-              })}
-            </div>
+      <PopoverContent align='end' className='w-[440px] p-0' sideOffset={6}>
+        <div className='border-b border-border p-1.5'>
+          <div className='flex h-[26px] items-center gap-1.5 rounded-md border border-input bg-surface px-2 focus-within:border-lake'>
+            <Search aria-hidden className='size-[13px] shrink-0 text-muted-foreground' />
+            <input
+              autoFocus
+              aria-label='Search catalogs and databases'
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder='Search catalogs and databases'
+              className='min-w-0 flex-1 bg-transparent type-body outline-none placeholder:text-muted-foreground'
+            />
           </div>
-
-          {/* ── Right pane: Schemas ── */}
-          <div className='flex w-1/2 flex-col'>
-            <div className='p-2'>
-              <div className='relative'>
-                <Search className='absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground' />
-                <input
-                  value={schemaSearch}
-                  onChange={(e) => setSchemaSearch(e.target.value)}
-                  placeholder='Schemas'
-                  className='h-7 w-full rounded-md border border-border bg-background pl-8 pr-2 text-xs outline-none placeholder:text-muted-foreground focus:ring-1 focus:ring-ring'
-                />
-              </div>
-            </div>
-            <div className='max-h-[280px] overflow-auto py-1'>
-              {filteredSchemas.length === 0 && (
-                <div className='px-3 py-4 text-center text-xs text-muted-foreground'>
-                  {selectedDatabase ? 'No schemas found' : 'Select a database first'}
-                </div>
-              )}
-              {filteredSchemas.map((schema) => {
-                const isActive = schema.name === selectedSchema
-                return (
-                  <button
-                    key={schema.name}
-                    type='button'
-                    onClick={() => {
-                      onSelectSchema(schema.name)
-                      setOpen(false)
-                    }}
-                    className={cn(
-                      'flex w-full items-center gap-2 px-3 py-1.5 text-sm transition-colors hover:bg-muted/50',
-                      isActive ? 'text-brand' : 'text-foreground'
-                    )}
-                  >
-                    <FolderOpen className='size-3.5 shrink-0' />
-                    <span className='truncate'>{schema.name}</span>
-                    {isActive && (
-                      <Check className='ml-auto size-3.5 shrink-0 text-brand' />
-                    )}
-                  </button>
-                )
-              })}
-            </div>
+        </div>
+        <div className='flex h-[236px]'>
+          <div className='flex w-[200px] shrink-0 flex-col gap-px overflow-auto border-r border-border p-1'>
+            <div className='flex h-6 shrink-0 items-center px-2 type-caption text-muted-foreground'>Catalog</div>
+            {filteredDatabases.length === 0 && (
+              <div className='px-2 py-2 type-caption text-muted-foreground'>No catalogs found</div>
+            )}
+            {filteredDatabases.map((db) => {
+              const isActive = db === selectedDatabase
+              return (
+                <button key={db} type='button' onClick={() => onSelectDatabase(db)} className={row(isActive)}>
+                  <Database className={cn('size-3.5 shrink-0', isActive ? 'text-lake' : 'text-muted-foreground')} />
+                  <span className='min-w-0 flex-1 truncate'>{db}</span>
+                  <ChevronRight className='size-3 shrink-0 text-muted-foreground' />
+                </button>
+              )
+            })}
           </div>
+          <div className='flex min-w-0 flex-1 flex-col gap-px overflow-auto p-1'>
+            <div className='flex h-6 shrink-0 items-center px-2 type-caption text-muted-foreground'>Database</div>
+            {filteredSchemas.length === 0 && (
+              <div className='px-2 py-2 type-caption text-muted-foreground'>
+                {selectedDatabase ? 'No databases found' : 'Choose a catalog first'}
+              </div>
+            )}
+            {filteredSchemas.map((schema) => {
+              const isActive = schema.name === selectedSchema
+              return (
+                <button
+                  key={schema.name}
+                  type='button'
+                  onClick={() => {
+                    onSelectSchema(schema.name)
+                    setOpen(false)
+                  }}
+                  className={row(isActive)}
+                >
+                  <Layers className={cn('size-3.5 shrink-0', isActive ? 'text-lake' : 'text-muted-foreground')} />
+                  <span className='min-w-0 flex-1 truncate'>{schema.name}</span>
+                  {isActive && <Check className='size-3.5 shrink-0 text-lake' />}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+        <div className='flex h-8 items-center gap-1.5 border-t border-border px-3'>
+          <Info aria-hidden className='size-3 shrink-0 text-muted-foreground' />
+          <span className='truncate type-caption text-muted-foreground'>
+            {role ? `Only databases ${role} can read are listed` : 'Only databases your role can read are listed'}
+          </span>
         </div>
       </PopoverContent>
     </Popover>

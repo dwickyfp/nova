@@ -60,7 +60,7 @@ export function QuestionBody({ request, submit, busy, titleId }: HitlBodyProps<Q
             placeholder={request.choices.length ? "Or type your own answer" : "Type your answer"}
             disabled={busy}
             onChange={(event) => setText(event.target.value)}
-            className="h-9 text-sm"
+            className="h-[26px] type-body"
           />
           <Button type="submit" size="sm" disabled={busy || !text.trim()} aria-label="Send answer">
             {sending === text.trim() && sending ? (

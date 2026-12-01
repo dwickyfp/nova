@@ -205,15 +205,15 @@ describe('native dashboard editor', () => {
     expect(operations).toHaveLength(0)
   })
 
-  it('returns focus to the button that opened the filters dialog', async () => {
+  it('returns focus to the button that opened the filters drawer', async () => {
     const screen = await mount()
     await expect.element(screen.getByTestId('kpi-value')).toBeVisible()
     await screen.getByRole('button', { name: 'Edit' }).click()
     const opener = screen.getByRole('button', { name: 'Filters', exact: true })
     await opener.click()
-    await expect.element(page.getByRole('dialog', { name: 'Dashboard filters' })).toBeVisible()
+    await expect.element(page.getByRole('dialog', { name: 'Filters', exact: true })).toBeVisible()
     await userEvent.keyboard('{Escape}')
-    await expect.element(page.getByRole('dialog', { name: 'Dashboard filters' })).not.toBeInTheDocument()
+    await expect.element(page.getByRole('dialog', { name: 'Filters', exact: true })).not.toBeInTheDocument()
     await expect.element(opener).toHaveFocus()
   })
 
@@ -274,7 +274,7 @@ describe('native dashboard editor', () => {
     revision = 7
     window.dispatchEvent(new CustomEvent(NATIVE_DASHBOARD_CHANGED, { detail: { dashboard_id: DASHBOARD, revision: 7 } }))
     await expect.element(screen.getByText('Neva wrote this')).toBeVisible()
-    await expect.element(screen.getByText('Changed by the assistant')).toBeVisible()
+    await expect.element(screen.getByText('Changed by Astro')).toBeVisible()
     expect(screen.container.querySelectorAll('[role="status"]').length).toBeGreaterThan(0)
   })
 

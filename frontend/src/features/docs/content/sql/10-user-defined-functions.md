@@ -7,7 +7,7 @@ description: Write a reusable SQL function once, call it in any query, and remov
 
 A **user-defined function** is a small formula you name and store in a
 database. After you create it, you call it in a query like a built-in function.
-Nova's own AI functions, such as `ai_complete`, are global functions that Nova
+LakeSpace's own AI functions, such as `ai_complete`, are global functions that LakeSpace
 manages for you.
 
 ## Before you start
@@ -57,6 +57,16 @@ The result is `Hello, Nova`.
 To see the functions in a database, open **Database Explorer** and expand the
 database; its **Functions** appear with its other objects.
 
+The **Functions** page (go to `/functions` in the address bar) lists every
+function your role can see. The tabs split them by language (**SQL**,
+**Python**, **Java**) and show the **Built-in** functions with their
+**Category** and **Description**. Search by name, or click **+ Database** (or
+**+ Category** on **Built-in**) to filter. Each function's **...** menu has
+**Copy signature** and **Delete function...**; global functions cannot be
+deleted there. **New function** opens a form with **Name**, **Database**,
+**Language**, the arguments (click **Add argument** for each), **Returns** and
+**Body**; click **Create function** to run the matching `CREATE FUNCTION`.
+
 ## Remove a function
 
 Name the argument types, exactly as you created them:
@@ -77,5 +87,5 @@ DROP FUNCTION docs_udf_examples.greet(VARCHAR(100))
   the argument types are missing. Add them in brackets, for example `(INT)`.
 - **No matching function with signature**: the function does not exist with
   those argument types. Check the database name and the value types you pass.
-- Nova's global AI functions, such as `ai_complete`, are described in
+- LakeSpace's global AI functions, such as `ai_complete`, are described in
   [AI SQL functions](/docs/ai-ml/ai-sql-functions).

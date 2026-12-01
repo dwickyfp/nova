@@ -17,8 +17,9 @@ embedding model: a model that turns text into values used to compare meaning.
 
 ## Search an existing index
 
-1. Open **AI & ML → AI Search**.
-2. Under **Available indexes**, select an index marked **ACTIVE**.
+1. Open **AI → AI Search**.
+2. Under **Indexes**, select an index marked **Active**. The search bar
+   appears at the top of the page.
 3. Enter words in **Search query**, such as `billing`.
 4. Choose **Text match** in **Mode**, then click **Search**.
 5. Read **Search results**. The key beside each result identifies its record
@@ -29,15 +30,15 @@ and **Hybrid (text + meaning)** are unavailable for that index.
 
 ## Create an index
 
-1. Expand **Create a search index**.
+1. Click **New index**. The **Create a search index** dialog opens.
 2. Enter **Index name** using letters, numbers and underscores.
 3. Choose a database and table in **Source relation**.
 4. Select **Key columns** that uniquely identify a source row.
 5. Select **Search text columns**. These columns supply the text in results.
 6. Optionally select **Filter columns** and an **Embedding model**.
-7. Click **Create search index** and wait for the build to become **ACTIVE**.
+7. Click **Create search index** and wait for the build to become **Active**.
 
-A newly created index can show **BUILDING** before its first version is ready.
+A newly created index can show **Building** before its first version is ready.
 Do not treat an accepted build request as a completed index.
 
 ## Refresh and remove

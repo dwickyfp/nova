@@ -4,15 +4,27 @@ import {
   useRef,
   useState,
 } from "react";
-import { Download, MoreVertical, Pencil, Plus, X } from "lucide-react";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  Download,
+  FileCode,
+  Link,
+  MoreVertical,
+  NotebookPen,
+  Pencil,
+  Plus,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuShortcut,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import type { WorkspaceTabState } from "./types";
 
@@ -51,6 +63,8 @@ export function WorkspaceTabStrip({
   activeTabId,
   onActivate,
   onClose,
+  onCloseMany,
+  onCopyLink,
   onReorder,
   onRename,
   onNewFile,
@@ -60,6 +74,9 @@ export function WorkspaceTabStrip({
   activeTabId: string | null;
   onActivate: (id: string) => void;
   onClose: (id: string) => void;
+  /** Closes several tabs at once; falls back to closing them one by one. */
+  onCloseMany?: (ids: string[]) => void;
+  onCopyLink?: (id: string) => void;
   onReorder: (fromId: string, toId: string) => void;
   onRename: (id: string, name: string) => Promise<boolean>;
   onNewFile: () => void;
@@ -69,14 +86,13 @@ export function WorkspaceTabStrip({
   const frame = useRef<number | null>(null);
   const settleTimer = useRef<number | null>(null);
   const suppressClick = useRef(false);
-  const renameSubmitting = useRef(false);
-  const cancelRename = useRef(false);
-  const renameInput = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<DragPreview | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState("");
-  const [renameWidth, setRenameWidth] = useState<number | null>(null);
   const visibleTabIds = openTabIds.filter((id) => tabs[id]);
+  const closeMany = (ids: string[]) => {
+    if (onCloseMany) onCloseMany(ids);
+    else ids.forEach(onClose);
+  };
   const scroller = useRef<HTMLDivElement>(null);
 
   // Bring the active tab into view inside the strip, also when the strip
@@ -126,12 +142,7 @@ export function WorkspaceTabStrip({
   }
 
   function startDrag(event: ReactPointerEvent<HTMLButtonElement>, id: string) {
-    if (
-      !event.isPrimary ||
-      event.button !== 0 ||
-      renamingId ||
-      preview?.settling
-    )
+    if (!event.isPrimary || event.button !== 0 || preview?.settling)
       return;
     const geometry = visibleTabIds.flatMap((tabId) => {
       const element = tabElements.current.get(tabId);
@@ -205,45 +216,24 @@ export function WorkspaceTabStrip({
     setPreview(null);
   }
 
-  function startRename(id: string, title: string) {
-    cancelRename.current = false;
-    setRenameWidth(
-      tabElements.current.get(id)?.getBoundingClientRect().width ?? null,
-    );
-    setRenameValue(title);
+  function startRename(id: string) {
     setRenamingId(id);
   }
 
-  async function finishRename(value = renameValue) {
-    if (!renamingId || renameSubmitting.current) return;
-    const title = tabs[renamingId]?.title;
-    const name = value.trim();
-    if (!name || name === title) {
-      setRenamingId(null);
-      return;
-    }
-    renameSubmitting.current = true;
-    const success = await onRename(renamingId, name);
-    renameSubmitting.current = false;
-    if (success) setRenamingId(null);
-    else requestAnimationFrame(() => renameInput.current?.focus());
-  }
-
   return (
-    <div className="flex min-w-0 flex-1 items-end gap-0">
+    <div className="flex min-w-0 flex-1 items-center gap-0.5">
       {/* Tabs scroll here, not the workspace: an overflowing strip would push
-          the whole layout sideways when a tab is focused. pb-px/-mb-px keep the
-          active tab's overlap with the bottom border. */}
+          the whole layout sideways when a tab is focused. */}
       <div
         ref={scroller}
-        className="relative -mb-px flex min-w-0 items-end overflow-x-auto overflow-y-hidden pb-px [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="relative flex min-w-0 items-center gap-0.5 overflow-x-auto overflow-y-hidden py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {visibleTabIds.map((id, index) => {
           const tab = tabs[id];
           if (!tab) return null;
           const isActive = activeTabId === id;
-          const isRenaming = renamingId === id;
           const isDragging = preview?.id === id;
+          const unsaved = tab.content !== tab.savedContent;
           const shifted =
             preview &&
             !isDragging &&
@@ -257,75 +247,37 @@ export function WorkspaceTabStrip({
                 ? preview.width
                 : 0);
           const offsetX = isDragging ? preview.offsetX : shifted || 0;
-          const tabStyle = {
-            ...(isRenaming && renameWidth ? { width: renameWidth } : {}),
-            ...(offsetX
-              ? { transform: `translate3d(${offsetX}px, 0, 0)` }
-              : {}),
-          };
-          const tabClass = cn(
-            "flex min-w-0 flex-1 items-center rounded-t-md py-1.5 text-sm",
-            isActive
-              ? "-mb-px border-x border-t-2 border-x-border border-t-brand border-b-0 bg-background text-brand"
-              : "border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/60",
-          );
+          const notebook = tab.title.toLowerCase().endsWith(".ipynb");
+          const Icon = notebook ? NotebookPen : FileCode;
+          const showMenu = isActive || renamingId === id;
           return (
-            <div
-              key={id}
-              ref={(element) => {
-                if (element) tabElements.current.set(id, element);
-                else tabElements.current.delete(id);
-              }}
-              style={tabStyle}
-              className={cn(
-                "group relative flex min-w-[120px] max-w-[260px] shrink-0 items-center",
-                // Neighbours share one outline instead of doubling it.
-                index > 0 && "-ml-px",
-                isActive && "z-10",
-                preview && "will-change-transform",
-                preview &&
-                  (!isDragging || preview.settling) &&
-                  "transition-transform duration-150 ease-out",
-                isDragging && "z-30 shadow-md",
-              )}
-            >
-              {isRenaming ? (
-                <div className={cn(tabClass, "w-full px-3")}>
-                  <Input
-                    ref={renameInput}
-                    autoFocus
-                    aria-label={`Rename ${tab.title}`}
-                    value={renameValue}
-                    onChange={(event) => setRenameValue(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        if (event.nativeEvent.isComposing) return;
-                        event.preventDefault();
-                        event.stopPropagation();
-                        void finishRename(event.currentTarget.value);
-                      }
-                      if (event.key === "Escape") {
-                        event.stopPropagation();
-                        cancelRename.current = true;
-                        setRenamingId(null);
-                      }
-                    }}
-                    onBlur={(event) => {
-                      if (!cancelRename.current)
-                        void finishRename(event.currentTarget.value);
-                    }}
-                    onFocus={(event) => {
-                      const dot = renameValue.lastIndexOf(".");
-                      event.target.setSelectionRange(
-                        0,
-                        dot > 0 ? dot : renameValue.length,
-                      );
-                    }}
-                    className="h-5 min-w-0 flex-1 border-0 bg-transparent p-0 text-sm text-inherit shadow-none outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
-                  />
-                </div>
-              ) : (
-                <>
+            <ContextMenu key={id}>
+              <ContextMenuTrigger asChild>
+                <div
+                  ref={(element) => {
+                    if (element) tabElements.current.set(id, element);
+                    else tabElements.current.delete(id);
+                  }}
+                  data-active={isActive ? "true" : undefined}
+                  style={
+                    offsetX
+                      ? { transform: `translate3d(${offsetX}px, 0, 0)` }
+                      : undefined
+                  }
+                  className={cn(
+                    // SPEC "Editor tab": 150 x 24, radius 8, padding 0 6 0 10,
+                    // gap 4; the active tab is raised (white, border, 1 px shadow).
+                    "group relative flex h-6 w-[150px] shrink-0 items-center rounded-md border",
+                    isActive
+                      ? "z-10 border-border bg-surface shadow-[0_1px_2px_rgb(24_24_27/0.05)]"
+                      : "border-transparent hover:bg-muted",
+                    preview && "will-change-transform",
+                    preview &&
+                      (!isDragging || preview.settling) &&
+                      "transition-transform duration-150 ease-out",
+                    isDragging && "z-30 shadow-md",
+                  )}
+                >
                   <button
                     type="button"
                     onPointerDown={(event) => startDrag(event, id)}
@@ -336,6 +288,11 @@ export function WorkspaceTabStrip({
                       if (!suppressClick.current) onActivate(id);
                     }}
                     onKeyDown={(event) => {
+                      if (event.key === "F2") {
+                        event.preventDefault();
+                        startRename(id);
+                        return;
+                      }
                       if (
                         !event.altKey ||
                         !["ArrowLeft", "ArrowRight"].includes(event.key)
@@ -349,106 +306,236 @@ export function WorkspaceTabStrip({
                       event.preventDefault();
                       onReorder(id, neighbor);
                     }}
+                    title={tab.title}
                     className={cn(
-                      tabClass,
-                      "w-full cursor-grab touch-none select-none gap-2 pr-14 pl-3 transition-colors active:cursor-grabbing",
+                      "flex h-full min-w-0 flex-1 cursor-grab touch-none select-none items-center gap-1 rounded-md pl-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing",
+                      isActive
+                        ? "type-body-medium text-foreground"
+                        : "type-body text-ink-secondary",
                     )}
                   >
+                    <Icon
+                      aria-hidden
+                      className={cn(
+                        "size-[13px] shrink-0",
+                        isActive ? "text-foreground" : "text-muted-foreground",
+                      )}
+                    />
                     <span className="truncate">{tab.title}</span>
                   </button>
-                  <div
-                    className={cn(
-                      "absolute right-1 z-20 flex items-center gap-0.5 rounded-sm transition-opacity",
-                      isActive
-                        ? "opacity-100"
-                        : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
-                    )}
-                  >
-                    <TabMenuButton
+                  <div className="flex shrink-0 items-center gap-1 pr-1.5 pl-1">
+                    <RenamePopover
                       title={tab.title}
-                      onRename={() => startRename(id, tab.title)}
-                      onDownload={() => {
-                        const blob = new Blob([tab.content], {
-                          type: "text/sql",
-                        });
-                        const url = URL.createObjectURL(blob);
-                        const link = document.createElement("a");
-                        link.href = url;
-                        link.download = tab.title.endsWith(".sql")
-                          ? tab.title
-                          : `${tab.title}.sql`;
-                        link.click();
-                        URL.revokeObjectURL(url);
-                      }}
-                      onClose={() => onClose(id)}
+                      open={renamingId === id}
+                      onOpenChange={(open) => setRenamingId(open ? id : null)}
+                      onRename={(name) => onRename(id, name)}
+                      triggerClassName={cn(
+                        showMenu
+                          ? "flex"
+                          : "hidden group-hover:flex group-focus-within:flex",
+                      )}
                     />
+                    {unsaved ? (
+                      <span
+                        role="img"
+                        aria-label="Unsaved changes"
+                        className="mx-[3px] size-1.5 rounded-full bg-muted-foreground group-hover:hidden"
+                      />
+                    ) : null}
                     <button
                       type="button"
                       aria-label={`Close ${tab.title}`}
-                      className="flex size-5 items-center justify-center rounded-sm hover:bg-muted-foreground/20"
+                      className={cn(
+                        "size-4 items-center justify-center rounded-xs text-muted-foreground outline-none hover:bg-emphasis hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                        unsaved ? "hidden group-hover:flex" : "flex",
+                      )}
                       onClick={() => onClose(id)}
                     >
-                      <X className="size-3.5" />
+                      <X className="size-3" />
                     </button>
                   </div>
-                </>
-              )}
-            </div>
+                </div>
+              </ContextMenuTrigger>
+              <ContextMenuContent className="w-[236px]">
+                <ContextMenuItem onSelect={() => startRename(id)}>
+                  <Pencil className="size-3.5" />
+                  Rename
+                  <ContextMenuShortcut>F2</ContextMenuShortcut>
+                </ContextMenuItem>
+                {onCopyLink ? (
+                  <ContextMenuItem onSelect={() => onCopyLink(id)}>
+                    <Link className="size-3.5" />
+                    Copy link
+                  </ContextMenuItem>
+                ) : null}
+                {notebook ? null : (
+                  <ContextMenuItem
+                    onSelect={() => {
+                      const blob = new Blob([tab.content], { type: "text/sql" });
+                      const url = URL.createObjectURL(blob);
+                      const link = document.createElement("a");
+                      link.href = url;
+                      link.download = tab.title.endsWith(".sql")
+                        ? tab.title
+                        : `${tab.title}.sql`;
+                      link.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    <Download className="size-3.5" />
+                    Download SQL
+                  </ContextMenuItem>
+                )}
+                <ContextMenuSeparator />
+                <ContextMenuItem inset onSelect={() => onClose(id)}>
+                  Close
+                </ContextMenuItem>
+                <ContextMenuItem
+                  inset
+                  disabled={visibleTabIds.length < 2}
+                  onSelect={() =>
+                    closeMany(visibleTabIds.filter((other) => other !== id))
+                  }
+                >
+                  Close other tabs
+                </ContextMenuItem>
+                <ContextMenuItem
+                  inset
+                  disabled={index === visibleTabIds.length - 1}
+                  onSelect={() => closeMany(visibleTabIds.slice(index + 1))}
+                >
+                  Close tabs to the right
+                </ContextMenuItem>
+                <ContextMenuItem
+                  inset
+                  onSelect={() =>
+                    closeMany(
+                      visibleTabIds.filter(
+                        (other) =>
+                          tabs[other] &&
+                          tabs[other].content === tabs[other].savedContent,
+                      ),
+                    )
+                  }
+                >
+                  Close saved tabs
+                </ContextMenuItem>
+                <ContextMenuItem inset onSelect={() => closeMany(visibleTabIds)}>
+                  Close all tabs
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
           );
         })}
       </div>
-      <button
+      <Button
         type="button"
-        className="mb-0.5 ml-0.5 shrink-0 rounded-t-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        size="icon-sm"
+        variant="ghost"
         title="New file"
+        aria-label="New file"
         onClick={onNewFile}
       >
-        <Plus className="size-3.5" />
-      </button>
+        <Plus />
+      </Button>
     </div>
   );
 }
 
-function TabMenuButton({
+/**
+ * The tab's ⋮ (frame 02e): a small rename popover. The field edits the name
+ * without its extension, which is kept; the file keeps its id, so links to it
+ * still work.
+ */
+function RenamePopover({
   title,
+  open,
+  onOpenChange,
   onRename,
-  onDownload,
-  onClose,
+  triggerClassName,
 }: {
   title: string;
-  onRename: () => void;
-  onDownload: () => void;
-  onClose: () => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onRename: (name: string) => Promise<boolean>;
+  triggerClassName?: string;
 }) {
-  // A portaled menu: the tab strip scrolls horizontally and would clip it.
+  const dot = title.lastIndexOf(".");
+  const stem = dot > 0 ? title.slice(0, dot) : title;
+  const extension = dot > 0 ? title.slice(dot) : "";
+  const [value, setValue] = useState(stem);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (open) setValue(stem);
+  }, [open, stem]);
+
+  async function submit() {
+    const next = value.trim();
+    if (!next || busy) return;
+    const name = `${next}${extension}`;
+    if (name === title) {
+      onOpenChange(false);
+      return;
+    }
+    setBusy(true);
+    const saved = await onRename(name);
+    setBusy(false);
+    if (saved) onOpenChange(false);
+  }
+
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger asChild>
         <button
           type="button"
           aria-label={`Options for ${title}`}
-          className="flex size-5 items-center justify-center rounded-sm hover:bg-muted-foreground/20"
+          title="Rename"
+          className={cn(
+            "size-4 items-center justify-center rounded-xs text-muted-foreground outline-none hover:bg-emphasis hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+            triggerClassName,
+          )}
         >
-          <MoreVertical className="size-3.5" />
+          <MoreVertical className="size-3" />
         </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        className="w-36"
-        // Rename moves focus into the tab's name field; keep it there.
-        onCloseAutoFocus={(event) => event.preventDefault()}
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        sideOffset={8}
+        className="flex w-[280px] flex-col gap-2 p-3"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          const input = (event.currentTarget as HTMLElement).querySelector("input");
+          input?.focus();
+          input?.select();
+        }}
       >
-        <DropdownMenuItem onSelect={onRename}>
-          <Pencil className="size-3.5" /> Rename
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onDownload}>
-          <Download className="size-3.5" /> Download SQL
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onSelect={onClose}>
-          <X className="size-3.5" /> Close
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        <h3 className="type-title-section text-foreground">Rename file</h3>
+        <Input
+          aria-label={`Rename ${title}`}
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              if (event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              void submit();
+            }
+          }}
+        />
+        <p className="type-caption text-muted-foreground">
+          {extension
+            ? `Keeps the ${extension} extension. Links to this file still work.`
+            : "Links to this file still work."}
+        </p>
+        <div className="flex justify-end gap-1.5">
+          <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button size="sm" disabled={busy || !value.trim()} onClick={() => void submit()}>
+            Rename
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }

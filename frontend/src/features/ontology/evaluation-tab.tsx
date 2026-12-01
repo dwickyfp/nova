@@ -192,7 +192,7 @@ export function EvaluationTab() {
           description='Build a gold set from published Semantic Views through the API, then run it here.'
         />
       ) : (
-        <div className='overflow-x-auto rounded-lg border'>
+        <div className='overflow-x-auto rounded-xl border'>
           <Table className='min-w-[48rem]'>
             <TableHeader>
               <TableRow>
@@ -289,7 +289,7 @@ function RunDetail({ run }: { run: EvaluationRun }) {
       {results.isLoading ? (
         <LoadingLines rows={4} />
       ) : (
-        <div className='overflow-x-auto rounded-lg border'>
+        <div className='overflow-x-auto rounded-xl border'>
           <Table className='min-w-[48rem]'>
             <TableHeader>
               <TableRow>
@@ -329,7 +329,7 @@ function RunDetail({ run }: { run: EvaluationRun }) {
 function GoldCases({ cases, loading }: { cases: EvaluationCase[]; loading: boolean }) {
   if (loading) return <LoadingLines rows={4} />
   return (
-    <div className='overflow-x-auto rounded-lg border'>
+    <div className='overflow-x-auto rounded-xl border'>
       <Table className='min-w-[48rem]'>
         <TableHeader>
           <TableRow>
@@ -396,13 +396,13 @@ function JoinCandidates({ results, loading }: { results: EvaluationResult[]; loa
           <SelectContent>
             <SelectItem value='proposed'>Proposed joins</SelectItem>
             <SelectItem value='review'>Needs review</SelectItem>
-            <SelectItem value='accept'>Accepted by Nova</SelectItem>
-            <SelectItem value='reject'>Rejected by Nova</SelectItem>
+            <SelectItem value='accept'>Accepted by LakeSpace</SelectItem>
+            <SelectItem value='reject'>Rejected by LakeSpace</SelectItem>
             <SelectItem value='all'>Every pair</SelectItem>
           </SelectContent>
         </Select>
       </div>
-      <div className='overflow-x-auto rounded-lg border'>
+      <div className='overflow-x-auto rounded-xl border'>
         <Table className='min-w-[52rem]'>
           <TableHeader>
             <TableRow>

@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="frontend/public/images/nova-mark-256.png" alt="Nova" width="96" />
+  <img src="frontend/public/images/lakespace-mark-256.png" alt="LakeSpace" width="96" />
 
 # Nova
 

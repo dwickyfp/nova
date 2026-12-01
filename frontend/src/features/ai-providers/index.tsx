@@ -1,48 +1,46 @@
-import { useState } from 'react'
-import { Plug, SquareFunction } from 'lucide-react'
-import { Header } from '@/components/layout/header'
-import { Main } from '@/components/layout/main'
-import { Search } from '@/components/search'
-import { PageHeader } from '@/components/ui/page-header'
+import { useRef, useState } from 'react'
+import { Plus } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ProvidersTab } from './providers-tab'
+import { LakePage, PAGE_TABS_LIST } from '@/features/monitoring/components/lake-kit'
 import { FunctionsTab } from './functions-tab'
+import { ProvidersTab, type ProvidersTabHandle } from './providers-tab'
 
 export function AIProviders() {
   const [activeTab, setActiveTab] = useState('providers')
+  const providers = useRef<ProvidersTabHandle>(null)
 
   return (
-    <>
-      <Header fixed>
-        <Search />
-      </Header>
-
-      <Main scroll>
-        <PageHeader
-          className="mb-6"
-          title="AI Providers"
-          description="Connect model providers, register their models, and map them to SQL functions"
-        />
-
-        <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList>
-            <TabsTrigger value="providers" className="gap-1.5">
-              <Plug className="size-3.5" />
-              Providers
-            </TabsTrigger>
-            <TabsTrigger value="functions" className="gap-1.5">
-              <SquareFunction className="size-3.5" />
-              Functions
-            </TabsTrigger>
+    <Tabs
+      value={activeTab}
+      onValueChange={setActiveTab}
+      className='flex min-h-0 flex-1 flex-col gap-0'
+    >
+      <LakePage
+        title='AI Providers'
+        description='Model providers, keys and the default assistant model.'
+        actions={
+          activeTab === 'providers' ? (
+            <Button onClick={() => providers.current?.openCreate()}>
+              <Plus />
+              Add provider
+            </Button>
+          ) : null
+        }
+        tabs={
+          <TabsList className={PAGE_TABS_LIST}>
+            <TabsTrigger value='providers'>Providers</TabsTrigger>
+            <TabsTrigger value='functions'>SQL AI functions</TabsTrigger>
           </TabsList>
-          <TabsContent value="providers" className="mt-4">
-            <ProvidersTab />
-          </TabsContent>
-          <TabsContent value="functions" className="mt-4">
-            <FunctionsTab />
-          </TabsContent>
-        </Tabs>
-      </Main>
-    </>
+        }
+      >
+        <TabsContent value='providers' className='mt-0'>
+          <ProvidersTab handle={providers} />
+        </TabsContent>
+        <TabsContent value='functions' className='mt-0'>
+          <FunctionsTab />
+        </TabsContent>
+      </LakePage>
+    </Tabs>
   )
 }

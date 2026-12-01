@@ -1,25 +1,26 @@
 import { useNavigate, useRouter } from '@tanstack/react-router'
+import { LockKeyhole } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ErrorScreen } from './error-screen'
 
 export function UnauthorisedError() {
   const navigate = useNavigate()
   const { history } = useRouter()
   return (
-    <div className='h-svh'>
-      <div className='m-auto flex h-full w-full flex-col items-center justify-center gap-2'>
-        <h1 className='text-[7rem] leading-tight font-medium'>401</h1>
-        <span className='font-medium'>Unauthorized Access</span>
-        <p className='text-center text-muted-foreground'>
-          Please log in with the appropriate credentials <br /> to access this
-          resource.
-        </p>
-        <div className='mt-6 flex gap-4'>
-          <Button variant='outline' onClick={() => history.go(-1)}>
-            Go Back
+    <ErrorScreen
+      icon={LockKeyhole}
+      title='Sign in to continue'
+      description='Your session has ended or you are not signed in. Sign in with your LakeSpace username and password.'
+      actions={
+        <>
+          <Button variant='ghost' onClick={() => history.go(-1)}>
+            Go back
           </Button>
-          <Button onClick={() => navigate({ to: '/' })}>Back to Home</Button>
-        </div>
-      </div>
-    </div>
+          <Button variant='secondary' onClick={() => navigate({ to: '/sign-in' })}>
+            Sign in
+          </Button>
+        </>
+      }
+    />
   )
 }

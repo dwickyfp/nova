@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ArrowUp, FileCode, FileText, ImageIcon, Info, Plus, Square, X } from "lucide-react";
+import { ArrowUp, FileCode, FileText, ImageIcon, Paperclip, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { SelectedModel } from "./assistant-provider";
@@ -24,7 +24,14 @@ export type AssistantComposerProps = {
   /** Queries attached from the workspace, shown as badges above the textarea. */
   attachments?: AttachedQuery[];
   onRemoveAttachment?: (id: string) => void;
+  /** Placeholder naming what Astro is looking at. */
+  placeholder?: string;
 };
+
+const chip =
+  "inline-flex h-[26px] max-w-full items-center gap-[5px] rounded-(--radius-nav) border border-border bg-subtle ps-[7px] pe-1";
+const chipRemove =
+  "grid size-[18px] shrink-0 place-items-center rounded-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
 /**
  * The message composer. A single bordered card holds the auto-growing textarea
@@ -44,6 +51,7 @@ export function AssistantComposer({
   onSelectModel,
   attachments,
   onRemoveAttachment,
+  placeholder = "Ask a question or describe a query",
 }: AssistantComposerProps) {
   const [value, setValue] = useState("");
   const [files, setFiles] = useState<PendingAttachment[]>([]);
@@ -95,17 +103,18 @@ export function AssistantComposer({
   };
 
   return (
-    <div className="px-3 pt-3 pb-2">
+    // A1 composer area: padding 6 12 10 12, gap 6; the note sits under it.
+    <div className="flex shrink-0 flex-col gap-1.5 px-3 pt-1.5 pb-2.5">
       {disabled ? (
-        <p className="mb-2 text-xs text-muted-foreground">
+        <p className="type-caption text-muted-foreground">
           The assistant backend is not connected yet. This panel is read-only
           until it is.
         </p>
       ) : null}
       <div
         className={cn(
-          "@container/composer flex flex-col gap-2 rounded-xl border bg-surface-2 p-2 shadow-xs",
-          "focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/40",
+          "@container/composer flex flex-col gap-1.5 rounded-xl border border-input bg-surface p-2 transition-colors",
+          "focus-within:border-lake focus-within:shadow-[0_0_0_0.5px_var(--accent-lake)]",
           disabled && "opacity-60",
         )}
       >
@@ -121,77 +130,74 @@ export function AssistantComposer({
             event.currentTarget.value = "";
           }}
         />
-        {files.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5" aria-label="Files ready to send">
-            {files.map((file) => (
-              <span
-                key={file.id}
-                className="inline-flex max-w-full items-center gap-1 rounded-md border bg-surface-1 px-1.5 py-0.5 text-xs"
-              >
-                {file.mediaType.startsWith("image/") ? (
-                  <ImageIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
-                ) : (
-                  <FileText aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
-                )}
-                <span className="max-w-40 truncate font-medium" title={file.name}>
-                  {file.name}
-                </span>
-                <button
-                  type="button"
-                  className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                  aria-label={`Remove ${file.name}`}
-                  disabled={streaming}
-                  onClick={() => setFiles((current) => current.filter((item) => item.id !== file.id))}
-                >
-                  <X aria-hidden="true" className="size-3" />
-                </button>
-              </span>
-            ))}
+        {files.length > 0 || attached.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {attached.length > 0 ? (
+              <div className="contents" aria-label="Attached queries" role="group">
+                {attached.map((attachment) => (
+                  <span key={attachment.id} className={chip} title={attachment.sql}>
+                    <FileCode aria-hidden="true" className="size-3 shrink-0 text-lake" />
+                    <span className="truncate type-caption-medium text-foreground">
+                      {attachment.fileName || "selection"}
+                    </span>
+                    <span className="shrink-0 type-caption text-muted-foreground tabular-nums">
+                      {attachment.endLine - attachment.startLine + 1}
+                      {" ln"}
+                    </span>
+                    {onRemoveAttachment ? (
+                      <button
+                        type="button"
+                        className={chipRemove}
+                        aria-label={`Remove ${attachment.fileName || "attached query"}`}
+                        onClick={() => onRemoveAttachment(attachment.id)}
+                      >
+                        <X aria-hidden="true" className="size-[11px]" />
+                      </button>
+                    ) : null}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {files.length > 0 ? (
+              <div className="contents" aria-label="Files ready to send" role="group">
+                {files.map((file) => (
+                  <span key={file.id} className={chip}>
+                    {file.mediaType.startsWith("image/") ? (
+                      <ImageIcon aria-hidden="true" className="size-3 shrink-0 text-lake" />
+                    ) : (
+                      <FileText aria-hidden="true" className="size-3 shrink-0 text-lake" />
+                    )}
+                    <span className="max-w-40 truncate type-caption-medium text-foreground" title={file.name}>
+                      {file.name}
+                    </span>
+                    <button
+                      type="button"
+                      className={chipRemove}
+                      aria-label={`Remove ${file.name}`}
+                      disabled={streaming}
+                      onClick={() => setFiles((current) => current.filter((item) => item.id !== file.id))}
+                    >
+                      <X aria-hidden="true" className="size-[11px]" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
           </div>
         ) : null}
-        {attached.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5" aria-label="Attached queries">
-            {attached.map((attachment) => (
-              <span
-                key={attachment.id}
-                className="inline-flex max-w-full items-center gap-1 rounded-md border bg-surface-1 px-1.5 py-0.5 text-xs"
-                title={attachment.sql}
-              >
-                <FileCode
-                  aria-hidden="true"
-                  className="size-3 shrink-0 text-muted-foreground"
-                />
-                <span className="truncate font-medium">
-                  {attachment.fileName || "selection"}
-                </span>
-                <span className="shrink-0 text-muted-foreground">
-                  {attachment.endLine - attachment.startLine + 1}
-                  {" ln"}
-                </span>
-                {onRemoveAttachment ? (
-                  <button
-                    type="button"
-                    className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                    aria-label={`Remove ${attachment.fileName || "attached query"}`}
-                    onClick={() => onRemoveAttachment(attachment.id)}
-                  >
-                    <X aria-hidden="true" className="size-3" />
-                  </button>
-                ) : null}
-              </span>
-            ))}
-          </div>
-        ) : null}
+        {/* At least three rows (60 px), growing to eight (160 px) before it
+            scrolls (RULES §10d). */}
         <textarea
           ref={fieldRef}
           name="assistant-message"
-          rows={1}
+          rows={3}
           value={value}
           onChange={(event) => setValue(event.target.value)}
-          placeholder="Ask a question or describe a query"
+          placeholder={streaming ? "Astro is working. You can still type." : placeholder}
+          aria-label="Message Astro"
           disabled={disabled || !onSendMessage}
           className={cn(
-            "field-sizing-content max-h-40 min-h-9 w-full resize-none bg-transparent px-1 py-1 text-sm",
+            "field-sizing-content max-h-40 min-h-[62px] w-full resize-none bg-transparent px-1 pt-0.5 type-body leading-5 text-foreground",
             "outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed",
           )}
           onKeyDown={(event) => {
@@ -201,21 +207,21 @@ export function AssistantComposer({
             }
           }}
         />
-        {/* A narrow panel shows the selectors as icons (their names stay on
-            the controls for screen readers), so no label is cut mid-word. */}
-        <div className="flex items-center gap-1 [&_[data-slot=select-value]]:hidden @[22rem]/composer:[&_[data-slot=select-value]]:inline">
+        {/* A narrow panel shows the model picker as an icon (its name stays
+            on the control for screen readers), so no label is cut mid-word. */}
+        <div className="flex h-[26px] items-center gap-0.5 [&_[data-slot=select-value]]:hidden @[18rem]/composer:[&_[data-slot=select-value]]:inline">
           {onSendMessage ? (
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              className="size-8 shrink-0 rounded-full text-muted-foreground"
+              className="rounded-(--radius-nav) max-sm:size-11"
               disabled={disabled || streaming || readingFiles || files.length >= MAX_FILES}
               aria-label="Add file"
               title="Add a text file, PDF or image (up to 3)"
               onClick={() => fileInputRef.current?.click()}
             >
-              <Plus aria-hidden="true" className="size-4" />
+              <Paperclip aria-hidden="true" />
             </Button>
           ) : null}
           {onSelectModel ? (
@@ -226,39 +232,37 @@ export function AssistantComposer({
               align="start"
             />
           ) : null}
+          <span className="flex-1" />
           {streaming ? (
-            <Button
+            <button
               type="button"
-              size="icon"
-              variant="outline"
-              className="ml-auto size-8 shrink-0 rounded-full"
+              className="grid size-[26px] shrink-0 place-items-center rounded-md bg-foreground transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none max-sm:size-11"
               onClick={onStop}
               aria-label="Stop generating"
             >
-              <Square className="size-3.5" />
-            </Button>
+              <span aria-hidden="true" className="size-[9px] rounded-[2px] bg-surface" />
+            </button>
           ) : (
             <Button
               type="button"
               size="icon"
-              className="ml-auto size-8 shrink-0 rounded-full"
+              className="shrink-0 disabled:bg-muted disabled:text-disabled disabled:opacity-100 max-sm:size-11"
               disabled={!canSend}
               onClick={submit}
               aria-label="Send message"
             >
-              <ArrowUp className="size-4" />
+              <ArrowUp aria-hidden="true" />
             </Button>
           )}
         </div>
       </div>
       {fileError ? (
-        <p role="alert" className="mt-2 text-xs text-destructive">
+        <p role="alert" className="type-caption text-status-danger">
           {fileError}
         </p>
       ) : null}
-      <p className="mt-2 flex items-center justify-center gap-1.5 text-center text-xs leading-4 text-muted-foreground">
-        <Info aria-hidden="true" className="size-3.5 shrink-0" />
-        <span>Neva can make mistakes. Check important details.</span>
+      <p className="text-center type-caption text-muted-foreground">
+        Astro can make mistakes. Double-check what matters.
       </p>
     </div>
   );

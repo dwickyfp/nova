@@ -25,7 +25,7 @@ function FieldControl({ field, value, error, required, disabled, onChange }: Fie
   const described = [field.description ? hintId : null, error ? errorId : null].filter(Boolean).join(" ") || undefined;
   const common = { "aria-invalid": Boolean(error), "aria-describedby": described, disabled };
   const label = (
-    <Label htmlFor={field.widget === "date_range" ? `${id}-start` : id} className="text-xs font-medium">
+    <Label htmlFor={field.widget === "date_range" ? `${id}-start` : id} className="type-caption-medium">
       {field.title}
       {required ? <span className="text-muted-foreground"> (required)</span> : null}
     </Label>
@@ -36,7 +36,7 @@ function FieldControl({ field, value, error, required, disabled, onChange }: Fie
     case "select":
       control = (
         <Select value={typeof value === "string" ? value : ""} onValueChange={onChange} disabled={disabled}>
-          <SelectTrigger id={id} className="h-9 w-full text-sm" {...common}>
+          <SelectTrigger id={id} className="h-[26px] w-full type-body" {...common}>
             <SelectValue placeholder="Choose a value" />
           </SelectTrigger>
           <SelectContent>
@@ -64,7 +64,7 @@ function FieldControl({ field, value, error, required, disabled, onChange }: Fie
             aria-label={`${field.title} start`}
             value={range.start ?? ""}
             onChange={(event) => onChange({ ...range, start: event.target.value })}
-            className="h-9 w-auto min-w-0 flex-1 text-sm"
+            className="h-[26px] w-auto min-w-0 flex-1 type-body"
             {...common}
           />
           <span aria-hidden="true" className="text-muted-foreground">to</span>
@@ -73,7 +73,7 @@ function FieldControl({ field, value, error, required, disabled, onChange }: Fie
             aria-label={`${field.title} end`}
             value={range.end ?? ""}
             onChange={(event) => onChange({ ...range, end: event.target.value })}
-            className="h-9 w-auto min-w-0 flex-1 text-sm"
+            className="h-[26px] w-auto min-w-0 flex-1 type-body"
             {...common}
           />
         </div>
@@ -92,7 +92,7 @@ function FieldControl({ field, value, error, required, disabled, onChange }: Fie
           maxLength={field.widget === "text" ? field.maxLength : undefined}
           value={value === undefined || value === null ? "" : String(value)}
           onChange={(event) => onChange(event.target.value)}
-          className="h-9 text-sm"
+          className="h-[26px] type-body"
           {...common}
         />
       );
@@ -103,12 +103,12 @@ function FieldControl({ field, value, error, required, disabled, onChange }: Fie
       {label}
       {control}
       {field.description ? (
-        <p id={hintId} className="text-xs text-muted-foreground">
+        <p id={hintId} className="type-caption text-muted-foreground">
           {field.description}
         </p>
       ) : null}
       {error ? (
-        <p id={errorId} className="text-xs text-destructive">
+        <p id={errorId} className="type-caption text-destructive">
           {error}
         </p>
       ) : null}

@@ -178,9 +178,11 @@ describe("Studio navigation material integration", () => {
       const { screen, router } = await renderStudio();
       await expect
         .element(
-          screen.getByText("Revenue by category over the last twelve months", {
-            exact: true,
-          }),
+          screen
+            .getByRole("region", { name: "Recent chats" })
+            .getByText("Revenue by category over the last twelve months", {
+              exact: true,
+            }),
         )
         .toBeVisible();
       expectMaterialBoundary();
@@ -206,7 +208,8 @@ describe("Studio navigation material integration", () => {
       await screen
         .getByRole("button", { name: "Collapse sidebar", exact: true })
         .click();
-      await expect.poll(() => sidebar.getBoundingClientRect().width).toBe(56);
+      // SPEC "Sidebar · collapsed": a 44 px rail.
+      await expect.poll(() => document.querySelector("aside")!.getBoundingClientRect().width).toBe(44);
       expectMaterialBoundary();
       const news = screen.getByRole("button", { name: "News", exact: true });
       await userEvent.hover(news);
@@ -256,9 +259,11 @@ describe("Studio navigation material integration", () => {
       );
       await expect
         .element(
-          screen.getByText("Revenue by category over the last twelve months", {
-            exact: true,
-          }),
+          screen
+            .getByRole("region", { name: "Recent chats" })
+            .getByText("Revenue by category over the last twelve months", {
+              exact: true,
+            }),
         )
         .toBeVisible();
       await page.screenshot({

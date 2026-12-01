@@ -16,8 +16,11 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   remove: vi.fn(),
   capabilities: vi.fn(),
+  listMemories: vi.fn(),
+  deleteMemory: vi.fn(),
 }));
 vi.mock("@/features/agents/api", () => ({
+  agentsApi: mocks,
   skillsApi: mocks,
   studioApi: mocks,
 }));
@@ -87,19 +90,20 @@ describe("Studio personal capabilities", () => {
     document.documentElement.classList.remove("dark");
   });
 
-  it("offers skills and connectors only", async () => {
+  it("offers skills, connectors and memory only", async () => {
     mocks.capabilities.mockResolvedValue({ connectors: [], runtime });
     const screen = await render(
       wrap(<StudioCapabilities onCreateWithChat={vi.fn()} />),
     );
-    const nav = screen.getByRole("navigation", { name: "Capability categories" });
-    await expect.element(nav.getByRole("button", { name: "Skills", exact: true })).toBeVisible();
-    await expect.element(nav.getByRole("button", { name: "MCP Connectors" })).toBeVisible();
-    expect(nav.getByRole("button").elements()).toHaveLength(2);
+    const tabs = screen.getByRole("tablist", { name: "Capability categories" });
+    await expect.element(tabs.getByRole("tab", { name: /^Skills/ })).toHaveAttribute("aria-selected", "true");
+    await expect.element(tabs.getByRole("tab", { name: /^MCP Connectors/ })).toBeVisible();
+    await expect.element(tabs.getByRole("tab", { name: /^Memory/ })).toBeVisible();
+    expect(tabs.getByRole("tab").elements()).toHaveLength(3);
     expect(screen.getByText("Business workflow").query()).toBeNull();
   });
 
-  it("opens the create menu and dispatches chat creation", async () => {
+  it("offers chat creation and upload for skills only", async () => {
     const create = vi.fn();
     const screen = await render(
       wrap(<StudioCapabilities onCreateWithChat={create} />),
@@ -108,25 +112,27 @@ describe("Studio personal capabilities", () => {
       .element(screen.getByText("Get started with skills"))
       .toBeVisible();
     await userEvent.click(
-      screen.getByRole("button", { name: "Create", exact: true }),
-    );
-    await userEvent.click(
-      page.getByRole("menuitem", { name: "Create with chat" }),
+      screen.getByRole("button", { name: "Create with chat", exact: true }),
     );
     expect(create).toHaveBeenCalledOnce();
     await userEvent.click(
-      screen.getByRole("button", { name: /Create a skill/ }),
+      screen.getByRole("button", { name: "Upload a skill", exact: true }),
     );
     await expect
-      .element(page.getByRole("menuitem", { name: "Upload a skill" }))
+      .element(page.getByRole("button", { name: "Verify skill", exact: true }))
       .toBeVisible();
-    await userEvent.keyboard("{Escape}");
     await userEvent.click(
-      screen.getByRole("button", { name: "MCP Connectors" }),
+      page.getByRole("button", { name: "Cancel", exact: true }),
+    );
+    await userEvent.click(
+      screen.getByRole("tab", { name: /^MCP Connectors/ }),
     );
     await expect.element(screen.getByText("Company docs")).toBeVisible();
     await expect
-      .element(screen.getByRole("button", { name: "Create", exact: true }))
+      .element(screen.getByRole("button", { name: "Create with chat", exact: true }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "Upload a skill", exact: true }))
       .not.toBeInTheDocument();
     await userEvent.fill(
       screen.getByRole("textbox", { name: "Search connectors" }),
@@ -184,15 +190,17 @@ describe("Studio personal capabilities", () => {
     );
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await userEvent.click(
-      screen.getByRole("button", { name: "Delete weekly-review" }),
+      screen.getByRole("button", { name: "Actions for weekly-review" }),
     );
+    await userEvent.click(page.getByRole("menuitem", { name: "Delete", exact: true }));
     await userEvent.click(
       page.getByRole("button", { name: "Cancel", exact: true }),
     );
     expect(mocks.remove).not.toHaveBeenCalled();
     await userEvent.click(
-      screen.getByRole("button", { name: "Delete weekly-review" }),
+      screen.getByRole("button", { name: "Actions for weekly-review" }),
     );
+    await userEvent.click(page.getByRole("menuitem", { name: "Delete", exact: true }));
     await userEvent.click(
       page.getByRole("button", { name: "Delete skill", exact: true }),
     );
@@ -227,10 +235,7 @@ describe("Studio personal capabilities", () => {
       wrap(<StudioCapabilities onCreateWithChat={vi.fn()} />),
     );
     await userEvent.click(
-      screen.getByRole("button", { name: "Create", exact: true }),
-    );
-    await userEvent.click(
-      page.getByRole("menuitem", { name: "Upload a skill" }),
+      screen.getByRole("button", { name: "Upload a skill", exact: true }),
     );
     await expect
       .element(page.getByRole("button", { name: "Verify skill", exact: true }))
@@ -402,7 +407,7 @@ describe("Studio personal capabilities", () => {
       for (const width of [375, 768, 1440]) {
         await page.viewport(width, 900);
         await expect
-          .element(screen.getByRole("button", { name: "Create", exact: true }))
+          .element(screen.getByRole("button", { name: "Create with chat", exact: true }))
           .toBeVisible();
         expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
         if (width !== 768)
@@ -412,10 +417,11 @@ describe("Studio personal capabilities", () => {
       }
     }
     await userEvent.click(
-      screen.getByRole("button", { name: "Create", exact: true }),
+      screen.getByRole("button", { name: "Upload a skill", exact: true }),
     );
+    await expect.element(page.getByRole("dialog")).toBeVisible();
     await userEvent.keyboard("{Escape}");
-    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("extracts only a complete fenced skill draft", () => {

@@ -157,14 +157,20 @@ describe("cell outputs", () => {
       },
     ];
     const screen = await render(<CellOutputs outputs={outputs} />);
-    const headers = screen.container.querySelectorAll("th");
+    // The first header is the row index; data columns carry their exact type.
+    const headers = screen.container.querySelectorAll("th[title]");
+    expect(headers).toHaveLength(2);
     expect(headers[0].getAttribute("title")).toBe("DATE");
     expect(headers[1].getAttribute("title")).toBe("DOUBLE");
     expect(headers[0].textContent).not.toContain("date ");
     expect(headers[0].querySelector("svg")).not.toBeNull();
-    expect(headers[1].className).toContain("text-right");
+    expect(headers[1].textContent).toContain("#");
     expect(headers[0].className).toContain("border-r");
-    expect(screen.container.querySelector("td")?.className).toContain("border-r");
+    const cells = screen.container.querySelectorAll("tbody td");
+    expect(cells[0].textContent).toBe("1");
+    expect(cells[2].className).toContain("text-right");
+    expect(cells[2].textContent).toBe("1,482,356,955");
+    expect(cells[1].className).toContain("border-r");
   });
 
   it("labels a preview honestly and where it was computed", async () => {
@@ -183,7 +189,7 @@ describe("cell outputs", () => {
     ];
     const screen = await render(<CellOutputs outputs={outputs} />);
     await expect.element(screen.getByText("First 2 rows, total not counted")).toBeVisible();
-    await expect.element(screen.getByText("Computed by Nova")).toBeVisible();
+    await expect.element(screen.getByText("Computed by LakeSpace")).toBeVisible();
   });
 
   it("shows an error with its traceback folded", async () => {
@@ -406,10 +412,10 @@ describe("cell", () => {
     expect(onCommand).toHaveBeenCalledWith("c1", "stop");
   });
 
-  it("offers Ask Neva on a failed cell and shows the execution count", async () => {
+  it("offers Ask Astro on a failed cell and shows the execution count", async () => {
     const { screen, onCommand } = await renderCell({ run: run({ status: "failed" }) });
     await expect.element(screen.getByText("[3]")).toBeVisible();
-    await screen.getByRole("button", { name: "Ask Neva" }).click();
+    await screen.getByRole("button", { name: "Ask Astro" }).click();
     expect(onCommand).toHaveBeenCalledWith("c1", "ask-neva");
   });
 

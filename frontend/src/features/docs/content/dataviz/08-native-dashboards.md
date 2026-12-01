@@ -1,11 +1,11 @@
 ---
 title: Build a native dashboard
-description: Create a dashboard, add a dataset, build charts and filters, arrange them, publish, and work on it with the Dataviz assistant.
+description: Create a dashboard, add a dataset, build charts and filters, arrange them, publish, and work on it with Astro.
 ---
 
 ## What it is
 
-A **native dashboard** is a Nova dashboard made of charts, KPIs, tables and
+A **native dashboard** is a LakeSpace dashboard made of charts, KPIs, tables and
 text placed on a page. Every chart reads a **dataset** of the dashboard
 and runs its query with your sign-in and active role, so row filters and
 masks apply exactly as they do in a SQL worksheet. Each saved change becomes a
@@ -13,11 +13,17 @@ new revision; viewers only see what you publish.
 
 ## Before you start
 
-- Open Nova Studio and click **Dataviz**.
+- Open LakeStudio and click **Dataviz**.
 - To add a dataset, your active role needs permission to read the table or
   view you choose. See [Who sees what](/docs/dataviz/who-sees-what).
 
 ## Create a dashboard
+
+The **Dashboards** list shows every dashboard you can open as a card with its
+status (**Published** or **Draft**), its workspace, **Can edit** or **View only**,
+its owner and when it was last edited. Search by name, choose **All**,
+**Shared with me** or **Drafts**, and narrow the list with **Space** and
+**Owner**.
 
 1. Click **New dashboard**.
 2. Type a **Name**, choose a **Workspace**, and click **Create dashboard**.
@@ -29,7 +35,7 @@ new revision; viewers only see what you publish.
 
 1. Click the **Data** tab, then **Add dataset** and **New dataset**.
 2. Type a **Dataset name**, choose a **Database** and a **Table or view**, and
-   click **Inspect columns**. Nova lists the fields and their types without
+   click **Inspect columns**. LakeSpace lists the fields and their types without
    reading any rows.
 3. Click **Save dataset**. Click **Run preview** to look at a few rows.
 
@@ -44,19 +50,22 @@ You can also build a dataset from a SQL query, with named parameters. See
    with a live preview. To choose where it goes, drag the button onto the page
    instead: an outline shows the space it will take, and the chart is placed
    there when you add it. **Text** can be dragged the same way.
-3. On **Configure**, type a **Chart name**, pick a visualization (KPI, Bar,
+3. On **Build**, type a **Chart name**, pick a **Visual type** (KPI, Bar,
    Line, Area, Combo, Pie, Funnel, Table, Pivot, Scatter, Heatmap, Treemap,
-   Flow, Histogram, Gauge or Map), and choose the fields. For a date field, **Group by**
-   lets you pick day, week, month, quarter or year. **Aggregate** chooses Sum,
-   Average, Minimum, Maximum, Count or Distinct count.
-4. On **Style**, choose the title, legend, data labels, colors and number
-   format.
+   Flow, Histogram, Gauge or Map), and choose the fields. Click **Add field**
+   or **Add value** to fill a slot. On a wide screen, the **Data** list beside
+   the panel shows the dataset's **Measures** and **Dimensions**; click one to
+   put it in the next free slot. A date field shows its grain inside the slot:
+   day, week, month, quarter or year. A value shows how it is added up inside
+   its slot: Sum, Average, Minimum, Maximum, Count or Distinct count.
+4. On **Format**, choose the title, legend, data labels, **Colours** and
+   **Number format**.
 5. Click **Add to dashboard**. The chart is placed in the first free space.
 
 ### Show a value as a calculation
 
 For a bar, line, area, combo, pie, funnel or table chart, each value has a
-**Show as** choice under its field: **Value** (the default), **Running total**,
+**Table calculation** choice under its field: **Value** (the default), **Running total**,
 **Percent of total**, **Difference from previous**, **Percent difference from
 previous**, **Rank**, **Dense rank** or **Moving average** (choose how many
 **Rows** it averages).
@@ -113,7 +122,7 @@ quickly, and a page you already opened shows again without waiting.
   the table says when more rows exist beyond it.
 - With **Show a total row**, the total covers every row that matches the
   filters, not only the page on screen.
-- A table with a **Show as** calculation reads all its rows at once, up to the
+- A table with a **Table calculation** reads all its rows at once, up to the
   row limit, because the calculation needs every row.
 
 ### Pivot tables
@@ -135,7 +144,7 @@ latitude and longitude are picked for you, and you can change them under
 - **Point size:** each point is a plain dot until you click **Size by a value**
   and choose a measure. Then the largest value gets the largest point, and the
   point's area grows with its value.
-- **Color / group by:** colours the points by a field, such as country or
+- **Legend:** colours the points by a field, such as country or
   region. The legend names up to eight groups; click a point to see its group
   and value.
 - Rows without a valid latitude and longitude are not placed. The map says how
@@ -152,7 +161,7 @@ downloaded.
 
 ### Conditional formatting
 
-For a **Table** or **Pivot**, open **Style** → **Conditional formatting** and
+For a **Table** or **Pivot**, open **Format** → **Conditional formatting** and
 click **Add formatting**:
 
 - **Colour scale** shades each value of the chosen measure from light to strong
@@ -223,7 +232,7 @@ grows downwards; it scrolls as before.
 - Use **Undo** and **Redo** in the toolbar, or Ctrl+Z / Ctrl+Shift+Z
   (⌘Z / ⌘⇧Z on a Mac). Every change above, from a move to new page settings,
   is one step. Undo saves the previous page as a new revision. Deleting an item
-  from inside an open group cannot be undone; Nova says so when you do it, and
+  from inside an open group cannot be undone; LakeSpace says so when you do it, and
   Undo then starts again from that point.
 - Select an item, by clicking it or moving to it with Tab, and press Alt with
   an arrow key to nudge it, or Alt+Shift with an arrow key to resize it. Left
@@ -239,7 +248,8 @@ grows downwards; it scrolls as before.
   On a page with a fixed size (**Whole page** or **Actual size**), it goes into
   the first free space that fits. When there is none, it goes to the top-left
   corner, over what is there, for you to move.
-- Click **+** next to the page name to add a page. A page holds up to 150
+- The page names sit under the canvas. Click **Add page** after the last page
+  name to add a page. A page holds up to 150
   items; when it is full, the add buttons are turned off and a note says
   so. Add another page for more.
 - Click **Done** to return to the view.
@@ -287,10 +297,10 @@ page is kept for larger screens.
   **Description for screen readers**, such as "Jakarta warehouse at night".
   Click **Add image**. The picture goes into free space on the page, up to
   320 × 240 pixels, in its own proportions; resize it like any other item.
-- Nova checks the file itself, not its name. Other files, including SVG
+- LakeSpace checks the file itself, not its name. Other files, including SVG
   drawings, are refused with the reason, and nothing is added.
 - A picture belongs to its dashboard. Everyone who can view the dashboard sees
-  it, and nobody else does: each time the page shows a picture, Nova checks
+  it, and nobody else does: each time the page shows a picture, LakeSpace checks
   that the person can still view the dashboard.
 - In [Format and layers](#format-and-layers), an image has a **Description
   for screen readers**, a **Fit** (**Show the whole picture** or **Fill the
@@ -302,7 +312,7 @@ page is kept for larger screens.
 
 ### Format and layers
 
-Click **Format and layers** in the toolbar to open the panel beside the page.
+Click **Layers** at the right end of the toolbar to open the **Format and layers** panel beside the page.
 It has three tabs.
 
 **Format** changes the selected items. With several selected, each change
@@ -347,11 +357,15 @@ then left to right.
 
 ## Filters and selections
 
-1. In **Edit**, click **Filters**.
-2. Choose a **Dataset** and **Field**, pick a filter type (for example
-   **Multiple values**, **Date range** or **Relative date**), change the
-   **Label** if you like, and click **Add**.
-3. Click **Apply filters**. The filters appear above the canvas.
+1. In **Edit**, click **Filters**. The **Filters** panel opens on the right.
+   **On this dashboard** lists the filters already there; a filter that
+   follows another one says **Depends on** and that filter's name.
+2. Under **Add a filter**, choose a **Dataset** and **Field**, pick a filter
+   type (for example **Multiple values**, **Date range** or **Relative
+   date**), change the **Label** if you like, and click the **Add … filter**
+   button.
+3. Click **Apply filters**. The filters appear above the canvas. **Cancel**
+   closes the panel without changing them.
 
 Filters apply to every chart built on the same dataset. The values in a list
 come from your role's own data. **Reset** clears all filters and selections.
@@ -418,7 +432,8 @@ chart also removes its link.
 
 ## Publish and share
 
-1. Click **Publish**, optionally describe what changed, and click **Publish**.
+1. Click **Publish**, optionally describe what changed, and click
+   **Publish version** with the version number.
    Viewers now see this version, including the chart and dataset versions it
    uses. The badge shows **Published** until you change the draft; **Publish**
    reappears once there is something new to publish.
@@ -434,7 +449,7 @@ chart also removes its link.
    can't open the dashboard until the workspace owner adds it with
    **Share with roles…** on the workspace in **Workspaces**.
 3. Click **Version history** (the clock icon) to see every saved version, who
-   saved it and when. **Current** marks the version you are editing and
+   saved it and when. **Current draft** marks the version you are editing and
    **Published** the one viewers see.
 
 > **Note:** Sharing never grants access to data. Each viewer sees only the rows
@@ -485,7 +500,7 @@ shown exactly as written and never change the dashboard or its data.
 - An image always has a description, which screen readers read in its place,
   unless it is marked **Decorative**. A background picture is decoration and
   is never read.
-- Closing the **Filters** window returns you to the button that opened it.
+- Closing the **Filters** panel returns you to the button that opened it.
 - Every button, field and widget you reach with Tab shows a focus ring and has
   a name a screen reader can read. With a high-contrast theme (forced colours)
   turned on, the ring is drawn in your system's highlight colour.
@@ -493,7 +508,7 @@ shown exactly as written and never change the dashboard or its data.
 ## See who else is here
 
 When other people have the same dashboard open, their initials appear in the
-header next to **Ask the assistant**. A dot on an avatar means that person is editing;
+header next to **Ask Astro**. A dot on an avatar means that person is editing;
 point at an avatar to see their name. On the page you are looking at, each
 person's pointer moves across the canvas with their name beside it.
 
@@ -552,7 +567,7 @@ for. Charts use the dashboard filters' default values, as when you open the
 page, and nothing is selected.
 
 Each scheduled time saves one file. If a run is interrupted and tried again,
-even minutes later, Nova finds the file the first attempt saved, checks that it
+even minutes later, LakeSpace finds the file the first attempt saved, checks that it
 is complete and unchanged, and keeps it instead of saving a copy. If that file
 is incomplete or was changed, the run fails rather than counting it as saved;
 the next scheduled time saves its own file. If another file already has the
@@ -561,7 +576,7 @@ file's name ends with a short code.
 
 A schedule runs as your current role, through that role's scheduled-task
 account, not as you. Each file holds what the role can read, with its row
-filters and masks, even if you can see more. Because of that, Nova checks
+filters and masks, even if you can see more. Because of that, LakeSpace checks
 before saving that:
 
 - your current role is a business role, not an administration role;
@@ -576,10 +591,10 @@ role's access again: if the dashboard is no longer shared with the role
 including **Export**, the run saves nothing. Only people with the same role, or
 an administrator, can remove a schedule.
 
-## Work with the Dataviz assistant
+## Work with Astro
 
-- Click **Ask the assistant**, or the sparkle icon on a widget, to ask about
-  the dashboard. You can also type in the **Assistant** panel, for example:
+- Click **Ask Astro**, or the sparkle icon on a widget, to ask about
+  the dashboard. You can also type in the **Astro** panel, for example:
 
   ```text
   Add a line chart of total revenue per month to this dashboard.
@@ -588,7 +603,7 @@ an administrator, can remove a schedule.
 - The assistant reads the dashboard and its datasets and checks the numbers
   with your role. It makes the change you ask for without asking first, as
   you, and saves it as a new version. See
-  [Ask the Dataviz assistant](/docs/dataviz/dataviz-assistant).
+  [Ask Astro about a dashboard](/docs/dataviz/dataviz-assistant).
 - The assistant sees the filters and chart selections you have applied. When it
   gives you numbers, it uses the same filters, or says which one it left out.
 - When the assistant changes a chart, its step says what the chart shows
@@ -596,13 +611,13 @@ an administrator, can remove a schedule.
   Revenue and average Quantity by City*, and names anything the chart no longer
   shows. The assistant cannot change a calculation or a saved metric; change
   those yourself in the chart editor.
-- While a change is being saved, an **Assistant** pointer sits on the widget it
+- While a change is being saved, an **Astro** pointer sits on the widget it
   changes, labelled **Saving…**. It then shows **Saved**, or **Not saved** when
   the save failed; nothing changes on the dashboard unless it was saved. The
   pointer never takes your keyboard focus, and with reduced motion it appears
   in place instead of moving across the page.
 - When the assistant saves a change, the canvas reloads the new revision on its
-  own, and the widgets it changed are marked **Changed by the assistant** for a
+  own, and the widgets it changed are marked **Changed by Astro** for a
   few seconds. A rearrangement of many widgets is saved as one version, listed
   under **Version history**.
 - In a new chat, the assistant opens the dashboard beside the chat, or one you
@@ -613,7 +628,7 @@ an administrator, can remove a schedule.
 
 ## Limits and errors
 
-- "Query capacity is still busy" means many charts are loading at once; Nova
+- "Query capacity is still busy" means many charts are loading at once; LakeSpace
   retries on its own. Click **Retry** if it stays.
 - "The data engine is not responding" means the chart could not reach the data,
   or the engine was too busy to answer in time. It is not about your access.
@@ -625,10 +640,10 @@ an administrator, can remove a schedule.
   someone who can.
 - "Someone else changed this dashboard" means another person or the assistant saved
   first. The latest version is loaded; make your change again.
-- If the connection drops while a change is saving, Nova checks whether the
+- If the connection drops while a change is saving, LakeSpace checks whether the
   change was saved before deciding what to show. A saved change stays on the
   canvas and an unsaved one is taken back, so the same change is never saved
-  twice. "The save could not be confirmed" means Nova could not check yet; the
+  twice. "The save could not be confirmed" means LakeSpace could not check yet; the
   dashboard is reloaded to show what is saved. Look at the canvas before you
   make the change again.
 - Charts show up to the row limit you choose. A note under the chart says when

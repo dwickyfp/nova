@@ -1,43 +1,49 @@
 import { useEffect, useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import { Link } from '@tanstack/react-router'
 import {
   Activity,
   AlertCircle,
-  CheckCircle2,
   Code,
-  Database,
+  Copy,
+  Download,
   FolderOpen,
   LogIn,
   SearchX,
-  User,
+  Shield,
+  ShieldCheck,
 } from 'lucide-react'
 import { api } from '@/lib/api-client'
 import { formatDateTime, formatDuration, formatNumber, truncate } from '@/lib/format'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { EmptyState } from '@/components/ui/empty-state'
-import { LoadingLines, RefreshBanner } from '@/components/ui/loading-overlay'
-import { PageHeader } from '@/components/ui/page-header'
+import { RefreshBanner } from '@/components/ui/loading-overlay'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { statusLabel, statusTone } from '@/components/ui/status-tone'
+import { Sheet, SheetContent, SheetFooter } from '@/components/ui/sheet'
+import { Table, TableBody, TableCell, TableHead, TableRow } from '@/components/ui/table'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-} from '@/components/ui/table'
+  Callout,
+  FilterPopover,
+  IconTile,
+  InitialsAvatar,
+  LakeEmpty,
+  LakePage,
+  Segmented,
+  SkeletonRows,
+  TableFooterBar,
+  Toolbar,
+  ToolbarSearch,
+  ToolbarSpacer,
+} from '../components/lake-kit'
 import {
-  SimpleTablePagination,
-  SimpleTableToolbar,
-} from '@/components/data-table/simple-table-controls'
-import {
-  DetailBlock,
-  DetailFields,
-  ExpandableRow,
   MonitoringTableHeader,
   MonitoringTableViewport,
   TableMessageRow,
 } from '../components/expandable-row'
+import { DateRangeFilter, type PeriodValue } from '../components/date-range-filter'
+import { DrawerTitleRow, PropertyList, SqlBox } from '../components/lake-overlays'
 
 interface AuditItem {
   log_id: string
@@ -64,9 +70,8 @@ interface AuditResponse {
 }
 
 const EVENT_TYPE_OPTIONS = ['query', 'workspace', 'login', 'security_admin']
-const STATUS_OPTIONS = ['SUCCESS', 'ERROR']
-/** Seven data columns plus the details toggle. */
-const COLUMN_COUNT = 8
+/** Seven data columns. */
+const COLUMN_COUNT = 7
 
 const EVENT_ICON: Record<string, React.ElementType> = {
   query: Code,
@@ -86,12 +91,16 @@ function buildQueryString(params: Record<string, string | number>) {
   return queryString.toString()
 }
 
-/** Event type is a category, not a health state, so it stays informational. */
-function eventTone(eventType: string) {
-  const normalized = eventType.toLowerCase()
-  if (normalized === 'query') return 'info' as const
-  if (normalized === 'workspace') return 'primary' as const
-  return 'neutral' as const
+
+/** Time of day for today's events, otherwise the date and minute. */
+function eventClock(value: string) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value || '—'
+  const today = new Date()
+  const sameDay = date.toDateString() === today.toDateString()
+  return sameDay
+    ? date.toLocaleTimeString('en-GB', { hour12: false })
+    : `${date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })}`
 }
 
 export function MonitoringAuditTrail() {
@@ -99,9 +108,10 @@ export function MonitoringAuditTrail() {
   const [status, setStatus] = useState('')
   const [userName, setUserName] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
-  const [expandedRow, setExpandedRow] = useState<string | null>(null)
+  const [period, setPeriod] = useState<PeriodValue | null>(null)
+  const [openEvent, setOpenEvent] = useState<AuditItem | null>(null)
   const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(5)
+  const [pageSize, setPageSize] = useState(50)
 
   const offset = (page - 1) * pageSize
 
@@ -111,6 +121,8 @@ export function MonitoringAuditTrail() {
     event_type: eventType,
     user_name: userName,
     status,
+    date_from: period ? period.from.toISOString() : '',
+    date_to: period ? period.to.toISOString() : '',
   })
 
   const auditQuery = useQuery<AuditResponse>({
@@ -120,6 +132,8 @@ export function MonitoringAuditTrail() {
       eventType,
       status,
       userName,
+      period?.from.toISOString() ?? '',
+      period?.to.toISOString() ?? '',
       page,
       pageSize,
     ],
@@ -157,7 +171,7 @@ export function MonitoringAuditTrail() {
   }, [queryItems, searchQuery])
 
   const total = auditQuery.data?.total ?? 0
-  const hasFilters = Boolean(searchQuery || eventType || status || userName)
+  const hasFilters = Boolean(searchQuery || eventType || status || userName || period)
   // Search runs over the page already loaded, so while it is active the
   // label counts matches on this page instead of the server total.
   const resultLabel = searchQuery.trim()
@@ -176,87 +190,128 @@ export function MonitoringAuditTrail() {
   ) => {
     setter(value)
     setPage(1)
-    setExpandedRow(null)
   }
 
   const handlePageChange = (newPage: number) => {
     setPage(newPage)
-    setExpandedRow(null)
+  }
+
+  const handleExport = () => {
+    const header = ['time', 'user', 'event', 'action', 'object', 'status', 'duration_ms', 'rows']
+    const lines = filteredItems.map((item) =>
+      [
+        item.event_time,
+        item.user_name,
+        item.event_type,
+        item.action,
+        item.object_name ? `${item.object_type} ${item.object_name}` : item.object_type,
+        item.status,
+        item.duration_ms,
+        item.rows_affected ?? 0,
+      ]
+        .map((value) => `"${String(value ?? '').replace(/"/g, '""')}"`)
+        .join(',')
+    )
+    const blob = new Blob([[header.join(','), ...lines].join('\n')], { type: 'text/csv' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'audit-events.csv'
+    link.click()
+    URL.revokeObjectURL(url)
   }
 
   return (
-    <div className='space-y-6'>
-      <PageHeader
-        title='Audit Trail'
-        description='Track user actions, schema changes, and access events.'
-      />
-
-      <SimpleTableToolbar
-        search={searchQuery}
-        onSearchChange={(value) => {
-          setSearchQuery(value)
-          setExpandedRow(null)
-        }}
-        searchPlaceholder='Search action, object, SQL...'
-        resultLabel={resultLabel}
-        filters={[
-          {
-            label: 'Event Type',
-            value: eventType,
-            options: EVENT_TYPE_OPTIONS,
-            onChange: (value) => handleFilterChange(setEventType, value),
-            icon: <Activity size={14} />,
-          },
-          {
-            label: 'Status',
-            value: status,
-            options: STATUS_OPTIONS,
-            onChange: (value) => handleFilterChange(setStatus, value),
-            icon: <CheckCircle2 size={14} />,
-          },
-          {
-            label: 'User',
-            value: userName,
-            options: userOptions,
-            onChange: (value) => handleFilterChange(setUserName, value),
-            icon: <User size={14} />,
-          },
-        ]}
-      />
+    <LakePage
+      title='Audit'
+      description='Every governed action and refusal, with who ran it and when.'
+      actions={
+        <Button
+          variant='outline'
+          onClick={handleExport}
+          disabled={filteredItems.length === 0}
+        >
+          <Download />
+          Export
+        </Button>
+      }
+    >
+      <Toolbar>
+        <ToolbarSearch
+          value={searchQuery}
+          onChange={setSearchQuery}
+          placeholder='Search SQL, user or object'
+        />
+        <Segmented
+          label='Result'
+          items={[
+            { value: '', label: 'All' },
+            { value: 'SUCCESS', label: 'Succeeded' },
+            { value: 'ERROR', label: 'Failed' },
+          ]}
+          value={status}
+          onChange={(value) => handleFilterChange(setStatus, value)}
+        />
+        <FilterPopover
+          label='Event'
+          options={EVENT_TYPE_OPTIONS.map((value) => ({ value }))}
+          value={eventType ? [eventType] : []}
+          onChange={(values) =>
+            handleFilterChange(setEventType, values[values.length - 1] ?? '')
+          }
+          searchPlaceholder='Find an event type'
+        />
+        <DateRangeFilter
+          value={period}
+          onChange={(value) => {
+            setPeriod(value)
+            setPage(1)
+          }}
+        />
+        <FilterPopover
+          label='User'
+          single
+          avatar
+          width={270}
+          options={userOptions.map((value) => ({ value }))}
+          value={userName ? [userName] : []}
+          onChange={(values) =>
+            handleFilterChange(setUserName, values[values.length - 1] ?? '')
+          }
+          searchPlaceholder='Search people, agents and services'
+        />
+        <ToolbarSpacer />
+        <span className='type-caption text-muted-foreground'>{resultLabel}</span>
+      </Toolbar>
 
       <MonitoringTableViewport>
         {auditQuery.isFetching && !auditQuery.isLoading ? (
-          <RefreshBanner label='Loading audit events...' />
+          <RefreshBanner label='Loading audit events…' />
         ) : null}
 
         <Table>
-          <MonitoringTableHeader>
-            <TableHead>Time</TableHead>
-            <TableHead>User</TableHead>
-            <TableHead>Event</TableHead>
+          <MonitoringTableHeader expandable={false}>
+            <TableHead className='w-[150px] ps-2.5'>Time</TableHead>
+            <TableHead className='w-[170px]'>User</TableHead>
+            <TableHead className='hidden w-[120px] md:table-cell'>Event</TableHead>
             <TableHead>Action</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead className='text-right'>Duration</TableHead>
-            <TableHead className='text-right'>Rows</TableHead>
+            <TableHead className='w-[110px]'>Result</TableHead>
+            <TableHead className='hidden w-[90px] text-right lg:table-cell'>Duration</TableHead>
+            <TableHead className='w-[80px] pe-2.5 text-right'>Rows</TableHead>
           </MonitoringTableHeader>
           <TableBody>
             {auditQuery.isLoading ? (
               <TableMessageRow colSpan={COLUMN_COUNT}>
-                <LoadingLines rows={5} />
+                <SkeletonRows rows={5} label='Loading audit events' />
               </TableMessageRow>
             ) : auditQuery.isError ? (
               <TableMessageRow colSpan={COLUMN_COUNT}>
-                <EmptyState
-                  variant='error'
+                <LakeEmpty
                   icon={AlertCircle}
                   title='Could not load the audit trail'
                   description='The monitoring API did not respond. Check the connection and retry.'
                   action={
-                    <Button
-                      variant='outline'
-                      size='sm'
-                      onClick={() => void auditQuery.refetch()}
-                    >
+                    <Button variant='outline' onClick={() => void auditQuery.refetch()}>
                       Retry
                     </Button>
                   }
@@ -264,28 +319,24 @@ export function MonitoringAuditTrail() {
               </TableMessageRow>
             ) : filteredItems.length === 0 ? (
               <TableMessageRow colSpan={COLUMN_COUNT}>
-                <EmptyState
+                <LakeEmpty
                   icon={SearchX}
-                  title={
-                    hasFilters
-                      ? 'No events match these filters'
-                      : 'No audit events recorded yet'
-                  }
+                  title={hasFilters ? 'No events match these filters' : 'No audit events yet'}
                   description={
                     hasFilters
-                      ? 'Clear the event type, status, or user filter to widen the search.'
-                      : 'Events appear here as soon as someone queries, logs in, or changes a workspace.'
+                      ? 'Clear the filters to widen the search.'
+                      : 'Events appear here as soon as someone queries, signs in or changes a workspace.'
                   }
                   action={
                     hasFilters ? (
                       <Button
                         variant='outline'
-                        size='sm'
                         onClick={() => {
                           setSearchQuery('')
                           setEventType('')
                           setStatus('')
                           setUserName('')
+                          setPeriod(null)
                           setPage(1)
                         }}
                       >
@@ -298,107 +349,193 @@ export function MonitoringAuditTrail() {
             ) : (
               filteredItems.map((item) => {
                 const EventIcon = EVENT_ICON[item.event_type] ?? Activity
-
+                const object = item.object_name
+                  ? `${item.object_type} ${truncate(item.object_name, 40)}`
+                  : item.object_type
+                const selected = openEvent?.log_id === item.log_id
                 return (
-                  <ExpandableRow
+                  <TableRow
                     key={item.log_id}
-                    expanded={expandedRow === item.log_id}
-                    onToggle={() =>
-                      setExpandedRow(
-                        expandedRow === item.log_id ? null : item.log_id
-                      )
-                    }
-                    label={`${item.event_type} event ${item.log_id}`}
-                    colSpan={COLUMN_COUNT}
-                    detail={
-                      <>
-                        {item.sql_text ? (
-                          <DetailBlock label='SQL Text'>
-                            {item.sql_text}
-                          </DetailBlock>
-                        ) : null}
-                        {item.error_message ? (
-                          <DetailBlock label='Error Message' tone='error'>
-                            {item.error_message}
-                          </DetailBlock>
-                        ) : null}
-                        <DetailFields
-                          fields={[
-                            { label: 'Log ID', value: item.log_id },
-                            { label: 'Session', value: item.session_id },
-                            { label: 'IP Address', value: item.ip_address },
-                            { label: 'Database', value: item.database_name },
-                            { label: 'Schema', value: item.schema_name },
-                          ]}
-                        />
-                        {item.database_name || item.schema_name ? (
-                          <div className='flex items-center gap-1.5 text-xs text-muted-foreground'>
-                            <Database className='size-3' />
-                            <span>
-                              {item.database_name || '—'}
-                              {item.schema_name ? `.${item.schema_name}` : ''}
-                            </span>
-                          </div>
-                        ) : null}
-                      </>
-                    }
+                    data-state={selected ? 'selected' : undefined}
+                    className='cursor-pointer'
+                    onClick={() => setOpenEvent(item)}
                   >
-                    <TableCell className='px-4 py-3 text-xs text-muted-foreground'>
-                      {formatDateTime(item.event_time, { seconds: true })}
+                    <TableCell>
+                      <span
+                        className='type-mono text-ink-secondary'
+                        title={formatDateTime(item.event_time, { seconds: true })}
+                      >
+                        {eventClock(item.event_time)}
+                      </span>
                     </TableCell>
-                    <TableCell className='px-4 py-3'>
-                      <div className='flex items-center gap-1.5'>
-                        <User className='size-3 text-muted-foreground' />
-                        <span className='text-xs'>{item.user_name || '—'}</span>
-                      </div>
+                    <TableCell className='max-w-0'>
+                      <span className='flex min-w-0 items-center gap-2'>
+                        {item.user_name ? <InitialsAvatar name={item.user_name} /> : null}
+                        <span className='truncate'>{item.user_name || '—'}</span>
+                      </span>
                     </TableCell>
-                    <TableCell className='px-4 py-3'>
-                      <StatusBadge tone={eventTone(item.event_type)}>
-                        <EventIcon className='size-3' />
+                    <TableCell className='hidden md:table-cell'>
+                      <Badge variant='secondary' className='gap-1'>
+                        <EventIcon aria-hidden='true' className='size-3' />
                         {item.event_type}
-                      </StatusBadge>
+                      </Badge>
                     </TableCell>
-                    <TableCell className='px-4 py-3'>
-                      <div className='space-y-1'>
-                        <p className='text-xs font-medium'>{item.action}</p>
-                        <p className='text-xs text-muted-foreground'>
-                          {item.object_name
-                            ? `${item.object_type} ${truncate(item.object_name, 32)}`
-                            : item.object_type || '—'}
-                        </p>
-                      </div>
+                    <TableCell className='max-w-0'>
+                      <button
+                        type='button'
+                        aria-label={`Open ${item.event_type} event ${item.log_id}`}
+                        className='block max-w-full truncate text-start type-mono outline-none focus-visible:ring-2 focus-visible:ring-ring'
+                        title={item.sql_text || undefined}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          setOpenEvent(item)
+                        }}
+                      >
+                        {item.action}
+                        {object ? (
+                          <span className='text-muted-foreground'> · {object}</span>
+                        ) : null}
+                      </button>
                     </TableCell>
-                    <TableCell className='px-4 py-3'>
+                    <TableCell>
                       <StatusBadge tone={statusTone(item.status)}>
                         {statusLabel(item.status)}
                       </StatusBadge>
                     </TableCell>
-                    <TableCell className='px-4 py-3 text-right text-xs font-medium'>
+                    <TableCell className='hidden text-right tabular-nums lg:table-cell'>
                       {formatDuration(item.duration_ms)}
                     </TableCell>
-                    <TableCell className='px-4 py-3 text-right text-xs text-muted-foreground'>
-                      {formatNumber(item.rows_affected ?? 0)}
+                    <TableCell className='pe-2.5 text-right tabular-nums'>
+                      {item.rows_affected ? formatNumber(item.rows_affected) : '—'}
                     </TableCell>
-                  </ExpandableRow>
+                  </TableRow>
                 )
               })
             )}
           </TableBody>
         </Table>
+        <TableFooterBar
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          pageSizes={[10, 25, 50, 100]}
+          onPageChange={handlePageChange}
+          onPageSizeChange={(value) => {
+            setPageSize(value)
+            setPage(1)
+          }}
+        />
       </MonitoringTableViewport>
+      <AuditEventSheet event={openEvent} onClose={() => setOpenEvent(null)} />
+    </LakePage>
+  )
+}
 
-      <SimpleTablePagination
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        pageSizes={[5, 10, 25, 50]}
-        onPageChange={handlePageChange}
-        onPageSizeChange={(value) => {
-          setPageSize(value)
-          setPage(1)
-          setExpandedRow(null)
-        }}
-      />
-    </div>
+function failed(status: string) {
+  return statusTone(status) === 'danger'
+}
+
+/**
+ * Event detail drawer (frame 45a): it does not dim the page, so the list
+ * stays readable. The header names the action and its result.
+ */
+function AuditEventSheet({
+  event,
+  onClose,
+}: {
+  event: AuditItem | null
+  onClose: () => void
+}) {
+  const refused = event ? failed(event.status) : false
+  const copyId = () => {
+    if (!event) return
+    void navigator.clipboard
+      ?.writeText(event.log_id)
+      .then(() => toast.success('Event ID copied'))
+      .catch(() => toast.error('Could not copy the event ID'))
+  }
+  return (
+    <Sheet open={Boolean(event)} onOpenChange={(open) => !open && onClose()} modal={false}>
+      <SheetContent
+        className='sm:max-w-[460px]'
+        onInteractOutside={(interaction) => interaction.preventDefault()}
+      >
+        {event ? (
+          <>
+            <DrawerTitleRow
+              tile={
+                <IconTile icon={Shield} tone={refused ? 'rose' : 'slate'} />
+              }
+              eyebrow={`Audit event · ${formatDateTime(event.event_time, { seconds: true })}`}
+              title={`${event.action || event.event_type} ${statusLabel(event.status).toLowerCase()}`}
+            />
+            <div className='flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-[18px] py-4'>
+              {event.error_message ? (
+                <Callout tone='danger'>{event.error_message}</Callout>
+              ) : null}
+              <PropertyList
+                keyWidth={96}
+                items={[
+                  {
+                    label: 'User',
+                    value: event.user_name ? (
+                      <>
+                        <InitialsAvatar name={event.user_name} />
+                        {event.user_name}
+                      </>
+                    ) : null,
+                  },
+                  { label: 'Event', value: event.event_type },
+                  {
+                    label: 'Object',
+                    value: event.object_name
+                      ? `${event.object_type} ${event.object_name}`
+                      : event.object_type,
+                  },
+                  { label: 'Database', value: event.database_name },
+                  { label: 'IP address', value: event.ip_address, mono: true },
+                  { label: 'Session', value: event.session_id, mono: true },
+                  { label: 'Event ID', value: event.log_id, mono: true },
+                  {
+                    label: 'Result',
+                    value: (
+                      <StatusBadge tone={statusTone(event.status)}>
+                        {statusLabel(event.status)}
+                      </StatusBadge>
+                    ),
+                  },
+                  {
+                    label: 'Rows',
+                    value: event.rows_affected ? formatNumber(event.rows_affected) : null,
+                  },
+                  {
+                    label: 'Took',
+                    value: event.duration_ms ? formatDuration(event.duration_ms) : null,
+                  },
+                ]}
+              />
+              {event.sql_text ? (
+                <div className='flex flex-col gap-1.5'>
+                  <h3 className='type-caption text-ink-secondary'>Statement</h3>
+                  <SqlBox sql={event.sql_text} />
+                </div>
+              ) : null}
+            </div>
+            <SheetFooter className='justify-between'>
+              <Button variant='ghost' size='sm' onClick={copyId}>
+                <Copy />
+                Copy event ID
+              </Button>
+              <Button variant='outline' size='sm' asChild>
+                <Link to='/access-control'>
+                  <ShieldCheck />
+                  Check access
+                </Link>
+              </Button>
+            </SheetFooter>
+          </>
+        ) : null}
+      </SheetContent>
+    </Sheet>
   )
 }

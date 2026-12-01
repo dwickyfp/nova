@@ -218,7 +218,7 @@ function Overview({ data, onOpen }: { data: OntologyMetrics; onOpen?: Open }) {
               onClick={onOpen ? () => onOpen('checks') : undefined}
             />
             <Fact
-              label='Nova proposals accepted'
+              label='LakeSpace proposals accepted'
               value={
                 live.engine_precision.n
                   ? `${pct(live.engine_precision.value)} of ${live.engine_precision.n}`
@@ -295,7 +295,7 @@ function JoinPanels({ joins, onOpen }: { joins: JoinSummary | null; onOpen?: Ope
         )}
       </Panel>
       <Panel
-        title='Decided by Nova'
+        title='Decided by LakeSpace'
         subtitle={joins?.decisions ? `${joins.decisions.labelled} labelled column pairs, judged on unseen databases` : undefined}
       >
         {joins?.decisions ? (

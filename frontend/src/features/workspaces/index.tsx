@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { usePageBreadcrumb } from "@/components/layout/page-breadcrumb";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { format as formatSql } from "sql-formatter";
@@ -20,30 +21,36 @@ import Editor, { type Monaco } from "@monaco-editor/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import {
-  BarChart3,
-  Braces,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
-  Clock,
+  CircleX,
+  Code,
   Copy,
   Database,
+  Ellipsis,
   ListOrdered,
   Download,
-  Folder,
-  GripHorizontal,
   History,
+  Layers,
+  Link,
+  MessageSquare,
+  Minus,
+  PanelBottom,
+  PanelLeft,
   Play,
+  Plus,
   RefreshCw,
   Square,
   Search,
-  UserRoundCog,
-  AlertTriangle,
+  Table2,
+  WandSparkles,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
-import { Header } from "@/components/layout/header";
+import { RoleMenuItems } from "@/components/layout/role-menu";
 import {
   defineNevaCapability,
   useAssistant,
@@ -59,6 +66,7 @@ import {
 } from "@/features/assistant/query-attach";
 import { ChartVisualization } from "./chart-visualization";
 import { VerticalResult } from "./vertical-result";
+import { ResultGrid } from "./result-grid";
 import { NewItemButton } from "./explorer/new-item-button";
 import { PERSONAL, type WorkspaceSpace } from "./explorer/api";
 import { useExplorerController, type Place } from "./explorer/controller";
@@ -106,10 +114,12 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { QueryHistory } from "./query-history";
+import { formatHistoryTime } from "./result-format";
 import {
   hasTransactionControl,
   splitSqlStatements,
@@ -135,9 +145,6 @@ import type {
 } from "./types";
 import { queryErrorMessages, refusedQueryResults } from "./query-messages";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Collapsible,
   CollapsibleContent,
@@ -163,7 +170,7 @@ let activeSqlSelection: import("monaco-editor").Selection | null = null;
 // so the panel opens over the editor instead of pushing it to zero width.
 const FILE_PANEL_OVERLAY_BELOW = 672;
 // Wider bodies get the roomier file panel.
-const FILE_PANEL_WIDE_FROM = 1024;
+
 // The editor keeps at least this much height when the results panel is tall.
 const EDITOR_MIN_HEIGHT = 160;
 
@@ -677,11 +684,12 @@ export function WorkspacesPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const search = workspacesRoute.useSearch();
-  // The database tree is built once, on first visit, and kept while hidden.
-  const [databasesVisited, setDatabasesVisited] = useState(false);
-  const [sidebarTab, setSidebarTab] = useState<"workspaces" | "databases">(
-    "workspaces",
-  );
+  // The workspace panel stacks Workspace files over Database explorer; each
+  // section collapses to its header (RULES 10).
+  const [filesCollapsed, setFilesCollapsed] = useState(false);
+  const [databasesCollapsed, setDatabasesCollapsed] = useState(false);
+  const sidebarTab: "workspaces" | "databases" =
+    databasesCollapsed ? "workspaces" : "databases";
   const [secondaryCollapsed, setSecondaryCollapsed] = useState(false);
   // Overlay state for narrow bodies. Kept apart from secondaryCollapsed so a
   // narrow window never overwrites the persisted desktop preference.
@@ -712,13 +720,22 @@ export function WorkspacesPage() {
   const [schemasByDatabase, setSchemasByDatabase] = useState<
     Record<string, Array<{ name: string }>>
   >({});
-  const [resultsHeight, setResultsHeight] = useState(350);
+  // Fits the frame's six-row result with its distribution strip (02).
+  const [resultsHeight, setResultsHeight] = useState(307);
+  // When results on screen came back; null for results restored from the session.
+  const [lastRunAt, setLastRunAt] = useState<number | null>(null);
   const [resultsCollapsed, setResultsCollapsed] = useState(false);
   const [resultsTab, setResultsTab] = useState<"results" | "history" | "chart">(
     "results",
   );
   const [isResizingResults, setIsResizingResults] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<"file" | "all">("file");
+  const [historyCollapsed, setHistoryCollapsed] = useState(false);
+  // Results shows the rows (as a table or a chart); Query details describes the run.
+  const [resultsPane, setResultsPane] = useState<"results" | "details">(
+    "results",
+  );
+  const [cursor, setCursor] = useState({ line: 1, column: 1 });
   // While Run all works through a script: which statement of how many.
   const [runProgress, setRunProgress] = useState<{
     current: number;
@@ -815,9 +832,17 @@ export function WorkspacesPage() {
   tabsRef.current = tabs;
   const activeTabIdRef = useRef(activeTabId);
 
+  // The database explorer opens on the catalog and database the first open
+  // file runs in, so the tables a query reads are one glance away (frame 02).
+  const revealedContextRef = useRef(false);
   useEffect(() => {
-    if (sidebarTab === "databases") setDatabasesVisited(true);
-  }, [sidebarTab]);
+    if (revealedContextRef.current || !activeTab?.database) return;
+    revealedContextRef.current = true;
+    const { database, schema } = activeTab;
+    setExpandedDatabases((prev) => ({ ...prev, [database]: true }));
+    if (schema)
+      setExpandedSchemas((prev) => ({ ...prev, [`${database}:${schema}`]: true }));
+  }, [activeTab]);
   // Stable, so toggling one database re-renders that node, not all of them.
   const toggleDatabase = useCallback(
     (name: string) =>
@@ -889,7 +914,12 @@ export function WorkspacesPage() {
           .object({ tab: z.enum(["results", "history", "chart"]) })
           .strict(),
         execute: ({ tab }) => {
+          if (tab === "history") {
+            setHistoryCollapsed(false);
+            return;
+          }
           setResultsTab(tab);
+          setResultsPane("results");
           setResultsCollapsed(false);
         },
       }),
@@ -1036,7 +1066,7 @@ export function WorkspacesPage() {
         : [
             {
               label: "Get started",
-              prompt: "Help me write my first SQL query in Nova.",
+              prompt: "Help me write my first SQL query in LakeSpace.",
             },
           ],
     });
@@ -1252,8 +1282,8 @@ export function WorkspacesPage() {
       api.get<HistoryResponse>(
         `/query/history?limit=50${historyFilter === "file" && activeTabId ? `&file_id=${encodeURIComponent(activeTabId)}` : "&files_only=true"}`,
       ),
-    enabled: resultsTab === "history",
-    refetchInterval: resultsTab === "history" ? 5000 : false,
+    // Runs invalidate this query, so the open panel stays current without polling.
+    enabled: !historyCollapsed,
   });
 
   useEffect(() => {
@@ -1501,6 +1531,17 @@ export function WorkspacesPage() {
     }
     return entries.filter((entry) => matchedPaths.has(entry.path));
   }, [deferredWorkspaceSearch, workspaceTreeQuery.data?.entries]);
+
+  // The top bar shows where the open file lives: Workspaces > folder > file.
+  const breadcrumbTrail = useMemo(() => {
+    if (!activeTab) return null;
+    const entry = (workspaceTreeQuery.data?.entries ?? []).find(
+      (item) => item.id === activeTab.id || item.path === activeTab.id,
+    );
+    const folders = entry ? entry.parent_path.split("/").filter(Boolean) : [];
+    return ["Workspaces", ...folders, entry?.name ?? activeTab.title];
+  }, [activeTab, workspaceTreeQuery.data?.entries]);
+  usePageBreadcrumb(breadcrumbTrail);
 
   const filteredDatabases = useMemo(() => {
     const databases = databasesQuery.data?.databases ?? [];
@@ -1893,6 +1934,7 @@ export function WorkspacesPage() {
   > {
     const append = options.append ?? false;
     const showResults = (results: QueryResponse[]) => {
+      setLastRunAt(Date.now());
       if (!append) {
         setQueryResults(results);
         return;
@@ -2161,7 +2203,7 @@ export function WorkspacesPage() {
       endLine,
     });
     if (!assistantOpen) toggleAssistant();
-    toast.success("Query attached to Neva");
+    toast.success("Query attached to Astro");
   }
 
   function askAboutWorkspaceQuery(prompt: string, sourceSql?: string) {
@@ -2226,7 +2268,7 @@ export function WorkspacesPage() {
     if (nextContent === null) {
       setProposedRewrite(null);
       toast.error(
-        "The SQL changed after Neva proposed this rewrite. Request a new fix.",
+        "The SQL changed after Astro proposed this rewrite. Request a new fix.",
       );
       return;
     }
@@ -2330,6 +2372,76 @@ export function WorkspacesPage() {
     setActiveTabId(nextTabId);
   }
 
+  function openEntry(entry: WorkspaceEntry) {
+    if (entry.entry_type !== "file") return;
+    if (!isEditableName(entry.name)) {
+      toast.message(`${entry.name} is a data file`, {
+        description:
+          "Read it from a notebook in the same folder, for example with read_csv or read_parquet",
+      });
+      return;
+    }
+    if (filePanelOverlay) setOverlayPanelOpen(false);
+    setOpenTabIds((prev) => [...new Set([...prev, entry.id])]);
+    activateTab(entry.id);
+    setTabs((prev) => ({
+      ...prev,
+      [entry.id]:
+        prev[entry.id] ??
+        ({
+          id: entry.id,
+          title: entry.name,
+          content: "",
+          savedContent: "",
+          database:
+            activeTab?.database ??
+            queryContextQuery.data?.defaults.database ??
+            queryContextQuery.data?.databases[0] ??
+            "",
+          schema:
+            activeTab?.schema ??
+            queryContextQuery.data?.defaults.schema ??
+            "default",
+          role: sessionRole,
+          loaded: false,
+        } satisfies WorkspaceTabState),
+    }));
+  }
+
+  /** Closes several tabs at once (the tab menu's Close other / to the right / saved / all). */
+  function closeTabs(ids: string[]) {
+    if (!ids.length) return;
+    const closing = new Set(ids);
+    for (const id of ids) void flushTabSave(id);
+    setOpenTabIds((prev) => prev.filter((tabId) => !closing.has(tabId)));
+    setTabs((prev) => {
+      const next = { ...prev };
+      for (const id of ids) delete next[id];
+      return next;
+    });
+    if (activeTabId && closing.has(activeTabId)) {
+      setActiveTabId(openTabIds.find((tabId) => !closing.has(tabId)) ?? null);
+    }
+  }
+
+  function copyFileLink(id: string) {
+    const url = new URL(window.location.href);
+    url.search = "";
+    url.searchParams.set("file", id);
+    void navigator.clipboard.writeText(url.toString());
+    toast.success("Link copied");
+  }
+
+  function downloadSql(title: string, content: string) {
+    const blob = new Blob([content], { type: "text/sql" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = title.endsWith(".sql") ? title : `${title}.sql`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   function closeTab(id: string) {
     void flushTabSave(id);
     setOpenTabIds((prev) => prev.filter((tabId) => tabId !== id));
@@ -2368,43 +2480,38 @@ export function WorkspacesPage() {
     document.body.style.userSelect = "none";
   }
 
+  const activeDirty = activeTab
+    ? activeTab.content !== activeTab.savedContent
+    : false;
+  const totalRows = queryResults?.reduce((sum, r) => sum + r.row_count, 0) ?? 0;
+  const totalMs = queryResults?.reduce((sum, r) => sum + r.elapsed_ms, 0) ?? 0;
+  const lastRun = activeTab ? lastExecutionByTab[activeTab.id] : undefined;
+  const runFailed = lastRun?.execution.status === "error";
+  const resultsWhen = running
+    ? `Running · ${(elapsedMs / 1000).toFixed(1)} s`
+    : runProgress
+      ? `Running ${runProgress.current} of ${runProgress.total}`
+      : runFailed && activeResult
+        ? `Failed after ${Math.round(activeResult.elapsed_ms)} ms`
+        : queryResults
+          ? lastRunAt
+            ? `Ran ${formatHistoryTime(new Date(lastRunAt).toISOString()).replace(/^Just now$/, "just now")}`
+            : "From your last run"
+          : "";
+
   return (
     <div data-layout="fixed" className="flex h-full min-h-0 flex-col">
-      <Header fixed>
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <div className="min-w-0">
-            <h1 className="truncate text-lg font-heading">Workspaces</h1>
-            <p
-              className="truncate text-sm text-muted-foreground"
-              title="Write SQL against governed data, with each tab keeping its own role, database, and schema"
-            >
-              Write SQL against governed data, with each tab keeping its own
-              role, database, and schema
-            </p>
-          </div>
-        </div>
-      </Header>
-
       <div
         ref={setWorkspaceBody}
-        className="@container relative flex min-h-0 flex-1 overflow-hidden border-t"
+        className="@container relative flex min-h-0 flex-1 overflow-hidden"
       >
-        <aside
-          className={cn(
-            "relative shrink-0 border-r bg-muted/20 transition-[width] duration-200",
-            !filePanelOpen || filePanelOverlay
-              ? "w-14"
-              : workspaceBodySize.width >= FILE_PANEL_WIDE_FROM
-                ? "w-80"
-                : "w-72",
-          )}
-        >
-          <div
+        {filePanelOpen ? (
+          <aside
+            aria-label="Workspace panel"
             className={cn(
-              "flex h-full min-h-0 flex-col",
+              "flex w-[244px] shrink-0 flex-col overflow-hidden border-r border-border bg-subtle",
               filePanelOverlay &&
-                filePanelOpen &&
-                "absolute inset-y-0 left-0 z-30 w-72 max-w-[calc(100cqw-1rem)] border-r bg-background shadow-lg",
+                "absolute inset-y-0 left-0 z-30 max-w-[calc(100cqw-1rem)] shadow-[0_8px_24px_rgb(24_24_27/0.1)]",
             )}
             onKeyDown={(event) => {
               if (filePanelOverlay && event.key === "Escape") {
@@ -2412,192 +2519,115 @@ export function WorkspacesPage() {
               }
             }}
           >
-            <div className="border-b px-3 py-3">
-              <div className="flex items-center justify-between gap-2">
-                {filePanelOpen && (
-                  <Tabs
-                    value={sidebarTab}
-                    onValueChange={(value) =>
-                      setSidebarTab(value as "workspaces" | "databases")
-                    }
-                    className="w-full min-w-0"
-                  >
-                    <TabsList className="grid w-full min-w-0 grid-cols-2">
-                      <TabsTrigger value="workspaces" className="min-w-0">
-                        <span className="truncate">Workspaces</span>
-                      </TabsTrigger>
-                      <TabsTrigger value="databases" className="min-w-0">
-                        <span className="truncate">Databases</span>
-                      </TabsTrigger>
-                    </TabsList>
-                  </Tabs>
-                )}
+            <WorkspaceExplorer
+              personal={personalSpace}
+              personalEntries={filteredEntries}
+              search={workspaceSearch}
+              onSearchChange={setWorkspaceSearch}
+              collapsed={filesCollapsed}
+              onCollapsedChange={setFilesCollapsed}
+              addNew={
+                <NewItemButton
+                  controller={explorer}
+                  onSqlFile={(place) => void createNewFile(place)}
+                  onNotebook={(place) => void createNewNotebook(place)}
+                />
+              }
+              activeEntryId={activeTabId}
+              controller={explorer}
+              onNewSqlFile={(place) => void createNewFile(place)}
+              onNewNotebook={(place) => void createNewNotebook(place)}
+              onDeleted={closeDeletedTabs}
+              onRenamed={(entryId, name) =>
+                setTabs((prev) =>
+                  prev[entryId]
+                    ? { ...prev, [entryId]: { ...prev[entryId], title: name } }
+                    : prev,
+                )
+              }
+              onOpenFile={openEntry}
+            />
+            <section
+              aria-label="Database explorer"
+              className={cn(
+                "flex min-h-0 flex-col gap-1.5 px-2 pt-2 pb-2.5",
+                !databasesCollapsed && "flex-1",
+              )}
+            >
+              <div className="flex h-6 shrink-0 items-center gap-1 pl-1">
+                <h2 className="min-w-0 flex-1 truncate type-title-section text-foreground">
+                  Database explorer
+                </h2>
                 <Button
-                  variant="outline"
-                  size="icon"
-                  className="shrink-0"
-                  aria-label={
-                    filePanelOpen ? "Collapse file panel" : "Expand file panel"
-                  }
-                  aria-expanded={filePanelOpen}
-                  onClick={toggleFilePanel}
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Refresh database explorer"
+                  title="Refresh"
+                  onClick={() => {
+                    setRefreshing(true);
+                    setTimeout(() => setRefreshing(false), 1000);
+                    void queryClient.invalidateQueries({
+                      queryKey: ["object-databases"],
+                    });
+                    void queryClient.invalidateQueries({
+                      queryKey: ["db-schemas"],
+                    });
+                    void queryClient.invalidateQueries({
+                      queryKey: ["schema-tree"],
+                    });
+                  }}
                 >
-                  <ChevronRight
-                    className={cn(
-                      "size-4 transition-transform",
-                      filePanelOpen && "rotate-180",
-                    )}
-                  />
+                  <RefreshCw className={cn(refreshing && "animate-spin")} />
+                </Button>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={
+                    databasesCollapsed
+                      ? "Expand database explorer"
+                      : "Collapse database explorer"
+                  }
+                  aria-expanded={!databasesCollapsed}
+                  onClick={() => setDatabasesCollapsed((prev) => !prev)}
+                >
+                  {databasesCollapsed ? <Plus /> : <Minus />}
                 </Button>
               </div>
-              {filePanelOpen && sidebarTab === "workspaces" && (
-                <div className="mt-3">
-                  <NewItemButton
-                    controller={explorer}
-                    onSqlFile={(place) => void createNewFile(place)}
-                    onNotebook={(place) => void createNewNotebook(place)}
-                  />
-                </div>
-              )}
-            </div>
-
-            {filePanelOpen && (
-              <>
-                <div className="border-b px-3 py-3">
-                  <div className="flex items-center gap-1.5">
-                    <div className="relative flex-1">
-                      <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-                      <Input
-                        value={
-                          sidebarTab === "workspaces"
-                            ? workspaceSearch
-                            : databaseSearch
-                        }
-                        onChange={(event) =>
-                          sidebarTab === "workspaces"
-                            ? setWorkspaceSearch(event.target.value)
-                            : setDatabaseSearch(event.target.value)
-                        }
-                        placeholder={
-                          sidebarTab === "workspaces"
-                            ? "Search files"
-                            : "Search databases"
-                        }
-                        className="pl-9"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      className="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      title="Refresh"
-                      onClick={() => {
-                        setRefreshing(true);
-                        setTimeout(() => setRefreshing(false), 1000);
-                        if (sidebarTab === "workspaces") {
-                          void queryClient.invalidateQueries({
-                            queryKey: ["workspace-tree"],
-                          });
-                        } else {
-                          void queryClient.invalidateQueries({
-                            queryKey: ["object-databases"],
-                          });
-                          void queryClient.invalidateQueries({
-                            queryKey: ["db-schemas"],
-                          });
-                          void queryClient.invalidateQueries({
-                            queryKey: ["schema-tree"],
-                          });
-                        }
-                      }}
-                    >
-                      <RefreshCw
-                        className={cn(
-                          "size-3.5 transition-transform",
-                          refreshing && "animate-spin",
-                        )}
-                      />
-                    </button>
-                  </div>
-                </div>
-                <ScrollArea className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
-                  <div hidden={sidebarTab !== "workspaces"}>
-                    <WorkspaceExplorer
-                      personal={personalSpace}
-                      personalEntries={filteredEntries}
-                      search={deferredWorkspaceSearch}
-                      activeEntryId={activeTabId}
-                      controller={explorer}
-                      onNewSqlFile={(place) => void createNewFile(place)}
-                      onNewNotebook={(place) => void createNewNotebook(place)}
-                      onDeleted={closeDeletedTabs}
-                      onRenamed={(entryId, name) =>
-                        setTabs((prev) =>
-                          prev[entryId]
-                            ? { ...prev, [entryId]: { ...prev[entryId], title: name } }
-                            : prev,
-                        )
-                      }
-                      onOpenFile={(entry) => {
-                        if (entry.entry_type !== "file") return;
-                        if (!isEditableName(entry.name)) {
-                          toast.message(`${entry.name} is a data file`, {
-                            description:
-                              "Read it from a notebook in the same folder, for example with read_csv or read_parquet",
-                          });
-                          return;
-                        }
-                        if (filePanelOverlay) setOverlayPanelOpen(false);
-                        setOpenTabIds((prev) => [
-                          ...new Set([...prev, entry.id]),
-                        ]);
-                        activateTab(entry.id);
-                        setTabs((prev) => ({
-                          ...prev,
-                          [entry.id]:
-                            prev[entry.id] ??
-                            ({
-                              id: entry.id,
-                              title: entry.name,
-                              content: "",
-                              savedContent: "",
-                              database:
-                                activeTab?.database ??
-                                queryContextQuery.data?.defaults.database ??
-                                queryContextQuery.data?.databases[0] ??
-                                "",
-                              schema:
-                                activeTab?.schema ??
-                                queryContextQuery.data?.defaults.schema ??
-                                "default",
-                              role: sessionRole,
-                              loaded: false,
-                            } satisfies WorkspaceTabState),
-                        }));
-                      }}
+              {databasesCollapsed ? null : (
+                <>
+                  <div className="flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-input bg-surface px-2 focus-within:border-lake focus-within:ring-[3px] focus-within:ring-lake/20">
+                    <Search
+                      aria-hidden
+                      className="size-[13px] shrink-0 text-muted-foreground"
+                    />
+                    <input
+                      aria-label="Search objects"
+                      placeholder="Search objects"
+                      value={databaseSearch}
+                      onChange={(event) => setDatabaseSearch(event.target.value)}
+                      className="min-w-0 flex-1 bg-transparent type-body text-foreground outline-none placeholder:text-muted-foreground"
                     />
                   </div>
-                  {databasesVisited || sidebarTab === "databases" ? (
-                    <div hidden={sidebarTab !== "databases"}>
-                      <DatabaseExplorer
-                        databases={filteredDatabases}
-                        expandedDatabases={expandedDatabases}
-                        expandedSchemas={expandedSchemas}
-                        onToggleDatabase={toggleDatabase}
-                        onToggleSchema={toggleSchema}
-                        role={
-                          sessionRole ||
-                          queryContextQuery.data?.defaults.role ||
-                          undefined
-                        }
-                        setSchemasByDatabase={setSchemasByDatabase}
-                      />
-                    </div>
-                  ) : null}
-                </ScrollArea>
-              </>
-            )}
-          </div>
-        </aside>
+                  <div className="min-h-0 flex-1 overflow-y-auto">
+                    <DatabaseExplorer
+                      databases={filteredDatabases}
+                      expandedDatabases={expandedDatabases}
+                      expandedSchemas={expandedSchemas}
+                      onToggleDatabase={toggleDatabase}
+                      onToggleSchema={toggleSchema}
+                      role={
+                        sessionRole ||
+                        queryContextQuery.data?.defaults.role ||
+                        undefined
+                      }
+                      setSchemasByDatabase={setSchemasByDatabase}
+                    />
+                  </div>
+                </>
+              )}
+            </section>
+          </aside>
+        ) : null}
 
         {filePanelOverlay && filePanelOpen && (
           <button
@@ -2608,14 +2638,27 @@ export function WorkspacesPage() {
           />
         )}
 
-        <section className="@container/editor flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <div className="flex items-end border-b border-border px-2 pt-2">
+        <section className="@container/editor flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
+          <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border bg-subtle px-1.5">
+            {!filePanelOpen ? (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Expand file panel"
+                aria-expanded={false}
+                onClick={toggleFilePanel}
+              >
+                <PanelLeft />
+              </Button>
+            ) : null}
             <WorkspaceTabStrip
               tabs={tabs}
               openTabIds={openTabIds}
               activeTabId={activeTabId}
               onActivate={activateTab}
               onClose={closeTab}
+              onCloseMany={closeTabs}
+              onCopyLink={copyFileLink}
               onReorder={reorderTabs}
               onRename={renameTabFile}
               onNewFile={() => void createNewFile()}
@@ -2626,113 +2669,195 @@ export function WorkspacesPage() {
             <NotebookEditor key={activeTab.id} notebookId={activeTab.id} />
           ) : activeTab ? (
             <>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-                <div className="flex shrink-0 items-center gap-2">
-                  {running || runProgress ? (
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      onClick={() => {
-                        stopRunAllRef.current = true;
-                        abortRef.current?.abort();
-                      }}
-                    >
-                      <Square className="size-4" />
-                      Cancel {(elapsedMs / 1000).toFixed(1)}s
-                    </Button>
-                  ) : (
-                    <div className="flex gap-px">
-                      <Button
-                        size="sm"
-                        className="rounded-r-none"
-                        title="Run the selection, or the statement at the cursor (Ctrl+Enter)"
-                        onClick={() => runQuery()}
-                      >
-                        <Play className="size-4" />
-                        Run
-                      </Button>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            size="sm"
-                            className="rounded-l-none px-2"
-                            aria-label="More ways to run"
-                          >
-                            <ChevronDown className="size-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="start" className="w-56">
-                          <DropdownMenuItem onSelect={() => void runAll()}>
-                            <ListOrdered className="size-4" />
-                            Run all
-                            <DropdownMenuShortcut>⇧⌘↵</DropdownMenuShortcut>
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  )}
+              <div
+                role="toolbar"
+                aria-label="Editor toolbar"
+                className="flex h-[38px] shrink-0 items-center gap-1.5 pr-2 pl-2.5"
+              >
+                {running || runProgress ? (
                   <Button
-                    size="icon"
-                    variant="ghost"
-                    className="size-8 text-muted-foreground hover:text-foreground"
-                    title="Format SQL (Ctrl+Shift+F)"
-                    aria-label="Format SQL"
+                    size="sm"
+                    variant="secondary"
                     onClick={() => {
-                      activeSqlEditorInstance
-                        ?.getAction("editor.action.formatDocument")
-                        ?.run();
+                      stopRunAllRef.current = true;
+                      abortRef.current?.abort();
                     }}
                   >
-                    <Braces className="size-4" />
+                    <Square />
+                    Cancel {(elapsedMs / 1000).toFixed(1)}s
                   </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="size-8 text-muted-foreground hover:text-foreground"
-                    aria-label="Version history"
-                    title="Version history"
-                    onClick={() => setHistoryOpen(true)}
-                  >
-                    <History className="size-4" />
-                  </Button>
-                </div>
-                <div className="flex flex-1 flex-wrap items-center justify-end gap-2">
-                  {/*
-                    Read-only mirror of the session role. The active role is
-                    chosen in the bottom-left account menu (Switch Role) and is
-                    the single role the engine executes under, so it must not be
-                    overridable per tab — that was how the UI could show one
-                    role while queries ran as another.
-                  */}
-                  <span
-                    className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-muted-foreground"
-                    title="Active role — switch it from the account menu (bottom-left)"
-                  >
-                    <UserRoundCog className="size-3.5" />
-                    {sessionRole || "No role"}
-                  </span>
-                  <DatabaseSchemaSelector
-                    databases={
-                      queryContextQuery.data?.databases ?? NO_DATABASES
-                    }
-                    selectedDatabase={activeTab.database}
-                    schemas={
-                      activeTab.database
-                        ? (schemasByDatabase[activeTab.database] ?? NO_SCHEMAS)
-                        : NO_SCHEMAS
-                    }
-                    selectedSchema={activeTab.schema}
-                    onSelectDatabase={selectDatabase}
-                    onSelectSchema={selectSchema}
-                  />
-                </div>
+                ) : (
+                  <div className="flex h-6 shrink-0 overflow-hidden rounded-[7px] bg-primary text-primary-foreground">
+                    <button
+                      type="button"
+                      aria-label="Run"
+                      title="Run the selection, or the statement at the cursor (⌘↵)"
+                      className="flex w-[30px] items-center justify-center outline-none hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                      onClick={() => runQuery()}
+                    >
+                      <Play className="size-3" />
+                    </button>
+                    <span aria-hidden className="w-px bg-primary-foreground/30" />
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          aria-label="More ways to run"
+                          className="flex w-[22px] items-center justify-center outline-none hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                        >
+                          <ChevronDown className="size-3" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" sideOffset={6} className="w-[252px]">
+                        <DropdownMenuItem onSelect={() => runQuery()}>
+                          <Play className="size-3.5" />
+                          Run statement
+                          <DropdownMenuShortcut>⌘↵</DropdownMenuShortcut>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => void runAll()}>
+                          <ListOrdered className="size-3.5" />
+                          Run all
+                          <DropdownMenuShortcut>⇧⌘↵</DropdownMenuShortcut>
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                )}
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Ask Astro about this query"
+                  title="Ask Astro about the selection or this file"
+                  onClick={attachEditorSelectionToAssistant}
+                >
+                  <MessageSquare />
+                </Button>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Format SQL"
+                  title="Format SQL (⇧⌘F)"
+                  onClick={() => {
+                    activeSqlEditorInstance
+                      ?.getAction("editor.action.formatDocument")
+                      ?.run();
+                  }}
+                >
+                  <WandSparkles />
+                </Button>
+                <span className="truncate type-caption text-muted-foreground">
+                  {activeTab.readOnly
+                    ? "View only"
+                    : running
+                      ? `Running as ${sessionRole || "your role"}`
+                      : activeDirty
+                        ? "Unsaved changes"
+                        : "Saved"}
+                </span>
+                <span className="flex-1" />
+                {/*
+                  The session role, mirrored from the top bar. It is the single
+                  role the engine executes under, so switching it here switches
+                  it everywhere; a tab never overrides it.
+                */}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`Active role: ${sessionRole || "No role"}`}
+                      title="The role this query runs as"
+                      className="flex h-[26px] shrink-0 items-center gap-[5px] rounded-[7px] border border-border bg-surface pr-1.5 pl-2 outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <span aria-hidden className="size-1.5 rounded-full bg-status-success" />
+                      <span className="type-caption text-ink-secondary">
+                        {sessionRole || "No role"}
+                      </span>
+                      <ChevronDown aria-hidden className="size-[11px] text-muted-foreground" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" sideOffset={6} className="w-56">
+                    <RoleMenuItems />
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <DatabaseSchemaSelector
+                  databases={queryContextQuery.data?.databases ?? NO_DATABASES}
+                  selectedDatabase={activeTab.database}
+                  schemas={
+                    activeTab.database
+                      ? (schemasByDatabase[activeTab.database] ?? NO_SCHEMAS)
+                      : NO_SCHEMAS
+                  }
+                  selectedSchema={activeTab.schema}
+                  onSelectDatabase={selectDatabase}
+                  onSelectSchema={selectSchema}
+                  role={sessionRole}
+                />
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="icon-sm" variant="ghost" aria-label="File menu">
+                      <Ellipsis />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" sideOffset={6} className="w-[230px]">
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        activeSqlEditorInstance
+                          ?.getAction("editor.action.formatDocument")
+                          ?.run()
+                      }
+                    >
+                      <WandSparkles className="size-3.5" />
+                      Format SQL
+                      <DropdownMenuShortcut>⇧⌘F</DropdownMenuShortcut>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        activeSqlEditorInstance?.focus();
+                        activeSqlEditorInstance
+                          ?.getAction("editor.action.commentLine")
+                          ?.run();
+                      }}
+                    >
+                      <Code className="size-3.5" />
+                      Toggle comment
+                      <DropdownMenuShortcut>⌘/</DropdownMenuShortcut>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        activeSqlEditorInstance?.focus();
+                        activeSqlEditorInstance
+                          ?.getAction("editor.action.startFindReplaceAction")
+                          ?.run();
+                      }}
+                    >
+                      <Search className="size-3.5" />
+                      Find and replace
+                      <DropdownMenuShortcut>⌘F</DropdownMenuShortcut>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
+                      <History className="size-3.5" />
+                      Version history
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => copyFileLink(activeTab.id)}>
+                      <Link className="size-3.5" />
+                      Copy link
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => downloadSql(activeTab.title, activeTab.content)}
+                    >
+                      <Download className="size-3.5" />
+                      Download .sql
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
 
               <div
                 ref={setEditorGrid}
-                className="grid min-h-0 flex-1 grid-rows-[1fr_auto] overflow-hidden"
+                className="flex min-h-0 flex-1 flex-col overflow-hidden"
               >
-                <div className="min-h-0 overflow-hidden pt-3">
+                <div className="min-h-0 flex-1 overflow-hidden">
                   <MonacoSqlEditor
                     key={activeTab.id}
                     value={activeTab.content}
@@ -2740,6 +2865,7 @@ export function WorkspacesPage() {
                     database={activeTab.database}
                     schema={activeTab.schema}
                     role={sessionRole}
+                    onCursorChange={setCursor}
                     onChange={(value) => {
                       const content = value ?? "";
                       editorContentRef.current = content;
@@ -2767,14 +2893,17 @@ export function WorkspacesPage() {
                   />
                 </div>
 
-                <div
+                <section
+                  aria-label="Results"
                   style={
-                    {
-                      height: `${resultsCollapsed ? 44 : visibleResultsHeight}px`,
-                    } satisfies CSSProperties
+                    resultsCollapsed
+                      ? undefined
+                      : ({
+                          height: `${visibleResultsHeight}px`,
+                        } satisfies CSSProperties)
                   }
                   className={cn(
-                    "mx-4 mt-2 flex shrink-0 flex-col overflow-hidden rounded-t-xl border bg-background",
+                    "relative flex shrink-0 flex-col overflow-hidden border-t border-border",
                     isResizingResults
                       ? "transition-none"
                       : "transition-[height] duration-200 ease-in-out",
@@ -2784,156 +2913,169 @@ export function WorkspacesPage() {
                     <button
                       type="button"
                       aria-label="Resize results panel"
-                      className="group flex h-3 w-full shrink-0 cursor-row-resize items-center justify-center bg-muted/15 hover:bg-muted/30"
+                      className="absolute inset-x-0 -top-px z-20 h-1.5 cursor-row-resize hover:bg-lake/30"
                       onMouseDown={startResultsResize}
-                    >
-                      <span className="h-1 w-16 rounded-full bg-border transition-colors group-hover:bg-muted-foreground/40" />
-                    </button>
+                    />
                   )}
-                  <div className="flex items-end border-b border-border px-2 pt-1">
-                    <button
-                      type="button"
-                      className="mb-1.5 mr-1 rounded p-0.5 hover:bg-muted"
+                  <div
+                    role="tablist"
+                    aria-label="Results panel"
+                    className="flex h-8 shrink-0 items-stretch gap-[18px] border-b border-border px-3"
+                  >
+                    <PanelTab
+                      active={resultsPane === "results"}
+                      onClick={() => {
+                        setResultsPane("results");
+                        setResultsCollapsed(false);
+                      }}
+                    >
+                      Results
+                    </PanelTab>
+                    <PanelTab
+                      active={resultsPane === "details"}
+                      onClick={() => {
+                        setResultsPane("details");
+                        setResultsCollapsed(false);
+                      }}
+                    >
+                      Query details
+                    </PanelTab>
+                    <span className="flex-1" />
+                    {resultsWhen ? (
+                      <span
+                        role={running || runProgress ? "status" : undefined}
+                        className={cn(
+                          "self-center truncate type-caption tabular-nums",
+                          running || runProgress
+                            ? "text-lake"
+                            : runFailed
+                              ? "text-status-danger"
+                              : "text-muted-foreground",
+                        )}
+                      >
+                        {resultsWhen}
+                      </span>
+                    ) : null}
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      className="self-center"
+                      aria-label={resultsCollapsed ? "Expand results" : "Collapse results"}
+                      aria-expanded={!resultsCollapsed}
                       onClick={() => setResultsCollapsed((prev) => !prev)}
                     >
-                      <ChevronDown
-                        className={cn(
-                          "size-3.5 transition-transform",
-                          resultsCollapsed && "-rotate-90",
-                        )}
-                      />
-                    </button>
-                    <div className="flex items-end gap-0">
-                      <button
-                        type="button"
-                        onClick={() => setResultsTab("results")}
-                        className={cn(
-                          "flex items-center gap-1.5 whitespace-nowrap rounded-t-md px-3 py-1 text-xs transition-colors",
-                          resultsTab === "results"
-                            ? "z-10 -mb-px border-x border-t-2 border-x-border border-t-brand border-b-0 bg-background text-brand"
-                            : "border-b border-b-border text-muted-foreground hover:bg-muted/50",
-                        )}
-                      >
-                        Results
-                        {activeExplainPlan !== null && (
-                          <span className="rounded bg-brand/10 px-1.5 py-0.5 text-xs font-medium text-brand">
+                      {resultsCollapsed ? <Plus /> : <Minus />}
+                    </Button>
+                  </div>
+                  {!resultsCollapsed && resultsPane === "details" && (
+                    <QueryDetails
+                      result={activeResult}
+                      role={sessionRole}
+                      executionId={lastRun?.execution.executionId ?? null}
+                      onAsk={() =>
+                        askAboutWorkspaceQuery(
+                          "Explain how the last query ran and how it could run faster.",
+                          activeResult?.original_sql,
+                        )
+                      }
+                    />
+                  )}
+                  {!resultsCollapsed && resultsPane === "results" && (
+                    <div className="flex min-h-0 flex-1 flex-col">
+                      <div className="flex h-9 shrink-0 items-center gap-1.5 pr-2.5 pl-3">
+                        <div
+                          role="radiogroup"
+                          aria-label="Show results as"
+                          className="flex h-[26px] items-center gap-0.5 rounded-[7px] bg-muted p-0.5"
+                        >
+                          {(["results", "chart"] as const).map((view) => (
+                            <button
+                              key={view}
+                              type="button"
+                              role="radio"
+                              aria-checked={resultsTab === view}
+                              onClick={() => setResultsTab(view)}
+                              className={cn(
+                                "flex h-[22px] items-center rounded-sm px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                resultsTab === view
+                                  ? "bg-surface type-caption-medium text-foreground shadow-[0_1px_2px_rgb(24_24_27/0.08)]"
+                                  : "type-caption text-ink-secondary hover:text-foreground",
+                              )}
+                            >
+                              {view === "results" ? "Table" : "Chart"}
+                            </button>
+                          ))}
+                        </div>
+                        {queryResults && queryResults.length > 1 ? (
+                          <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
+                            {queryResults.map((result, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                aria-pressed={activeResultIdx === idx}
+                                onClick={() => setActiveResultIdx(idx)}
+                                className={cn(
+                                  "flex h-[22px] shrink-0 items-center gap-1 rounded-sm px-2 type-caption outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                  activeResultIdx === idx
+                                    ? "bg-selected text-foreground"
+                                    : "text-ink-secondary hover:bg-muted",
+                                )}
+                              >
+                                {!result.success ? (
+                                  <span
+                                    aria-label="Failed"
+                                    className="size-1.5 rounded-full bg-status-danger"
+                                  />
+                                ) : null}
+                                Result {idx + 1}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                        {activeExplainPlan !== null ? (
+                          <span className="rounded-xs bg-selected px-1.5 type-caption text-lake">
                             Explain
                           </span>
-                        )}
-                        {runProgress ? (
-                          <span
-                            role="status"
-                            className="tabular-nums text-muted-foreground"
-                          >
-                            Running {runProgress.current} of {runProgress.total}{" "}
-                            queries
-                          </span>
-                        ) : queryResults && queryResults.length > 0 ? (
-                          <span className="tabular-nums text-muted-foreground">
-                            {queryResults.length > 1
-                              ? `${queryResults.length} queries · `
-                              : ""}
-                            {queryResults
-                              .reduce((s, r) => s + r.row_count, 0)
-                              .toLocaleString()}{" "}
-                            rows ·{" "}
-                            {queryResults
-                              .reduce((s, r) => s + r.elapsed_ms, 0)
-                              .toFixed(0)}{" "}
-                            ms
+                        ) : null}
+                        <span className="flex-1" />
+                        {queryResults && queryResults.length > 0 ? (
+                          <span className="flex shrink-0 items-center gap-1.5 type-caption tabular-nums">
+                            {queryResults.length > 1 ? (
+                              <>
+                                <span className="text-ink-secondary">
+                                  {queryResults.length} statements
+                                </span>
+                                <span className="text-muted-foreground">·</span>
+                              </>
+                            ) : null}
+                            <span className="text-ink-secondary">
+                              {totalRows.toLocaleString()}{" "}
+                              {totalRows === 1 ? "row" : "rows"}
+                            </span>
+                            <span className="text-muted-foreground">·</span>
+                            <span className="text-ink-secondary">
+                              {totalMs.toFixed(0)} ms
+                            </span>
                           </span>
                         ) : null}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setResultsTab("history")}
-                        className={cn(
-                          "flex items-center gap-1.5 rounded-t-md px-3 py-1 text-xs transition-colors",
-                          resultsTab === "history"
-                            ? "z-10 -mb-px border-x border-t-2 border-x-border border-t-brand border-b-0 bg-background text-brand"
-                            : "border-b border-b-border text-muted-foreground hover:bg-muted/50",
-                        )}
-                      >
-                        <Clock className="size-3" />
-                        History
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setResultsTab("chart")}
-                        className={cn(
-                          "flex items-center gap-1.5 rounded-t-md px-3 py-1 text-xs transition-colors",
-                          resultsTab === "chart"
-                            ? "z-10 -mb-px border-x border-t-2 border-x-border border-t-brand border-b-0 bg-background text-brand"
-                            : "border-b border-b-border text-muted-foreground hover:bg-muted/50",
-                        )}
-                      >
-                        <BarChart3 className="size-3" />
-                        Chart
-                      </button>
-                    </div>
-                    {!resultsCollapsed && (
-                      <div className="ml-auto mb-1 flex items-center gap-1">
-                        {resultsTab === "results" &&
-                        activeResult?.columns.length ? (
+                        {activeResult?.columns.length ? (
                           <Button
                             type="button"
-                            size="sm"
+                            size="icon-sm"
                             variant="ghost"
-                            className="h-6 gap-1.5 px-2 text-xs"
+                            aria-label="Download results"
+                            title="Download as Excel"
                             onClick={exportToExcel}
                           >
-                            <Download className="size-3" />
-                            Export
+                            <Download />
                           </Button>
                         ) : null}
-                        {resultsTab === "history" && (
-                          <div className="flex items-center gap-1 text-xs">
-                            <button
-                              type="button"
-                              className={cn(
-                                "rounded-md px-2.5 py-0.5 transition-colors",
-                                historyFilter === "file"
-                                  ? "bg-brand text-brand-foreground"
-                                  : "text-muted-foreground hover:bg-muted",
-                              )}
-                              onClick={() => setHistoryFilter("file")}
-                            >
-                              Current file
-                            </button>
-                            <button
-                              type="button"
-                              className={cn(
-                                "rounded-md px-2.5 py-0.5 transition-colors",
-                                historyFilter === "all"
-                                  ? "bg-brand text-brand-foreground"
-                                  : "text-muted-foreground hover:bg-muted",
-                              )}
-                              onClick={() => setHistoryFilter("all")}
-                            >
-                              All files
-                            </button>
-                          </div>
-                        )}
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          className="size-6"
-                          onMouseDown={startResultsResize}
-                        >
-                          <GripHorizontal className="size-3.5" />
-                        </Button>
                       </div>
-                    )}
-                  </div>
-                  {!resultsCollapsed && resultsTab === "results" && (
-                    <div className="flex min-h-0 flex-1 flex-col">
                       {activeResult &&
                         !activeResult.success &&
-                        lastExecutionByTab[activeTab.id]?.execution.status ===
-                          "error" && (
-                          <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
-                            <span className="mr-auto text-xs text-destructive">
+                        runFailed && (
+                          <div className="flex flex-wrap items-center gap-1.5 border-y border-border px-3 py-1.5">
+                            <span className="mr-auto type-caption text-status-danger">
                               Query failed
                             </span>
                             <Button
@@ -2952,7 +3094,7 @@ export function WorkspacesPage() {
                             <Button
                               type="button"
                               size="sm"
-                              variant="outline"
+                              variant="secondary"
                               onClick={() =>
                                 askAboutWorkspaceQuery(
                                   "Fix the last failed query. Propose a SQL rewrite for review; verify it only after I apply and run it.",
@@ -2960,37 +3102,15 @@ export function WorkspacesPage() {
                                 )
                               }
                             >
-                              Fix with Neva
+                              <MessageSquare />
+                              Ask Astro to fix
                             </Button>
                           </div>
                         )}
-                      {/* Multi-result sub-tabs */}
-                      {queryResults && queryResults.length > 1 && (
-                        <div className="flex items-center gap-0.5 border-b border-border px-2 py-1">
-                          {queryResults.map((_, idx) => (
-                            <button
-                              key={idx}
-                              type="button"
-                              onClick={() => setActiveResultIdx(idx)}
-                              className={`rounded px-2 py-0.5 text-xs font-medium transition-colors ${
-                                activeResultIdx === idx
-                                  ? "bg-brand/10 text-brand"
-                                  : "text-muted-foreground hover:bg-muted/50"
-                              }`}
-                            >
-                              {!queryResults[idx].success ? (
-                                <AlertTriangle
-                                  className="mr-1 inline size-3 align-[-2px] text-destructive"
-                                  aria-label="Failed"
-                                />
-                              ) : null}
-                              Result {idx + 1}
-                            </button>
-                          ))}
-                        </div>
-                      )}
                       <div className="min-h-0 flex-1 overflow-auto">
-                        {activeExplainPlan !== null ? (
+                        {resultsTab === "chart" ? (
+                          <ChartVisualization queryResult={activeResult} />
+                        ) : activeExplainPlan !== null ? (
                           <div className="p-3">
                             <ExplainTreeView planText={activeExplainPlan} />
                           </div>
@@ -3000,46 +3120,137 @@ export function WorkspacesPage() {
                       </div>
                     </div>
                   )}
-                  {!resultsCollapsed && resultsTab === "history" && (
-                    <QueryHistory
-                      items={historyQuery.data?.items ?? []}
-                      loading={historyQuery.isLoading}
-                      onLoadSql={(sql) => {
-                        if (!activeTab) return;
-                        editorContentRef.current = sql;
-                        setTabs((prev) => ({
-                          ...prev,
-                          [activeTab.id]: {
-                            ...prev[activeTab.id],
-                            content: sql,
-                          },
-                        }));
-                      }}
-                      onReRun={(sql) => {
-                        if (!activeTab) return;
-                        editorContentRef.current = sql;
-                        setTabs((prev) => ({
-                          ...prev,
-                          [activeTab.id]: {
-                            ...prev[activeTab.id],
-                            content: sql,
-                          },
-                        }));
-                        void runQuery(false, sql);
-                      }}
-                    />
+                </section>
+
+                <section
+                  aria-label="Query history"
+                  className="flex shrink-0 flex-col border-t border-border"
+                >
+                  <div className="flex h-8 shrink-0 items-stretch gap-[18px] border-b border-border px-3">
+                    <PanelTab active onClick={() => setHistoryCollapsed(false)}>
+                      Query history
+                    </PanelTab>
+                    <span className="flex-1" />
+                    <div
+                      role="radiogroup"
+                      aria-label="Query history scope"
+                      className="flex h-[26px] items-center gap-0.5 self-center rounded-[7px] bg-muted p-0.5"
+                    >
+                      {(["file", "all"] as const).map((scope) => (
+                        <button
+                          key={scope}
+                          type="button"
+                          role="radio"
+                          aria-checked={historyFilter === scope}
+                          onClick={() => {
+                            setHistoryFilter(scope);
+                            setHistoryCollapsed(false);
+                          }}
+                          className={cn(
+                            "flex h-[22px] items-center rounded-sm px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            historyFilter === scope
+                              ? "bg-surface type-caption-medium text-foreground shadow-[0_1px_2px_rgb(24_24_27/0.08)]"
+                              : "type-caption text-ink-secondary hover:text-foreground",
+                          )}
+                        >
+                          {scope === "file" ? "This file" : "All files"}
+                        </button>
+                      ))}
+                    </div>
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      className="self-center"
+                      aria-label={historyCollapsed ? "Expand query history" : "Collapse query history"}
+                      aria-expanded={!historyCollapsed}
+                      onClick={() => setHistoryCollapsed((prev) => !prev)}
+                    >
+                      {historyCollapsed ? <Plus /> : <Minus />}
+                    </Button>
+                  </div>
+                  {historyCollapsed ? null : (
+                    <div className="max-h-[84px] overflow-y-auto">
+                      <QueryHistory
+                        items={historyQuery.data?.items ?? []}
+                        loading={historyQuery.isLoading}
+                        onLoadSql={(sql) => {
+                          if (!activeTab) return;
+                          editorContentRef.current = sql;
+                          setTabs((prev) => ({
+                            ...prev,
+                            [activeTab.id]: {
+                              ...prev[activeTab.id],
+                              content: sql,
+                            },
+                          }));
+                        }}
+                        onReRun={(sql) => {
+                          if (!activeTab) return;
+                          editorContentRef.current = sql;
+                          setTabs((prev) => ({
+                            ...prev,
+                            [activeTab.id]: {
+                              ...prev[activeTab.id],
+                              content: sql,
+                            },
+                          }));
+                          void runQuery(false, sql);
+                        }}
+                      />
+                    </div>
                   )}
-                  {!resultsCollapsed && resultsTab === "chart" && (
-                    <ChartVisualization queryResult={activeResult} />
-                  )}
-                </div>
+                </section>
               </div>
             </>
           ) : (
-            <div className="flex flex-1 items-center justify-center text-muted-foreground">
-              Open or create a SQL file to start querying.
+            <div className="flex flex-1 flex-col items-center justify-center gap-1.5 p-6 text-center">
+              <span className="type-title-section text-foreground">No file open</span>
+              <span className="type-caption text-muted-foreground">
+                Open a file from the workspace panel, or add a SQL file to start querying.
+              </span>
+              <div className="mt-2 flex gap-1.5">
+                <Button size="sm" onClick={() => void createNewFile(explorer.place)}>
+                  <Plus />
+                  SQL file
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => void createNewNotebook(explorer.place)}>
+                  <Plus />
+                  Notebook
+                </Button>
+              </div>
             </div>
           )}
+
+          {activeTab && !isNotebookName(activeTab.title) ? (
+            <div
+              role="status"
+              aria-label="Editor status"
+              className="flex h-7 shrink-0 items-center gap-1 border-t border-border bg-subtle px-1.5"
+            >
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={filePanelOpen ? "Collapse file panel" : "Expand file panel"}
+                aria-expanded={filePanelOpen}
+                onClick={toggleFilePanel}
+              >
+                <PanelLeft />
+              </Button>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={resultsCollapsed ? "Show results" : "Hide results"}
+                aria-expanded={!resultsCollapsed}
+                onClick={() => setResultsCollapsed((prev) => !prev)}
+              >
+                <PanelBottom />
+              </Button>
+              <span className="flex-1" />
+              <span className="truncate pr-1.5 type-caption text-muted-foreground tabular-nums">
+                Ln {cursor.line}, Col {cursor.column} · SQL · Spaces 2
+              </span>
+            </div>
+          ) : null}
         </section>
       </div>
       <FileHistoryDialog
@@ -3081,6 +3292,132 @@ export function WorkspacesPage() {
   );
 }
 
+/** SPEC Tab: 32 high, Body secondary; the active tab is Body/Medium with a 2 px ink underline. */
+function PanelTab({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      className={cn(
+        "-mb-px flex shrink-0 items-center border-b-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        active
+          ? "border-ink type-body-medium text-foreground"
+          : "border-transparent type-body text-ink-secondary hover:text-foreground",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * Query details (frame 02n): what the last run was, as recorded by the
+ * worksheet. Engine timings (compile, queue, scan) are not returned by the
+ * query API, so they are not shown.
+ */
+function QueryDetails({
+  result,
+  role,
+  executionId,
+  onAsk,
+}: {
+  result: QueryResponse | null;
+  role: string;
+  executionId: string | null;
+  onAsk: () => void;
+}) {
+  if (!result) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-4 type-body text-muted-foreground">
+        Run a query to see its details
+      </div>
+    );
+  }
+  const database = result.context_database
+    ? `${result.context_database}${result.context_schema ? `.${result.context_schema}` : ""}`
+    : null;
+  const rows: Array<[string, React.ReactNode, boolean?]> = [
+    [
+      "Status",
+      <span key="status" className="inline-flex h-[18px] items-center gap-1.5 rounded-full px-2 type-caption text-foreground ring-0 bg-muted">
+        <span
+          aria-hidden
+          className={cn(
+            "size-1.5 rounded-full",
+            result.success ? "bg-status-success" : "bg-status-danger",
+          )}
+        />
+        {result.success ? "Succeeded" : "Failed"}
+      </span>,
+    ],
+    ["Run as", role || "No role", true],
+    ...(database ? ([["Database", database, true]] as Array<[string, string, boolean]>) : []),
+    ...(result.statement_kind ? ([["Statement", result.statement_kind]] as Array<[string, string]>) : []),
+    [
+      result.columns.length ? "Rows returned" : "Rows affected",
+      (result.columns.length ? result.row_count : result.affected_rows).toLocaleString(),
+    ],
+    ["Time", `${Math.round(result.elapsed_ms).toLocaleString()} ms`],
+    ...(executionId ? ([["Run ID", executionId, true]] as Array<[string, string, boolean]>) : []),
+  ];
+  return (
+    <div className="flex min-h-0 flex-1 gap-6 overflow-auto px-4 py-3.5">
+      <dl className="grid w-[340px] shrink-0 grid-cols-[112px_1fr] content-start gap-x-3 gap-y-2.5">
+        {rows.map(([label, value, mono]) => (
+          <div key={label} className="contents">
+            <dt className="type-caption text-muted-foreground">{label}</dt>
+            <dd className={cn("min-w-0 truncate", mono ? "type-mono text-ink-secondary" : "type-body text-foreground")}>
+              {value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <div className="flex min-w-0 flex-1 flex-col gap-2.5">
+        <h3 className="type-title-section text-foreground">Statement as run</h3>
+        <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-subtle px-3 py-2 type-mono whitespace-pre-wrap text-foreground">
+          {result.executed_sql || result.original_sql}
+        </pre>
+        {result.warnings?.length ? (
+          <ul className="flex flex-col gap-1 type-caption text-warning-strong">
+            {result.warnings.map((warning, index) => (
+              <li key={index}>{warning}</li>
+            ))}
+          </ul>
+        ) : null}
+        <div className="flex gap-2">
+          {executionId ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                void navigator.clipboard.writeText(executionId);
+                toast.success("Run ID copied");
+              }}
+            >
+              <Copy />
+              Copy run ID
+            </Button>
+          ) : null}
+          <Button size="sm" variant="ghost" onClick={onAsk}>
+            <MessageSquare />
+            Ask Astro why
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const DatabaseExplorer = memo(function DatabaseExplorer({
   databases,
   expandedDatabases,
@@ -3102,8 +3439,8 @@ const DatabaseExplorer = memo(function DatabaseExplorer({
 }) {
   return (
     <TablePopoverProvider>
-      <div className="px-2 py-3">
-        <SidebarMenu>
+      <div role="tree" aria-label="Database objects">
+        <SidebarMenu className="gap-px">
           {databases.map((database) => (
             <DatabaseNode
               key={database.name}
@@ -3152,18 +3489,10 @@ const DatabaseNode = memo(function DatabaseNode({
     >
       <SidebarMenuItem>
         <CollapsibleTrigger asChild>
-          <button
-            type="button"
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted"
-          >
-            <ChevronRight
-              className={cn(
-                "size-4 shrink-0 transition-transform duration-200",
-                expanded && "rotate-90",
-              )}
-            />
-            <Database className="size-4 shrink-0 text-brand" />
-            <span className="truncate font-medium">{database}</span>
+          <button type="button" className={treeRow} style={treeIndent(0)}>
+            <TreeChevron open={expanded} />
+            <Database className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="truncate">{database}</span>
           </button>
         </CollapsibleTrigger>
         <CollapsibleContent>
@@ -3220,7 +3549,7 @@ function DatabaseSchemas({
   }, [database, schemasQuery.data, setSchemasByDatabase]);
 
   return (
-    <SidebarMenuSub>
+    <SidebarMenuSub className="mx-0 translate-x-0 gap-px border-l-0 px-0 py-px">
       {schemasQuery.data?.schemas.map((schema) => (
         <SchemaNode
           key={`${database}:${schema.name}`}
@@ -3254,17 +3583,9 @@ const SchemaNode = memo(function SchemaNode({
     <Collapsible open={expanded} onOpenChange={() => onToggleSchema(schemaKey)}>
       <SidebarMenuItem>
         <CollapsibleTrigger asChild>
-          <button
-            type="button"
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted"
-          >
-            <ChevronRight
-              className={cn(
-                "size-4 shrink-0 transition-transform duration-200",
-                expanded && "rotate-90",
-              )}
-            />
-            <Folder className="size-4 shrink-0 text-muted-foreground" />
+          <button type="button" className={treeRow} style={treeIndent(1)}>
+            <TreeChevron open={expanded} />
+            <Layers className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="truncate">{schema}</span>
           </button>
         </CollapsibleTrigger>
@@ -3297,7 +3618,7 @@ function SchemaObjects({
   });
   if (!treeQuery.data) return null;
   return (
-    <SidebarMenuSub className="space-y-2 py-1">
+    <SidebarMenuSub className="mx-0 translate-x-0 gap-px border-l-0 px-0 py-px">
       <ObjectGroup
         title="Tables"
         items={treeQuery.data.tables}
@@ -3337,14 +3658,22 @@ function ObjectGroup({
   database: string;
   schema: string;
 }) {
-  if (!items.length) return null;
   const isTables = title === "Tables";
+  // Tables start open, like the frame; the other groups open on demand.
+  const [open, setOpen] = useState(isTables);
+  if (!items.length) return null;
   return (
-    <div>
-      <div className="px-2 py-0.5 text-xs font-medium text-muted-foreground">
-        {title}
-      </div>
-      <div className="space-y-0.5">
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger asChild>
+        <button type="button" className={treeRow} style={treeIndent(2)}>
+          <TreeChevron open={open} />
+          <span className="min-w-0 flex-1 truncate">{title}</span>
+          <span className="type-caption text-muted-foreground tabular-nums">
+            {items.length}
+          </span>
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="flex flex-col gap-px pt-px">
         {items.map((item) => (
           <SidebarMenuSubItem
             key={item.name}
@@ -3368,20 +3697,36 @@ function ObjectGroup({
                 name={item.name}
                 database={database}
                 schema={schema}
+                indent={treeIndent(3, true).paddingLeft}
               />
             ) : (
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-muted"
-              >
-                <span className="size-3.5 shrink-0 rounded-sm bg-muted-foreground/20" />
+              <button type="button" className={treeRow} style={treeIndent(3, true)}>
+                <Table2 className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="truncate">{item.name}</span>
               </button>
             )}
           </SidebarMenuSubItem>
         ))}
-      </div>
-    </div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/** Database explorer rows share the file tree's geometry (kit `tree`). */
+const treeRow =
+  "flex h-6 w-full min-w-0 items-center gap-1.5 rounded-sm pr-2 text-left type-body text-ink-secondary outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
+function treeIndent(depth: number, leaf = false) {
+  return { paddingLeft: 6 + depth * 14 + (leaf ? 18 : 0) };
+}
+function TreeChevron({ open }: { open: boolean }) {
+  return (
+    <ChevronRight
+      aria-hidden
+      className={cn(
+        "size-3 shrink-0 text-muted-foreground transition-transform duration-200",
+        open && "rotate-90",
+      )}
+    />
   );
 }
 
@@ -3438,26 +3783,35 @@ const QueryResults = memo(function QueryResults({
 
   if (!queryResult) {
     return (
-      <div className="p-4 text-sm text-muted-foreground">
-        Run a query to inspect table output here.
+      <div className="flex h-full flex-col items-center justify-center gap-1.5 p-4">
+        <Play aria-hidden className="size-[18px] text-muted-foreground" />
+        <span className="type-body text-muted-foreground">Run the query to see results</span>
+        <kbd className="rounded-[5px] bg-muted px-1.5 type-caption text-muted-foreground">⌘↵</kbd>
       </div>
     );
   }
 
   if (!queryResult.success) {
     return (
-      <div className="p-4 text-sm text-destructive">
-        {queryErrorMessages(queryResult).map((message, i) => (
-          <div key={i}>{message}</div>
-        ))}
+      <div className="p-3">
+        <div role="alert" className="flex gap-2.5 rounded-lg bg-status-danger-bg px-3.5 py-3">
+          <CircleX aria-hidden className="mt-px size-4 shrink-0 text-status-danger" />
+          <div className="flex min-w-0 flex-col gap-1">
+            {queryErrorMessages(queryResult).map((message, i) => (
+              <div key={i} className={i === 0 ? "type-body-medium text-foreground" : "type-caption text-ink-secondary"}>
+                {message}
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     );
   }
 
   if (!queryResult.columns.length) {
     return (
-      <div className="p-4 text-sm">
-        Query completed. Affected rows: {queryResult.affected_rows}
+      <div className="p-4 type-body text-foreground">
+        Query completed. Affected rows: {queryResult.affected_rows.toLocaleString()}
       </div>
     );
   }
@@ -3483,21 +3837,24 @@ const QueryResults = memo(function QueryResults({
 
   // Warnings indicator (shown alongside data, not replacing it)
   const warningsBanner = queryResult.warnings?.length ? (
-    <div className="border-b border-border bg-warning/10 px-4 py-2 text-xs text-warning-strong">
+    <div className="border-b border-border bg-status-warning-bg px-3 py-2 type-caption text-warning-strong">
       {queryResult.warnings.map((w, i) => (
         <div key={i}>{w}</div>
       ))}
     </div>
   ) : null;
   const truncatedBanner = queryResult.truncated ? (
-    <div className="border-b border-border bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+    <div className="border-b border-border bg-subtle px-3 py-2 type-caption text-muted-foreground">
       Showing the first {queryResult.row_count.toLocaleString()} rows. The
       query returned more; add a filter or LIMIT to see the rest.
     </div>
   ) : null;
 
-  function handleSort(colIdx: number) {
-    if (sortCol === colIdx) {
+  function handleSort(colIdx: number, direction?: "asc" | "desc") {
+    if (direction) {
+      setSortCol(colIdx);
+      setSortDir(direction);
+    } else if (sortCol === colIdx) {
       setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     } else {
       setSortCol(colIdx);
@@ -3519,119 +3876,67 @@ const QueryResults = memo(function QueryResults({
             onCellContextMenu={handleCellContext}
           />
         ) : (
-          <table className="w-full border-separate border-spacing-0 text-sm">
-            <thead className="sticky top-0 z-10 bg-background">
-              <tr>
-                <th className="w-10 border-b border-r border-border px-1 py-1.5 text-center text-xs text-muted-foreground font-normal">
-                  #
-                </th>
-                {queryResult.columns.map((column, colIndex) => {
-                  const sample = queryResult.rows[0]?.[colIndex];
-                  const typeIcon =
-                    typeof sample === "number"
-                      ? "#"
-                      : typeof sample === "boolean"
-                        ? "⊙"
-                        : typeof sample === "string"
-                          ? String(sample).match(/^\d{4}-\d{2}-\d{2}/)
-                            ? "◷"
-                            : String(sample).match(/^[\d.,]+$/)
-                              ? "#"
-                              : "A"
-                          : sample === null
-                            ? "∅"
-                            : "?";
-                  const isSorted = sortCol === colIndex;
-                  return (
-                    <th
-                      key={column}
-                      className="cursor-pointer select-none border-b border-r border-border px-2 py-1.5 text-left font-normal whitespace-nowrap hover:bg-muted/50"
-                      onClick={() => handleSort(colIndex)}
-                    >
-                      <span className="mr-1 text-muted-foreground">
-                        {typeIcon}
-                      </span>
-                      {column}
-                      {isSorted && (
-                        <span className="ml-1 text-brand">
-                          {sortDir === "asc" ? "↑" : "↓"}
-                        </span>
-                      )}
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody>
-              {pageRows.map((row, rowIndex) => (
-                <tr key={rowIndex} className="hover:bg-muted/30">
-                  <td className="border-b border-r border-border px-1 py-1 text-center text-xs text-muted-foreground">
-                    {startIdx + rowIndex + 1}
-                  </td>
-                  {row.map((cell, cellIndex) => (
-                    <td
-                      key={`${rowIndex}-${cellIndex}`}
-                      className="border-b border-r border-border px-2 py-1 whitespace-nowrap"
-                      onContextMenu={(e) =>
-                        handleCellContext(e, startIdx + rowIndex, cellIndex)
-                      }
-                    >
-                      {cell === null ? (
-                        <span className="font-mono text-xs text-muted-foreground">
-                          NULL
-                        </span>
-                      ) : (
-                        String(cell)
-                      )}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ResultGrid
+            columns={queryResult.columns}
+            rows={pageRows}
+            allRows={queryResult.rows}
+            firstRowNumber={startIdx + 1}
+            sortColumn={sortCol}
+            sortDirection={sortDir}
+            onSort={handleSort}
+            onCellContextMenu={handleCellContext}
+          />
         )}
       </div>
-      {/* Pagination footer */}
-      <div className="flex items-center justify-between border-t border-border px-3 py-1.5 text-xs text-muted-foreground">
-        <span>
-          Rows {startIdx + 1}–{Math.min(startIdx + pageSize, sortedRows.length)}{" "}
-          of {sortedRows.length}
-        </span>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className="rounded px-1.5 py-0.5 hover:bg-muted disabled:opacity-40"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => p - 1)}
-          >
-            ◀ Prev
-          </button>
-          <span>
-            Page {page} of {totalPages}
+      {/* Pagination: only when the rows need more than one page. */}
+      {totalPages > 1 ? (
+        <div className="flex h-8 shrink-0 items-center justify-between border-t border-border px-3 type-caption text-muted-foreground">
+          <span className="tabular-nums">
+            {(startIdx + 1).toLocaleString()}–
+            {Math.min(startIdx + pageSize, sortedRows.length).toLocaleString()} of{" "}
+            {sortedRows.length.toLocaleString()} rows
           </span>
-          <button
-            type="button"
-            className="rounded px-1.5 py-0.5 hover:bg-muted disabled:opacity-40"
-            disabled={page >= totalPages}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            Next ▶
-          </button>
-          <select
-            className="rounded border border-border bg-background px-1.5 py-0.5 text-xs"
-            value={pageSize}
-            onChange={(e) => {
-              setPageSize(Number(e.target.value));
-              setPage(1);
-            }}
-          >
-            <option value={25}>25 / page</option>
-            <option value={50}>50 / page</option>
-            <option value={100}>100 / page</option>
-            <option value={250}>250 / page</option>
-          </select>
+          <div className="flex items-center gap-1.5">
+            <select
+              aria-label="Rows per page"
+              className="h-[22px] rounded-sm border border-input bg-surface px-1.5 type-caption text-foreground"
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setPage(1);
+              }}
+            >
+              <option value={25}>25 per page</option>
+              <option value={50}>50 per page</option>
+              <option value={100}>100 per page</option>
+              <option value={250}>250 per page</option>
+            </select>
+            <span className="tabular-nums">
+              Page {page} of {totalPages}
+            </span>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Previous page"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => p - 1)}
+            >
+              <ChevronLeft />
+            </Button>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Next page"
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              <ChevronRight />
+            </Button>
+          </div>
         </div>
-      </div>
+      ) : null}
       {/* Right-click context menu */}
       {ctxMenu &&
         queryResult &&
@@ -3644,16 +3949,16 @@ const QueryResults = memo(function QueryResults({
           const colName = queryResult.columns[colIdx];
           return (
             <div
-              className="fixed z-[9999] min-w-[180px] rounded-md border border-border bg-popover p-1 shadow-lg"
+              className="fixed z-[9999] min-w-[200px] rounded-lg border border-border bg-popover p-1 shadow-[0_8px_24px_rgb(24_24_27/0.1)]"
               style={{ left: x, top: y }}
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="mb-1 truncate border-b border-border px-2 py-1 text-xs text-muted-foreground">
+              <div className="flex h-7 items-center truncate px-2 type-caption text-muted-foreground">
                 {colName} — Row {rowIdx + 1}
               </div>
               <button
                 type="button"
-                className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent"
+                className="flex h-7 w-full items-center gap-2 rounded-sm px-2 type-body text-foreground hover:bg-muted"
                 onClick={() => {
                   copyToClipboard(cellVal === null ? "NULL" : String(cellVal));
                   setCtxMenu(null);
@@ -3663,7 +3968,7 @@ const QueryResults = memo(function QueryResults({
               </button>
               <button
                 type="button"
-                className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent"
+                className="flex h-7 w-full items-center gap-2 rounded-sm px-2 type-body text-foreground hover:bg-muted"
                 onClick={() => {
                   copyToClipboard(
                     row
@@ -3677,7 +3982,7 @@ const QueryResults = memo(function QueryResults({
               </button>
               <button
                 type="button"
-                className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent"
+                className="flex h-7 w-full items-center gap-2 rounded-sm px-2 type-body text-foreground hover:bg-muted"
                 onClick={() => {
                   copyToClipboard(
                     col
@@ -3689,10 +3994,10 @@ const QueryResults = memo(function QueryResults({
               >
                 <Copy className="size-3.5" /> Copy column ({colName})
               </button>
-              <div className="my-1 border-t border-border" />
+              <div className="my-1 border-t border-divider" />
               <button
                 type="button"
-                className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent"
+                className="flex h-7 w-full items-center gap-2 rounded-sm px-2 type-body text-foreground hover:bg-muted"
                 onClick={() => {
                   const header = queryResult.columns.join("\t");
                   const body = allRows.map((r) =>
@@ -3725,11 +4030,13 @@ function MonacoSqlEditor({
   onRun,
   onRunAll,
   onAttachSelection,
+  onCursorChange,
   proposedRewrite,
   onApproveRewrite,
   onApproveAndRunRewrite,
   onDenyRewrite,
 }: {
+  onCursorChange?: (cursor: { line: number; column: number }) => void;
   value: string;
   readOnly?: boolean;
   database: string;
@@ -3755,6 +4062,9 @@ function MonacoSqlEditor({
   onRunAllRef.current = onRunAll;
   const onAttachSelectionRef = useRef(onAttachSelection);
   onAttachSelectionRef.current = onAttachSelection;
+  const onCursorChangeRef = useRef(onCursorChange);
+  onCursorChangeRef.current = onCursorChange;
+  const cursorListenerRef = useRef<{ dispose(): void } | null>(null);
   // Refs for completion provider — prevents stale closure (provider registered once at mount)
   const valueRef = useRef(value);
   valueRef.current = value;
@@ -3781,6 +4091,8 @@ function MonacoSqlEditor({
       providerRef.current?.dispose();
       selectionListenerRef.current?.dispose();
       selectionListenerRef.current = null;
+      cursorListenerRef.current?.dispose();
+      cursorListenerRef.current = null;
       if (activeSqlEditorInstance) {
         activeSqlEditorInstance = null;
         activeSqlSelection = null;
@@ -4002,6 +4314,14 @@ function MonacoSqlEditor({
         activeSqlSelection = event.selection.isEmpty() ? null : event.selection;
       },
     );
+    // The status bar shows the cursor position (RULES 10).
+    cursorListenerRef.current?.dispose();
+    cursorListenerRef.current = editor.onDidChangeCursorPosition((event) =>
+      onCursorChangeRef.current?.({
+        line: event.position.lineNumber,
+        column: event.position.column,
+      }),
+    );
     // Define and select the Nova SQL themes (shared with the version preview).
     applyNovaSqlTheme(monaco, resolvedTheme === "dark");
 
@@ -4163,11 +4483,11 @@ function MonacoSqlEditor({
       },
     });
 
-    // "Attach to Neva" in the editor's right-click menu, in the navigation
+    // "Attach to Astro" in the editor's right-click menu, in the navigation
     // group so it sits above the native clipboard entries.
     editor.addAction({
       id: "attach-to-nova",
-      label: "Attach to Neva",
+      label: "Attach to Astro",
       contextMenuGroupId: "navigation",
       contextMenuOrder: 1,
       run: () => {
@@ -4219,9 +4539,15 @@ function MonacoSqlEditor({
           fontSize: 11,
           fontFamily:
             "'Geist Mono', ui-monospace, monospace",
-          fontLigatures: true,
+          // ">=" stays two characters, as typed and as the engine reads it.
+          fontLigatures: false,
           fontWeight: "400",
           lineHeight: 18,
+          lineNumbersMinChars: 5,
+          lineDecorationsWidth: 19,
+          glyphMargin: false,
+          folding: false,
+          guides: { indentation: false },
           automaticLayout: true,
           wordWrap: "on",
           wordBasedSuggestions: "off",
@@ -4230,7 +4556,8 @@ function MonacoSqlEditor({
           },
           suggestOnTriggerCharacters: true,
           scrollBeyondLastLine: false,
-          renderLineHighlight: "none",
+          // The current line has the lake tint (RULES 10).
+          renderLineHighlight: "line",
           overviewRulerBorder: false,
           hideCursorInOverviewRuler: true,
           padding: { top: 10, bottom: 12 },

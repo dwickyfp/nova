@@ -9,7 +9,7 @@ description: See which health alerts are firing and how the cluster scores on a 
 
 - **Alert rules**: live checks that fire when something is wrong now, for
   example *StarRocks FE is down* or *No FE Leader elected*.
-- **Production readiness audit**: a read-only review of how the cluster is set
+- **Readiness audit**: a read-only review of how the cluster is set
   up, for example whether there are enough nodes to survive one failing.
 
 ## Before you start
@@ -18,24 +18,29 @@ Use an administrator role, such as `ACCOUNTADMIN`.
 
 ## Open the page
 
-In the left menu, under **Operations** > **Monitoring**, click **Production
+In the sidebar, under **Monitor**, click **Production
 Health**. The alerts refresh every 30 seconds; **Refresh** updates the page at
 once.
 
 ## Read the alerts
 
-The top of the page sums up the alerts: **Overall**, **Critical alerts**,
-**Warnings**, and **No data**.
+The status next to the page title sums up the cluster, for example **Healthy**
+or **Degraded**. Below it, a strip counts **Critical** and **Warnings** that
+are firing, checks with **No data**, and all **Rules**.
 
-Each alert under **Alert rules** shows its title, its status (**ok**, the
-severity when it fires, or **no data** when the check could not be measured),
-a description, the measured value, and the threshold it is compared with.
+Each row under **Alert rules** shows the **Rule**, the **Signal** it measures,
+the **Threshold** it is compared with, the value **Now**, and its **State**:
+**OK**, **Warning** or **Critical** when it fires, or **No data** when the
+check could not be measured. Point at a rule for its description.
 
 ## Read the readiness audit
 
-Each finding under **Production readiness audit** has a category (such as
-membership, version, or storage), a name, a status, and a sentence explaining
-it. For example, a single-node test cluster reports *Only 1 voting FE(s); a
+Each finding under **Readiness audit** is a coloured note with a name, a
+sentence explaining it, its status (**Pass**, **Needs change**, **Blocked**, or
+**Review**) and its category (such as membership, version, or storage). The
+overall verdict, such as **Production ready** or **Needs change**, sits to the
+right of the heading. **Review** findings are things LakeSpace cannot prove from
+inside the engine, such as backup restore; check them separately. For example, a single-node test cluster reports *Only 1 voting FE(s); a
 3-FE candidate/leader topology is the minimum for metadata fault tolerance.*
 That is expected on a development machine and important on a production one.
 

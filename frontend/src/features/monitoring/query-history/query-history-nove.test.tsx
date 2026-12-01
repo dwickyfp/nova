@@ -43,7 +43,7 @@ describe('Query History Neva action', () => {
         </AssistantProvider>
       </QueryClientProvider>,
     )
-    await screen.getByRole('button', { name: 'Ask Neva' }).click()
+    await screen.getByRole('button', { name: 'Ask Astro' }).click()
     await vi.waitFor(() => expect(historyUrls.some((url) => url.includes('status=ERROR'))).toBe(true))
   })
 })

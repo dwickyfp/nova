@@ -5,8 +5,10 @@
    the components already use at those tokens, so there is one theme and no
    parallel palette. DESIGN.md section 2 maps each name to its role. */
 :root,
-.light {
-  /* LakeSpace tokens, light. `.light` pins a region to the light theme, as a
+.light:not(.react-flow) {
+  /* React Flow tags its own root with `.light` by default; that is not a
+     request to pin the canvas to the light theme, so it is excluded.
+     LakeSpace tokens, light. `.light` pins a region to the light theme, as a
      dashboard report is in dark mode (RULES.md 5a). */
   --bg-canvas: #EFEFF1;
   --bg-surface: #FFFFFF;
@@ -29,6 +31,9 @@
   --action-primary: #1A66CC;
   --action-primary-hover: #1553A8;
   --ink: #18181B;
+  /* Logo mark waves (SPEC "Logo mark"). Part of the mark, so the same in dark. */
+  --logo-wave-top: #FFFFFF;
+  --logo-wave-bottom: #5B9BFF;
   --status-success: #15803D;
   --status-success-bg: #ECFDF3;
   --status-warning: #B45309;
@@ -107,7 +112,7 @@
    every theme scope so a nested .light or .dark region resolves them against
    its own tokens instead of inheriting the page's resolved values. */
 :root,
-.light,
+.light:not(.react-flow),
 .dark {
   --background: var(--bg-canvas);
   --foreground: var(--text-primary);
@@ -183,7 +188,7 @@
   --pill-continuous-foreground: var(--tile-teal);
 
   /* Viz marks (RULES.md 10, chart view). */
-  --viz-mark: var(--text-muted);
+  --viz-mark: var(--chart-1);
   --viz-line: var(--text-secondary);
   --viz-highlight: var(--accent-lake);
   --viz-reference: var(--text-muted);

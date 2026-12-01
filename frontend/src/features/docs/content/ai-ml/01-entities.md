@@ -13,17 +13,18 @@ Feature Store uses this definition to match feature values to a record.
 
 You need a source table you can read, including its key columns. Use the role
 that will manage the entity. If creation is unavailable, ask an administrator
-for access to manage AI & ML resources.
+for access to manage machine learning resources.
 
 ## Register a table
 
-1. Open **AI & ML → Entities** in the sidebar.
-2. Enter an entity name, for example `customer_activity`.
+1. Open **Machine learning → Entities** in the sidebar and click **New entity**.
+   A dialog opens; **Cancel** closes it without saving.
+2. Enter **Entity name**, for example `customer_activity`.
 3. Select the database and table in **Source relation**.
-4. Choose **Key columns**. For a customer table this might be `customer_id`.
+4. Choose **Unique key columns**. For a customer table this might be `customer_id`.
    Include every column needed to identify a record.
 5. Click **Create entity**. The entity appears in the list with its source
-   and key columns.
+   table and its **Key**.
 
 Use the entity when creating a [Feature View](/docs/ai-ml/feature-store).
 
@@ -33,5 +34,5 @@ Use the entity when creating a [Feature View](/docs/ai-ml/feature-store).
   or underscore. A name already in use cannot be registered again in the same scope.
 - Registering a table does not grant anyone permission to read it. Other
   roles still need access to the source.
-- **Delete** retires the entity definition; it does not delete source rows.
+- **Deprecate** retires the entity definition; it does not delete source rows.
   Check the feature groups that depend on it before removing it.

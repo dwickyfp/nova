@@ -1,26 +1,62 @@
-import { type ReactNode, useMemo, useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { useMemo, useState } from 'react'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
-import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, MoreHorizontal, RefreshCw, Shield } from 'lucide-react'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  Shield,
+  Trash2,
+  UserCog,
+  UserMinus,
+  UserPlus,
+  Users,
+} from 'lucide-react'
 import { toast } from 'sonner'
-import {
-  SimpleTablePagination,
-  SimpleTableToolbar,
-  SimpleTableViewport,
-} from '@/components/data-table/simple-table-controls'
-import { Header } from '@/components/layout/header'
-import { Main } from '@/components/layout/main'
-import { Search } from '@/components/search'
-import { Badge } from '@/components/ui/badge'
+import { usePageBreadcrumb } from '@/components/layout/page-breadcrumb'
 import { Button } from '@/components/ui/button'
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
+import { StatusBadge } from '@/components/ui/status-badge'
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { cn } from '@/lib/utils'
+import {
+  Callout,
+  FilterPopover,
+  IconTile,
+  InitialsAvatar,
+  LakeCard,
+  LakeEmpty,
+  LakePage,
+  PAGE_TABS_LIST,
+  SectionHeading,
+  Segmented,
+  SkeletonRows,
+  TabCount,
+  TableCard,
+  TableFooterBar,
+  Toolbar,
+  ToolbarSearch,
+} from '@/features/monitoring/components/lake-kit'
+import { RowMenu } from '@/features/monitoring/components/lake-overlays'
 import { api } from '@/lib/api-client'
+import {
+  AddMembersDialog,
+  AddPrivilegeDialog,
+  NestRoleDialog,
+} from './role-dialogs'
+import { PROTECTED_ROLE } from './role-constants'
 import { useNevaSurface } from '@/features/assistant/neva-surface-hook'
 import { defineNevaCapability } from '@/features/assistant/surface-registry'
 
@@ -58,20 +94,38 @@ type RoleDetail = {
 
 const PAGE_SIZE = 10
 
-function DetailField({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className='space-y-1.5'>
-      <p className='text-sm text-muted-foreground'>{label}</p>
-      <div className='text-base text-foreground'>{value}</div>
-    </div>
-  )
+type DetailTab = 'privileges' | 'members' | 'nested'
+
+type AdminUser = {
+  username: string
+  host: string
+  default_roles: string[]
+  last_login: string | null
 }
+
+function lastSignIn(value: string | null | undefined) {
+  if (!value) return 'Never'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const today = new Date()
+  const yesterday = new Date(today)
+  yesterday.setDate(today.getDate() - 1)
+  if (date.toDateString() === today.toDateString()) return 'Today'
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday'
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(date.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }),
+  })
+}
+
 
 // ---------------------------------------------------------------------------
 // Page Component
 // ---------------------------------------------------------------------------
 
 export function RoleDetailPage({ name }: { name: string }) {
+  usePageBreadcrumb(['Roles', name])
   const navigate = useNavigate()
 
   // Privileges table state
@@ -86,6 +140,10 @@ export function RoleDetailPage({ name }: { name: string }) {
   const [memberHostFilter, setMemberHostFilter] = useState('')
   const [memberPage, setMemberPage] = useState(1)
   const [memberPageSize, setMemberPageSize] = useState(PAGE_SIZE)
+  const [memberUseFilter, setMemberUseFilter] = useState('')
+  const [tab, setTab] = useState<DetailTab>('privileges')
+  const [dialog, setDialog] = useState<'privilege' | 'members' | 'nest' | null>(null)
+  const queryClient = useQueryClient()
 
   // ---- Data fetching ----
   const detailQuery = useQuery<RoleDetail>({
@@ -95,6 +153,105 @@ export function RoleDetailPage({ name }: { name: string }) {
   })
 
   const detail = detailQuery.data
+  const usersQuery = useQuery({
+    queryKey: ['roles', 'users'],
+    queryFn: () => api.get<{ users: AdminUser[] }>('/users'),
+  })
+  const rolesQuery = useQuery({
+    queryKey: ['roles'],
+    queryFn: async () =>
+      (await api.get<{ roles: Array<{ name: string }> }>('/users/roles')).roles ?? [],
+  })
+  const relatedNames = useMemo(
+    () => [
+      ...(detail?.members?.nested_roles ?? []),
+      ...(detail?.members?.parent_roles ?? []),
+    ],
+    [detail?.members?.nested_roles, detail?.members?.parent_roles]
+  )
+  const relatedQueries = useQueries({
+    queries: relatedNames.map((role) => ({
+      queryKey: ['roles', role, 'detail'],
+      queryFn: () =>
+        api.get<RoleDetail>(`/users/roles/${encodeURIComponent(role)}`),
+      staleTime: 60_000,
+    })),
+  })
+  const related = new Map<string, RoleDetail>()
+  for (const query of relatedQueries) {
+    if (query.data) related.set(query.data.name, query.data)
+  }
+  const usersByName = useMemo(() => {
+    const map = new Map<string, AdminUser>()
+    for (const user of usersQuery.data?.users ?? []) {
+      map.set(`${user.username}@@${user.host}`, user)
+    }
+    return map
+  }, [usersQuery.data?.users])
+  const editable =
+    Boolean(detail) &&
+    !detail?.is_protected &&
+    detail?.name.toUpperCase() !== PROTECTED_ROLE
+
+  async function refreshDetail() {
+    await Promise.all([
+      detailQuery.refetch(),
+      queryClient.invalidateQueries({ queryKey: ['roles'] }),
+    ])
+  }
+
+  async function change(run: () => Promise<unknown>, done: string, failed: string) {
+    try {
+      await run()
+      toast.success(done)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : failed)
+    } finally {
+      await refreshDetail()
+    }
+  }
+
+  function revokePrivilege(privilege: RolePrivilege) {
+    return change(
+      () =>
+        api.delete(`/users/roles/${encodeURIComponent(name)}/privileges`, {
+          privilege: privilege.PRIVILEGE_TYPE,
+          scope: 'TABLE',
+          selector_mode: 'specific',
+          catalog: privilege.OBJECT_CATALOG || null,
+          database: privilege.OBJECT_DATABASE || null,
+          object_name: privilege.OBJECT_NAME || null,
+        }),
+      'Privilege revoked',
+      'Failed to revoke privilege'
+    )
+  }
+
+  function removeMember(member: { username: string; host: string }) {
+    return change(
+      () =>
+        api.delete(`/users/roles/${encodeURIComponent(name)}/members`, {
+          member_type: 'user',
+          member_name: member.username,
+          host: member.host,
+        }),
+      `${member.username} removed from ${name}`,
+      'Failed to remove member'
+    )
+  }
+
+  /** Removes the edge parent ⟶ child (GRANT parent TO ROLE child). */
+  function removeNesting(parent: string, child: string) {
+    return change(
+      () =>
+        api.delete(`/users/roles/${encodeURIComponent(parent)}/members`, {
+          member_type: 'role',
+          member_name: child,
+        }),
+      `${parent} is no longer nested in ${child}`,
+      'Failed to change nesting'
+    )
+  }
   const { askNeva } = useNevaSurface({
     id: 'roles.detail',
     route: `/roles/${encodeURIComponent(name)}`,
@@ -110,7 +267,7 @@ export function RoleDetailPage({ name }: { name: string }) {
           memberCount: detail?.members.users.length ?? 0,
         },
       },
-      view: { activeTab: 'privileges', filters: { scope: privScopeFilter, grantable: privGrantableFilter }, search: privSearch },
+      view: { activeTab: tab, filters: { scope: privScopeFilter, grantable: privGrantableFilter }, search: privSearch },
     }),
     capabilities: [
       defineNevaCapability({
@@ -188,6 +345,12 @@ export function RoleDetailPage({ name }: { name: string }) {
     const q = memberSearch.trim().toLowerCase()
     return members.filter((member) => {
       if (memberHostFilter && member.host !== memberHostFilter) return false
+      if (memberUseFilter) {
+        const isDefault = (
+          usersByName.get(`${member.username}@@${member.host}`)?.default_roles ?? []
+        ).includes(name)
+        if (memberUseFilter === 'default' ? !isDefault : isDefault) return false
+      }
       return (
         !q ||
         member.username.toLowerCase().includes(q) ||
@@ -195,7 +358,7 @@ export function RoleDetailPage({ name }: { name: string }) {
         member.identity.toLowerCase().includes(q)
       )
     })
-  }, [detail?.members?.users, memberHostFilter, memberSearch])
+  }, [detail?.members?.users, memberHostFilter, memberSearch, memberUseFilter, usersByName, name])
 
   const memberHostOptions = useMemo(
     () =>
@@ -218,380 +381,630 @@ export function RoleDetailPage({ name }: { name: string }) {
   // ---- Derived values for the About section ----
   const memberCount = detail?.members?.users?.length ?? 0
   const privilegeCount = detail?.privileges?.length ?? 0
+  const defaultMemberCount = (detail?.members?.users ?? []).filter((member) =>
+    (usersByName.get(`${member.username}@@${member.host}`)?.default_roles ?? []).includes(name)
+  ).length
 
   // =======================================================================
   // Render
   // =======================================================================
-  return (
-    <>
-      <Header fixed>
-        <Search className='me-auto' />
-      </Header>
+  const nestedRoles = detail?.members?.nested_roles ?? []
+  const parentRoles = detail?.members?.parent_roles ?? []
+  const roleKind = detail?.is_protected
+    ? 'Protected role'
+    : detail?.is_builtin
+      ? 'Built-in role'
+      : 'Custom role'
+  const scopeCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const privilege of detail?.privileges ?? []) {
+      const key = privilege.OBJECT_TYPE ?? 'Other'
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    return counts
+  }, [detail?.privileges])
 
-      <Main scroll className='flex flex-1 flex-col gap-6'>
-        {/* ---------- Top bar ---------- */}
-        <div className='flex items-start justify-between gap-3'>
-          <div className='flex items-center gap-3'>
-            <Button variant='outline' onClick={() => void askNeva('Explain the access this role currently has.')}>
-              Ask Neva
+  const tabs = (
+    <TabsList className={PAGE_TABS_LIST}>
+      <TabsTrigger value='privileges'>
+        Privileges <TabCount>{privilegeCount}</TabCount>
+      </TabsTrigger>
+      <TabsTrigger value='members'>
+        Members <TabCount>{memberCount}</TabCount>
+      </TabsTrigger>
+      <TabsTrigger value='nested'>
+        Nested roles <TabCount>{nestedRoles.length}</TabCount>
+      </TabsTrigger>
+    </TabsList>
+  )
+
+  return (
+    <Tabs
+      value={tab}
+      onValueChange={(value) => setTab(value as DetailTab)}
+      className='flex min-h-0 flex-1 flex-col gap-0'
+    >
+      <LakePage
+        back={
+          <Button
+            variant='outline'
+            size='icon-sm'
+            className='mt-1 self-start'
+            aria-label='Back to roles'
+            onClick={() => navigate({ to: '/roles' })}
+          >
+            <ChevronLeft />
+          </Button>
+        }
+        title={detail?.name ?? name}
+        badge={
+          detail ? (
+            detail.is_builtin || detail.is_protected ? (
+              <StatusBadge tone='neutral'>Built-in</StatusBadge>
+            ) : memberCount > 0 ? (
+              <StatusBadge tone='success'>In use</StatusBadge>
+            ) : (
+              <StatusBadge tone='neutral'>Unused</StatusBadge>
+            )
+          ) : null
+        }
+        description={
+          detail
+            ? `${roleKind} · ${memberCount} ${memberCount === 1 ? 'member' : 'members'}`
+            : 'Role detail, privileges and members.'
+        }
+        actions={
+          <>
+            <Button
+              variant='ghost'
+              size='icon'
+              aria-label='Refresh'
+              disabled={detailQuery.isFetching}
+              onClick={() => void detailQuery.refetch()}
+            >
+              <RefreshCw className={cn(detailQuery.isFetching && 'animate-spin')} />
             </Button>
             <Button
               variant='outline'
-              size='icon'
-              className='h-10 w-10'
-              onClick={() => navigate({ to: '/roles' })}
+              onClick={() => void askNeva('Explain the access this role currently has.')}
             >
-              <ArrowLeft className='h-4 w-4' />
+              <MessageSquare />
+              Ask Astro
             </Button>
-            <div className='space-y-1'>
-              <h1 className='text-3xl font-medium tracking-tight'>
-                {detail?.name ?? name}
-              </h1>
-              <p className='text-sm text-muted-foreground'>
-                Role detail, privileges and members overview.
-              </p>
-            </div>
-          </div>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant='outline' size='icon' className='h-10 w-10'>
-                <MoreHorizontal className='h-4 w-4' />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align='end' className='w-44'>
-              <DropdownMenuItem onSelect={() => detailQuery.refetch()}>
-                Refresh
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => navigate({ to: '/roles' })}>
-                Back to roles
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-
-        {/* ---------- About section ---------- */}
-        <section className='rounded-xl border bg-card p-6'>
-          <div className='mb-6 flex items-center gap-2'>
-            <Shield className='h-4 w-4 text-muted-foreground' />
-            <h2 className='text-xl font-medium'>About</h2>
-          </div>
-
-          {detailQuery.isLoading ? (
-            <div className='py-10 text-sm text-muted-foreground'>
-              Loading role detail...
-            </div>
-          ) : detailQuery.error ? (
-            <div className='space-y-3 py-6'>
-              <p className='text-sm text-destructive'>
-                {detailQuery.error instanceof Error
+            {editable ? (
+              tab === 'privileges' ? (
+                <Button onClick={() => setDialog('privilege')}>
+                  <Plus />
+                  Add privilege
+                </Button>
+              ) : tab === 'members' ? (
+                <Button onClick={() => setDialog('members')}>
+                  <UserPlus />
+                  Add members
+                </Button>
+              ) : (
+                <Button onClick={() => setDialog('nest')}>
+                  <Plus />
+                  Nest a role
+                </Button>
+              )
+            ) : null}
+          </>
+        }
+        tabs={tabs}
+      >
+        {detailQuery.isLoading ? (
+          <TableCard>
+            <SkeletonRows rows={5} label='Loading role detail' />
+          </TableCard>
+        ) : detailQuery.error ? (
+          <div role='alert' className='rounded-xl border border-border'>
+            <LakeEmpty
+              icon={AlertCircle}
+              title='Could not load this role'
+              description={
+                detailQuery.error instanceof Error
                   ? detailQuery.error.message
-                  : 'Failed to load role detail'}
-              </p>
-              <Button
-                variant='outline'
-                onClick={() => {
-                  toast.dismiss()
-                  void detailQuery.refetch()
-                }}
-              >
-                <RefreshCw className='h-4 w-4' />
-                Retry
-              </Button>
-            </div>
-          ) : detail ? (
-            <div className='grid gap-x-8 gap-y-8 md:grid-cols-2 xl:grid-cols-3'>
-              <DetailField label='Role Name' value={detail.name} />
-              <DetailField
-                label='Type'
-                value={detail.is_builtin ? 'Built-in' : 'Custom'}
-              />
-              <DetailField
-                label='Status'
-                value={
-                  <Badge
-                    variant='secondary'
-                    className={
-                      detail.is_protected
-                        ? 'border-warning/25 bg-warning/10 text-xs text-warning-strong hover:bg-warning/15'
-                        : 'border-success/25 bg-success/10 text-xs text-success-strong hover:bg-success/15'
-                    }
-                  >
-                    {detail.is_protected ? 'Protected' : 'Not Protected'}
-                  </Badge>
-                }
-              />
-              <DetailField
-                label='Members'
-                value={`${memberCount} user${memberCount === 1 ? '' : 's'}`}
-              />
-              <DetailField
-                label='Privileges'
-                value={`${privilegeCount} privilege${privilegeCount === 1 ? '' : 's'}`}
-              />
-            </div>
-          ) : null}
-        </section>
-
-        {/* ---------- Privileges table ---------- */}
-        <section className='rounded-xl border bg-card p-6'>
-          <div className='mb-5 space-y-4 border-b border-border pb-4'>
-            <div className='space-y-1'>
-              <p className='text-sm font-medium text-primary'>Privileges</p>
-              <h2 className='text-2xl font-medium'>
-                {(detail?.name ?? name).toUpperCase()} has{' '}
-                {filteredPrivileges.length} privilege
-                {filteredPrivileges.length === 1 ? '' : 's'}
-              </h2>
-            </div>
-            <SimpleTableToolbar
-              search={privSearch}
-              onSearchChange={(value) => {
-                setPrivSearch(value)
-                setPrivPage(1)
-              }}
-              searchPlaceholder='Search privileges...'
-              resultLabel={`${filteredPrivileges.length} privilege${filteredPrivileges.length !== 1 ? 's' : ''}`}
-              filters={[
-                {
-                  label: 'Scope',
-                  value: privScopeFilter,
-                  options: privilegeScopeOptions,
-                  onChange: (value) => {
+                  : 'Failed to load role detail'
+              }
+              action={
+                <Button
+                  variant='outline'
+                  onClick={() => {
+                    toast.dismiss()
+                    void detailQuery.refetch()
+                  }}
+                >
+                  Retry
+                </Button>
+              }
+            />
+          </div>
+        ) : (
+          <>
+            <TabsContent value='privileges' className='mt-0 flex flex-col gap-4'>
+              <Toolbar>
+                <ToolbarSearch
+                  value={privSearch}
+                  onChange={(value) => {
+                    setPrivSearch(value)
+                    setPrivPage(1)
+                  }}
+                  placeholder='Search objects'
+                />
+                <Segmented
+                  label='Object kind'
+                  items={[
+                    { value: '', label: 'All', count: privilegeCount },
+                    ...privilegeScopeOptions.map((value) => ({
+                      value,
+                      label: sentence(value),
+                      count: scopeCounts.get(value) ?? 0,
+                    })),
+                  ]}
+                  value={privScopeFilter}
+                  onChange={(value) => {
                     setPrivScopeFilter(value)
                     setPrivPage(1)
-                  },
-                  icon: <Shield className='size-3.5' />,
-                },
-                {
-                  label: 'Grantability',
-                  value: privGrantableFilter,
-                  options: ['Grantable', 'Not grantable'],
-                  onChange: (value) => {
+                  }}
+                />
+                <Segmented
+                  label='Can grant'
+                  items={[
+                    { value: '', label: 'Any' },
+                    { value: 'Grantable', label: 'Can grant' },
+                    { value: 'Not grantable', label: 'Cannot grant' },
+                  ]}
+                  value={privGrantableFilter}
+                  onChange={(value) => {
                     setPrivGrantableFilter(value)
                     setPrivPage(1)
-                  },
-                },
-              ]}
-            />
-          </div>
-
-          <SimpleTableViewport className='max-h-[44vh]'>
-            {detailQuery.isFetching && !detailQuery.isLoading ? (
-              <div className='pointer-events-none absolute inset-x-4 top-4 z-10 flex justify-center'>
-                <div className='w-full max-w-xs overflow-hidden rounded-full border border-border bg-background/95 shadow-lg backdrop-blur-sm'>
-                  <div className='h-1.5 w-full overflow-hidden bg-muted'>
-                    <div className='h-full w-1/3 animate-pulse rounded-full bg-brand' />
-                  </div>
-                  <div className='px-3 py-2 text-center text-xs font-medium text-foreground'>
-                    Refreshing role detail...
-                  </div>
-                </div>
-              </div>
-            ) : null}
-            <table className='w-full'>
-              <thead>
-                <tr>
-                  <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                    Privilege Type
-                  </th>
-                  <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                    Scope (Object Type)
-                  </th>
-                  <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                    Catalog
-                  </th>
-                  <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                    Database
-                  </th>
-                  <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                    Object Name
-                  </th>
-                  <th className='px-4 py-3 text-right text-xs font-medium text-muted-foreground'>
-                    Grantable
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {detailQuery.isLoading ? (
-                  <tr>
-                    <td
-                      colSpan={6}
-                      className='px-4 py-12 text-center text-sm text-muted-foreground'
-                    >
-                      Loading privileges...
-                    </td>
-                  </tr>
-                ) : visiblePrivileges.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={6}
-                      className='px-4 py-12 text-center text-sm text-muted-foreground'
-                    >
-                      No privileges found
-                    </td>
-                  </tr>
+                  }}
+                />
+              </Toolbar>
+              <TableCard>
+                {visiblePrivileges.length === 0 ? (
+                  <LakeEmpty
+                    icon={Shield}
+                    title={privilegeCount === 0 ? 'No privileges yet' : 'No privileges match'}
+                    description={
+                      privilegeCount === 0
+                        ? 'This role holds no direct privileges.'
+                        : 'Clear the search or filters.'
+                    }
+                  />
                 ) : (
-                  visiblePrivileges.map((priv, idx) => (
-                    <tr
-                      key={`${priv.PRIVILEGE_TYPE}-${priv.OBJECT_TYPE}-${priv.OBJECT_NAME}-${idx}`}
-                      className='border-b border-border transition-colors hover:bg-muted/50'
-                    >
-                      <td className='px-4 py-3 text-sm font-medium'>
-                        {priv.PRIVILEGE_TYPE ?? '—'}
-                      </td>
-                      <td className='px-4 py-3 text-sm text-muted-foreground'>
-                        {priv.OBJECT_TYPE ?? '—'}
-                      </td>
-                      <td className='px-4 py-3 text-sm text-muted-foreground'>
-                        {priv.OBJECT_CATALOG ?? '—'}
-                      </td>
-                      <td className='px-4 py-3 text-sm text-muted-foreground'>
-                        {priv.OBJECT_DATABASE ?? '—'}
-                      </td>
-                      <td className='px-4 py-3 text-sm text-muted-foreground'>
-                        {priv.OBJECT_NAME ?? '—'}
-                      </td>
-                      <td className='px-4 py-3 text-right'>
-                        <Badge
-                          variant='secondary'
-                          className={
-                            priv.IS_GRANTABLE?.toUpperCase() === 'YES'
-                              ? 'border-success/25 bg-success/10 text-xs text-success-strong hover:bg-success/15'
-                              : 'border-transparent bg-muted text-xs text-muted-foreground hover:bg-muted'
-                          }
-                        >
-                          {priv.IS_GRANTABLE?.toUpperCase() === 'YES'
-                            ? 'Yes'
-                            : 'No'}
-                        </Badge>
-                      </td>
-                    </tr>
-                  ))
+                  <>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className='ps-2.5'>Object</TableHead>
+                          <TableHead className='w-[120px]'>Kind</TableHead>
+                          <TableHead className='w-[140px]'>Privilege</TableHead>
+                          <TableHead className='hidden w-[170px] md:table-cell'>Catalog</TableHead>
+                          <TableHead className='w-[120px]'>Can grant</TableHead>
+                          <TableHead className='w-[52px] pe-2.5'>
+                            <span className='sr-only'>Actions</span>
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {visiblePrivileges.map((privilege, index) => (
+                          <TableRow
+                            key={`${privilege.PRIVILEGE_TYPE}-${privilege.OBJECT_TYPE}-${privilege.OBJECT_DATABASE}-${privilege.OBJECT_NAME}-${index}`}
+                          >
+                            <TableCell className='max-w-0 ps-2.5'>
+                              <span className='block truncate type-mono'>
+                                {privilegeObject(privilege)}
+                              </span>
+                            </TableCell>
+                            <TableCell>{sentence(privilege.OBJECT_TYPE ?? '—')}</TableCell>
+                            <TableCell>{privilege.PRIVILEGE_TYPE ?? '—'}</TableCell>
+                            <TableCell className='hidden max-w-0 md:table-cell'>
+                              <span className='block truncate type-mono text-ink-secondary'>
+                                {privilege.OBJECT_CATALOG || '—'}
+                              </span>
+                            </TableCell>
+                            <TableCell>
+                              {privilege.IS_GRANTABLE?.toUpperCase() === 'YES' ? 'Yes' : 'No'}
+                            </TableCell>
+                            <TableCell className='pe-2.5 text-end'>
+                              {editable ? (
+                                <RowMenu label={`Actions for ${privilegeObject(privilege)}`}>
+                                  <DropdownMenuItem
+                                    variant='destructive'
+                                    onSelect={() => void revokePrivilege(privilege)}
+                                  >
+                                    <Trash2 />
+                                    Revoke privilege
+                                  </DropdownMenuItem>
+                                </RowMenu>
+                              ) : null}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                    <TableFooterBar
+                      page={privCurrentPage}
+                      pageSize={privPageSize}
+                      total={filteredPrivileges.length}
+                      onPageChange={setPrivPage}
+                      onPageSizeChange={(value) => {
+                        setPrivPageSize(value)
+                        setPrivPage(1)
+                      }}
+                    />
+                  </>
                 )}
-              </tbody>
-            </table>
-          </SimpleTableViewport>
+              </TableCard>
+            </TabsContent>
 
-          <SimpleTablePagination
-            total={filteredPrivileges.length}
-            page={privCurrentPage}
-            pageSize={privPageSize}
-            onPageChange={setPrivPage}
-            onPageSizeChange={(value) => {
-              setPrivPageSize(value)
-              setPrivPage(1)
-            }}
-          />
-        </section>
-
-        {/* ---------- Members table ---------- */}
-        <section className='rounded-xl border bg-card p-6'>
-          <div className='mb-5 space-y-4 border-b border-border pb-4'>
-            <div className='space-y-1'>
-              <p className='text-sm font-medium text-primary'>Members</p>
-              <h2 className='text-2xl font-medium'>
-                {(detail?.name ?? name).toUpperCase()} has{' '}
-                {filteredMembers.length} member
-                {filteredMembers.length === 1 ? '' : 's'}
-              </h2>
-            </div>
-            <SimpleTableToolbar
-              search={memberSearch}
-              onSearchChange={(value) => {
-                setMemberSearch(value)
-                setMemberPage(1)
-              }}
-              searchPlaceholder='Search members...'
-              resultLabel={`${filteredMembers.length} member${filteredMembers.length !== 1 ? 's' : ''}`}
-              filters={[
-                {
-                  label: 'Host',
-                  value: memberHostFilter,
-                  options: memberHostOptions,
-                  onChange: (value) => {
-                    setMemberHostFilter(value)
+            <TabsContent value='members' className='mt-0 flex flex-col gap-4'>
+              <Toolbar>
+                <ToolbarSearch
+                  value={memberSearch}
+                  onChange={(value) => {
+                    setMemberSearch(value)
                     setMemberPage(1)
-                  },
-                },
-              ]}
-            />
-          </div>
-
-          <SimpleTableViewport className='max-h-[44vh]'>
-            {detailQuery.isFetching && !detailQuery.isLoading ? (
-              <div className='pointer-events-none absolute inset-x-4 top-4 z-10 flex justify-center'>
-                <div className='w-full max-w-xs overflow-hidden rounded-full border border-border bg-background/95 shadow-lg backdrop-blur-sm'>
-                  <div className='h-1.5 w-full overflow-hidden bg-muted'>
-                    <div className='h-full w-1/3 animate-pulse rounded-full bg-brand' />
-                  </div>
-                  <div className='px-3 py-2 text-center text-xs font-medium text-foreground'>
-                    Refreshing role detail...
-                  </div>
-                </div>
-              </div>
-            ) : null}
-            <table className='w-full'>
-              <thead>
-                <tr>
-                  <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                    Username
-                  </th>
-                  <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                    Host
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {detailQuery.isLoading ? (
-                  <tr>
-                    <td
-                      colSpan={2}
-                      className='px-4 py-12 text-center text-sm text-muted-foreground'
-                    >
-                      Loading members...
-                    </td>
-                  </tr>
-                ) : visibleMembers.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={2}
-                      className='px-4 py-12 text-center text-sm text-muted-foreground'
-                    >
-                      No members found
-                    </td>
-                  </tr>
+                  }}
+                  placeholder='Search members'
+                />
+                <Segmented
+                  label='Uses it as'
+                  items={[
+                    { value: '', label: 'All', count: memberCount },
+                    { value: 'default', label: 'Default role', count: defaultMemberCount },
+                    {
+                      value: 'switch',
+                      label: 'Can switch to it',
+                      count: memberCount - defaultMemberCount,
+                    },
+                  ]}
+                  value={memberUseFilter}
+                  onChange={(value) => {
+                    setMemberUseFilter(value)
+                    setMemberPage(1)
+                  }}
+                />
+                {memberHostOptions.length > 1 ? (
+                  <FilterPopover
+                    label='Host'
+                    mono
+                    options={memberHostOptions.map((value) => ({ value }))}
+                    value={memberHostFilter ? [memberHostFilter] : []}
+                    onChange={(values) => {
+                      setMemberHostFilter(values[values.length - 1] ?? '')
+                      setMemberPage(1)
+                    }}
+                  />
+                ) : null}
+              </Toolbar>
+              <TableCard>
+                {visibleMembers.length === 0 ? (
+                  <LakeEmpty
+                    icon={Users}
+                    title={memberCount === 0 ? 'No members yet' : 'No members match'}
+                    description={
+                      memberCount === 0
+                        ? 'Add members to let people switch to this role.'
+                        : 'Clear the search or filters.'
+                    }
+                  />
                 ) : (
-                  visibleMembers.map((member) => (
-                    <tr
-                      key={member.identity}
-                      className='border-b border-border transition-colors hover:bg-muted/50'
-                    >
-                      <td className='px-4 py-3 text-sm font-medium'>
-                        {member.username}
-                      </td>
-                      <td className='px-4 py-3 text-sm text-muted-foreground'>
-                        {member.host}
-                      </td>
-                    </tr>
-                  ))
+                  <>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className='ps-2.5'>Member</TableHead>
+                          <TableHead className='w-[150px]'>Uses it as</TableHead>
+                          <TableHead className='hidden w-[160px] md:table-cell'>Host</TableHead>
+                          <TableHead className='w-[130px]'>Last sign-in</TableHead>
+                          <TableHead className='w-[52px] pe-2.5'>
+                            <span className='sr-only'>Actions</span>
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {visibleMembers.map((member) => {
+                          const account = usersByName.get(`${member.username}@@${member.host}`)
+                          const isDefault = (account?.default_roles ?? []).includes(name)
+                          return (
+                            <TableRow key={member.identity}>
+                              <TableCell className='h-[52px] ps-2.5'>
+                                <span className='flex items-center gap-2'>
+                                  <InitialsAvatar name={member.username} />
+                                  <span className='truncate'>{member.username}</span>
+                                </span>
+                              </TableCell>
+                              <TableCell className='h-[52px]'>
+                                {account ? (
+                                  isDefault ? (
+                                    <StatusBadge tone='info'>Default role</StatusBadge>
+                                  ) : (
+                                    'Can switch to'
+                                  )
+                                ) : (
+                                  <span className='text-muted-foreground'>—</span>
+                                )}
+                              </TableCell>
+                              <TableCell className='hidden h-[52px] md:table-cell'>
+                                <span className='type-mono text-ink-secondary'>{member.host}</span>
+                              </TableCell>
+                              <TableCell className='h-[52px]'>
+                                {account ? lastSignIn(account.last_login) : '—'}
+                              </TableCell>
+                              <TableCell className='h-[52px] pe-2.5 text-end'>
+                                <RowMenu label={`Actions for ${member.username}`}>
+                                  <DropdownMenuItem
+                                    onSelect={() =>
+                                      void navigate({
+                                        to: '/users/$username',
+                                        params: { username: member.username },
+                                      })
+                                    }
+                                  >
+                                    <Users />
+                                    Open user
+                                  </DropdownMenuItem>
+                                  {editable ? (
+                                    <DropdownMenuItem
+                                      variant='destructive'
+                                      onSelect={() => void removeMember(member)}
+                                    >
+                                      <UserMinus />
+                                      Remove from role
+                                    </DropdownMenuItem>
+                                  ) : null}
+                                </RowMenu>
+                              </TableCell>
+                            </TableRow>
+                          )
+                        })}
+                      </TableBody>
+                    </Table>
+                    <TableFooterBar
+                      page={memberCurrentPage}
+                      pageSize={memberPageSize}
+                      total={filteredMembers.length}
+                      onPageChange={setMemberPage}
+                      onPageSizeChange={(value) => {
+                        setMemberPageSize(value)
+                        setMemberPage(1)
+                      }}
+                    />
+                  </>
                 )}
-              </tbody>
-            </table>
-          </SimpleTableViewport>
+              </TableCard>
+            </TabsContent>
 
-          <SimpleTablePagination
-            total={filteredMembers.length}
-            page={memberCurrentPage}
-            pageSize={memberPageSize}
-            onPageChange={setMemberPage}
-            onPageSizeChange={(value) => {
-              setMemberPageSize(value)
-              setMemberPage(1)
-            }}
+            <TabsContent value='nested' className='mt-0 flex flex-col gap-3.5'>
+              <Callout tone='info'>
+                Nesting is recorded in the engine, but Ranger checks each role on its own: a
+                role does not get the data of a role nested in it. Give each role its own
+                access on the Privileges tab.
+              </Callout>
+              <LakeCard
+                title='How the roles are nested'
+                description='Left to right. Each role is granted to the next one.'
+                className='px-[18px] py-4'
+              >
+                <ol className='flex flex-wrap items-center justify-center gap-2 py-2.5'>
+                  {[
+                    ...nestedRoles.map((role) => ({
+                      role,
+                      note: related.has(role)
+                        ? `Nested · ${related.get(role)!.privileges.length} privileges`
+                        : 'Nested',
+                      current: false,
+                    })),
+                    {
+                      role: name,
+                      note: `This role · ${privilegeCount} of its own`,
+                      current: true,
+                    },
+                    ...parentRoles.map((role) => ({
+                      role,
+                      note: `Granted ${name}`,
+                      current: false,
+                    })),
+                  ].map((step, index) => (
+                    <li key={step.role} className='flex items-center gap-2'>
+                      {index > 0 ? (
+                        <ChevronRight
+                          aria-hidden='true'
+                          className='mx-1.5 size-4 text-muted-foreground'
+                        />
+                      ) : null}
+                      <span
+                        aria-current={step.current ? 'true' : undefined}
+                        className={cn(
+                          'flex h-[52px] w-[204px] items-center gap-2.5 rounded-lg border px-3',
+                          step.current
+                            ? 'border-lake bg-selected outline outline-[0.5px] outline-lake'
+                            : 'border-border bg-surface'
+                        )}
+                      >
+                        <IconTile
+                          icon={UserCog}
+                          tone={step.current ? 'lake' : 'slate'}
+                          size={24}
+                        />
+                        <span className='flex min-w-0 flex-col'>
+                          <span className='truncate type-mono text-foreground'>
+                            {step.role}
+                          </span>
+                          <span className='truncate type-caption text-muted-foreground'>
+                            {step.note}
+                          </span>
+                        </span>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </LakeCard>
+              <RoleTable
+                title={`Nested in ${name}`}
+                passLabel='Its own privileges'
+                roles={nestedRoles}
+                related={related}
+                passValue={(detailOf) =>
+                  detailOf ? `${detailOf.privileges.length} privileges` : '—'
+                }
+                empty={`No role is nested in ${name}.`}
+                onRemove={
+                  editable ? (role) => void removeNesting(role, name) : undefined
+                }
+                removeLabel='Remove nesting'
+              />
+              <RoleTable
+                title={`Roles ${name} is granted to`}
+                passLabel='Its own privileges'
+                roles={parentRoles}
+                related={related}
+                passValue={(detailOf) =>
+                  detailOf ? `${detailOf.privileges.length} privileges` : '—'
+                }
+                empty={`${name} is not granted to another role.`}
+                onRemove={
+                  editable ? (role) => void removeNesting(name, role) : undefined
+                }
+                removeLabel='Remove nesting'
+              />
+            </TabsContent>
+          </>
+        )}
+      </LakePage>
+      {editable && detail ? (
+        <>
+          <AddPrivilegeDialog
+            role={detail.name}
+            open={dialog === 'privilege'}
+            onOpenChange={(open) => setDialog(open ? 'privilege' : null)}
+            onDone={refreshDetail}
           />
-        </section>
-      </Main>
-    </>
+          <AddMembersDialog
+            role={detail.name}
+            open={dialog === 'members'}
+            onOpenChange={(open) => setDialog(open ? 'members' : null)}
+            users={(usersQuery.data?.users ?? []).filter(
+              (user) =>
+                user.username !== 'root' &&
+                !detail.members.users.some(
+                  (member) =>
+                    member.username === user.username && member.host === user.host
+                )
+            )}
+            onDone={refreshDetail}
+          />
+          <NestRoleDialog
+            role={detail.name}
+            open={dialog === 'nest'}
+            onOpenChange={(open) => setDialog(open ? 'nest' : null)}
+            roles={(rolesQuery.data ?? [])
+              .map((role) => role.name)
+              .filter(
+                (role) =>
+                  role !== detail.name &&
+                  role !== 'root' &&
+                  role.toUpperCase() !== PROTECTED_ROLE &&
+                  !nestedRoles.includes(role) &&
+                  !parentRoles.includes(role)
+              )}
+            onDone={refreshDetail}
+          />
+        </>
+      ) : null}
+    </Tabs>
+  )
+}
+
+function sentence(value: string) {
+  const lower = value.replace(/_/g, ' ').toLowerCase()
+  return lower.charAt(0).toUpperCase() + lower.slice(1)
+}
+
+function privilegeObject(privilege: RolePrivilege) {
+  const parts = [privilege.OBJECT_DATABASE, privilege.OBJECT_NAME].filter(Boolean)
+  if (parts.length > 0) return parts.join('.')
+  return privilege.OBJECT_CATALOG || privilege.OBJECT_TYPE || '—'
+}
+
+function RoleTable({
+  title,
+  passLabel,
+  roles,
+  related,
+  passValue,
+  empty,
+  onRemove,
+  removeLabel,
+}: {
+  title: string
+  passLabel: string
+  roles: string[]
+  related: Map<string, RoleDetail>
+  passValue: (detail: RoleDetail | undefined) => string
+  empty: string
+  onRemove?: (role: string) => void
+  removeLabel: string
+}) {
+  return (
+    <section aria-label={title} className='flex min-w-0 flex-col gap-2.5'>
+      <SectionHeading title={title} count={roles.length} />
+      <TableCard>
+        {roles.length === 0 ? (
+          <p className='px-3 py-3 type-body text-muted-foreground'>{empty}</p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className='ps-2.5'>Role</TableHead>
+                <TableHead className='w-[220px]'>{passLabel}</TableHead>
+                <TableHead className='w-[110px] text-end'>Members</TableHead>
+                <TableHead className='w-[52px] pe-2.5'>
+                  <span className='sr-only'>Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {roles.map((role) => {
+                const detail = related.get(role)
+                return (
+                  <TableRow key={role}>
+                    <TableCell className='ps-2.5'>
+                      <Link
+                        to='/roles/$name'
+                        params={{ name: role }}
+                        className='type-mono text-foreground hover:underline'
+                      >
+                        {role}
+                      </Link>
+                    </TableCell>
+                    <TableCell>{passValue(detail)}</TableCell>
+                    <TableCell className='text-end tabular-nums'>
+                      {detail ? detail.members.users.length : '—'}
+                    </TableCell>
+                    <TableCell className='pe-2.5 text-end'>
+                      {onRemove ? (
+                        <RowMenu label={`Actions for ${role}`}>
+                          <DropdownMenuItem
+                            variant='destructive'
+                            onSelect={() => onRemove(role)}
+                          >
+                            <Trash2 />
+                            {removeLabel}
+                          </DropdownMenuItem>
+                        </RowMenu>
+                      ) : null}
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </TableCard>
+    </section>
   )
 }

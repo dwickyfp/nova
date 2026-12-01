@@ -1,22 +1,22 @@
 ---
 title: Connect with a MySQL client
-description: Run Nova SQL from the mysql command line, a BI tool, or a programming language through Nova's MySQL-compatible endpoint.
+description: Run LakeSpace SQL from the mysql command line, a BI tool, or a programming language through LakeSpace's MySQL-compatible endpoint.
 ---
 
 ## What it is
 
-Nova speaks the **MySQL protocol**, the "language" MySQL tools use to talk to
+LakeSpace speaks the **MySQL protocol**, the "language" MySQL tools use to talk to
 a database. That means you can connect with tools you already have: the
 `mysql` command line, database tools such as DBeaver, BI tools, or a MySQL
 library in Python and other languages.
 
-Queries sent this way go through the same Nova SQL path as the worksheet:
+Queries sent this way go through the same LakeSpace SQL path as the worksheet:
 your account, your active role, your data access rules, `@stage` files, and
-Nova's own statements all work the same.
+LakeSpace's own statements all work the same.
 
 ## Before you start
 
-- A Nova username and password.
+- A LakeSpace username and password.
 - The host and port. Open your account menu (bottom left), click
   **Information**, and open the **Connection** tab. It shows **Host**,
   **Port**, and **Username**, and whether **SQL connection** is **Enabled**.
@@ -95,4 +95,4 @@ SELECT COUNT(*) FROM orders WHERE order_id = 301;   -- 0
 - The client must use the `mysql_native_password` sign-in method, which is the
   default for the `mysql` command line and most libraries.
 - If the **Connection** tab says **SQL connection: Disabled**, your
-  administrator has turned MySQL client access off for this Nova instance.
+  administrator has turned MySQL client access off for this LakeSpace instance.

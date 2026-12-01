@@ -75,7 +75,7 @@ identifiers such as `sample_id` out of the training features.
 
 ## Predict through an alias
 
-In **AI & ML → ML Models → Aliases**, create aliases for the ready versions in
+In **Machine learning → ML Models → Aliases**, create aliases for the ready versions in
 `ml_examples`: `loyalty_current`, `spending_current`, `segments_current`, and
 `unusual_spend_current`, each pointing to its corresponding model.
 
@@ -138,7 +138,7 @@ DROP DATABASE ml_examples;
   forecasting.
 - Every column you name in `TARGET`, `TIMESTAMP`, `SERIES`, or `FEATURES` must
   be in the training query's `SELECT` list, spelled with the same letter case.
-  Otherwise Nova refuses the statement before training starts and no model is
+  Otherwise LakeSpace refuses the statement before training starts and no model is
   saved. The message names the column and lists the columns the query
   returns, for example `TARGET column 'loyal' is not returned by the training
   query. Its columns are: visits, spend. Add 'loyal' to the SELECT list, or
@@ -146,5 +146,5 @@ DROP DATABASE ml_examples;
 - A model's database and its alias database must match.
 - Model training can take longer than a normal query. Inspect its status and
   metrics before creating an alias.
-- Use a Nova worksheet to train models. A MySQL client session cannot run
+- Use a LakeSpace worksheet to train models. A MySQL client session cannot run
   `CREATE ML_MODEL`; see [MySQL clients](/docs/sql/mysql-clients).

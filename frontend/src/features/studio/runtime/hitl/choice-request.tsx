@@ -57,18 +57,18 @@ export function ChoiceBody({ request, submit, busy, titleId }: HitlBodyProps<Cho
               onClick={() => setPicked(option.id)}
               onKeyDown={(event) => move(event, index)}
               className={cn(
-                "flex min-h-16 flex-col items-start gap-1 rounded-lg border border-border bg-background p-3 text-left text-sm transition-colors",
-                "hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-60",
-                selected && "border-brand bg-brand/5 hover:bg-brand/5",
+                "flex min-h-16 flex-col items-start gap-1 rounded-lg border border-border bg-surface p-3 text-start type-body transition-colors",
+                "hover:bg-subtle focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-60",
+                selected && "border-lake bg-selected hover:bg-selected",
               )}
             >
               <span className="flex w-full items-start gap-2">
-                <span className="min-w-0 flex-1 font-medium break-words">{option.title}</span>
+                <span className="min-w-0 flex-1 type-body-medium break-words">{option.title}</span>
                 <span
                   aria-hidden="true"
                   className={cn(
                     "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border border-input",
-                    selected && "border-brand bg-brand text-brand-foreground",
+                    selected && "border-primary bg-primary text-primary-foreground",
                   )}
                 >
                   {selected ? <Check className="size-3" /> : null}
@@ -80,10 +80,10 @@ export function ChoiceBody({ request, submit, busy, titleId }: HitlBodyProps<Cho
               {option.recommended || option.badges?.length ? (
                 <span className="mt-0.5 flex flex-wrap gap-1">
                   {option.recommended ? (
-                    <span className="rounded-full bg-brand/10 px-2 py-0.5 text-xs text-brand">Suggested</span>
+                    <span className="rounded-full bg-tile-lake-bg px-2 py-0.5 type-caption text-tile-lake">Suggested</span>
                   ) : null}
                   {option.badges?.map((badge) => (
-                    <span key={badge} className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                    <span key={badge} className="rounded-full bg-muted px-2 py-0.5 type-caption text-muted-foreground">
                       {badge}
                     </span>
                   ))}

@@ -67,7 +67,7 @@ function DefinitionSection({ title, children, empty }: {
   </section>
 }
 
-function DefinitionDetail({ view, version }: {
+export function DefinitionDetail({ view, version }: {
   view: SemanticViewDetail
   version: SemanticVersion
 }) {
@@ -90,13 +90,13 @@ function DefinitionDetail({ view, version }: {
     </dl>
     {definition.description ? <p className='text-sm leading-6'>{definition.description}</p> : null}
     {definition.ai_context ? <p className='text-sm'><span className='font-medium'>Business context: </span>{contextText(definition.ai_context)}</p> : null}
-    {legacyReview ? <p className='rounded-lg border border-warning bg-warning/10 p-4 text-sm'>Legacy format: add a new Ossie 0.1.1 version before validating or publishing. Review the original definition and verified questions below.</p> : null}
+    {legacyReview ? <p className='rounded-xl border border-warning bg-warning/10 p-4 text-sm'>Legacy format: add a new Ossie 0.1.1 version before validating or publishing. Review the original definition and verified questions below.</p> : null}
 
     {!legacyReview ? <>
     <DefinitionSection title='Datasets and fields' empty={datasets.length === 0}>
       <div className='space-y-4'>
-        {datasets.map((dataset) => <details key={dataset.name} open={datasets.length === 1} className='group min-w-0 rounded-lg border'>
-          <summary className='flex cursor-pointer list-none flex-wrap items-start justify-between gap-2 bg-surface-1 px-4 py-3 group-open:border-b'>
+        {datasets.map((dataset) => <details key={dataset.name} open={datasets.length === 1} className='group min-w-0 rounded-xl border'>
+          <summary className='flex cursor-pointer list-none flex-wrap items-start justify-between gap-2 bg-surface px-4 py-3 group-open:border-b'>
             <div className='min-w-0'>
               <h4 className='flex items-center gap-2 font-medium'><ChevronRight className='size-4 text-muted-foreground transition-transform group-open:rotate-90' aria-hidden='true' />{dataset.name}
                 <span className='text-xs font-normal text-muted-foreground'>{(dataset.fields ?? []).length} fields</span></h4>
@@ -130,7 +130,7 @@ function DefinitionDetail({ view, version }: {
     </DefinitionSection>
 
     <DefinitionSection title='Metrics' empty={metrics.length === 0}>
-      <div className='divide-y rounded-lg border'>{metrics.map((metric) => <div key={metric.name} className='grid min-w-0 gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'>
+      <div className='divide-y rounded-xl border'>{metrics.map((metric) => <div key={metric.name} className='grid min-w-0 gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'>
         <div><h4 className='font-medium'>{metric.name}</h4><p className='text-xs text-muted-foreground'>{metric.datatype || 'Type unspecified'}{metric.base_dataset ? ` · ${metric.base_dataset}` : ''}</p>
           {metric.description ? <p className='mt-1 text-sm text-muted-foreground'>{metric.description}</p> : null}</div>
         <div className='min-w-0 space-y-2'><pre className='overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-muted px-3 py-2 font-mono text-xs'>{expressionText(metric.expression) || 'No expression'}</pre>
@@ -154,7 +154,7 @@ function DefinitionDetail({ view, version }: {
     </DefinitionSection>
 
     <DefinitionSection title='Relationships' empty={relationships.length === 0}>
-      <div className='divide-y rounded-lg border'>{relationships.map((relationship) => <div key={relationship.name} className='px-4 py-3 text-sm'>
+      <div className='divide-y rounded-xl border'>{relationships.map((relationship) => <div key={relationship.name} className='px-4 py-3 text-sm'>
         <p className='font-medium'>{relationship.name}</p>
         <p className='mt-1 break-words font-mono text-xs'>{relationship.from}.{(relationship.from_columns ?? []).join(', ')} = {relationship.to}.{(relationship.to_columns ?? []).join(', ')}</p>
         {relationship.cardinality ? <p className='mt-1 text-xs text-muted-foreground'>Cardinality: {String(relationship.cardinality)}</p> : null}
@@ -164,13 +164,13 @@ function DefinitionDetail({ view, version }: {
     </DefinitionSection>
 
     <DefinitionSection title='Hierarchies' empty={hierarchies.length === 0}>
-      <div className='divide-y rounded-lg border'>{hierarchies.map(([name, levels]) => <div key={name} className='flex flex-wrap justify-between gap-2 px-4 py-3 text-sm'>
+      <div className='divide-y rounded-xl border'>{hierarchies.map(([name, levels]) => <div key={name} className='flex flex-wrap justify-between gap-2 px-4 py-3 text-sm'>
         <span className='font-medium'>{name}</span><span className='break-words font-mono text-xs'>{Array.isArray(levels) ? levels.join(' → ') : JSON.stringify(levels)}</span>
       </div>)}</div>
     </DefinitionSection>
 
     <DefinitionSection title='Named filters' empty={namedFilters.length === 0}>
-      <div className='divide-y rounded-lg border'>{namedFilters.map((filter) => <div key={filter.name} className='grid gap-1 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'>
+      <div className='divide-y rounded-xl border'>{namedFilters.map((filter) => <div key={filter.name} className='grid gap-1 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'>
         <div><p className='font-medium'>{filter.name}</p>{filter.description ? <p className='text-xs text-muted-foreground'>{filter.description}</p> : null}
           {filter.dataset ? <p className='text-xs text-muted-foreground'>Dataset: {filter.dataset}</p> : null}
           {filter.synonyms?.length ? <p className='text-xs text-muted-foreground'>Also known as: {filter.synonyms.join(', ')}</p> : null}
@@ -180,7 +180,7 @@ function DefinitionDetail({ view, version }: {
     </DefinitionSection>
 
     {entities.length ? <DefinitionSection title='Entities'>
-      <div className='divide-y rounded-lg border'>{entities.map(([name, value]) => <div key={name} className='grid gap-1 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'>
+      <div className='divide-y rounded-xl border'>{entities.map(([name, value]) => <div key={name} className='grid gap-1 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'>
         <span className='font-medium'>{name}</span><code className='break-words text-xs'>{JSON.stringify(value)}</code>
       </div>)}</div>
     </DefinitionSection> : null}
@@ -194,11 +194,11 @@ function DefinitionDetail({ view, version }: {
     <details className='border-t pt-5'>
       <summary className='cursor-pointer text-sm font-medium'>Raw Ossie definition (advanced)</summary>
       <p className='text-xs text-muted-foreground'>{legacyReview ? 'Review copy stored with this imported version. The untouched original appears below.' : `Normalized JSON stored with version v${version.version}. Use “Use as draft” in Version history to edit it.`}</p>
-      <pre className='max-h-96 overflow-auto rounded-lg border bg-muted p-4 font-mono text-xs'>{JSON.stringify(definition, null, 2)}</pre>
+      <pre className='max-h-96 overflow-auto rounded-xl border bg-muted p-4 font-mono text-xs'>{JSON.stringify(definition, null, 2)}</pre>
     </details>
     {legacyReview && migration?.raw_definition ? <DefinitionSection title='Original imported definition'>
       <p className='text-xs text-muted-foreground'>Preserved from Agent Studio for review. Its format is not executable by this View.</p>
-      <pre className='max-h-96 overflow-auto rounded-lg border bg-muted p-4 font-mono text-xs'>{JSON.stringify(migration.raw_definition, null, 2)}</pre>
+      <pre className='max-h-96 overflow-auto rounded-xl border bg-muted p-4 font-mono text-xs'>{JSON.stringify(migration.raw_definition, null, 2)}</pre>
     </DefinitionSection> : null}
   </div>
 }
@@ -220,7 +220,7 @@ function PreviewDetail({ result }: { result: SemanticPreview }) {
     ['Filters', planNames(plan.filters ?? plan.named_filters)],
   ] as const
   return <div className='space-y-4' aria-live='polite'>
-    <section className='space-y-2 rounded-lg border bg-surface-2 p-4 text-sm'>
+    <section className='space-y-2 rounded-xl border bg-surface-2 p-4 text-sm'>
       <h4 className='font-medium'>How this view would answer</h4>
       <dl className='grid gap-x-6 gap-y-1 sm:grid-cols-[auto_1fr]'>
         {answer.filter(([, names]) => names.length).map(([label, names]) => <div key={label} className='contents'>
@@ -230,11 +230,11 @@ function PreviewDetail({ result }: { result: SemanticPreview }) {
         {result.relationship_path.length ? <><dt className='text-muted-foreground'>Tables joined</dt><dd>{result.relationship_path.map((name) => name.replace(/_/g, ' ')).join(' → ')}</dd></> : null}
       </dl>
     </section>
-    {result.warnings.length ? <div className='rounded-lg border border-warning bg-warning/10 p-4 text-sm'><p className='font-medium'>Worth checking</p><ul className='mt-2 list-disc space-y-1 ps-5'>{result.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></div> : null}
-    <details className='rounded-lg border p-4 text-sm'>
+    {result.warnings.length ? <div className='rounded-xl border border-warning bg-warning/10 p-4 text-sm'><p className='font-medium'>Worth checking</p><ul className='mt-2 list-disc space-y-1 ps-5'>{result.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></div> : null}
+    <details className='rounded-xl border p-4 text-sm'>
       <summary className='cursor-pointer text-muted-foreground'>Technical details</summary>
-      <section className='mt-3'><h4 className='text-sm font-medium'>Semantic plan</h4><pre className='mt-2 max-h-64 overflow-auto rounded-lg border bg-muted p-4 font-mono text-xs'>{JSON.stringify(result.semantic_plan, null, 2)}</pre></section>
-      <section className='mt-3'><h4 className='text-sm font-medium'>Generated StarRocks SQL</h4><pre className='mt-2 max-h-64 overflow-auto rounded-lg border bg-muted p-4 font-mono text-xs'>{result.generated_sql}</pre></section>
+      <section className='mt-3'><h4 className='text-sm font-medium'>Semantic plan</h4><pre className='mt-2 max-h-64 overflow-auto rounded-xl border bg-muted p-4 font-mono text-xs'>{JSON.stringify(result.semantic_plan, null, 2)}</pre></section>
+      <section className='mt-3'><h4 className='text-sm font-medium'>Generated StarRocks SQL</h4><pre className='mt-2 max-h-64 overflow-auto rounded-xl border bg-muted p-4 font-mono text-xs'>{result.generated_sql}</pre></section>
     </details>
   </div>
 }
@@ -282,11 +282,11 @@ export function SemanticViewDetailPanel({ view, version, onVersionCreated }: {
     enabled: activeTab === 'quality',
   })
 
-  return <Tabs value={activeTab} onValueChange={setActiveTab} className='min-w-0'>
-    <TabsList indicatorVariant='underline' className='mb-4 h-auto w-full max-w-full justify-start overflow-x-auto rounded-none border-b bg-transparent p-0'>
-      {[['preview', 'Try a question'], ['definition', 'Definitions'], ['quality', 'Health check'],
+  return <Tabs value={activeTab} onValueChange={setActiveTab} className='min-w-0 gap-4'>
+    <TabsList indicatorVariant='pill' className='max-w-full justify-start overflow-x-auto'>
+      {[['preview', 'Try a question'], ['quality', 'Health check'],
         ['verified', 'Approved examples'], ['context', 'Concepts'], ['autopilot', 'Suggestions']].map(([value, label]) =>
-        <TabsTrigger key={value} value={value} className='flex-none rounded-none px-3 py-2'>{label}</TabsTrigger>)}
+        <TabsTrigger key={value} value={value} className='flex-none'>{label}</TabsTrigger>)}
     </TabsList>
     <TabsContent value='context' className='mt-0 min-w-0'>
       <ContextInspector semantic={{ view_id: view.id, version: version.version, fingerprint: version.fingerprint }} />
@@ -294,12 +294,9 @@ export function SemanticViewDetailPanel({ view, version, onVersionCreated }: {
     <TabsContent value='autopilot' className='mt-0 min-w-0'>
       <AutopilotPanel view={view} version={version} onVersionCreated={onVersionCreated} />
     </TabsContent>
-    <TabsContent value='definition' className='mt-0 min-w-0'>
-      <DefinitionDetail view={view} version={version} />
-    </TabsContent>
     <TabsContent value='preview' className='mt-0 min-w-0 space-y-4'>
       {legacyReview ? <EmptyState title='Legacy version cannot be previewed' description='Add a supported Ossie 0.1.1 version, validate it, then preview business questions.' /> : <>
-      <p className='text-sm text-muted-foreground'>Nova shows how this version would answer, without running it on the data.</p>
+      <p className='text-sm text-muted-foreground'>LakeSpace shows how this version would answer, without running it on the data.</p>
       <form className='flex flex-col gap-2 sm:flex-row sm:items-end' onSubmit={(event) => {
         event.preventDefault()
         if (question.trim()) previewMutation.mutate()
@@ -310,7 +307,7 @@ export function SemanticViewDetailPanel({ view, version, onVersionCreated }: {
       {previewMutation.isPending ? <LoadingOverlay label='Working out the answer' /> : previewMutation.isError ?
         <EmptyState variant='error' title='Could not preview this question' description='Check the question or try again.' action={<Button variant='outline' onClick={() => previewMutation.mutate()}>Retry preview</Button>} /> : preview ? <>
         <PreviewDetail result={preview} />
-        <div className='space-y-2 rounded-lg border p-4'>
+        <div className='space-y-2 rounded-xl border p-4'>
           <Button variant='outline' disabled={saveVerified.isPending || version.version !== latestVersion} onClick={() => saveVerified.mutate()}>Save as approved example</Button>
           <p className='text-xs text-muted-foreground'>Saving creates a new draft version. Check it and make it live before agents use the example.</p>
           {version.version !== latestVersion ? <p className='text-xs text-warning-strong'>Open the latest version to save an approved example.</p> : null}
@@ -354,7 +351,7 @@ export function SemanticViewDetailPanel({ view, version, onVersionCreated }: {
               groups.set(key, group)
             }
             return <DefinitionSection title='Suggestions to improve' empty={!groups.size}>
-              <ul className='divide-y rounded-lg border'>{[...groups.values()].map((group) => <li key={`${group.severity}-${group.message}`} className='space-y-1 px-4 py-3 text-sm'>
+              <ul className='divide-y rounded-xl border'>{[...groups.values()].map((group) => <li key={`${group.severity}-${group.message}`} className='space-y-1 px-4 py-3 text-sm'>
                 <div className='flex flex-wrap items-start gap-2'>
                   <StatusBadge tone={group.severity === 'error' ? 'danger' : group.severity === 'warning' ? 'warning' : 'neutral'}>{SEVERITY[group.severity] ?? group.severity}</StatusBadge>
                   <p className='min-w-0 flex-1'>{group.message}</p>
@@ -366,12 +363,12 @@ export function SemanticViewDetailPanel({ view, version, onVersionCreated }: {
           {quality.data.quality_lab?.total ? <DefinitionSection title='Approved examples still give the same answer'>
             <p className='text-sm'>{quality.data.quality_lab.matched} of {quality.data.quality_lab.total} give the same answer; {quality.data.quality_lab.changed} changed and need a look.</p>
             {quality.data.quality_lab.unevaluated ? <p className='text-xs text-muted-foreground'>{quality.data.quality_lab.unevaluated} could not be evaluated.</p> : null}
-            <div className='divide-y rounded-lg border'>{quality.data.quality_lab.cases.map((item) => <div key={item.verified_query_id} className='flex flex-wrap justify-between gap-2 px-4 py-3 text-sm'><span>{item.question}</span><StatusBadge tone={item.status === 'matched' ? 'success' : 'warning'}>{item.status === 'matched' ? 'Same answer' : 'Answer changed'}</StatusBadge></div>)}</div>
+            <div className='divide-y rounded-xl border'>{quality.data.quality_lab.cases.map((item) => <div key={item.verified_query_id} className='flex flex-wrap justify-between gap-2 px-4 py-3 text-sm'><span>{item.question}</span><StatusBadge tone={item.status === 'matched' ? 'success' : 'warning'}>{item.status === 'matched' ? 'Same answer' : 'Answer changed'}</StatusBadge></div>)}</div>
           </DefinitionSection> : null}
         </>}
     </TabsContent>
     <TabsContent value='verified' className='mt-0 min-w-0'>
-      {verified.length ? <div className='divide-y rounded-lg border'>{verified.map((item, index) => <article key={item.verified_query_id ?? `${item.question}-${index}`} className='space-y-2 p-4'>
+      {verified.length ? <div className='divide-y rounded-xl border'>{verified.map((item, index) => <article key={item.verified_query_id ?? `${item.question}-${index}`} className='space-y-2 p-4'>
         <h4 className='text-sm font-medium'>{item.question}</h4>
         {item.verified_by || item.tags?.length ? <p className='text-xs text-muted-foreground'>{[item.verified_by ? `Approved by ${item.verified_by}` : '', item.tags?.length ? `Tags: ${item.tags.join(', ')}` : ''].filter(Boolean).join(' · ')}</p> : null}
         <details className='text-xs'><summary className='cursor-pointer text-muted-foreground'>Technical details</summary>

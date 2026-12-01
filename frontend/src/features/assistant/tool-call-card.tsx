@@ -1,12 +1,21 @@
 import { useRef, useState } from "react";
 import {
-  AlertTriangle,
-  Ban,
-  Check,
-  ChevronRight,
-  Loader2,
-  ShieldAlert,
+  ChevronDown,
+  CircleCheck,
+  CircleStop,
+  CircleX,
+  ChartLine,
+  LoaderCircle,
+  Search,
+  ShieldCheck,
+  Terminal,
+  UserCog,
+  Wrench,
+  type LucideIcon,
 } from "lucide-react";
+import hljs from "highlight.js/lib/core";
+import sqlLanguage from "highlight.js/lib/languages/sql";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -54,6 +63,26 @@ const TOOL_LABEL: Record<string, string> = {
   knowledge_propose: "Suggest a definition change",
   ontology_status: "Check definition updates",
   knowledge_withdraw: "Withdraw a definition suggestion",
+};
+
+if (!hljs.getLanguage("sql")) hljs.registerLanguage("sql", sqlLanguage);
+
+/** The tile icon for each kind of step (A3). */
+const TOOL_ICON: Record<string, LucideIcon> = {
+  query_execute: Terminal,
+  semantic_query: Terminal,
+  semantic_view_query: Terminal,
+  query_mutate: Terminal,
+  validate_sql: ShieldCheck,
+  verify_query_repair: ShieldCheck,
+  catalog_search: Search,
+  search_knowledge: Search,
+  ai_search: Search,
+  web_search: Search,
+  data_to_chart: ChartLine,
+  inspect_role_access: UserCog,
+  grant_role_access: UserCog,
+  provision_user: UserCog,
 };
 
 export type ToolCallDecision = {
@@ -133,55 +162,81 @@ export function ToolCallCard({
     if (fileField) fileField.value = "";
   };
 
+  const head = STATUS_HEAD[toolCall.status];
+  const ToolIcon = TOOL_ICON[toolCall.tool_name] ?? Wrench;
+  const quiet = toolCall.status === "denied" || toolCall.status === "cancelled";
+  const looksLikeSql = /^\s*(SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|CREATE|DROP|ALTER|GRANT|REVOKE|USE|SHOW|EXPLAIN|TRUNCATE)\b/i.test(
+    toolCall.sql_preview,
+  );
+
   return (
+    // A3: one card per call. Radius 10; amber edge while it waits for
+    // approval, red when it failed.
     <div
       data-slot="tool-call-card"
       data-classification={toolCall.classification}
+      data-status={toolCall.status}
       className={cn(
-        "min-w-0 border-l pl-3 text-xs text-muted-foreground",
-        toolCall.status === "failed" && "border-destructive/60",
+        "min-w-0 overflow-hidden rounded-lg border bg-surface",
+        toolCall.status === "pending"
+          ? "border-status-warning"
+          : toolCall.status === "failed"
+            ? "border-status-danger"
+            : "border-border",
       )}
     >
-      <div className="flex min-h-11 min-w-0 items-center gap-1.5 sm:min-h-7">
-        {toolCall.status === "running" ? (
-          <Loader2
-            aria-hidden="true"
-            className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none"
-          />
-        ) : toolCall.status === "failed" ? (
-          <AlertTriangle
-            aria-hidden="true"
-            className="size-3.5 shrink-0 text-destructive"
-          />
-        ) : toolCall.status === "done" ? (
-          <Check
-            aria-hidden="true"
-            className="size-3.5 shrink-0 text-success-strong"
-          />
-        ) : null}
-        <span className="shrink-0 font-medium text-foreground">{title}</span>
-        <span aria-hidden="true">·</span>
+      <div className="flex min-h-[38px] min-w-0 items-center gap-2 ps-2 pe-1.5 py-1">
         <span
-          className={cn(
-            "shrink-0",
-            toolCall.status === "failed" && "text-destructive",
-          )}
+          aria-hidden="true"
+          className="grid size-[22px] shrink-0 place-items-center rounded-md bg-subtle text-ink-secondary"
         >
-          {STATUS_LABEL[toolCall.status]}
+          <ToolIcon className="size-3" />
         </span>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span
+            className={cn(
+              "truncate type-body-medium",
+              quiet ? "text-muted-foreground" : "text-foreground",
+            )}
+          >
+            {title}
+          </span>
+          {toolCall.result_summary ? (
+            <span className="truncate type-caption text-muted-foreground">
+              {toolCall.result_summary}
+            </span>
+          ) : null}
+        </div>
+        {head.badge ? (
+          <StatusBadge tone={head.badge}>{STATUS_LABEL[toolCall.status]}</StatusBadge>
+        ) : (
+          <span className="flex shrink-0 items-center gap-1 type-caption text-muted-foreground">
+            {head.icon ? (
+              <head.icon
+                aria-hidden="true"
+                className={cn(
+                  "size-[13px] shrink-0",
+                  head.tone,
+                  toolCall.status === "running" && "animate-spin motion-reduce:animate-none",
+                )}
+              />
+            ) : null}
+            {STATUS_LABEL[toolCall.status]}
+          </span>
+        )}
         {toolCall.status !== "pending" ? (
           <button
             type="button"
             aria-label={`${detailsVisible ? "Hide" : "Show"} ${title} details`}
             aria-expanded={detailsVisible}
             onClick={() => setShowDetails((value) => !value)}
-            className="ml-auto inline-flex size-11 shrink-0 items-center justify-center rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:size-8"
+            className="grid size-[22px] shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:size-11"
           >
-            <ChevronRight
+            <ChevronDown
               aria-hidden="true"
               className={cn(
-                "size-3.5 transition-transform",
-                detailsVisible && "rotate-90",
+                "size-3 transition-transform motion-reduce:transition-none",
+                detailsVisible && "rotate-180",
               )}
             />
           </button>
@@ -189,43 +244,49 @@ export function ToolCallCard({
       </div>
 
       {detailsVisible ? (
-        <div className="mt-1.5 space-y-1.5">
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-foreground">
-            {toolCall.sql_preview}
+        <>
+          <div className="flex h-[22px] items-center gap-1.5 border-t border-border px-2.5">
+            <span className="flex-1 type-caption-medium text-muted-foreground">Input</span>
+            {looksLikeSql ? (
+              <span className="type-caption text-muted-foreground">SQL</span>
+            ) : null}
+          </div>
+          <pre className="max-h-48 overflow-auto bg-subtle px-3 py-1.5 font-mono text-[11px] leading-[18px] whitespace-pre-wrap break-words text-foreground">
+            {looksLikeSql ? (
+              <code
+                className="hljs font-mono"
+                // highlight.js escapes the preview; only its own spans are added.
+                dangerouslySetInnerHTML={{
+                  __html: hljs.highlight(toolCall.sql_preview, { language: "sql" }).value,
+                }}
+              />
+            ) : (
+              toolCall.sql_preview
+            )}
           </pre>
-        </div>
-      ) : null}
-
-      {isDecidable && toolCall.classification !== "read_only" ? (
-        <p className="mt-1.5 flex items-center gap-1.5 text-warning-strong">
-          <ShieldAlert aria-hidden="true" className="size-3.5 shrink-0" />
-          {toolCall.classification === "session_change"
-            ? "This statement changes your active role and requires approval."
-            : "This statement changes data. It is never covered by an always-allow grant."}
-        </p>
-      ) : null}
-
-      {toolCall.result_summary ? (
-        <p className="mt-1 text-muted-foreground">{toolCall.result_summary}</p>
+        </>
       ) : null}
 
       {toolCall.error ? (
         <p
           role="alert"
-          className="mt-1 flex items-start gap-1.5 text-destructive"
+          className="border-t border-border bg-status-danger-bg px-2.5 py-2 type-caption text-status-danger"
         >
-          <AlertTriangle
-            aria-hidden="true"
-            className="mt-0.5 size-3.5 shrink-0"
-          />
           {toolCall.error}
         </p>
       ) : null}
 
       {isDecidable ? (
-        <div className="mt-2 space-y-2">
+        <div className="flex flex-col gap-2.5 border-t border-border p-2.5">
+          <p className="type-caption text-ink-secondary">
+            {toolCall.classification === "read_only"
+              ? "Read-only. Runs as your active role."
+              : toolCall.classification === "session_change"
+                ? "This statement changes your active role and requires approval."
+                : "This statement changes data. It is never covered by an always-allow grant."}
+          </p>
           {needsPassword ? (
-            <label className="block space-y-1.5 text-xs text-muted-foreground">
+            <label className="flex flex-col gap-1.5 type-caption text-ink-secondary">
               Password for the new user
               <Input
                 ref={passwordRef}
@@ -238,7 +299,7 @@ export function ToolCallCard({
             </label>
           ) : null}
           {needsFile ? (
-            <label className="block space-y-1.5 text-xs text-muted-foreground">
+            <label className="flex flex-col gap-1.5 type-caption text-ink-secondary">
               File to upload
               <Input
                 ref={fileRef}
@@ -249,26 +310,24 @@ export function ToolCallCard({
               />
             </label>
           ) : null}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-end gap-1.5">
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              className="min-h-11 sm:min-h-0"
+              variant="secondary"
+              className="max-sm:h-11"
               disabled={busy}
               onClick={() => decide("deny")}
             >
-              <Ban aria-hidden="true" className="size-4" />
               Deny
             </Button>
             <Button
               type="button"
               size="sm"
-              className="min-h-11 sm:min-h-0"
+              className="max-sm:h-11"
               disabled={busy}
               onClick={() => decide("approve")}
             >
-              <Check aria-hidden="true" className="size-4" />
               Allow
             </Button>
           </div>
@@ -277,3 +336,17 @@ export function ToolCallCard({
     </div>
   );
 }
+
+/** The head's right side per status (A3, A8 tool call states). */
+const STATUS_HEAD: Record<
+  ToolCallStatus,
+  { icon?: LucideIcon; tone?: string; badge?: "warning" | "neutral" }
+> = {
+  pending: { badge: "warning" },
+  denied: { badge: "neutral" },
+  approved: { icon: CircleCheck, tone: "text-status-success" },
+  running: { icon: LoaderCircle, tone: "text-lake" },
+  done: { icon: CircleCheck, tone: "text-status-success" },
+  failed: { icon: CircleX, tone: "text-status-danger" },
+  cancelled: { icon: CircleStop, tone: "text-muted-foreground" },
+};

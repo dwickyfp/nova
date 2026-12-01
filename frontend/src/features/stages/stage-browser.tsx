@@ -1,24 +1,36 @@
-import { Fragment, useCallback, useRef, useState } from 'react'
+import { Fragment, useCallback, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import {
   AlertCircle,
-  ArrowLeft,
-  Check,
-  ClipboardCopy,
+  CircleCheck,
+  Copy,
+  CornerLeftUp,
+  Download,
+  Ellipsis,
+  File,
+  FileBraces,
+  FileCode,
   FileText,
+  Folder,
   FolderOpen,
+  HardDrive,
+  Plug,
   RefreshCw,
+  Search,
+  Terminal,
   Trash2,
   Upload,
+  UploadCloud,
+  X,
+  type LucideIcon,
 } from 'lucide-react'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
-import { LoadingLines, RefreshBanner } from '@/components/ui/loading-overlay'
-import { PageHeader } from '@/components/ui/page-header'
-import { StatusBadge } from '@/components/ui/status-badge'
+import { LoadingLines } from '@/components/ui/loading-overlay'
 import {
   Dialog,
   DialogContent,
@@ -27,6 +39,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { SqlCodeBlock } from '@/features/database-explorer/sql-code-block'
 import { cn } from '@/lib/utils'
 import {
   deleteStageFile,
@@ -39,24 +61,51 @@ import {
   type Stage,
   type StageFile,
 } from './api'
+import { fileFormat, formatModified } from './stage-format'
+import { Fact, IconTile, TableFooterBar } from './stage-ui'
 
 type StageBrowserProps = {
   stage: Stage
   onBack: () => void
+  onDelete: () => void
 }
 
-export function StageBrowser({ stage, onBack }: StageBrowserProps) {
+type UploadState = 'waiting' | 'uploading' | 'done' | 'failed'
+
+function fileIcon(file: StageFile): LucideIcon {
+  if (file.is_dir) return Folder
+  const format = fileFormat(file.name)
+  if (format === 'CSV' || format === 'TSV' || format === 'Text') return FileText
+  if (format === 'JSON') return FileBraces
+  return File
+}
+
+/**
+ * One stage (frame 06): object header, the files table and, for the chosen
+ * file, an inspector with its facts and the query that reads it.
+ */
+export function StageBrowser({ stage, onBack, onDelete }: StageBrowserProps) {
   const securityEpoch = useAuthStore((state) => state.securityEpoch)
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const [path, setPath] = useState<string[]>([])
+  const [search, setSearch] = useState('')
+  const [format, setFormat] = useState('all')
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(50)
+  const [inspected, setInspected] = useState<StageFile | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [pendingFiles, setPendingFiles] = useState<File[]>([])
+  const [uploadStates, setUploadStates] = useState<UploadState[]>([])
   const [dragOver, setDragOver] = useState(false)
   const [dropTarget, setDropTarget] = useState<StageFile | null>(null)
-  const [copiedRef, setCopiedRef] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const prefix = path.join('/')
+  const fullName = useCallback(
+    (file: StageFile) => (prefix ? `${prefix}/${file.name}` : file.name),
+    [prefix]
+  )
 
   const filesQuery = useQuery({
     queryKey: ['stage-files', stage.id, securityEpoch, prefix],
@@ -65,40 +114,44 @@ export function StageBrowser({ stage, onBack }: StageBrowserProps) {
 
   const uploadMutation = useMutation({
     mutationFn: async (files: File[]) => {
-      for (const file of files) {
-        await uploadStageFile(stage.id, file, prefix)
+      for (const [index, file] of files.entries()) {
+        setUploadStates((prev) => prev.map((state, i) => (i === index ? 'uploading' : state)))
+        try {
+          await uploadStageFile(stage.id, file, prefix)
+        } catch (err) {
+          setUploadStates((prev) => prev.map((state, i) => (i === index ? 'failed' : state)))
+          throw err
+        }
+        setUploadStates((prev) => prev.map((state, i) => (i === index ? 'done' : state)))
       }
     },
     onSuccess: () => {
       toast.success(`Uploaded ${pendingFiles.length} file${pendingFiles.length === 1 ? '' : 's'}`)
       setUploadOpen(false)
       setPendingFiles([])
+      setUploadStates([])
       queryClient.invalidateQueries({ queryKey: ['stage-files', stage.id] })
     },
-    onError: (err: Error) => toast.error('Upload failed', { description: err.message }),
+    onError: (err: Error) => {
+      toast.error('Upload failed', { description: err.message })
+      queryClient.invalidateQueries({ queryKey: ['stage-files', stage.id] })
+    },
   })
 
   const deleteMutation = useMutation({
-    mutationFn: (file: StageFile) => {
-      const filename = path.length > 0 ? `${prefix}/${file.name}` : file.name
-      return deleteStageFile(stage.id, filename)
-    },
-    onSuccess: () => {
+    mutationFn: (file: StageFile) => deleteStageFile(stage.id, fullName(file)),
+    onSuccess: (_result, file) => {
       toast.success('File deleted')
       setDropTarget(null)
+      if (inspected?.name === file.name) setInspected(null)
       queryClient.invalidateQueries({ queryKey: ['stage-files', stage.id] })
     },
     onError: (err: Error) => toast.error('Could not delete file', { description: err.message }),
   })
 
-  const openFile = useCallback(
+  const download = useCallback(
     (file: StageFile) => {
-      if (file.is_dir) {
-        setPath((prev) => [...prev, file.name])
-        return
-      }
-      const filename = prefix ? `${prefix}/${file.name}` : file.name
-      fetch(stageFileDownloadUrl(stage.id, filename), {
+      fetch(stageFileDownloadUrl(stage.id, fullName(file)), {
         headers: stageFileDownloadHeaders(),
       })
         .then(async (res) => {
@@ -113,274 +166,411 @@ export function StageBrowser({ stage, onBack }: StageBrowserProps) {
         })
         .catch((err: Error) => toast.error('Download failed', { description: err.message }))
     },
-    [prefix, stage.id]
+    [fullName, stage.id]
   )
 
   const copyQueryRef = useCallback(
     (file: StageFile) => {
-      const filename = prefix ? `${prefix}/${file.name}` : file.name
-      const ref = queryRefFor(stage, filename)
+      const ref = queryRefFor(stage, fullName(file))
       void navigator.clipboard.writeText(ref).then(() => {
-        setCopiedRef(file.name)
         toast.success('Query reference copied', { description: ref })
-        window.setTimeout(() => setCopiedRef(null), 1500)
       })
     },
-    [prefix, stage]
+    [fullName, stage]
   )
 
-  const files = filesQuery.data?.files ?? []
-  const directories = files.filter((file) => file.is_dir)
+  const querySql = useCallback(
+    (file: StageFile) => `SELECT *\nFROM ${queryRefFor(stage, fullName(file))}\nLIMIT 100;`,
+    [fullName, stage]
+  )
+
+  const openInEditor = (file: StageFile) =>
+    void navigate({ to: '/workspaces', search: { q: querySql(file) } })
+
+  const openEntry = (file: StageFile) => {
+    if (file.is_dir) {
+      setPath((prev) => [...prev, file.name])
+      setInspected(null)
+      setPage(1)
+      return
+    }
+    setInspected(file)
+  }
+
+  const files = useMemo(() => filesQuery.data?.files ?? [], [filesQuery.data])
   const regularFiles = files.filter((file) => !file.is_dir)
   const totalBytes = regularFiles.reduce((sum, file) => sum + file.size, 0)
+  const formats = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const file of files) {
+      if (file.is_dir) continue
+      const value = fileFormat(file.name)
+      counts.set(value, (counts.get(value) ?? 0) + 1)
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)
+  }, [files])
+  const shown = files.filter((file) => {
+    if (search && !file.name.toLowerCase().includes(search.toLowerCase())) return false
+    if (format !== 'all' && (file.is_dir || fileFormat(file.name) !== format)) return false
+    return true
+  })
+  const pageItems = shown.slice((page - 1) * pageSize, page * pageSize)
+  const pendingBytes = pendingFiles.reduce((sum, file) => sum + file.size, 0)
 
+  const addPending = (added: File[]) => {
+    setPendingFiles((prev) => [...prev, ...added])
+    setUploadStates((prev) => [...prev, ...added.map(() => 'waiting' as const)])
+  }
   const handleDrop = (event: React.DragEvent) => {
     event.preventDefault()
     setDragOver(false)
     const dropped = Array.from(event.dataTransfer.files)
-    if (dropped.length) setPendingFiles((prev) => [...prev, ...dropped])
+    if (dropped.length) addPending(dropped)
+  }
+  const openUpload = () => {
+    setPendingFiles([])
+    setUploadStates([])
+    setUploadOpen(true)
   }
 
   return (
-    <div className='flex min-h-0 flex-1 flex-col gap-6 overflow-hidden'>
-      <div>
-        <Button variant='ghost' size='sm' className='-ms-2 mb-2' onClick={onBack}>
-          <ArrowLeft className='me-1.5 size-4' />
-          All stages
-        </Button>
-        <PageHeader
-          title={`@${stage.name}`}
-          description={`${stage.database_name}.${stage.schema_name} · storage connection ${stage.storage_connection}`}
-          actions={
-            <Button
-              size='sm'
-              onClick={() => {
-                setPendingFiles([])
-                setUploadOpen(true)
-              }}
-            >
-              <Upload className='me-1.5 size-4' />
+    <div data-layout='fixed' className='flex min-h-0 min-w-0 flex-1 overflow-hidden'>
+      <section className='flex min-h-0 min-w-0 flex-1 flex-col'>
+        <div className='flex flex-col gap-2 px-5 pt-3.5 pb-2.5'>
+          <div className='flex min-h-7 flex-wrap items-center gap-2.5'>
+            <IconTile icon={HardDrive} />
+            <h1 className='flex min-w-0 flex-1 items-center gap-1 type-title-page'>
+              <button
+                type='button'
+                onClick={onBack}
+                className='rounded-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+              >
+                Stages
+              </button>
+              <span aria-hidden='true' className='text-disabled'>/</span>
+              <span className='hidden text-muted-foreground sm:inline'>{stage.database_name}</span>
+              <span aria-hidden='true' className='hidden text-disabled sm:inline'>/</span>
+              <span className='truncate text-foreground'>@{stage.name}</span>
+            </h1>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant='outline' size='icon-sm' aria-label={`More actions for @${stage.name}`}>
+                  <Ellipsis />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align='end'>
+                <DropdownMenuItem
+                  disabled={filesQuery.isFetching}
+                  onClick={() => void filesQuery.refetch()}
+                >
+                  <RefreshCw />
+                  Refresh files
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() =>
+                    void navigator.clipboard
+                      .writeText(`@${stage.name}`)
+                      .then(() => toast.success('Stage reference copied'))
+                  }
+                >
+                  <Copy />
+                  Copy reference
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant='destructive' onClick={onDelete}>
+                  <Trash2 />
+                  Delete stage…
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button variant='outline' size='sm' onClick={openUpload}>
+              <Upload />
               Upload
             </Button>
-          }
-        />
-      </div>
+            <Button
+              size='sm'
+              disabled={!inspected}
+              title={inspected ? undefined : 'Choose a file to query'}
+              onClick={() => inspected && openInEditor(inspected)}
+            >
+              <Terminal />
+              Query files
+            </Button>
+          </div>
+          <div className='flex flex-wrap items-center gap-x-3.5 gap-y-1 sm:ps-[38px]'>
+            <Fact icon={Plug}>{stage.storage_connection}</Fact>
+            <Fact icon={FileText}>
+              {regularFiles.length} file{regularFiles.length === 1 ? '' : 's'} · {formatBytes(totalBytes)}
+            </Fact>
+            <Fact icon={FolderOpen}>
+              {stage.database_name}.{stage.schema_name}
+            </Fact>
+            {stage.created_at ? <Fact dot>Created {formatModified(stage.created_at)}</Fact> : null}
+          </div>
+        </div>
 
-      <div className='flex flex-wrap items-center justify-between gap-3'>
-        <nav aria-label='Stage path' className='flex items-center gap-1 text-sm'>
-          <button
-            type='button'
-            className='text-muted-foreground transition-colors hover:text-foreground'
-            onClick={() => setPath([])}
-          >
-            {stage.name}
-          </button>
-          {path.map((segment, index) => (
-            <Fragment key={`${segment}-${index}`}>
-              <span className='text-muted-foreground'>/</span>
-              {index === path.length - 1 ? (
-                <span className='font-medium'>{segment}</span>
-              ) : (
-                <button
-                  type='button'
-                  className='text-muted-foreground transition-colors hover:text-foreground'
-                  onClick={() => setPath(path.slice(0, index + 1))}
-                >
-                  {segment}
-                </button>
-              )}
-            </Fragment>
-          ))}
-        </nav>
-        <div className='flex items-center gap-3 text-xs text-muted-foreground'>
-          <span>
-            {regularFiles.length} file{regularFiles.length === 1 ? '' : 's'}
-            {directories.length > 0
-              ? `, ${directories.length} folder${directories.length === 1 ? '' : 's'}`
-              : ''}
+        <div className='flex h-8 shrink-0 items-end gap-[18px] border-b border-border px-5'>
+          <span className='-mb-px flex h-8 items-center gap-[5px] border-b-2 border-foreground type-body-medium text-foreground'>
+            Files
+            <span className='type-caption text-muted-foreground tabular-nums'>{files.length}</span>
           </span>
-          <span aria-hidden='true'>·</span>
-          <span>{formatBytes(totalBytes)}</span>
-          <Button
-            variant='ghost'
-            size='sm'
-            className='size-7 p-0 text-muted-foreground'
-            aria-label='Refresh file list'
-            disabled={filesQuery.isFetching}
-            onClick={() => void filesQuery.refetch()}
-          >
-            <RefreshCw className={cn('size-3.5', filesQuery.isFetching && 'animate-spin')} />
-          </Button>
         </div>
-      </div>
 
-      <div className='relative min-h-0 flex-1'>
-        {filesQuery.isFetching && !filesQuery.isLoading ? (
-          <RefreshBanner label='Refreshing files...' />
-        ) : null}
-        <div className='h-full min-h-0 overflow-auto rounded-lg border border-border bg-background'>
-          <table className='w-full'>
-            <thead className='sticky top-0 z-10 border-b border-border bg-muted'>
-              <tr>
-                <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                  Name
-                </th>
-                <th className='w-28 px-4 py-3 text-right text-xs font-medium text-muted-foreground'>
-                  Size
-                </th>
-                <th className='w-52 px-4 py-3 text-right text-xs font-medium text-muted-foreground'>
-                  Last modified
-                </th>
-                <th className='w-32 px-4 py-3 text-right text-xs font-medium text-muted-foreground'>
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {filesQuery.isLoading ? (
-                <tr>
-                  <td colSpan={4} className='px-4 py-6'>
-                    <LoadingLines rows={6} />
-                  </td>
-                </tr>
-              ) : filesQuery.isError ? (
-                <tr>
-                  <td colSpan={4} className='px-4 py-6'>
-                    <EmptyState
-                      variant='error'
-                      icon={AlertCircle}
-                      title='Could not list stage files'
-                      description='The storage connection did not respond. Check the connection and retry.'
-                      action={
-                        <Button variant='outline' size='sm' onClick={() => void filesQuery.refetch()}>
-                          Retry
-                        </Button>
-                      }
-                    />
-                  </td>
-                </tr>
-              ) : files.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className='px-4 py-6'>
-                    <EmptyState
-                      icon={FolderOpen}
-                      title={path.length > 0 ? 'This folder is empty' : 'This stage has no files yet'}
-                      description={
-                        path.length > 0
-                          ? 'Upload a file here, or go up a level to browse other folders.'
-                          : `Upload a file to query it as SELECT * FROM @${stage.name}.your_file.csv`
-                      }
-                      action={
-                        <Button size='sm' onClick={() => setUploadOpen(true)}>
-                          <Upload className='me-1.5 size-4' />
-                          Upload
-                        </Button>
-                      }
-                    />
-                  </td>
-                </tr>
+        <div className='flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-5 pt-3 pb-5'>
+          <div className='flex flex-wrap items-center gap-2'>
+            <div className='relative w-full sm:w-[220px]'>
+              <Search
+                aria-hidden='true'
+                className='pointer-events-none absolute top-1/2 left-2 size-[13px] -translate-y-1/2 text-muted-foreground'
+              />
+              <Input
+                type='search'
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value)
+                  setPage(1)
+                }}
+                placeholder='Search files'
+                aria-label='Search files'
+                className='h-[26px] ps-[27px]'
+              />
+            </div>
+            <Tabs
+              value={format}
+              onValueChange={(value) => {
+                setFormat(value)
+                setPage(1)
+              }}
+            >
+              <TabsList indicatorVariant='pill' aria-label='Filter files by format'>
+                <TabsTrigger value='all'>
+                  All <span className='text-muted-foreground tabular-nums'>{files.length}</span>
+                </TabsTrigger>
+                {formats.map(([value]) => (
+                  <TabsTrigger key={value} value={value}>
+                    {value}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+            <nav aria-label='Stage path' className='ms-auto flex items-center gap-1 type-caption text-muted-foreground'>
+              {path.length === 0 ? (
+                <span>/</span>
               ) : (
-                <>
-                  {path.length > 0 ? (
-                    <tr
-                      className='cursor-pointer border-b border-border hover:bg-muted/50'
-                      onClick={() => setPath(path.slice(0, -1))}
-                    >
-                      <td className='px-4 py-3 text-sm text-muted-foreground' colSpan={4}>
-                        .. up one level
-                      </td>
-                    </tr>
-                  ) : null}
-                  {files.map((file) => (
-                    <tr
-                      key={`${file.is_dir ? 'dir' : 'file'}-${file.name}`}
-                      className='border-b border-border transition-colors hover:bg-muted/50'
-                    >
-                      <td className='px-4 py-3'>
-                        <button
-                          type='button'
-                          className='flex min-w-0 items-center gap-2 text-left'
-                          onClick={() => openFile(file)}
-                        >
-                          {file.is_dir ? (
-                            <FolderOpen className='size-4 shrink-0 text-muted-foreground' />
-                          ) : (
-                            <FileText className='size-4 shrink-0 text-muted-foreground' />
-                          )}
-                          <span className='truncate text-sm font-medium'>{file.name}</span>
-                          {!file.is_dir ? (
-                            <StatusBadge tone='neutral' className='hidden sm:inline-flex'>
-                              query
-                            </StatusBadge>
-                          ) : null}
-                        </button>
-                      </td>
-                      <td className='px-4 py-3 text-right text-xs text-muted-foreground'>
-                        {file.is_dir ? '-' : formatBytes(file.size)}
-                      </td>
-                      <td className='px-4 py-3 text-right text-xs text-muted-foreground whitespace-nowrap'>
-                        {file.last_modified
-                          ? new Date(file.last_modified).toLocaleDateString(undefined, {
-                              year: 'numeric',
-                              month: 'short',
-                              day: 'numeric',
-                            })
-                          : '-'}
-                      </td>
-                      <td className='px-4 py-3 text-right'>
-                        {!file.is_dir ? (
-                          <div className='flex items-center justify-end gap-1'>
-                            <Button
-                              variant='ghost'
-                              size='sm'
-                              className='size-8 p-0 text-muted-foreground'
-                              aria-label={
-                                copiedRef === file.name
-                                  ? `Copied query reference for ${file.name}`
-                                  : `Copy query reference for ${file.name}`
-                              }
-                              onClick={() => copyQueryRef(file)}
-                            >
-                              {copiedRef === file.name ? (
-                                <Check className='size-3.5' />
-                              ) : (
-                                <ClipboardCopy className='size-3.5' />
-                              )}
-                            </Button>
-                            <Button
-                              variant='ghost'
-                              size='sm'
-                              className='size-8 p-0 text-muted-foreground hover:text-destructive'
-                              aria-label={`Delete ${file.name}`}
-                              onClick={() => setDropTarget(file)}
-                            >
-                              <Trash2 className='size-3.5' />
-                            </Button>
-                          </div>
-                        ) : null}
-                      </td>
-                    </tr>
-                  ))}
-                </>
+                path.map((segment, index) => (
+                  <Fragment key={`${segment}-${index}`}>
+                    {index === path.length - 1 ? (
+                      <span className='text-ink-secondary'>{segment}</span>
+                    ) : (
+                      <button
+                        type='button'
+                        className='rounded-xs hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+                        onClick={() => {
+                          setPath(path.slice(0, index + 1))
+                          setInspected(null)
+                        }}
+                      >
+                        {segment}
+                      </button>
+                    )}
+                    <span aria-hidden='true'>/</span>
+                  </Fragment>
+                ))
               )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+            </nav>
+          </div>
 
-      <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
-        <DialogContent className='sm:max-w-lg'>
+          {filesQuery.isLoading ? (
+            <LoadingLines rows={6} />
+          ) : filesQuery.isError ? (
+            <EmptyState
+              variant='error'
+              icon={AlertCircle}
+              title='Could not list stage files'
+              description='The storage connection did not respond. Check the connection and retry.'
+              action={
+                <Button variant='outline' size='sm' onClick={() => void filesQuery.refetch()}>
+                  Retry
+                </Button>
+              }
+            />
+          ) : files.length === 0 ? (
+            <EmptyState
+              icon={FolderOpen}
+              title={path.length > 0 ? 'This folder is empty' : 'This stage has no files yet'}
+              description={
+                path.length > 0
+                  ? 'Upload a file here, or go up a level to browse other folders.'
+                  : `Upload a file to query it as SELECT * FROM @${stage.name}.your_file.csv`
+              }
+              action={
+                <Button size='sm' onClick={openUpload}>
+                  <Upload />
+                  Upload
+                </Button>
+              }
+            />
+          ) : (
+            <div className='overflow-hidden rounded-xl border border-border bg-surface'>
+              <div className='overflow-x-auto'>
+                <table className='w-full min-w-[520px]'>
+                  <thead>
+                    <tr>
+                      <Th>Name</Th>
+                      <Th className='w-20'>Format</Th>
+                      <Th className='w-[76px] text-right'>Size</Th>
+                      <Th className='w-[104px]'>Modified</Th>
+                      <Th className='w-11'>
+                        <span className='sr-only'>Actions</span>
+                      </Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {path.length > 0 ? (
+                      <tr
+                        className='h-[34px] cursor-pointer border-b border-divider hover:bg-subtle'
+                        onClick={() => {
+                          setPath(path.slice(0, -1))
+                          setInspected(null)
+                        }}
+                      >
+                        <td colSpan={5} className='px-2.5'>
+                          <span className='flex items-center gap-2 type-body text-ink-secondary'>
+                            <CornerLeftUp aria-hidden='true' className='size-3.5 text-muted-foreground' />
+                            Up one level
+                          </span>
+                        </td>
+                      </tr>
+                    ) : null}
+                    {pageItems.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className='h-[68px] px-2.5 text-center type-caption text-muted-foreground'>
+                          No file matches the search and format filter.
+                        </td>
+                      </tr>
+                    ) : null}
+                    {pageItems.map((file) => {
+                      const Icon = fileIcon(file)
+                      const selected = !file.is_dir && inspected?.name === file.name
+                      return (
+                        <tr
+                          key={`${file.is_dir ? 'dir' : 'file'}-${file.name}`}
+                          data-state={selected ? 'selected' : undefined}
+                          className='h-[34px] cursor-pointer border-b border-divider transition-colors last:border-0 hover:bg-subtle data-[state=selected]:bg-selected'
+                          onClick={() => openEntry(file)}
+                        >
+                          <td className='px-2.5'>
+                            <button
+                              type='button'
+                              aria-label={file.is_dir ? `Open folder ${file.name}` : `Show ${file.name}`}
+                              className='flex min-w-0 items-center gap-2 rounded-xs text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                openEntry(file)
+                              }}
+                            >
+                              <Icon aria-hidden='true' className='size-3.5 shrink-0 text-muted-foreground' />
+                              <span className='truncate type-body-medium text-foreground'>{file.name}</span>
+                            </button>
+                          </td>
+                          <td className='px-2.5 type-body text-foreground'>
+                            {file.is_dir ? <span className='text-muted-foreground'>—</span> : fileFormat(file.name)}
+                          </td>
+                          <td className='px-2.5 text-right type-body whitespace-nowrap text-foreground tabular-nums'>
+                            {file.is_dir ? <span className='text-muted-foreground'>—</span> : formatBytes(file.size)}
+                          </td>
+                          <td className='px-2.5 type-body whitespace-nowrap text-foreground'>
+                            {formatModified(file.last_modified)}
+                          </td>
+                          <td className='px-2.5 text-right'>
+                            {!file.is_dir ? (
+                              <FileMenu
+                                file={file}
+                                onQuery={() => openInEditor(file)}
+                                onCopy={() => copyQueryRef(file)}
+                                onDownload={() => download(file)}
+                                onDelete={() => setDropTarget(file)}
+                              />
+                            ) : null}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <TableFooterBar
+                page={page}
+                pageSize={pageSize}
+                total={shown.length}
+                onPageChange={setPage}
+                onPageSizeChange={(value) => {
+                  setPageSize(value)
+                  setPage(1)
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </section>
+
+      {inspected ? (
+        <aside
+          aria-label={`File ${inspected.name}`}
+          className='fixed inset-y-2 right-2 z-30 flex w-[min(300px,calc(100%-16px))] flex-col overflow-y-auto rounded-xl border border-border bg-surface shadow-xl lg:static lg:inset-auto lg:z-auto lg:w-[300px] lg:shrink-0 lg:rounded-none lg:border-0 lg:border-l lg:shadow-none'
+        >
+          <div className='flex h-[50px] shrink-0 items-center gap-2.5 border-b border-border pr-3 pl-4'>
+            <IconTile icon={fileIcon(inspected)} />
+            <div className='flex min-w-0 flex-1 flex-col'>
+              <span className='type-caption text-muted-foreground'>File</span>
+              <span className='truncate type-body-medium text-foreground'>{inspected.name}</span>
+            </div>
+            <Button variant='ghost' size='icon-sm' aria-label='Close file details' onClick={() => setInspected(null)}>
+              <X />
+            </Button>
+          </div>
+          <div className='flex flex-col gap-3.5 p-4'>
+            <dl className='flex flex-col'>
+              <Property label='Path' mono>
+                {fullName(inspected)}
+              </Property>
+              <Property label='Size'>{formatBytes(inspected.size)}</Property>
+              <Property label='Format'>{fileFormat(inspected.name)}</Property>
+              <Property label='Modified'>{formatModified(inspected.last_modified)}</Property>
+              <Property label='Stage'>@{stage.name}</Property>
+            </dl>
+            <h2 className='type-title-section text-foreground'>Query this file</h2>
+            <div className='[&_pre]:px-3 [&_pre]:py-2.5'>
+              <SqlCodeBlock source={querySql(inspected)} label='Query this file' />
+            </div>
+            <div className='flex flex-wrap items-center gap-2'>
+              <Button variant='outline' size='sm' onClick={() => openInEditor(inspected)}>
+                <FileCode />
+                Open in editor
+              </Button>
+              <Button variant='ghost' size='sm' onClick={() => download(inspected)}>
+                <Download />
+                Download
+              </Button>
+            </div>
+          </div>
+        </aside>
+      ) : null}
+
+      <Dialog
+        open={uploadOpen}
+        onOpenChange={(open) => {
+          if (!uploadMutation.isPending) setUploadOpen(open)
+        }}
+      >
+        <DialogContent className='sm:max-w-[520px]'>
           <DialogHeader>
             <DialogTitle>Upload to @{stage.name}</DialogTitle>
-            <DialogDescription>
-              Files land in {prefix ? `/${prefix}/` : 'the stage root'}. Query them with{' '}
-              <code className='rounded bg-muted px-1 py-0.5 text-xs'>
-                SELECT * FROM @{stage.name}.your_file.csv
-              </code>
-            </DialogDescription>
+            <DialogDescription>Files can be queried as soon as they finish.</DialogDescription>
           </DialogHeader>
-          <div className='space-y-4 py-2'>
-            <div
+          <div className='flex flex-col gap-3.5'>
+            <button
+              type='button'
               onDragOver={(event) => {
                 event.preventDefault()
                 setDragOver(true)
@@ -389,73 +579,95 @@ export function StageBrowser({ stage, onBack }: StageBrowserProps) {
               onDrop={handleDrop}
               onClick={() => fileInputRef.current?.click()}
               className={cn(
-                'flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-10 text-center transition-colors',
-                dragOver
-                  ? 'border-brand bg-brand/5'
-                  : 'border-border hover:border-muted-foreground/50'
+                'flex h-24 flex-col items-center justify-center gap-1 rounded-xl border border-dashed px-6 text-center transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                dragOver ? 'border-lake bg-selected' : 'border-input hover:bg-subtle'
               )}
             >
-              <Upload
-                className={cn('mb-3 size-7', dragOver ? 'text-brand' : 'text-muted-foreground')}
-              />
-              <p className='text-sm font-medium'>Drop files here or click to browse</p>
-              <p className='mt-1 text-xs text-muted-foreground'>CSV, JSON, Parquet, ORC, Avro</p>
-              <input
-                ref={fileInputRef}
-                type='file'
-                multiple
-                className='hidden'
-                onChange={(event) => {
-                  const selected = Array.from(event.target.files ?? [])
-                  if (selected.length) setPendingFiles((prev) => [...prev, ...selected])
-                }}
-              />
+              <UploadCloud aria-hidden='true' className='mb-1 size-4 text-ink-secondary' />
+              <span className='type-body-medium text-foreground'>Drop files here or browse</span>
+              <span className='type-caption text-ink-secondary'>CSV, JSON, Parquet, ORC or Avro</span>
+            </button>
+            <input
+              ref={fileInputRef}
+              type='file'
+              multiple
+              className='hidden'
+              onChange={(event) => {
+                const selected = Array.from(event.target.files ?? [])
+                if (selected.length) addPending(selected)
+                event.target.value = ''
+              }}
+            />
+            <div className='flex items-center gap-2.5'>
+              <span className='type-body text-ink-secondary'>Folder</span>
+              <span className='flex h-7 min-w-0 flex-1 items-center rounded-md border border-input bg-surface px-2.5 type-body text-foreground sm:max-w-[220px]'>
+                <span className='truncate'>
+                  @{stage.name}
+                  {path.length ? ` / ${path.join(' / ')}` : ''}
+                </span>
+              </span>
+              <span className='ms-auto type-caption text-muted-foreground tabular-nums'>
+                {pendingFiles.length} file{pendingFiles.length === 1 ? '' : 's'} · {formatBytes(pendingBytes)}
+              </span>
             </div>
-
             {pendingFiles.length > 0 ? (
-              <div className='space-y-2'>
-                <p className='text-sm font-medium'>Files to upload ({pendingFiles.length})</p>
-                <ul className='max-h-40 space-y-1 overflow-y-auto rounded-lg border border-border p-2'>
-                  {pendingFiles.map((file, index) => (
+              <ul aria-label='Files to upload' className='flex max-h-56 flex-col gap-2 overflow-y-auto'>
+                {pendingFiles.map((file, index) => {
+                  const state = uploadStates[index] ?? 'waiting'
+                  return (
                     <li
                       key={`${file.name}-${index}`}
-                      className='flex items-center justify-between rounded px-2 py-1 text-sm'
+                      className='flex min-h-9 items-center gap-2.5 rounded-lg border border-border px-3 py-2'
                     >
-                      <span className='flex min-w-0 items-center gap-2'>
-                        <FileText className='size-3.5 shrink-0 text-muted-foreground' />
-                        <span className='truncate'>{file.name}</span>
+                      <FileText aria-hidden='true' className='size-3.5 shrink-0 text-muted-foreground' />
+                      <span className='min-w-0 flex-1 truncate type-body text-foreground'>{file.name}</span>
+                      <span
+                        className={cn(
+                          'type-caption tabular-nums',
+                          state === 'failed' ? 'text-status-danger' : 'text-muted-foreground'
+                        )}
+                      >
+                        {formatBytes(file.size)}
+                        {state === 'uploading' ? ' · Uploading' : ''}
+                        {state === 'done' ? ' · Uploaded' : ''}
+                        {state === 'failed' ? ' · Failed' : ''}
                       </span>
-                      <span className='flex items-center gap-2'>
-                        <span className='text-xs text-muted-foreground'>
-                          {formatBytes(file.size)}
-                        </span>
+                      {state === 'done' ? (
+                        <CircleCheck aria-hidden='true' className='size-3.5 text-status-success' />
+                      ) : (
                         <Button
                           variant='ghost'
-                          size='sm'
-                          className='size-6 p-0 text-muted-foreground hover:text-destructive'
+                          size='icon-sm'
                           aria-label={`Remove ${file.name}`}
-                          onClick={() =>
+                          disabled={uploadMutation.isPending}
+                          onClick={() => {
                             setPendingFiles((prev) => prev.filter((_, i) => i !== index))
-                          }
+                            setUploadStates((prev) => prev.filter((_, i) => i !== index))
+                          }}
                         >
-                          <Trash2 className='size-3' />
+                          <X />
                         </Button>
-                      </span>
+                      )}
                     </li>
-                  ))}
-                </ul>
-              </div>
+                  )
+                })}
+              </ul>
             ) : null}
           </div>
           <DialogFooter>
-            <Button variant='outline' onClick={() => setUploadOpen(false)}>
+            <Button variant='ghost' disabled={uploadMutation.isPending} onClick={() => setUploadOpen(false)}>
               Cancel
             </Button>
             <Button
               disabled={pendingFiles.length === 0 || uploadMutation.isPending}
-              onClick={() => uploadMutation.mutate(pendingFiles)}
+              onClick={() => {
+                setUploadStates(pendingFiles.map(() => 'waiting'))
+                uploadMutation.mutate(pendingFiles)
+              }}
             >
-              {uploadMutation.isPending ? 'Uploading...' : `Upload ${pendingFiles.length || ''}`.trim()}
+              {uploadMutation.isPending
+                ? 'Uploading…'
+                : `Upload ${pendingFiles.length || ''}`.trim()}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -466,8 +678,8 @@ export function StageBrowser({ stage, onBack }: StageBrowserProps) {
         onOpenChange={(open) => {
           if (!open) setDropTarget(null)
         }}
-        title={`Delete "${dropTarget?.name ?? ''}"?`}
-        desc='This removes the file from the stage storage. It cannot be undone.'
+        title={`Delete ${dropTarget?.name ?? ''}?`}
+        desc='This removes the file from the stage storage. Queries that read it stop working. It cannot be undone.'
         destructive
         confirmText='Delete file'
         isLoading={deleteMutation.isPending}
@@ -476,5 +688,79 @@ export function StageBrowser({ stage, onBack }: StageBrowserProps) {
         }}
       />
     </div>
+  )
+}
+
+function FileMenu({
+  file,
+  onQuery,
+  onCopy,
+  onDownload,
+  onDelete,
+}: {
+  file: StageFile
+  onQuery: () => void
+  onCopy: () => void
+  onDownload: () => void
+  onDelete: () => void
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant='ghost'
+          size='icon-sm'
+          aria-label={`Actions for ${file.name}`}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Ellipsis />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align='end' className='w-[220px]' onClick={(event) => event.stopPropagation()}>
+        <DropdownMenuItem onClick={onQuery}>
+          <Terminal />
+          Query file
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={onCopy}>
+          <Copy />
+          Copy query reference
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={onDownload}>
+          <Download />
+          Download
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant='destructive' onClick={onDelete}>
+          <Trash2 />
+          Delete file…
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function Property({ label, mono, children }: { label: string; mono?: boolean; children: React.ReactNode }) {
+  return (
+    <div className='flex min-h-7 items-center gap-3'>
+      <dt className='w-[88px] shrink-0 type-body text-muted-foreground'>{label}</dt>
+      <dd className={cn('min-w-0 flex-1 truncate text-foreground', mono ? 'type-mono' : 'type-body')}>
+        {children}
+      </dd>
+    </div>
+  )
+}
+
+function Th({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <th
+      scope='col'
+      className={cn(
+        'h-[30px] border-b border-border px-2.5 text-left type-caption font-normal text-muted-foreground',
+        className
+      )}
+    >
+      {children}
+    </th>
   )
 }

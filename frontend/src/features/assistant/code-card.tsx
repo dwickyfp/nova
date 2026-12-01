@@ -1,13 +1,15 @@
 import { useCallback, useRef, useState } from "react";
-import { Check, Copy, Loader2, Play } from "lucide-react";
+import { Check, Copy, Loader2, Play, Sparkle, TriangleAlert, UserCog } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -16,7 +18,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { api } from "@/lib/api-client";
-import { cn } from "@/lib/utils";
 import type { QueryResponse } from "@/features/workspaces/types";
 import {
   safeNevaSql,
@@ -223,110 +224,125 @@ export function CodeCard({
     ],
   );
 
+  const lines = code.replace(/\n$/, "").split("\n");
+  const runAs = [runContext?.role, runContext?.database]
+    .filter(Boolean);
+
   return (
-    <div className="my-2 overflow-hidden rounded-md border border-border/70 bg-surface-1">
-      <pre className="overflow-x-auto p-3 text-xs">
-        {highlighted ? (
-          <code
-            className="hljs font-mono"
-            // Highlighted markup comes from the fixed language grammars.
-            dangerouslySetInnerHTML={{ __html: highlighted }}
-          />
-        ) : (
-          <code className="font-mono">{code}</code>
-        )}
-      </pre>
-
-      <div className="flex items-center gap-1 border-t border-border/60 px-2 py-1">
-        <span className="flex-1 truncate font-mono text-[11px] text-muted-foreground">
-          {language || "text"}
+    // A4 code card: radius 10, a 32 px head on bg/subtle with the language,
+    // the run status, Copy and Run; numbered code; then the result or error.
+    <div
+      data-slot="code-card"
+      className="my-2 min-w-0 overflow-hidden rounded-lg border border-border bg-surface"
+    >
+      <div className="flex h-8 items-center gap-1.5 border-b border-border bg-subtle ps-2.5 pe-1.5">
+        <span className="truncate type-caption-medium text-ink-secondary">
+          {(language || "text").toUpperCase() === "SQL" ? "SQL" : language || "Text"}
         </span>
-
         {canRun ? <StatusText status={status} /> : null}
-
+        <span className="flex-1" />
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
               type="button"
-              size="icon"
+              size="sm"
               variant="ghost"
-              className="size-11 sm:size-7"
+              className="max-sm:h-11"
               aria-label="Copy code"
               onClick={() => void copy(code)}
             >
               {copied ? (
-                <Check
-                  aria-hidden="true"
-                  className="size-3.5 text-success-strong"
-                />
+                <Check aria-hidden="true" className="text-status-success" />
               ) : (
-                <Copy aria-hidden="true" className="size-3.5" />
+                <Copy aria-hidden="true" />
               )}
+              {copied ? "Copied" : "Copy"}
             </Button>
           </TooltipTrigger>
           <TooltipContent>{copied ? "Copied" : "Copy"}</TooltipContent>
         </Tooltip>
-
         {canRun ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                className="size-11 sm:size-7"
-                aria-label="Run statement"
-                disabled={status === "running"}
-                onClick={() => void run()}
-              >
-                {status === "running" ? (
-                  <Loader2
-                    aria-hidden="true"
-                    className="size-3.5 animate-spin"
-                  />
-                ) : (
-                  <Play aria-hidden="true" className="size-3.5" />
-                )}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Run</TooltipContent>
-          </Tooltip>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="max-sm:h-11"
+            aria-label="Run statement"
+            disabled={status === "running"}
+            onClick={() => void run()}
+          >
+            {status === "running" ? (
+              <Loader2 aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
+            ) : (
+              <Play aria-hidden="true" />
+            )}
+            Run
+          </Button>
         ) : null}
       </div>
 
-      {detail ? (
+      <div className="flex overflow-x-auto py-2">
         <div
-          role={status === "error" ? "alert" : "status"}
-          className={cn(
-            "border-t px-2 py-1 text-xs",
-            status === "error" ? "text-destructive" : "text-muted-foreground",
-          )}
+          aria-hidden="true"
+          className="sticky start-0 w-[37px] shrink-0 bg-surface text-end font-mono text-[11px] leading-[18px] text-muted-foreground tabular-nums select-none"
         >
-          <p>{detail}</p>
-          {status === "error" && onFixWithNeva && safeNevaSql(code) ? (
+          {lines.map((_, index) => (
+            <div key={index}>{index + 1}</div>
+          ))}
+        </div>
+        <pre className="min-w-0 flex-1 ps-4 pe-3 font-mono text-[11px] leading-[18px] text-foreground">
+          {highlighted ? (
+            <code
+              className="hljs font-mono"
+              // Highlighted markup comes from the fixed language grammars.
+              dangerouslySetInnerHTML={{ __html: highlighted }}
+            />
+          ) : (
+            <code className="font-mono">{code}</code>
+          )}
+        </pre>
+      </div>
+
+      {detail && status === "error" ? (
+        <div
+          role="alert"
+          className="flex flex-col items-start gap-2 border-t border-border bg-status-danger-bg p-2.5"
+        >
+          <p className="type-caption text-status-danger">{detail}</p>
+          {onFixWithNeva && safeNevaSql(code) ? (
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              className="mt-1"
+              variant="secondary"
               onClick={() =>
                 onFixWithNeva(
-                  "Fix the failed SQL from this Neva code card. Explain the proposed change and verify it after I run it.",
+                  "Fix the failed SQL from this Astro code card. Explain the proposed change and verify it after I run it.",
                 )
               }
             >
-              Fix with Neva
+              <Sparkle aria-hidden="true" />
+              Fix with Astro
             </Button>
           ) : null}
         </div>
+      ) : detail ? (
+        <p
+          role="status"
+          className="flex h-[26px] items-center border-t border-border px-2.5 type-caption text-muted-foreground"
+        >
+          {detail}
+        </p>
       ) : null}
       {table ? (
-        <div className="overflow-x-auto border-t p-2">
-          <table className="w-full text-left text-xs">
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-start type-body tabular-nums">
             <thead>
               <tr>
                 {table.columns.slice(0, 12).map((column, index) => (
-                  <th key={index} className="px-2 py-1 font-medium">
+                  <th
+                    key={index}
+                    className="h-[26px] border-b border-border bg-subtle px-2.5 text-start type-caption font-normal whitespace-nowrap text-muted-foreground"
+                  >
                     {column}
                   </th>
                 ))}
@@ -336,7 +352,10 @@ export function CodeCard({
               {table.rows.slice(0, 20).map((row, index) => (
                 <tr key={index}>
                   {row.slice(0, 12).map((value, column) => (
-                    <td key={column} className="border-t px-2 py-1">
+                    <td
+                      key={column}
+                      className="h-[26px] border-b border-divider px-2.5 whitespace-nowrap text-foreground last:border-b-0"
+                    >
                       {value === null ? "NULL" : String(value)}
                     </td>
                   ))}
@@ -345,28 +364,38 @@ export function CodeCard({
             </tbody>
           </table>
           {table.rows.length > 20 || table.columns.length > 12 ? (
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="border-t border-border px-2.5 py-1.5 type-caption text-muted-foreground">
               Preview limited to 20 rows and 12 columns.
             </p>
           ) : null}
         </div>
       ) : null}
+      {/* A5b: a rose tile, the statement in a code box, who it runs as, and
+          Cancel (Ghost) before the Danger action. */}
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              {needsPassword
-                ? "Create user with a temporary password"
-                : "Confirm SQL execution"}
-            </DialogTitle>
-            <DialogDescription>
-              {needsPassword
-                ? "Enter the temporary password privately. It is sent only for execution and is not added to the conversation."
-                : "This SQL changes or removes data. Completed statements cannot be automatically undone."}
-            </DialogDescription>
+        <DialogContent className="sm:max-w-[480px]">
+          <DialogHeader className="flex-row items-center gap-2.5">
+            <span
+              aria-hidden="true"
+              className="grid size-7 shrink-0 place-items-center rounded-md bg-tile-rose-bg text-tile-rose"
+            >
+              <TriangleAlert className="size-4" />
+            </span>
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <DialogTitle>
+                {needsPassword
+                  ? "Create user with a temporary password"
+                  : "Confirm SQL execution"}
+              </DialogTitle>
+              <DialogDescription>
+                {needsPassword
+                  ? "Enter the temporary password privately. It is sent only for execution and is not added to the conversation."
+                  : "This SQL changes or removes data. Completed statements cannot be automatically undone."}
+              </DialogDescription>
+            </div>
           </DialogHeader>
           <form
-            className="space-y-4"
+            className="flex flex-col gap-3.5"
             onSubmit={(event) => {
               event.preventDefault();
               const password = passwordRef.current?.value;
@@ -375,8 +404,18 @@ export function CodeCard({
               void run(true, password);
             }}
           >
+            <pre className="max-h-48 overflow-auto rounded-xl border border-border bg-subtle px-3 py-2 font-mono text-[11px] leading-[18px] whitespace-pre-wrap text-foreground">
+              {code}
+            </pre>
+            {runAs.length ? (
+              <p className="flex items-center gap-1.5 type-caption text-ink-secondary">
+                <UserCog aria-hidden="true" className="size-[13px] text-muted-foreground" />
+                Runs as {runContext?.role ?? "your active role"}
+                {runContext?.database ? ` on ${runContext.database}` : ""}
+              </p>
+            ) : null}
             {needsPassword ? (
-              <div className="space-y-2">
+              <div className="flex flex-col gap-1.5">
                 <Label htmlFor={`${artifactId}-password`}>
                   Temporary password
                 </Label>
@@ -389,16 +428,18 @@ export function CodeCard({
                 />
               </div>
             ) : null}
-            <div className="flex justify-end gap-2">
+            <DialogFooter>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 onClick={() => setConfirmOpen(false)}
               >
                 Cancel
               </Button>
-              <Button type="submit">Confirm and run</Button>
-            </div>
+              <Button type="submit" variant={needsPassword ? "default" : "destructive"}>
+                Confirm and run
+              </Button>
+            </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
@@ -406,20 +447,18 @@ export function CodeCard({
   );
 }
 
+const STATUS_TONE: Record<CodeCardStatus, StatusTone> = {
+  idle: "neutral",
+  running: "info",
+  success: "success",
+  error: "danger",
+};
+
 function StatusText({ status }: { status: CodeCardStatus }) {
   return (
-    <span
-      data-status={status}
-      className={cn(
-        "text-[11px]",
-        status === "idle" && "text-muted-foreground",
-        status === "running" && "text-info-strong",
-        status === "success" && "text-success-strong",
-        status === "error" && "text-destructive",
-      )}
-    >
+    <StatusBadge data-status={status} tone={STATUS_TONE[status]}>
       {STATUS_LABEL[status]}
-    </span>
+    </StatusBadge>
   );
 }
 

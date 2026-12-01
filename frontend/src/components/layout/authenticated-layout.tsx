@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { Outlet } from "@tanstack/react-router";
 import { getCookie } from "@/lib/cookies";
 import { api } from "@/lib/api-client";
-import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
 import { LayoutProvider } from "@/context/layout-provider";
 import { SearchProvider } from "@/context/search-provider";
@@ -13,6 +12,7 @@ import {
 import { AssistantDock } from "@/features/assistant/assistant-dock";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/layout/app-sidebar";
+import { TopBar } from "@/components/layout/top-bar";
 import { SkipToMain } from "@/components/skip-to-main";
 
 type AuthenticatedLayoutProps = {
@@ -20,57 +20,18 @@ type AuthenticatedLayoutProps = {
 };
 
 /**
- * The row that holds the page content plus the assistant panel.
- *
- * The panel's transcript must scroll inside the panel, never grow the page. For
- * that the row needs a definite height. Two cases bound it:
- *
- * - `layout=fixed` pages already own an inner scroll area, so the row is a
- *   viewport-height box for them regardless of the panel.
- * - `layout=auto` pages rely on document scrolling, which the sticky header
- *   watches, so they are only bounded while the panel is open — the two columns
- *   then share the viewport and the transcript scrolls inside the panel. With
- *   the panel closed the row returns to natural height and the document scrolls
- *   as before.
+ * The row inside the content surface that holds the page plus the Astro panel.
+ * The surface is viewport-bounded, so the page column is the scroller for
+ * `layout=auto` pages; `layout=fixed` pages own their inner scroll area.
  */
 function AssistantRow({ children }: { children: React.ReactNode }) {
   const { open } = useAssistant();
-
-  // `layout=fixed` pages are recognised with a `has-data` variant rather than
-  // reached through `SidebarInset`: the wrappers between the two still allow the
-  // descendant selector to match, and doing it here keeps both cases in one
-  // place. When bounded, the row must NOT be `flex-1`: in a column flex parent
-  // whose height is content-driven (a `layout=auto` inset), `flex-1` lets the
-  // item grow past the viewport, which is exactly what stretched the page.
-  const fixedClass =
-    "has-data-[layout=fixed]:h-full has-data-[layout=fixed]:overflow-hidden";
-  // The panel open on a `layout=auto` page also bounds the row, so the two
-  // columns share the viewport instead of the transcript stretching the page.
-  const bounded = open;
   return (
     <div
       data-assistant-open={open ? "true" : "false"}
-      className={cn(
-        "flex w-full min-h-0",
-        fixedClass,
-        bounded
-          ? "h-full shrink-0 overflow-hidden"
-          : "flex-1 has-data-[layout=fixed]:shrink-0",
-      )}
+      className="flex h-full min-h-0 w-full"
     >
-      <div
-        className={cn(
-          "flex min-h-0 min-w-0 flex-1 flex-col",
-          // Bounded means the row clips to the viewport, so the page content has
-          // to be the scroller: otherwise a `layout=auto` page taller than the
-          // viewport would be cut off with nowhere to scroll. A `layout=fixed`
-          // page already owns its inner scroll area and must not get a second
-          // one here.
-          bounded
-            ? "overflow-y-auto has-data-[layout=fixed]:overflow-visible"
-            : undefined,
-        )}
-      >
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto has-data-[layout=fixed]:overflow-hidden">
         {children}
       </div>
       <AssistantDock />
@@ -115,31 +76,16 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
           <SidebarProvider defaultOpen={defaultOpen}>
             <SkipToMain />
             <AppSidebar />
-            <SidebarInset
-              className={cn(
-                // Set content container, so we can use container queries
-                "@container/content min-w-0",
-                "has-data-[assistant-open=true]:h-svh has-data-[assistant-open=true]:overflow-hidden",
-                "md:peer-data-[variant=inset]:has-data-[assistant-open=true]:h-[calc(100svh-(var(--spacing)*4))]",
-
-                // If layout is fixed, set the height
-                // to 100svh to prevent overflow
-                "has-data-[layout=fixed]:h-svh",
-
-                // If layout is fixed and sidebar is inset,
-                // set the height to 100svh - spacing (total margins) to prevent overflow
-                "peer-data-[variant=inset]:has-data-[layout=fixed]:h-[calc(100svh-(var(--spacing)*4))]",
-
-                // Fixed pages own their inner scrolling area.
-                "has-data-[layout=fixed]:overflow-hidden",
-              )}
-            >
-              {/* The assistant panel is an inline sibling of the page content, so
-                  both keep their own scroll area inside this row. `AssistantRow`
-                  bounds the row to the viewport while the panel is open: the
-                  transcript scrolls inside the panel instead of stretching the
-                  page, and the content column keeps its own scroll area. */}
-              <AssistantRow>{children ?? <Outlet />}</AssistantRow>
+            {/* SPEC shell: the top bar sits on the canvas and every page
+                renders on one white content surface below it. */}
+            <SidebarInset className="@container/content h-svh min-w-0 overflow-hidden p-2">
+              <TopBar />
+              <div
+                data-slot="content-surface"
+                className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-shell bg-surface shadow-sm"
+              >
+                <AssistantRow>{children ?? <Outlet />}</AssistantRow>
+              </div>
             </SidebarInset>
           </SidebarProvider>
         </AssistantProvider>

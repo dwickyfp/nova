@@ -1,14 +1,51 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Loader2, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeftRight,
+  Check,
+  ChevronRight,
+  Database,
+  Loader2,
+  Play,
+  RefreshCw,
+  Server,
+  TriangleAlert,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Header } from "@/components/layout/header";
+import { cn } from "@/lib/utils";
+import {
+  Callout,
+  IconTile,
+  LakeCard,
+  PageTitle,
+  SectionHeading,
+  SkeletonRows,
+  TableCard,
+  ToolbarSearch,
+} from "@/features/monitoring/components/lake-kit";
+import { SqlBox } from "@/features/monitoring/components/lake-overlays";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { LoadingOverlay } from "@/components/ui/loading-overlay";
-import { StatusBadge } from "@/components/ui/status-badge";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
+import { Switch } from "@/components/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import {
   createSource,
   dryRun,
@@ -76,44 +113,12 @@ function jobFailureMessage(code: string | null | undefined) {
     : JOB_FAILURE_MESSAGES.migration_failed;
 }
 
-const SECTION_CLASS =
-  "rounded-lg border border-surface-border bg-card p-4 md:p-6";
-
-function SectionHeader({
-  step,
-  id,
-  title,
-  description,
-  meta,
-}: {
-  step: string;
-  id: string;
-  title: string;
-  description: string;
-  meta?: ReactNode;
-}) {
-  return (
-    <div className="flex items-baseline gap-3">
-      <span
-        aria-hidden="true"
-        className="w-6 shrink-0 font-mono text-sm tabular-nums text-muted-foreground"
-      >
-        {step}
-      </span>
-      <div className="min-w-0 flex-1">
-        <h2 id={id} className="font-heading text-base font-medium">
-          {title}
-        </h2>
-        <p className="mt-1 text-sm text-muted-foreground">{description}</p>
-      </div>
-      {meta && (
-        <div className="shrink-0 text-xs tabular-nums text-muted-foreground">
-          {meta}
-        </div>
-      )}
-    </div>
-  );
-}
+const STEPS = [
+  "Source connection",
+  "Choose databases",
+  "Review and run",
+  "Job status",
+] as const;
 
 export function MigrationPage() {
   const [engine, setEngine] = useState<EngineStatus | null>(null);
@@ -155,6 +160,7 @@ export function MigrationPage() {
   const [enqueueing, setEnqueueing] = useState(false);
 
   const [job, setJob] = useState<VisibleJob | null>(null);
+  const [step, setStep] = useState(0);
   const [jobError, setJobError] = useState("");
   const [savedJobId, setSavedJobId] = useState(() => {
     try {
@@ -198,6 +204,7 @@ export function MigrationPage() {
         if (active) {
           setJob(previousJob);
           setJobError("");
+          setStep(3);
         }
       })
       .catch((error) => {
@@ -385,6 +392,7 @@ export function MigrationPage() {
       setSourceSecretRef("");
       clearSourceTest();
       chooseSource(created.name);
+      setStep(1);
       toast.success(`Source ${created.name} registered.`);
       await discoverDatabases(created.name);
     } catch (error) {
@@ -491,6 +499,7 @@ export function MigrationPage() {
       });
       setJob(queued);
       setSavedJobId(queued.job_id);
+      setStep(3);
       try {
         window.sessionStorage.setItem(LAST_JOB_ID_KEY, queued.job_id);
       } catch {
@@ -514,762 +523,791 @@ export function MigrationPage() {
     }
   };
 
+  const busy = activeJob || !!reviewingDatabase || discovering;
+  const chosenSource = sources.find((source) => source.name === selectedSource);
+  const reachable = [
+    true,
+    !!selectedSource && (availableDatabases !== null || discovering || !!discoveryError),
+    selectedDatabases.length > 0 || reviews.length > 0,
+    !!job,
+  ];
+  const done = [
+    reachable[1] && availableDatabases !== null,
+    reviews.length > 0,
+    !!job,
+    !!job && job.status === "succeeded",
+  ];
+  const finishedCount =
+    job && "results" in job ? job.results.length : 0;
+  const totalSteps = (job && "results" in job
+    ? job.results.reduce((sum, result) => sum + result.succeeded + result.failed + result.skipped, 0)
+    : 0);
+  const jobTone: StatusTone =
+    !job
+      ? "neutral"
+      : job.status === "failed" || job.status === "interrupted"
+        ? "danger"
+        : job.status === "succeeded"
+          ? "success"
+          : job.status === "partial"
+            ? "warning"
+            : "info";
+
   return (
     <div data-layout="fixed" className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-      <Header fixed>
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate font-heading text-lg">Migrate databases</h1>
-          <p className="text-sm text-muted-foreground">
-            Connect to a source cluster, choose databases, review the plan, then
-            run the migration on a worker.
-          </p>
-        </div>
-        <Button
-          variant="outline"
-          size="icon"
-          className="ml-2 min-h-11 min-w-11 shrink-0"
-          onClick={() => void load()}
-          aria-label="Refresh migration settings"
-          disabled={loading}
-        >
-          {loading ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <RefreshCw className="h-4 w-4" />
-          )}
-        </Button>
+      <Header>
+        <PageTitle
+          title="Migrate databases"
+          description="Copy databases from another StarRocks cluster into this one."
+          actions={
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => void load()}
+              aria-label="Refresh migration settings"
+              disabled={loading}
+            >
+              <RefreshCw className={cn(loading && "animate-spin")} />
+            </Button>
+          }
+        />
       </Header>
 
-      <main className="min-h-0 min-w-0 flex-1 space-y-6 overflow-auto p-4 md:p-6">
-        {loading && <LoadingOverlay label="Loading migration settings" />}
-        {loadError && (
-          <div
-            role="alert"
-            className="rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive"
-          >
-            {loadError}
-          </div>
-        )}
-        {!job && savedJobId && jobError && (
-          <EmptyState
-            variant="error"
-            title="Could not load the previous migration job"
-            description={jobError}
-            action={
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button
-                  variant="outline"
-                  className="min-h-11"
-                  onClick={() => void refreshJob()}
-                >
-                  Try again
-                </Button>
-                <Button
-                  variant="ghost"
-                  className="min-h-11"
-                  onClick={clearReview}
-                >
-                  Dismiss job
-                </Button>
-              </div>
-            }
-          />
-        )}
-        <section aria-labelledby="source-heading" className={SECTION_CLASS}>
-          <SectionHeader
-            step="01"
-            id="source-heading"
-            title="Source connection"
-            description="Enter the source SQL address and a credential reference, or use a saved connection."
-            meta={
-              engine
-                ? `Sync utility: ${engine.available ? "available" : "not configured"}`
-                : undefined
-            }
-          />
-
-          <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-[1fr_1.3fr_0.55fr_1fr_1.3fr]">
-            <div className="min-w-0 space-y-2">
-              <Label htmlFor="source-name">Connection name</Label>
-              <Input
-                id="source-name"
-                className="min-h-11"
-                value={sourceName}
-                onChange={(event) => {
-                  setSourceName(event.target.value);
-                  clearSourceTest();
-                }}
-                placeholder="Production source"
-                disabled={activeJob || !!reviewingDatabase || discovering || testingSource}
-              />
-            </div>
-            <div className="min-w-0 space-y-2">
-              <Label htmlFor="source-host">IP or hostname</Label>
-              <Input
-                id="source-host"
-                className="min-h-11"
-                value={sourceHost}
-                onChange={(event) => {
-                  setSourceHost(event.target.value);
-                  clearSourceTest();
-                }}
-                placeholder="10.0.0.12"
-                disabled={activeJob || !!reviewingDatabase || discovering || testingSource}
-              />
-            </div>
-            <div className="min-w-0 space-y-2">
-              <Label htmlFor="source-port">SQL port</Label>
-              <Input
-                id="source-port"
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={65535}
-                className="min-h-11"
-                value={sourcePort}
-                onChange={(event) => {
-                  setSourcePort(event.target.value);
-                  clearSourceTest();
-                }}
-                disabled={activeJob || !!reviewingDatabase || discovering || testingSource}
-              />
-            </div>
-            <div className="min-w-0 space-y-2">
-              <Label htmlFor="source-user">Username</Label>
-              <Input
-                id="source-user"
-                className="min-h-11"
-                value={sourceUser}
-                onChange={(event) => {
-                  setSourceUser(event.target.value);
-                  clearSourceTest();
-                }}
-                disabled={activeJob || !!reviewingDatabase || discovering || testingSource}
-              />
-            </div>
-            <div className="min-w-0 space-y-2">
-              <Label htmlFor="source-secret">Credential reference</Label>
-              <Input
-                id="source-secret"
-                className="min-h-11"
-                value={sourceSecretRef}
-                onChange={(event) => {
-                  setSourceSecretRef(event.target.value);
-                  clearSourceTest();
-                }}
-                placeholder="Optional"
-                disabled={activeJob || !!reviewingDatabase || discovering || testingSource}
-              />
-              <p className="text-xs text-muted-foreground">
-                For password-protected sources, enter a configured secret
-                reference. Never enter the password here.
-              </p>
-            </div>
-          </div>
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            <Button
-              variant="outline"
-              className="min-h-11"
-              onClick={() => void probeSource()}
-              disabled={
-                testingSource ||
-                submittingSource ||
-                activeJob ||
-                !!reviewingDatabase ||
-                discovering
-              }
-            >
-              {testingSource && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {testingSource ? "Testing connection" : "Test connection"}
-            </Button>
-            <Button
-              className="min-h-11"
-              onClick={() => void registerSource()}
-              disabled={
-                !sourceTestPassed ||
-                testingSource ||
-                submittingSource ||
-                activeJob ||
-                !!reviewingDatabase ||
-                discovering
-              }
-            >
-              {submittingSource && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              )}
-              Save source and list databases
-            </Button>
-            {sourceTestStatus === "success" && sourceTestPassed && (
-              <span role="status" className="text-sm text-success-strong">
-                Connection successful. You can save this source.
-              </span>
-            )}
-            {sourceTestStatus === "failure" && (
-              <span role="alert" className="text-sm text-destructive">
-                Could not test this connection. Check the address, account,
-                credential reference, and worker, then try again.
-              </span>
-            )}
-            {engineError && (
-              <span
-                role="status"
-                className="break-words text-xs text-warning-strong"
-              >
-                Sync utility status unavailable: {engineError}
-              </span>
-            )}
-          </div>
-
-          {sources.length > 0 && (
-            <div className="mt-6 border-t border-border pt-6">
-              <Label htmlFor="saved-source">Saved connection</Label>
-              <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:items-center">
-                <select
-                  id="saved-source"
-                  value={selectedSource}
-                  onChange={(event) => chooseSource(event.target.value)}
-                  disabled={activeJob || discovering || !!reviewingDatabase}
-                  className="min-h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-sm"
-                >
-                  <option value="">Select a connection</option>
-                  {sources.map((source) => (
-                    <option key={source.id} value={source.name}>
-                      {source.name} ({source.host}:{source.port})
-                    </option>
-                  ))}
-                </select>
-                <Button
-                  variant="outline"
-                  className="min-h-11"
-                  onClick={() => void discoverDatabases()}
-                  disabled={
-                    !selectedSource ||
-                    discovering ||
-                    activeJob ||
-                    !!reviewingDatabase
-                  }
-                >
-                  {discovering && (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  )}
-                  List databases
-                </Button>
-              </div>
-            </div>
-          )}
-        </section>
-
-        <section aria-labelledby="database-heading" className={SECTION_CLASS}>
-          <SectionHeader
-            step="02"
-            id="database-heading"
-            title="Choose databases"
-            description="Select every database to include in this migration job."
-            meta={`${selectedDatabases.length} of ${MAX_DATABASES} selected`}
-          />
-
-          {discovering ? (
-            <LoadingOverlay
-              className="mt-6"
-              label={`Listing databases from ${selectedSource}`}
-            />
-          ) : discoveryError ? (
-            <EmptyState
-              className="mt-6"
-              variant="error"
-              title="Could not list databases"
-              description={discoveryError}
-              action={
-                <Button
-                  variant="outline"
-                  className="min-h-11"
-                  onClick={() => void discoverDatabases()}
-                >
-                  Try again
-                </Button>
-              }
-            />
-          ) : availableDatabases === null ? (
-            <EmptyState
-              className="mt-6"
-              title="Choose a source connection"
-              description="Save a source or choose a saved connection to list its databases."
-            />
-          ) : availableDatabases.length === 0 ? (
-            <EmptyState
-              className="mt-6"
-              title="No selectable databases"
-              description="Check the source connection and its access, then list databases again."
-              action={
-                <Button
-                  variant="outline"
-                  className="min-h-11"
-                  onClick={() => void discoverDatabases()}
-                >
-                  List again
-                </Button>
-              }
-            />
-          ) : (
-            <div className="mt-6">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                <div className="w-full min-w-0 space-y-2 sm:max-w-sm">
-                  <Label htmlFor="database-search">Find a database</Label>
-                  <Input
-                    id="database-search"
-                    className="min-h-11"
-                    value={databaseSearch}
-                    onChange={(event) => setDatabaseSearch(event.target.value)}
-                    placeholder="Filter by name"
-                  />
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="outline"
-                    className="min-h-11"
-                    onClick={selectShown}
-                    disabled={
-                      filteredDatabases.length === 0 ||
-                      selectedDatabases.length >= MAX_DATABASES ||
-                      filteredDatabases.every((database) =>
-                        selectedDatabases.includes(database),
-                      ) ||
-                      activeJob ||
-                      !!reviewingDatabase
-                    }
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col gap-7 overflow-auto px-5 pt-2 pb-5 md:flex-row md:px-6 md:pb-6">
+        <nav aria-label="Migration steps" className="shrink-0 md:w-[220px]">
+          <ol className="flex gap-1 overflow-x-auto no-scrollbar md:flex-col">
+            {STEPS.map((label, index) => {
+              const active = index === step;
+              const isDone = done[index] && !active;
+              return (
+                <li key={label} className="shrink-0">
+                  <button
+                    type="button"
+                    aria-current={active ? "step" : undefined}
+                    disabled={!reachable[index]}
+                    onClick={() => setStep(index)}
+                    className={cn(
+                      "flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
+                      active ? "bg-emphasis" : "enabled:hover:bg-subtle",
+                    )}
                   >
-                    Select shown
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    className="min-h-11"
-                    onClick={() => {
-                      setSelectedDatabases([]);
-                      clearReview();
-                    }}
-                    disabled={
-                      selectedDatabases.length === 0 ||
-                      activeJob ||
-                      !!reviewingDatabase
-                    }
-                  >
-                    Clear selection
-                  </Button>
-                </div>
-              </div>
-              {filteredDatabases.length === 0 ? (
-                <EmptyState
-                  className="mt-4"
-                  title="No matching databases"
-                  description="Try a different name or clear the filter."
-                />
-              ) : (
-                <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                  {filteredDatabases.map((database) => (
-                    <div
-                      key={database}
-                      className="flex min-h-11 min-w-0 items-center gap-3 rounded-md border border-border px-3 py-2"
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "inline-flex size-5 shrink-0 items-center justify-center rounded-full type-caption-medium",
+                        isDone
+                          ? "bg-status-success-bg text-status-success"
+                          : active
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-muted text-muted-foreground",
+                      )}
                     >
-                      <Checkbox
-                        id={`database-${database}`}
-                        checked={selectedDatabases.includes(database)}
-                        onCheckedChange={(checked) =>
-                          toggleDatabase(database, checked === true)
-                        }
-                        disabled={activeJob || !!reviewingDatabase}
-                      />
-                      <Label
-                        htmlFor={`database-${database}`}
-                        className="min-w-0 flex-1 cursor-pointer break-all py-1 font-normal"
-                      >
-                        {database}
+                      {isDone ? <Check className="size-3" /> : index + 1}
+                    </span>
+                    <span
+                      className={cn(
+                        "whitespace-nowrap",
+                        active
+                          ? "type-body-medium text-foreground"
+                          : isDone || reachable[index]
+                            ? "type-body text-foreground"
+                            : "type-body text-muted-foreground",
+                      )}
+                    >
+                      {label}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
+
+        <div className="flex min-w-0 flex-1 flex-col gap-3.5">
+          {loading && <SkeletonRows rows={3} label="Loading migration settings" />}
+          {loadError && <Callout tone="danger">{loadError}</Callout>}
+          {!job && savedJobId && jobError && (
+            <EmptyState
+              variant="error"
+              title="Could not load the previous migration job"
+              description={jobError}
+              action={
+                <>
+                  <Button variant="outline" size="sm" onClick={() => void refreshJob()}>
+                    Try again
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={clearReview}>
+                    Dismiss job
+                  </Button>
+                </>
+              }
+            />
+          )}
+
+          {step === 0 && (
+            <section aria-labelledby="source-heading" className="flex flex-col gap-3.5">
+              <SectionHeading
+                title={<span id="source-heading">Source connection</span>}
+                description="Enter the source SQL address and a credential reference, or use a saved connection."
+                right={
+                  engine ? (
+                    <StatusBadge tone={engine.available ? "success" : "warning"}>
+                      {engine.available ? "Sync utility available" : "Sync utility not configured"}
+                    </StatusBadge>
+                  ) : undefined
+                }
+              />
+              {engineError && (
+                <Callout tone="warning" role="status">
+                  Sync utility status unavailable: {engineError}
+                </Callout>
+              )}
+              {sources.length > 0 && (
+                <LakeCard title="Saved connection" description="Use a source you saved before.">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <Select
+                      value={selectedSource || undefined}
+                      onValueChange={chooseSource}
+                      disabled={busy}
+                    >
+                      <SelectTrigger aria-label="Saved connection" className="w-full sm:max-w-sm">
+                        <SelectValue placeholder="Select a connection" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {sources.map((source) => (
+                          <SelectItem key={source.id} value={source.name}>
+                            {source.name} ({source.host}:{source.port})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setStep(1);
+                        void discoverDatabases();
+                      }}
+                      disabled={!selectedSource || busy}
+                    >
+                      List databases
+                    </Button>
+                  </div>
+                </LakeCard>
+              )}
+              <LakeCard
+                title="New connection"
+                description="For password-protected sources, enter a configured secret reference. Never enter the password here."
+              >
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1.3fr_0.6fr]">
+                  {(
+                    [
+                      ["source-name", "Connection name", sourceName, setSourceName, "Production source"],
+                      ["source-host", "IP or hostname", sourceHost, setSourceHost, "10.0.0.12"],
+                      ["source-port", "SQL port", sourcePort, setSourcePort, ""],
+                      ["source-user", "Username", sourceUser, setSourceUser, ""],
+                      ["source-secret", "Credential reference", sourceSecretRef, setSourceSecretRef, "Optional"],
+                    ] as const
+                  ).map(([id, label, value, setValue, placeholder]) => (
+                    <div
+                      key={id}
+                      className={cn(
+                        "flex min-w-0 flex-col gap-1.5",
+                        id === "source-secret" && "sm:col-span-2 xl:col-span-2",
+                      )}
+                    >
+                      <Label htmlFor={id} className="type-caption text-ink-secondary">
+                        {label}
                       </Label>
+                      <Input
+                        id={id}
+                        type={id === "source-port" ? "number" : undefined}
+                        inputMode={id === "source-port" ? "numeric" : undefined}
+                        min={id === "source-port" ? 1 : undefined}
+                        max={id === "source-port" ? 65535 : undefined}
+                        className={id === "source-secret" ? "font-mono" : undefined}
+                        value={value}
+                        onChange={(event) => {
+                          setValue(event.target.value);
+                          clearSourceTest();
+                        }}
+                        placeholder={placeholder || undefined}
+                        disabled={busy || testingSource}
+                      />
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
+                {sourceTestStatus === "success" && sourceTestPassed && (
+                  <Callout tone="success" role="status">
+                    Connection successful. You can save this source.
+                  </Callout>
+                )}
+                {sourceTestStatus === "failure" && (
+                  <Callout tone="danger">
+                    Could not test this connection. Check the address, account,
+                    credential reference, and worker, then try again.
+                  </Callout>
+                )}
+                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-divider pt-3">
+                  <Button
+                    variant="outline"
+                    onClick={() => void probeSource()}
+                    disabled={testingSource || submittingSource || busy}
+                  >
+                    {testingSource && <Loader2 className="animate-spin" />}
+                    {testingSource ? "Testing connection" : "Test connection"}
+                  </Button>
+                  <Button
+                    onClick={() => void registerSource()}
+                    disabled={!sourceTestPassed || testingSource || submittingSource || busy}
+                  >
+                    {submittingSource && <Loader2 className="animate-spin" />}
+                    Save source and list databases
+                  </Button>
+                </div>
+              </LakeCard>
+            </section>
           )}
-          {availableDatabases !== null && unsupportedDatabases.length > 0 && (
-            <div
-              role="status"
-              className="mt-6 rounded-md border border-warning/30 bg-warning/5 p-4 text-sm"
-            >
-              <p className="font-medium text-warning-strong">
-                Some database names cannot be migrated yet
-              </p>
-              <p className="mt-1 text-muted-foreground">
-                Names requiring quoted identifiers are excluded from this
-                selection.
-              </p>
-              <ul className="mt-2 list-disc space-y-1 pl-5">
-                {unsupportedDatabases.map((name) => (
-                  <li key={name} className="break-all">
-                    {name}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </section>
 
-        <section aria-labelledby="review-heading" className={SECTION_CLASS}>
-          <SectionHeader
-            step="03"
-            id="review-heading"
-            title="Review and run"
-            description="Check object verdicts, target statements, and access for each selected database."
-          />
-
-          <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <label className="flex min-h-11 items-center gap-3 text-sm">
-              <Checkbox
-                checked={includeData}
-                onCheckedChange={(checked) => {
-                  setIncludeData(checked === true);
-                  clearReview();
-                }}
-                disabled={activeJob || !!reviewingDatabase}
+          {step === 1 && (
+            <section aria-labelledby="database-heading" className="flex flex-col gap-3.5">
+              <div className="flex items-center gap-3 rounded-xl border border-border bg-surface px-3.5 py-3">
+                <IconTile icon={Server} tone="slate" />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate type-body-medium text-foreground">{selectedSource}</span>
+                  <span className="truncate type-caption text-muted-foreground">
+                    {[
+                      chosenSource ? `Signed in as ${chosenSource.username}` : null,
+                      chosenSource ? `${chosenSource.host}:${chosenSource.port}` : null,
+                      availableDatabases ? `${availableDatabases.length} databases` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </div>
+                <Button variant="ghost" size="sm" onClick={() => setStep(0)} disabled={busy}>
+                  Change
+                </Button>
+              </div>
+              <SectionHeading
+                title={<span id="database-heading">Choose databases</span>}
+                description={<span>{`${selectedDatabases.length} of ${MAX_DATABASES} selected`}</span>}
+                right={
+                  availableDatabases && availableDatabases.length > 0 ? (
+                    <>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={selectShown}
+                        disabled={
+                          filteredDatabases.length === 0 ||
+                          selectedDatabases.length >= MAX_DATABASES ||
+                          filteredDatabases.every((database) =>
+                            selectedDatabases.includes(database),
+                          ) ||
+                          busy
+                        }
+                      >
+                        Select shown
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setSelectedDatabases([]);
+                          clearReview();
+                        }}
+                        disabled={selectedDatabases.length === 0 || busy}
+                      >
+                        Clear selection
+                      </Button>
+                    </>
+                  ) : undefined
+                }
               />
-              Include table data
-            </label>
-            <Button
-              variant="outline"
-              className="min-h-11"
-              onClick={() => void reviewSelection()}
-              disabled={
-                selectedDatabases.length === 0 ||
-                !!reviewingDatabase ||
-                activeJob
-              }
-            >
-              {reviewingDatabase && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              {discovering ? (
+                <TableCard>
+                  <SkeletonRows rows={4} label={`Listing databases from ${selectedSource}`} />
+                </TableCard>
+              ) : discoveryError ? (
+                <EmptyState
+                  variant="error"
+                  icon={TriangleAlert}
+                  title="Could not list databases"
+                  description={discoveryError}
+                  action={
+                    <Button variant="outline" size="sm" onClick={() => void discoverDatabases()}>
+                      Try again
+                    </Button>
+                  }
+                />
+              ) : availableDatabases === null ? (
+                <EmptyState
+                  icon={Database}
+                  title="Choose a source connection"
+                  description="Save a source or choose a saved connection to list its databases."
+                />
+              ) : availableDatabases.length === 0 ? (
+                <EmptyState
+                  icon={Database}
+                  title="No selectable databases"
+                  description="Check the source connection and its access, then list databases again."
+                  action={
+                    <Button variant="outline" size="sm" onClick={() => void discoverDatabases()}>
+                      List again
+                    </Button>
+                  }
+                />
+              ) : (
+                <>
+                  <ToolbarSearch
+                    value={databaseSearch}
+                    onChange={setDatabaseSearch}
+                    placeholder="Filter by name"
+                    label="Find a database"
+                  />
+                  {filteredDatabases.length === 0 ? (
+                    <EmptyState
+                      title="No matching databases"
+                      description="Try a different name or clear the filter."
+                    />
+                  ) : (
+                    <TableCard>
+                      <div className="flex h-[30px] items-center gap-3 border-b border-border ps-2.5 pe-3 type-caption text-muted-foreground">
+                        <span className="w-4" />
+                        Database
+                      </div>
+                      <ul className="max-h-[420px] overflow-y-auto">
+                        {filteredDatabases.map((database) => (
+                          <li
+                            key={database}
+                            className="flex min-h-[34px] items-center gap-3 border-b border-divider ps-2.5 pe-3 last:border-b-0 hover:bg-subtle"
+                          >
+                            <Checkbox
+                              id={`database-${database}`}
+                              checked={selectedDatabases.includes(database)}
+                              onCheckedChange={(checked) =>
+                                toggleDatabase(database, checked === true)
+                              }
+                              disabled={busy}
+                            />
+                            <Label
+                              htmlFor={`database-${database}`}
+                              className="min-w-0 flex-1 cursor-pointer break-all py-2 type-mono text-foreground"
+                            >
+                              {database}
+                            </Label>
+                          </li>
+                        ))}
+                      </ul>
+                    </TableCard>
+                  )}
+                </>
               )}
-              {reviewingDatabase
-                ? `Reviewing ${reviewingDatabase}`
-                : `Review ${selectedDatabases.length || ""} selected database${selectedDatabases.length === 1 ? "" : "s"}`}
-            </Button>
-          </div>
-          {includeData && (
-            <p className="mt-2 text-xs text-muted-foreground">
-              The source and target must share a configured transfer stage.
-            </p>
-          )}
-          {reviewError && (
-            <p role="alert" className="mt-4 text-sm text-destructive">
-              {reviewError}
-            </p>
-          )}
-          {selectedDatabases.length === 0 && (
-            <p className="mt-4 text-sm text-muted-foreground">
-              Choose at least one database to prepare a plan.
-            </p>
+              {availableDatabases !== null && unsupportedDatabases.length > 0 && (
+                <Callout tone="warning" role="status" title="Some database names cannot be migrated yet">
+                  <p>Names requiring quoted identifiers are excluded from this selection.</p>
+                  <ul className="mt-1 list-disc ps-5">
+                    {unsupportedDatabases.map((name) => (
+                      <li key={name} className="break-all">
+                        {name}
+                      </li>
+                    ))}
+                  </ul>
+                </Callout>
+              )}
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button variant="ghost" onClick={() => setStep(0)} disabled={busy}>
+                  Back
+                </Button>
+                <Button
+                  onClick={() => {
+                    setStep(2);
+                    void reviewSelection();
+                  }}
+                  disabled={selectedDatabases.length === 0 || busy}
+                >
+                  {`Review ${selectedDatabases.length || ""} selected database${selectedDatabases.length === 1 ? "" : "s"}`}
+                </Button>
+              </div>
+            </section>
           )}
 
-          {reviews.length > 0 && (
-            <div className="mt-6 space-y-4">
-              {reviews.map((review) => (
-                <div
-                  key={review.database}
-                  className="min-w-0 rounded-md border border-surface-border bg-surface-1 p-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="min-w-0 break-all font-medium">
-                      {review.database}
-                    </h3>
-                    <StatusBadge
-                      tone={review.preflight.ok ? "success" : "danger"}
-                    >
-                      {review.preflight.ok
-                        ? "Preflight passed"
-                        : "Preflight failed"}
-                    </StatusBadge>
-                  </div>
-                  <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
-                    <span>{review.plan.step_count} plan steps</span>
-                    <span>{review.dryRun.summary.lossy} lossy</span>
-                    <span>{review.dryRun.summary.skipped} skipped</span>
-                    <span>{review.plan.blocked.length} blocked</span>
-                  </div>
-                  {!review.preflight.ok && (
-                    <div className="mt-3 text-sm text-destructive">
-                      <p>Resolve these checks before submitting:</p>
-                      <ul className="mt-1 list-disc pl-5">
-                        {review.preflight.checks
-                          .filter((check) => !check.satisfied)
-                          .map((check) => (
+          {step === 2 && (
+            <section aria-labelledby="review-heading" className="flex flex-col gap-3.5">
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface px-3.5 py-3">
+                <IconTile icon={Server} tone="slate" />
+                <div className="flex min-w-0 flex-col md:w-[220px]">
+                  <span className="truncate type-body-medium text-foreground">{selectedSource}</span>
+                  <span className="truncate type-caption text-muted-foreground">
+                    {chosenSource ? `Source · signed in as ${chosenSource.username}` : "Source"}
+                  </span>
+                </div>
+                <ArrowLeftRight aria-hidden="true" className="size-4 text-muted-foreground" />
+                <IconTile icon={Database} tone="lake" />
+                <div className="flex min-w-0 flex-col">
+                  <span className="truncate type-body-medium text-foreground">This cluster</span>
+                  <span className="truncate type-caption text-muted-foreground">Target</span>
+                </div>
+              </div>
+              <SectionHeading
+                title={<span id="review-heading">What will be copied</span>}
+                description={
+                  reviewingDatabase
+                    ? `Reviewing ${reviewingDatabase}…`
+                    : `${selectedDatabases.length} ${selectedDatabases.length === 1 ? "database" : "databases"} · object verdicts, target statements and access are checked for each`
+                }
+                right={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void reviewSelection()}
+                    disabled={selectedDatabases.length === 0 || busy}
+                  >
+                    {reviewingDatabase && <Loader2 className="animate-spin" />}
+                    {reviewingDatabase
+                      ? `Reviewing ${reviewingDatabase}`
+                      : `Review ${selectedDatabases.length || ""} selected database${selectedDatabases.length === 1 ? "" : "s"}`}
+                  </Button>
+                }
+              />
+              {reviewError && <Callout tone="danger">{reviewError}</Callout>}
+              {selectedDatabases.length === 0 && (
+                <p className="type-body text-muted-foreground">
+                  Choose at least one database to prepare a plan.
+                </p>
+              )}
+              {reviews.length > 0 && (
+                <TableCard className="overflow-x-auto">
+                  <Table className="min-w-[640px]">
+                    <TableHeader>
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead className="ps-2.5">Database</TableHead>
+                        <TableHead className="w-[90px] text-right">Plan steps</TableHead>
+                        <TableHead className="w-[70px] text-right">Lossy</TableHead>
+                        <TableHead className="w-[80px] text-right">Skipped</TableHead>
+                        <TableHead className="w-[80px] text-right">Blocked</TableHead>
+                        <TableHead className="w-[140px] pe-2.5">Preflight</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {reviews.map((review) => (
+                        <TableRow key={review.database}>
+                          <TableCell className="ps-2.5 type-mono text-foreground">
+                            {review.database}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">{review.plan.step_count}</TableCell>
+                          <TableCell className="text-right tabular-nums">{review.dryRun.summary.lossy}</TableCell>
+                          <TableCell className="text-right tabular-nums">{review.dryRun.summary.skipped}</TableCell>
+                          <TableCell className="text-right tabular-nums">{review.plan.blocked.length}</TableCell>
+                          <TableCell className="pe-2.5">
+                            <StatusBadge tone={review.preflight.ok ? "success" : "danger"}>
+                              {review.preflight.ok ? "Preflight passed" : "Preflight failed"}
+                            </StatusBadge>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableCard>
+              )}
+              {reviews.map((review) => {
+                const attention = review.dryRun.items.filter((item) => item.verdict !== "migratable");
+                const failedChecks = review.preflight.checks.filter((check) => !check.satisfied);
+                return (
+                  <div key={review.database} className="flex flex-col gap-2">
+                    {!review.preflight.ok && (
+                      <Callout tone="danger" title={`${review.database}: resolve these checks before submitting`}>
+                        <ul className="list-disc ps-5">
+                          {failedChecks.map((check) => (
                             <li key={check.privilege}>
                               {check.privilege}: {check.reason}
                             </li>
                           ))}
-                        {review.preflight.storage_ok === false && (
-                          <li>{review.preflight.storage_reason}</li>
-                        )}
-                      </ul>
-                    </div>
-                  )}
-                  {(review.dryRun.items.some(
-                    (item) => item.verdict !== "migratable",
-                  ) ||
-                    review.plan.blocked.length > 0) && (
-                    <div className="mt-3 text-sm">
-                      <p className="font-medium">Objects needing attention</p>
-                      <ul className="mt-1 space-y-1 text-muted-foreground">
-                        {review.dryRun.items
-                          .filter((item) => item.verdict !== "migratable")
-                          .map((item) => (
-                            <li
-                              key={`${item.kind}:${item.name}`}
-                              className="break-words"
-                            >
-                              {item.name} ({item.verdict}): {item.reason}
+                          {review.preflight.storage_ok === false && (
+                            <li>{review.preflight.storage_reason}</li>
+                          )}
+                        </ul>
+                      </Callout>
+                    )}
+                    {(attention.length > 0 || review.plan.blocked.length > 0) && (
+                      <Callout tone="warning" role="status" title={`${review.database}: objects needing attention`}>
+                        <ul className="flex flex-col gap-0.5">
+                          {attention.map((item) => (
+                            <li key={`${item.kind}:${item.name}`} className="break-words">
+                              <span className="type-mono text-foreground">{item.name}</span> ({item.verdict}): {item.reason}
                             </li>
                           ))}
-                        {review.plan.blocked.map((item) => (
-                          <li
-                            key={`blocked:${item.kind}:${item.name}`}
-                            className="break-words"
-                          >
-                            {item.name} (blocked): {item.reason}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                  <details className="mt-3 text-sm">
-                    <summary className="min-h-11 cursor-pointer py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      View target statements for {review.database}
-                    </summary>
-                    {review.plan.steps.length === 0 ? (
-                      <p className="py-2 text-muted-foreground">
-                        No executable statements in this plan.
-                      </p>
-                    ) : (
-                      <ol className="space-y-3 border-t border-border pt-3">
-                        {review.plan.steps.map((step) => (
-                          <li key={step.order} className="min-w-0">
-                            <p className="font-medium">
-                              {step.order}. {step.kind.replace(/_/g, " ")}:{" "}
-                              {step.object_name}
-                            </p>
-                            <code className="mt-1 block whitespace-pre-wrap break-all rounded bg-background p-2 text-xs">
-                              {step.statement}
-                            </code>
-                          </li>
-                        ))}
-                      </ol>
+                          {review.plan.blocked.map((item) => (
+                            <li key={`blocked:${item.kind}:${item.name}`} className="break-words">
+                              <span className="type-mono text-foreground">{item.name}</span> (blocked): {item.reason}
+                            </li>
+                          ))}
+                        </ul>
+                      </Callout>
                     )}
-                  </details>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {reviews.length === selectedDatabases.length &&
-            reviews.length > 0 && (
-              <div className="mt-6 border-t border-border pt-6">
-                <label className="flex min-h-11 items-start gap-3 text-sm">
-                  <Checkbox
-                    className="mt-1"
-                    checked={acknowledged}
-                    onCheckedChange={(checked) =>
-                      setAcknowledged(checked === true)
-                    }
-                    disabled={!reviewReady || activeJob}
-                  />
-                  <span>
-                    I reviewed every plan and any omissions. A restorable backup
-                    exists for the target cluster.
-                  </span>
-                </label>
-                <div className="mt-4 max-w-sm space-y-2">
-                  <Label htmlFor="migration-confirmation">
-                    Type {confirmationPhrase} to confirm
-                  </Label>
-                  <Input
-                    id="migration-confirmation"
-                    className="min-h-11 font-mono"
-                    value={confirmation}
-                    onChange={(event) => setConfirmation(event.target.value)}
-                    autoComplete="off"
-                    disabled={!reviewReady || activeJob}
+                    <details className="group">
+                      <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm py-1 type-caption-medium text-ink-secondary outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                        <ChevronRight aria-hidden="true" className="size-3 transition-transform group-open:rotate-90" />
+                        View target statements for {review.database}
+                      </summary>
+                      {review.plan.steps.length === 0 ? (
+                        <p className="py-2 type-body text-muted-foreground">
+                          No executable statements in this plan.
+                        </p>
+                      ) : (
+                        <ol className="mt-2 flex flex-col gap-2.5">
+                          {review.plan.steps.map((planStep) => (
+                            <li key={planStep.order} className="flex min-w-0 flex-col gap-1">
+                              <p className="type-caption text-ink-secondary">
+                                {planStep.order}. {planStep.kind.replace(/_/g, " ")}:{" "}
+                                <span className="type-mono text-foreground">{planStep.object_name}</span>
+                              </p>
+                              <SqlBox sql={planStep.statement} />
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                    </details>
+                  </div>
+                );
+              })}
+              <LakeCard title="Options">
+                <div className="flex items-center gap-3">
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <Label htmlFor="migration-include-data" className="type-body text-foreground">
+                      Include table data
+                    </Label>
+                    <span className="type-caption text-muted-foreground">
+                      The source and target must share a configured transfer stage. Changing this reviews again.
+                    </span>
+                  </div>
+                  <Switch
+                    id="migration-include-data"
+                    checked={includeData}
+                    onCheckedChange={(checked) => {
+                      setIncludeData(checked);
+                      clearReview();
+                    }}
+                    disabled={busy}
                   />
                 </div>
-                <div className="mt-4 flex flex-wrap items-center gap-3">
-                  <Button
-                    className="min-h-11"
-                    onClick={() => void startMigration()}
-                    disabled={
-                      !reviewReady ||
-                      !acknowledged ||
-                      confirmation !== confirmationPhrase ||
-                      enqueueing ||
-                      !!job
-                    }
-                  >
-                    {enqueueing && (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    )}
-                    Queue migration job
-                  </Button>
+              </LakeCard>
+              {reviews.length === selectedDatabases.length && reviews.length > 0 && (
+                <LakeCard title="Confirm">
+                  <label className="flex items-start gap-2.5 type-body text-foreground">
+                    <Checkbox
+                      className="mt-0.5"
+                      checked={acknowledged}
+                      onCheckedChange={(checked) => setAcknowledged(checked === true)}
+                      disabled={!reviewReady || activeJob}
+                    />
+                    <span>
+                      I reviewed every plan and any omissions. A restorable backup
+                      exists for the target cluster.
+                    </span>
+                  </label>
+                  <div className="flex max-w-sm flex-col gap-1.5">
+                    <Label htmlFor="migration-confirmation" className="type-caption text-ink-secondary">
+                      Type {confirmationPhrase} to confirm
+                    </Label>
+                    <Input
+                      id="migration-confirmation"
+                      className="font-mono"
+                      value={confirmation}
+                      onChange={(event) => setConfirmation(event.target.value)}
+                      autoComplete="off"
+                      disabled={!reviewReady || activeJob}
+                    />
+                  </div>
                   {!reviewReady && (
-                    <p className="text-sm text-destructive">
+                    <p className="type-body text-status-danger">
                       All selected databases must pass preflight.
                     </p>
                   )}
                   {job && FINISHED_STATUSES.has(job.status) && (
-                    <p className="text-sm text-muted-foreground">
+                    <p className="type-body text-muted-foreground">
                       Review the selection again to start another job.
                     </p>
                   )}
-                </div>
-                {jobError && (
-                  <p role="alert" className="mt-3 text-sm text-destructive">
-                    {jobError}
-                  </p>
-                )}
-              </div>
-            )}
-        </section>
-
-        {job && (
-          <section aria-labelledby="job-heading" className={SECTION_CLASS}>
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2
-                  id="job-heading"
-                  className="font-heading text-base font-medium"
-                >
-                  Migration job
-                </h2>
-                <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
-                  {job.job_id}
-                </p>
-              </div>
-              <StatusBadge
-                tone={
-                  job.status === "failed" || job.status === "interrupted"
-                    ? "danger"
-                    : job.status === "succeeded"
-                      ? "success"
-                      : "warning"
-                }
-              >
-                {job.status}
-              </StatusBadge>
-            </div>
-            {"current_database" in job && job.current_database && (
-              <p role="status" className="mt-3 text-sm">
-                Currently migrating {job.current_database}
-              </p>
-            )}
-            {"results" in job &&
-              (job.error_code ||
-                ((job.status === "failed" || job.status === "interrupted") &&
-                  job.results.length === 0)) && (
-                <p
-                  role="alert"
-                  className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
-                >
-                  {jobFailureMessage(job.error_code)}
-                </p>
+                  {jobError && <Callout tone="danger">{jobError}</Callout>}
+                </LakeCard>
               )}
-            <div className="mt-4 space-y-2">
-              {job.databases.map((database) => {
-                const result =
-                  "results" in job
-                    ? job.results.find((entry) => entry.database === database)
-                    : undefined;
-                return (
-                  <div
-                    key={database}
-                    className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border py-2 text-sm"
-                  >
-                    <span className="min-w-0 break-all font-medium">
-                      {database}
-                    </span>
-                    <span
-                      className={
-                        result?.status === "failed"
-                          ? "text-destructive"
-                          : "text-muted-foreground"
-                      }
-                    >
-                      {result
-                        ? `${result.status}, ${result.succeeded} steps, ${result.rows_moved} rows`
-                        : job.status === "failed" ||
-                            job.status === "interrupted"
-                          ? "Not completed"
-                          : "Pending"}
-                    </span>
-                    {result?.error && (
-                      <p className="w-full break-words text-destructive">
-                        {result.error}
-                      </p>
-                    )}
-                    {result &&
-                      (result.steps.length > 0 || result.data.length > 0) && (
-                        <details className="w-full">
-                          <summary className="min-h-11 cursor-pointer py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                            View results for {database}
-                          </summary>
-                          {result.steps.length > 0 && (
-                            <ol className="space-y-2 border-t border-border pt-3">
-                              {result.steps.map((step) => (
-                                <li
-                                  key={`${step.order}:${step.object_name}`}
-                                  className="break-words"
-                                >
-                                  {step.order}. {step.kind.replace(/_/g, " ")}{" "}
-                                  {step.object_name}: {step.status}
-                                  {step.error && (
-                                    <span className="block text-destructive">
-                                      {step.error}
-                                    </span>
-                                  )}
-                                </li>
-                              ))}
-                            </ol>
-                          )}
-                          {result.data.length > 0 && (
-                            <ul className="mt-3 space-y-2 border-t border-border pt-3">
-                              {result.data.map((table) => (
-                                <li key={table.table} className="break-words">
-                                  {table.table}: {table.rows_imported} of{" "}
-                                  {table.rows_exported} rows imported,{" "}
-                                  {table.verified
-                                    ? "verified"
-                                    : "verification failed"}
-                                  {table.errors.length > 0 && (
-                                    <span className="block text-destructive">
-                                      {table.errors.join("; ")}
-                                    </span>
-                                  )}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </details>
-                      )}
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button variant="ghost" onClick={() => setStep(1)} disabled={busy}>
+                  Back
+                </Button>
+                <Button
+                  onClick={() => void startMigration()}
+                  disabled={
+                    !reviewReady ||
+                    !acknowledged ||
+                    confirmation !== confirmationPhrase ||
+                    enqueueing ||
+                    !!job
+                  }
+                >
+                  {enqueueing ? <Loader2 className="animate-spin" /> : <Play />}
+                  Queue migration job
+                </Button>
+              </div>
+            </section>
+          )}
+
+          {step === 3 && job && (
+            <section aria-labelledby="job-heading" className="flex flex-col gap-3.5">
+              <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-surface px-4 py-3.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <div className="flex items-center gap-2">
+                      <h2 id="job-heading" className="type-title-section text-foreground">
+                        {`Migrating ${job.databases.length} ${job.databases.length === 1 ? "database" : "databases"}`}
+                      </h2>
+                      <StatusBadge tone={jobTone}>{job.status}</StatusBadge>
+                    </div>
+                    <p className="type-caption text-muted-foreground">
+                      <span className="type-mono">{job.job_id}</span>
+                      {` · from ${job.source}`}
+                      {"current_database" in job && job.current_database ? (
+                        <span role="status">{` · Currently migrating ${job.current_database}`}</span>
+                      ) : null}
+                    </p>
                   </div>
-                );
-              })}
-            </div>
-            <Button
-              variant="outline"
-              className="mt-4 min-h-11"
-              onClick={() => void refreshJob()}
-            >
-              Refresh job status
-            </Button>
-            {jobError && (
-              <p role="alert" className="mt-3 text-sm text-destructive">
-                {jobError}
-              </p>
-            )}
-          </section>
-        )}
+                  <Button variant="outline" size="sm" onClick={() => void refreshJob()}>
+                    <RefreshCw />
+                    Refresh job status
+                  </Button>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label="Databases finished"
+                  aria-valuemin={0}
+                  aria-valuemax={job.databases.length}
+                  aria-valuenow={finishedCount}
+                  className="h-1.5 overflow-hidden rounded-[3px] bg-muted"
+                >
+                  <span
+                    className={cn(
+                      "block h-full rounded-[3px]",
+                      jobTone === "danger" ? "bg-status-danger" : jobTone === "success" ? "bg-status-success" : "bg-lake",
+                    )}
+                    style={{ width: `${(finishedCount / Math.max(1, job.databases.length)) * 100}%` }}
+                  />
+                </div>
+                <p className="type-caption text-muted-foreground tabular-nums">
+                  {finishedCount} of {job.databases.length} databases finished
+                  {totalSteps ? ` · ${totalSteps} steps run` : ""}
+                </p>
+              </div>
+              {"results" in job &&
+                (job.error_code ||
+                  ((job.status === "failed" || job.status === "interrupted") &&
+                    job.results.length === 0)) && (
+                  <Callout tone="danger">{jobFailureMessage(job.error_code)}</Callout>
+                )}
+              <TableCard className="overflow-x-auto">
+                <Table className="min-w-[620px]">
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="ps-2.5">Database</TableHead>
+                      <TableHead className="w-[130px]">Status</TableHead>
+                      <TableHead className="w-[150px] text-right">Steps ok / failed</TableHead>
+                      <TableHead className="w-[110px] text-right">Rows moved</TableHead>
+                      <TableHead className="w-[200px] pe-2.5">Note</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {job.databases.map((database) => {
+                      const result =
+                        "results" in job
+                          ? job.results.find((entry) => entry.database === database)
+                          : undefined;
+                      const pending = !result;
+                      const stopped = job.status === "failed" || job.status === "interrupted";
+                      return (
+                        <TableRow key={database}>
+                          <TableCell className="ps-2.5 type-mono text-foreground">{database}</TableCell>
+                          <TableCell>
+                            {result ? (
+                              <StatusBadge tone={result.status === "failed" ? "danger" : "success"}>
+                                {result.status === "failed" ? "Failed" : "Done"}
+                              </StatusBadge>
+                            ) : (
+                              <StatusBadge tone={stopped ? "neutral" : "info"}>
+                                {stopped
+                                  ? "Not completed"
+                                  : "current_database" in job && job.current_database === database
+                                    ? "Copying"
+                                    : "Pending"}
+                              </StatusBadge>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            {pending ? "—" : `${result.succeeded} / ${result.failed}`}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            {pending ? "—" : result.rows_moved.toLocaleString()}
+                          </TableCell>
+                          <TableCell
+                            className={cn(
+                              "max-w-0 truncate pe-2.5",
+                              result?.error ? "text-status-danger" : result?.skipped ? "text-status-warning" : "text-muted-foreground",
+                            )}
+                            title={result?.error ?? undefined}
+                          >
+                            {result?.error ?? (result?.skipped ? `${result.skipped} skipped` : "—")}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </TableCard>
+              {"results" in job &&
+                job.results
+                  .filter((result) => result.steps.length > 0 || result.data.length > 0)
+                  .map((result) => (
+                    <details key={result.database} className="group">
+                      <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm py-1 type-caption-medium text-ink-secondary outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                        <ChevronRight aria-hidden="true" className="size-3 transition-transform group-open:rotate-90" />
+                        View results for {result.database}
+                      </summary>
+                      <div className="mt-2 flex flex-col gap-0.5 rounded-md border border-divider bg-subtle px-3 py-2 type-mono">
+                        {result.steps.map((jobStep) => (
+                          <p
+                            key={`${jobStep.order}:${jobStep.object_name}`}
+                            className={cn(
+                              "break-words",
+                              jobStep.status === "failed"
+                                ? "text-status-danger"
+                                : jobStep.status === "skipped"
+                                  ? "text-status-warning"
+                                  : "text-ink-secondary",
+                            )}
+                          >
+                            {jobStep.order}. {jobStep.kind.replace(/_/g, " ")} {jobStep.object_name}: {jobStep.status}
+                            {jobStep.error ? ` · ${jobStep.error}` : ""}
+                          </p>
+                        ))}
+                        {result.data.map((table) => (
+                          <p
+                            key={table.table}
+                            className={cn(
+                              "break-words",
+                              table.errors.length ? "text-status-danger" : "text-ink-secondary",
+                            )}
+                          >
+                            {table.table}: {table.rows_imported} of {table.rows_exported} rows imported,{" "}
+                            {table.verified ? "verified" : "verification failed"}
+                            {table.errors.length > 0 ? ` · ${table.errors.join("; ")}` : ""}
+                          </p>
+                        ))}
+                      </div>
+                    </details>
+                  ))}
+              {jobError && <Callout tone="danger">{jobError}</Callout>}
+            </section>
+          )}
+        </div>
       </main>
     </div>
   );

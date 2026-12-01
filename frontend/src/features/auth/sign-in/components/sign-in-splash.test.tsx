@@ -13,13 +13,13 @@ afterEach(async () => {
 });
 
 describe("Sign-in splash", () => {
-  it("covers the viewport, takes focus, and finishes after two wingbeats", async () => {
+  it("covers the viewport, takes focus, and finishes after the opening delay", async () => {
     await page.viewport(320, 480);
     vi.useFakeTimers();
     const onReady = vi.fn();
     const screen = await render(<SignInSplash onReady={onReady} />);
     const status = screen
-      .getByRole("status", { name: "Opening Nova" })
+      .getByRole("status", { name: "Opening LakeSpace" })
       .element();
     const bounds = status.getBoundingClientRect();
     expect(bounds.width).toBe(window.innerWidth);

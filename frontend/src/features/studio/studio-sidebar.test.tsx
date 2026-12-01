@@ -74,7 +74,7 @@ describe("StudioSidebar", () => {
       </TooltipProvider>,
     );
     await expect.element(screen.getByRole("button", { name: "News" })).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Artifacts" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Dashboards" })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Capabilities" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Shared with me" }).query()).toBeNull();
     expect(screen.getByRole("button", { name: "Decisions" }).query()).toBeNull();
@@ -100,10 +100,7 @@ describe("StudioSidebar", () => {
 
     const button = screen.getByRole("button", { name: "New chat" }).first();
     await expect
-      .element(screen.getByRole("img", { name: "Nova Studio" }))
-      .toBeVisible();
-    await expect
-      .element(screen.getByText("Studio", { exact: true }))
+      .element(screen.getByText("LakeStudio", { exact: true }))
       .toBeVisible();
     await expect
       .element(screen.getByText("Enterprise Intelligence OS"))
@@ -162,14 +159,16 @@ describe("StudioSidebar", () => {
     await expect.element(screen.getByRole("tooltip")).not.toBeInTheDocument();
   });
 
-  it("renders the conversation as a two-line row with its relative date", async () => {
+  it("renders the conversation as a one-line row with its relative date in the tooltip", async () => {
     const screen = await renderSidebar({ threads: [thread()] });
 
-    await expect.element(screen.getByText("History")).toBeVisible();
-    await expect
-      .element(screen.getByText("What was total revenue?"))
-      .toBeVisible();
-    await expect.element(screen.getByText("now")).toBeVisible();
+    const recent = screen.getByRole("region", { name: "Recent chats" });
+    await expect.element(recent.getByText("Recent", { exact: true })).toBeVisible();
+    const title = screen.getByText("What was total revenue?");
+    await expect.element(title).toBeVisible();
+    expect((title.element() as HTMLElement).closest("li")!.getBoundingClientRect().height).toBe(26);
+    await userEvent.hover(title);
+    await expect.element(screen.getByRole("tooltip")).toHaveTextContent("What was total revenue? · now");
   });
 
   it("exposes rename and delete only when the host can manage threads", async () => {

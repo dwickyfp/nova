@@ -18,7 +18,7 @@ function Tabs({
 function TabsList({
   className,
   children,
-  indicatorVariant = 'pill',
+  indicatorVariant = 'underline',
   ref: forwardedRef,
   ...props
 }: React.ComponentProps<typeof TabsPrimitive.List> & {
@@ -109,8 +109,15 @@ function TabsList({
     <TabsPrimitive.List
       ref={listRef}
       data-slot='tabs-list'
+      data-variant={indicatorVariant}
       className={cn(
-        'relative isolate inline-flex h-9 w-fit items-center justify-center rounded-lg bg-muted p-0.75 text-muted-foreground',
+        // underline: LakeSpace Tab (SPEC.md › Tab): 32 high, 2 px ink underline,
+        // a bottom border/default line under the strip. pill: Segment (SPEC.md ›
+        // Segment): 22 high items on a muted track, the active one white with a
+        // 1 px soft shadow.
+        indicatorVariant === 'underline'
+          ? 'group/tabs relative isolate inline-flex h-8 w-fit items-stretch justify-start gap-[18px] border-b border-border text-ink-secondary'
+          : 'group/tabs relative isolate inline-flex h-[26px] w-fit items-center justify-center gap-0.5 rounded-md bg-muted p-0.5 text-ink-secondary',
         className
       )}
       {...props}
@@ -122,8 +129,8 @@ function TabsList({
           className={cn(
             'pointer-events-none absolute left-0 top-0 z-0 transition-[transform,width,height] duration-200 ease-out motion-reduce:transition-none',
             indicatorVariant === 'underline'
-              ? 'bg-brand'
-              : 'border border-transparent bg-background shadow-sm dark:border-input dark:bg-input/30'
+              ? 'bg-ink'
+              : 'bg-surface shadow-[0_1px_2px_rgba(24,24,27,0.08)]'
           )}
           style={{
             width: indicator.width,
@@ -146,7 +153,7 @@ function TabsTrigger({
     <TabsPrimitive.Trigger
       data-slot='tabs-trigger'
       className={cn(
-        "relative z-10 inline-flex h-[calc(100%-1px)] flex-1 items-center justify-center gap-1.5 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-medium whitespace-nowrap text-foreground transition-colors duration-200 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 dark:text-muted-foreground dark:data-[state=active]:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative z-10 inline-flex items-center justify-center gap-[5px] whitespace-nowrap bg-transparent text-ink-secondary transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 hover:text-foreground data-[state=active]:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 group-data-[variant=underline]/tabs:h-8 group-data-[variant=underline]/tabs:type-body group-data-[variant=underline]/tabs:data-[state=active]:type-body-medium group-data-[variant=pill]/tabs:h-[22px] group-data-[variant=pill]/tabs:rounded-sm group-data-[variant=pill]/tabs:px-2 group-data-[variant=pill]/tabs:type-caption group-data-[variant=pill]/tabs:data-[state=active]:type-caption-medium",
         className
       )}
       {...props}

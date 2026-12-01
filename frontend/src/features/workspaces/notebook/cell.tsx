@@ -15,6 +15,7 @@ import {
   Play,
   Square,
   Trash2,
+  MessageSquare,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/features/assistant/markdown";
@@ -185,9 +186,11 @@ function ToolbarButton({
   shortcut,
   disabled,
   onClick,
+  className,
   children,
 }: {
   label: string;
+  className?: string;
   shortcut?: string;
   disabled?: boolean;
   onClick: () => void;
@@ -195,9 +198,9 @@ function ToolbarButton({
 }) {
   return (
     <Button
-      size="icon"
+      size="icon-sm"
       variant="ghost"
-      className="size-7 text-muted-foreground hover:text-foreground"
+      className={className}
       aria-label={label}
       aria-keyshortcuts={shortcut === "Ctrl+Enter" ? "Control+Enter Meta+Enter" : undefined}
       title={shortcut ? `${label} (${shortcut})` : label}
@@ -253,9 +256,9 @@ export const NotebookCellView = memo(function NotebookCellView({
         if ((canRun || (!executable && canEdit)) && !running) onKey(cell.id, "run");
       }}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn("group/cell relative flex gap-1", isDragging && "z-20 opacity-60")}
+      className={cn("group/cell relative", isDragging && "z-20 opacity-60")}
     >
-      <div className="flex w-6 shrink-0 flex-col items-center pt-1.5">
+      <div className="absolute top-1.5 -left-7 flex w-6 flex-col items-center">
         <button
           ref={setActivatorNodeRef}
           type="button"
@@ -286,16 +289,24 @@ export const NotebookCellView = memo(function NotebookCellView({
           }}
           disabled={running || !canEdit}
           className={cn(
-            "flex size-6 cursor-grab items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 active:cursor-grabbing disabled:cursor-not-allowed group-hover/cell:opacity-100",
+            "flex size-6 cursor-grab items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 active:cursor-grabbing disabled:cursor-not-allowed group-hover/cell:opacity-100",
             active && "opacity-100",
           )}
         >
-          <GripVertical className="size-4" />
+          <GripVertical className="size-3.5" />
         </button>
       </div>
 
       <div
-        className="@container/cellbody relative min-w-0 flex-1 rounded-md border border-surface-border border-l-2 border-l-ring bg-card px-2 pb-2"
+        className={cn(
+          "@container/cellbody relative flex min-w-0 flex-col gap-1.5 rounded-lg border",
+          executable || editing ? "bg-surface px-2 pt-1.5 pb-2" : "px-3 py-1.5",
+          active
+            ? "border-lake ring-[3px] ring-lake/10"
+            : executable || editing
+              ? "border-border"
+              : "border-transparent hover:border-border",
+        )}
         onMouseDown={(event) => {
           // A press inside the editor keeps (or starts) editing; switching the
           // editor off and on again around the click made cells flicker and
@@ -308,13 +319,19 @@ export const NotebookCellView = memo(function NotebookCellView({
           }
         }}
       >
-        <div className="relative flex min-h-9 min-w-0 flex-wrap items-center gap-x-2">
+        <div
+          className={cn(
+            "relative flex min-h-[22px] min-w-0 flex-wrap items-center gap-x-1.5 px-0.5",
+            !executable && !editing && !active && "absolute top-1 right-1 z-10 opacity-0 group-hover/cell:opacity-100 focus-within:opacity-100",
+            !executable && !editing && active && "absolute top-1 right-1 z-10",
+          )}
+        >
           <Select
             value={cell.kind}
             disabled={!canEdit || running}
             onValueChange={(kind) => onKind(cell.id, kind as CellKind)}
           >
-            <SelectTrigger size="sm" aria-label="Cell type" className="h-7 shrink-0 border-0 bg-transparent px-1 text-xs shadow-none dark:bg-transparent dark:hover:bg-muted">
+            <SelectTrigger size="sm" aria-label="Cell type" className="h-5 shrink-0 gap-[3px] rounded-[5px] border-0 bg-transparent px-1 type-caption text-ink-secondary shadow-none hover:bg-muted dark:bg-transparent dark:hover:bg-muted [&_svg]:size-2.5">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -323,6 +340,20 @@ export const NotebookCellView = memo(function NotebookCellView({
               ))}
             </SelectContent>
           </Select>
+          {cell.kind === "sql" ? (
+            <>
+              <span className="type-caption text-muted-foreground">as</span>
+              <InlineField
+                value={cell.name}
+                label="Result name"
+                placeholder="name"
+                disabled={!canEdit}
+                valid={(draft) => draft === "" || RESULT_NAME.test(draft)}
+                onCommit={(name) => onName(cell.id, name)}
+                className="h-5 w-32 px-1 type-mono text-lake focus:text-foreground"
+              />
+            </>
+          ) : null}
           {onTitle && executable ? (
             <InlineField
               value={cell.title ?? null}
@@ -330,61 +361,62 @@ export const NotebookCellView = memo(function NotebookCellView({
               placeholder="Add a title"
               disabled={!canEdit}
               onCommit={(title) => onTitle(cell.id, title)}
-              className="order-3 h-7 w-full max-w-md basis-full px-1 text-xs text-muted-foreground focus:text-foreground @sm/cellbody:order-none @sm/cellbody:w-20 @sm/cellbody:flex-1 @sm/cellbody:basis-auto"
+              className="order-3 h-5 w-full max-w-md basis-full px-1 type-caption text-muted-foreground focus:text-foreground @sm/cellbody:order-none @sm/cellbody:w-20 @sm/cellbody:flex-1 @sm/cellbody:basis-auto"
             />
           ) : (
             <span className="flex-1" />
           )}
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-1">
             {executable ? (
               <span
                 className={cn(
-                  "font-mono text-xs tabular-nums",
-                  running ? "text-info-strong" : "text-muted-foreground",
+                  "type-caption tabular-nums",
+                  running ? "text-lake" : "text-disabled",
                 )}
                 aria-label={running ? "Running" : run?.executionCount ? `Execution ${run.executionCount}` : "Not run"}
               >
                 {gutterLabel(run)}
               </span>
             ) : null}
-            <span className="hidden max-w-64 truncate text-xs text-muted-foreground @lg/cellbody:block">
+            <span className="hidden max-w-64 truncate type-caption text-muted-foreground tabular-nums @lg/cellbody:block">
               {status}
             </span>
             {executable && run?.status === "failed" && !running ? (
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
                 onClick={() => onCommand(cell.id, "ask-neva")}
               >
-                Ask Neva
+                <MessageSquare />
+                Ask Astro
               </Button>
             ) : null}
             {executable ? (
               running ? (
                 <ToolbarButton label="Stop this cell" onClick={() => onCommand(cell.id, "stop")}>
-                  <Square className="size-3.5" />
+                  <Square />
                 </ToolbarButton>
               ) : (
                 <ToolbarButton
                   label="Run this cell"
+                  className={cn(!active && "opacity-0 group-hover/cell:opacity-100 focus-visible:opacity-100")}
                   shortcut="Ctrl+Enter"
                   disabled={!canRun}
                   onClick={() => onCommand(cell.id, "run")}
                 >
-                  <Play className="size-3.5" />
+                  <Play />
                 </ToolbarButton>
               )
             ) : null}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
-                  size="icon"
+                  size="icon-sm"
                   variant="ghost"
-                  className="size-7 text-muted-foreground hover:text-foreground"
+                  className={cn(!active && "opacity-0 group-hover/cell:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100")}
                   aria-label="Cell actions"
                 >
-                  <MoreHorizontal className="size-3.5" />
+                  <MoreHorizontal />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56">
@@ -446,9 +478,27 @@ export const NotebookCellView = memo(function NotebookCellView({
         </div>
 
         {status ? (
-          <p className="truncate pb-1 text-xs text-muted-foreground @lg/cellbody:hidden">{status}</p>
+          <p className="truncate px-0.5 type-caption text-muted-foreground @lg/cellbody:hidden">{status}</p>
         ) : null}
         {showEditor ? (
+          <div className="relative overflow-hidden rounded-md bg-subtle py-1">
+            {executable ? (
+              <span
+                aria-hidden
+                className={cn(
+                  "pointer-events-none absolute top-1 bottom-1 left-[33px] z-20 w-0.5",
+                  running
+                    ? "bg-lake"
+                    : stale && run
+                      ? "bg-border-strong"
+                      : run?.status === "succeeded"
+                        ? "bg-status-success"
+                        : run && ["failed", "timeout", "lost"].includes(run.status)
+                          ? "bg-status-danger"
+                          : "bg-transparent",
+                )}
+              />
+            ) : null}
           <CellEditor
             cellId={cell.id}
             kind={cell.kind}
@@ -459,12 +509,13 @@ export const NotebookCellView = memo(function NotebookCellView({
             onChange={(value) => onSource(cell.id, value)}
             onKey={(action) => onKey(cell.id, action)}
           />
+          </div>
         ) : (
           <div
             role="button"
             tabIndex={-1}
             aria-label="Edit Markdown cell"
-            className="cursor-text px-2 py-2 text-sm"
+            className="cursor-text type-body text-ink-secondary [&_h1]:type-title-page [&_h1]:text-foreground [&_h2]:type-title-section [&_h2]:text-foreground [&_h3]:type-body-medium [&_h3]:text-foreground"
             onDoubleClick={() => onSelect(cell.id, true)}
           >
             {cell.source.trim() ? (
@@ -475,43 +526,29 @@ export const NotebookCellView = memo(function NotebookCellView({
           </div>
         )}
 
-        {cell.kind === "sql" ? (
-          <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-2 px-2 font-mono text-xs text-muted-foreground">
-            <span aria-hidden>→</span>
-            <InlineField
-              value={cell.name}
-              label="Result name"
-              placeholder="name"
+        {cell.kind === "sql" && cell.engine === "nova" ? (
+          <div className="flex min-h-5 min-w-0 items-center gap-2 px-1 type-caption text-muted-foreground">
+            <span className="truncate">Runs in LakeSpace</span>
+            <button
+              type="button"
               disabled={!canEdit}
-              valid={(draft) => draft === "" || RESULT_NAME.test(draft)}
-              onCommit={(name) => onName(cell.id, name)}
-              className="h-6 w-40 px-1 font-mono text-xs text-muted-foreground focus:text-foreground"
-            />
-            {cell.engine === "nova" ? (
-              <span className="flex min-w-0 items-center gap-2 font-sans">
-                <span className="truncate">Runs in Nova</span>
-                <button
-                  type="button"
-                  disabled={!canEdit}
-                  className="shrink-0 rounded text-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                  onClick={() => onEngine(cell.id, "duckdb")}
-                >
-                  Run in DuckDB
-                </button>
-              </span>
-            ) : null}
+              className="shrink-0 rounded-xs text-lake underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => onEngine(cell.id, "duckdb")}
+            >
+              Run in DuckDB
+            </button>
           </div>
         ) : null}
 
         {executable && run && run.outputs.length > 0 ? (
-          <div className={cn("px-2 pt-2", stale && "opacity-70")}>
+          <div className={cn("px-1 pt-1", stale && "opacity-70")}>
             <CellOutputs
               outputs={run.outputs}
               tableActions={tableActions ? (output) => tableActions(cell, output) : undefined}
             />
           </div>
         ) : executable && run?.outputsPending ? (
-          <p className="pt-2 text-xs text-muted-foreground">
+          <p className="px-1 type-caption text-muted-foreground">
             The last output is large; run the cell to see it again
           </p>
         ) : null}

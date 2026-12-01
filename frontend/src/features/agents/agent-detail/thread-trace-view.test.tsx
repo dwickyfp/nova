@@ -188,11 +188,14 @@ describe("ThreadTraceView", () => {
     });
     const screen = await render(
       <QueryClientProvider client={client}>
-        <ThreadTraceView
-          agentId="agent-1"
-          threadId="thread-1"
-          onClose={() => {}}
-        />
+        {/* The Observability tab gives the trace a bounded, full-height region. */}
+        <div className="flex h-screen flex-col">
+          <ThreadTraceView
+            agentId="agent-1"
+            threadId="thread-1"
+            onClose={() => {}}
+          />
+        </div>
       </QueryClientProvider>,
     );
 
@@ -406,11 +409,14 @@ describe("ThreadTraceView", () => {
       });
       const screen = await render(
         <QueryClientProvider client={client}>
-          <ThreadTraceView
-            agentId="agent-1"
-            threadId="thread-1"
-            onClose={() => {}}
-          />
+          {/* The Observability tab gives the trace a bounded, full-height region. */}
+          <div className="flex h-screen flex-col">
+            <ThreadTraceView
+              agentId="agent-1"
+              threadId="thread-1"
+              onClose={() => {}}
+            />
+          </div>
         </QueryClientProvider>,
       );
       await expect
@@ -470,7 +476,10 @@ describe("ThreadTraceView", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const screen = await render(
       <QueryClientProvider client={client}>
-        <ThreadTraceView agentId="agent-1" threadId="thread-1" onClose={() => {}} />
+        {/* The Observability tab gives the trace a bounded, full-height region. */}
+        <div className="flex h-screen flex-col">
+          <ThreadTraceView agentId="agent-1" threadId="thread-1" onClose={() => {}} />
+        </div>
       </QueryClientProvider>,
     );
     const row = (name: string) =>

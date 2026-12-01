@@ -153,7 +153,7 @@ function ChartBody({ element, widget, props }: { element: PageElement; widget: C
     download={download} canImage={shown ? hasImage(shown) : false}
     drill={active.length ? { back: () => setSteps(active.slice(0, -1)), reset: () => setSteps([]), depth: active.length } : undefined}>
     {chart.isPending ? <div aria-busy='true' className='min-h-0 flex-1 motion-safe:animate-pulse rounded bg-muted/60' />
-      : chart.isError || !shown ? <p role='alert' className='m-auto text-sm text-muted-foreground'>This chart is unavailable with your current role.</p>
+      : chart.isError || !shown ? <p role='alert' className='m-auto type-body text-muted-foreground'>This chart is unavailable with your current role.</p>
         : <div ref={place} className='relative flex min-h-0 flex-1 flex-col'>
           {near ? <NativeChart chart={shown} draft={props.draft} context={context}
             selectedLabel={active.length ? null : props.selectedValueFor?.(widget) ?? null}
@@ -165,7 +165,7 @@ function ChartBody({ element, widget, props }: { element: PageElement; widget: C
                 style={{ left: pending.anchor?.x ?? 16, top: pending.anchor?.y ?? 16 }} />
             </DropdownMenuTrigger>
             <DropdownMenuContent align='start' className='w-64'>
-              <DropdownMenuLabel className='truncate text-xs font-normal text-muted-foreground'>{pending.label}</DropdownMenuLabel>
+              <DropdownMenuLabel className='truncate type-caption text-muted-foreground'>{pending.label}</DropdownMenuLabel>
               {!active.length && effective && <DropdownMenuItem onSelect={() => props.onSelectValue(widget, effective, pending)}>
                 <Filter />Filter the dashboard to this
               </DropdownMenuItem>}
@@ -199,21 +199,21 @@ function WidgetFrame({ element, widget, title, props, chart, download, canImage 
   // still shows its words while you edit.
   const header = Boolean(title || drill)
   const actions = (className: string) => <div className={className}>
-    {props.onAskNeva && <Button variant='ghost' size='icon' className='size-7' aria-label={`Ask the assistant about ${title || 'this widget'}`}
-      onClick={event => { event.stopPropagation(); props.onAskNeva?.(widget, chart) }}><Sparkles className='size-4' /></Button>}
+    {props.onAskNeva && <Button variant='ghost' size='icon-sm' aria-label={`Ask Astro about ${title || 'this widget'}`}
+      onClick={event => { event.stopPropagation(); props.onAskNeva?.(widget, chart) }}><Sparkles className='size-3.5' /></Button>}
     {download && <DropdownMenu>
-      <DropdownMenuTrigger asChild><Button variant='ghost' size='icon' className='size-7' aria-label={`Download ${title || 'chart'}`}
-        onClick={event => event.stopPropagation()}><Download className='size-4' /></Button></DropdownMenuTrigger>
+      <DropdownMenuTrigger asChild><Button variant='ghost' size='icon-sm' aria-label={`Download ${title || 'chart'}`}
+        onClick={event => event.stopPropagation()}><Download className='size-3.5' /></Button></DropdownMenuTrigger>
       <DropdownMenuContent align='end'>
-        <DropdownMenuLabel className='text-xs font-normal text-muted-foreground'>Download</DropdownMenuLabel>
+        <DropdownMenuLabel className='type-caption text-muted-foreground'>Download</DropdownMenuLabel>
         {canImage && <DropdownMenuItem onSelect={() => root.current && download('png', root.current)}><ImageIcon />Image (PNG)</DropdownMenuItem>}
         <DropdownMenuItem onSelect={() => root.current && download('csv', root.current)}><FileText />Data (CSV)</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => root.current && download('xlsx', root.current)}><FileSpreadsheet />Data (Excel)</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>}
     {props.editing && <DropdownMenu>
-      <DropdownMenuTrigger asChild><Button variant='ghost' size='icon' className='size-7' aria-label={`${title || 'Widget'} actions`}
-        onClick={event => event.stopPropagation()}><MoreHorizontal className='size-4' /></Button></DropdownMenuTrigger>
+      <DropdownMenuTrigger asChild><Button variant='ghost' size='icon-sm' aria-label={`${title || 'Widget'} actions`}
+        onClick={event => event.stopPropagation()}><MoreHorizontal className='size-3.5' /></Button></DropdownMenuTrigger>
       <DropdownMenuContent align='end'>
         {widget.kind === 'chart' && chart && <DropdownMenuItem onSelect={() => props.onEditChart(widget, chart)}><Pencil />Edit chart</DropdownMenuItem>}
         {widget.kind === 'chart' && chart && props.onEditLink && <DropdownMenuItem onSelect={() => props.onEditLink?.(widget, chart)}><Link2 />Link to a dashboard…</DropdownMenuItem>}
@@ -225,27 +225,27 @@ function WidgetFrame({ element, widget, title, props, chart, download, canImage 
   </div>
   return <div ref={root} data-element-body='' className={cn('relative flex size-full flex-col overflow-hidden',
     highlighted && 'ring-2 ring-brand/60 motion-safe:transition-shadow')} style={boxStyle(element.style)}>
-    {header && <div className='flex h-7 shrink-0 items-center justify-between gap-2'>
+    {header && <div className='flex h-[26px] shrink-0 items-center justify-between gap-2'>
       <div className='flex min-w-0 items-center gap-1'>
-        {drill && <Button variant='ghost' size='icon' className='-ml-1 size-7 shrink-0' aria-label='Back up one level'
+        {drill && <Button variant='ghost' size='icon-sm' className='-ms-1 shrink-0' aria-label='Back up one level'
           onClick={event => { event.stopPropagation(); drill.back() }}><ArrowLeft className='size-4' /></Button>}
-        <h3 className='min-w-0 truncate text-sm font-medium' title={title}>{title}</h3>
-        {drill && drill.depth > 1 && <Button variant='link' size='sm' className='h-7 shrink-0 px-1 text-xs text-muted-foreground'
+        <h3 className='min-w-0 truncate type-body-medium text-foreground' title={title}>{title}</h3>
+        {drill && drill.depth > 1 && <Button variant='link' size='sm' className='h-[22px] shrink-0 px-1 type-caption text-muted-foreground'
           onClick={event => { event.stopPropagation(); drill.reset() }}>Reset</Button>}
       </div>
-      {actions(cn('flex shrink-0 items-center gap-0.5', !props.editing && 'opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100'))}
+      {actions(cn('flex h-[26px] shrink-0 items-center gap-0.5 rounded-sm border border-transparent px-0.5', !props.editing && 'opacity-0 group-hover/widget:border-border group-hover/widget:bg-surface focus-within:border-border focus-within:opacity-100 group-hover/widget:opacity-100'))}
     </div>}
-    {!header && props.editing && actions('absolute top-1 right-1 z-10 flex items-center gap-0.5 rounded-md bg-card opacity-0 shadow-sm focus-within:opacity-100 group-hover/widget:opacity-100 group-data-selected/widget:opacity-100')}
+    {!header && props.editing && actions('absolute top-1 right-1 z-10 flex h-[26px] items-center gap-0.5 rounded-sm border border-border bg-surface px-0.5 opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100 group-data-selected/widget:opacity-100')}
     <div className='flex min-h-0 flex-1 flex-col'>{children}</div>
-    {highlighted && <span role='status' className='pointer-events-none absolute top-1 right-1 flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-xs text-brand-foreground motion-safe:animate-in motion-safe:fade-in'>
-      <Sparkles className='size-3' aria-hidden />Changed by the assistant
+    {highlighted && <span role='status' className='pointer-events-none absolute top-1 right-1 flex items-center gap-1 rounded-full bg-primary px-2 py-0.5 type-caption text-primary-foreground motion-safe:animate-in motion-safe:fade-in'>
+      <Sparkles className='size-3' aria-hidden />Changed by Astro
     </span>}
   </div>
 }
 
 const TEXT_ROLE: Record<NonNullable<TextElement['role']>, string> = {
-  title: 'type-display-small', heading: 'text-lg font-medium',
-  body: 'text-sm text-muted-foreground', caption: 'text-xs text-muted-foreground',
+  title: 'type-display-small', heading: 'type-title-page',
+  body: 'type-body text-muted-foreground', caption: 'type-caption text-muted-foreground',
 }
 
 function Runs({ text }: { text: RichText | undefined }) {
@@ -489,7 +489,7 @@ const ElementView = memo(function ElementView({ element, origin, props, gesture,
         </div>
       }
       case 'annotation':
-        return <div className='size-full overflow-hidden border border-dashed border-muted-foreground/60 text-xs text-muted-foreground' style={boxStyle({ ...element.style, stroke: null })}>
+        return <div className='size-full overflow-hidden border border-dashed border-muted-foreground/60 type-caption text-muted-foreground' style={boxStyle({ ...element.style, stroke: null })}>
           <Runs text={element.text} />
         </div>
       default:
@@ -929,25 +929,25 @@ export function DashboardCanvas(props: CanvasProps) {
   const columns = props.editing && !phone && (page.canvas?.grid?.show ?? true) ? columnEdges(grid, width) : null
 
   return <DragContext.Provider value={drag}><FrameContext.Provider value={frame}>
-    <div ref={scroller} data-canvas-scroll='' className={cn('min-h-0 flex-1 p-2.5', scrolls || phone ? 'overflow-y-auto' : 'overflow-auto')}
+    <div ref={scroller} data-canvas-scroll='' className={cn('min-h-0 flex-1 bg-muted p-4', scrolls || phone ? 'overflow-y-auto' : 'overflow-auto')}
       onClick={() => {
         if (suppressClick.current) { suppressClick.current = false; return }
         if (props.editing) { props.onSelect([]); setScope(null) }
       }}>
-      {props.editing && phone && <p role='status' className='m-1.5 rounded-md border border-dashed p-2 text-xs text-muted-foreground'>
+      {props.editing && phone && <p role='status' className='m-1.5 rounded-md border border-dashed p-2 type-caption text-muted-foreground'>
         Widen the window to move or resize items. A phone shows this page as one column, in reading order.
       </p>}
       {!elements.length && !spacers.length && <div className='m-1.5 flex flex-col items-center gap-2 rounded-lg border border-dashed px-6 py-12 text-center'>
-        <p className='text-sm font-medium'>This page is empty</p>
-        <p className='max-w-sm text-sm text-muted-foreground'>{props.editing ? 'Add a chart, KPI or text from the toolbar, or ask the assistant to build one for you.' : 'Nothing has been added to this page yet.'}</p>
+        <p className='type-body-medium text-foreground'>This page is empty</p>
+        <p className='max-w-sm type-body text-muted-foreground'>{props.editing ? 'Add a chart, KPI or text from the toolbar, or ask Astro to build one for you.' : 'Nothing has been added to this page yet.'}</p>
       </div>}
       {phone
         ? <div ref={host} role='group' aria-label={`${page.title} canvas`} data-mode={props.editing ? 'edit' : 'view'} data-layout='phone'
-          className='nova-dataviz-canvas flex flex-col gap-3 p-1.5'>
+          className='nova-dataviz-canvas light flex flex-col gap-3 bg-background p-1.5 text-foreground'>
           {mobileOrder(page).map(element => <ElementView key={element.element_id} element={element} origin={ORIGIN}
             props={props} gesture={gesture} parent={null} z={1} live={null} boxes={element.kind === 'group' ? boxes : null} />)}
         </div>
-        : <div data-canvas-frame='' className={cn('relative isolate mx-auto shrink-0', !scrolls && 'rounded-sm ring-1 ring-surface-border')}
+        : <div data-canvas-frame='' className={cn('light relative isolate mx-auto shrink-0 bg-background text-foreground', !scrolls && 'rounded-sm ring-1 ring-surface-border')}
           style={{ width: width * scale, height: logicalHeight * scale, background: fillCss(page.canvas?.background) }}
           onPointerDown={props.editing ? startMarquee : undefined}
           onDragOver={dropping ? onDragOver : undefined} onDrop={dropping ? onDrop : undefined}

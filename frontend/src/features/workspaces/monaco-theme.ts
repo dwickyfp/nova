@@ -36,6 +36,31 @@ function syntaxRules(read: (name: string) => string): Rule[] {
 }
 
 /**
+ * Editor chrome from the LakeSpace roles: line numbers in text/disabled (the
+ * current one in text/secondary), and the suggest, hover and find widgets as
+ * floating layers (bg/surface, border/default, the selected row bg/selected).
+ */
+function chromeColors(mode: 'light' | 'dark'): Record<string, string> {
+  return {
+    'editorLineNumber.foreground': readModeToken('--text-disabled', mode, '#A1A1AA'),
+    'editorLineNumber.activeForeground': readModeToken('--text-secondary', mode, '#52525B'),
+    'editor.lineHighlightBorder': readModeToken('--accent', mode, '#EAF1FC'),
+    'editorWidget.background': readModeToken('--popover', mode, '#FFFFFF'),
+    'editorWidget.border': readModeToken('--border-default', mode, '#E8E8EB'),
+    'editorSuggestWidget.background': readModeToken('--popover', mode, '#FFFFFF'),
+    'editorSuggestWidget.border': readModeToken('--border-default', mode, '#E8E8EB'),
+    'editorSuggestWidget.foreground': readModeToken('--foreground', mode, '#18181B'),
+    'editorSuggestWidget.selectedBackground': readModeToken('--bg-selected', mode, '#EAF1FC'),
+    'editorSuggestWidget.selectedForeground': readModeToken('--foreground', mode, '#18181B'),
+    'editorSuggestWidget.highlightForeground': readModeToken('--accent-lake', mode, '#1A66CC'),
+    'editorSuggestWidget.focusHighlightForeground': readModeToken('--accent-lake', mode, '#1A66CC'),
+    'editorHoverWidget.background': readModeToken('--popover', mode, '#FFFFFF'),
+    'editorHoverWidget.border': readModeToken('--border-default', mode, '#E8E8EB'),
+    'list.hoverBackground': readModeToken('--bg-muted', mode, '#F3F3F5'),
+  }
+}
+
+/**
  * Registers the two Nova SQL themes on a Monaco namespace and selects one.
  *
  * Shared by the worksheet editor and the read-only version preview so a
@@ -61,6 +86,7 @@ export function applyNovaSqlTheme(monaco: Monaco, dark: boolean) {
       'editor.lineHighlightBackground': readModeToken('--accent', 'light', '#EAF1FC'),
       'editor.selectionBackground': readModeToken('--editor-selection', 'light', '#cfe0f1'),
       'editorCursor.foreground': readModeToken('--brand', 'light', '#2f6fb0'),
+      ...chromeColors('light'),
     },
   })
   monaco.editor.defineTheme('nova-dark', {
@@ -73,6 +99,7 @@ export function applyNovaSqlTheme(monaco: Monaco, dark: boolean) {
       'editor.lineHighlightBackground': readModeToken('--accent', 'dark', '#13233D'),
       'editor.selectionBackground': readModeToken('--editor-selection', 'dark', '#24405f'),
       'editorCursor.foreground': readModeToken('--brand', 'dark', '#6aa5e0'),
+      ...chromeColors('dark'),
     },
   })
   monaco.editor.setTheme(dark ? 'nova-dark' : 'nova-light')
@@ -104,8 +131,8 @@ export function applyNovaCellTheme(monaco: Monaco, dark: boolean): string {
       'editorGutter.background': clear,
       'editor.lineHighlightBackground': clear,
       'editor.lineHighlightBorder': clear,
-      'editorLineNumber.foreground': readToken('--muted-foreground', '#6b7685'),
-      'editorLineNumber.activeForeground': readToken('--foreground', '#2c3e50'),
+      'editorLineNumber.foreground': readToken('--text-disabled', '#9aa1ab'),
+      'editorLineNumber.activeForeground': readToken('--text-secondary', '#4b5563'),
       'editor.foreground': readToken('--foreground', '#2c3e50'),
     },
   })

@@ -183,81 +183,88 @@ describe("TaskDetail", () => {
     await expect.element(failedNode).not.toHaveTextContent("id_load");
   });
 
-  it("keeps the SQL modal open when a node run state refreshes", async () => {
+  it("keeps the step SQL open when a node run state refreshes", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     totalRuns = 0;
     const screen = await renderDetail(client);
     await userEvent.click(screen.getByText("extract", { exact: true }));
-    await userEvent.click(
-      screen.getByRole("button", { name: "View SQL for extract" }),
-    );
-    const sql = page
-      .getByRole("dialog")
-      .getByText("INSERT INTO extract_target SELECT * FROM source_table");
+    const sql = screen.getByLabelText("Task SQL syntax highlighted code");
     await expect.element(sql).toBeVisible();
+    await expect.element(sql).toHaveTextContent(/INSERT INTO\s+extract_target/);
+    await expect.element(sql).toHaveTextContent(/FROM\s+source_table/);
     client.setQueryData(["task-orchestration", "graph", detail.graph_id], {
       ...detail,
       nodes: detail.nodes.map((node) => ({ ...node, last_state: "running" })),
     });
     await expect
-      .element(screen.getByText("running", { exact: true }).first())
+      .element(screen.getByText("SQL · Running").first())
       .toBeVisible();
     await expect.element(sql).toBeVisible();
-    await userEvent.keyboard("{Escape}");
+    await expect.element(sql).toHaveTextContent(/extract_target/);
   });
 
   it.each([1280, 320])(
-    "shows the selected node SQL in a modal at %ipx",
+    "shows the selected step SQL in the inspector at %ipx",
     async (width) => {
       await page.viewport(width, 800);
       totalRuns = 0;
       const screen = await renderDetail();
+      await expect.element(screen.getByText("extract")).toBeInTheDocument();
       await expect
-        .element(screen.getByRole("button", { name: /View SQL/ }))
+        .element(screen.getByRole("complementary", { name: /^Step / }))
         .not.toBeInTheDocument();
       await userEvent.click(screen.getByText("extract", { exact: true }));
-      const sqlButton = screen.getByRole("button", {
-        name: "View SQL for extract",
+      const inspector = screen.getByRole("complementary", {
+        name: "Step extract",
       });
-      await expect.element(sqlButton).toBeVisible();
-      const pane = screen.container
-        .querySelector(".react-flow")!
-        .getBoundingClientRect();
-      expect(sqlButton.element().getBoundingClientRect().right).toBeGreaterThan(
-        pane.left + pane.width / 2,
-      );
-      await userEvent.click(sqlButton);
+      await expect.element(inspector).toBeVisible();
+      const bounds = inspector.element().getBoundingClientRect();
+      expect(bounds.left).toBeGreaterThanOrEqual(0);
+      expect(bounds.right).toBeLessThanOrEqual(width);
+      if (width >= 1024) {
+        // Beside the canvas on a wide screen, not over it.
+        const pane = screen.container
+          .querySelector(".react-flow")!
+          .getBoundingClientRect();
+        expect(bounds.left).toBeGreaterThanOrEqual(pane.right - 1);
+      }
       await expect
-        .element(
-          page
-            .getByRole("dialog", { name: "Task SQL" })
-            .getByText("INSERT INTO extract_target SELECT * FROM source_table"),
-        )
-        .toBeVisible();
-      await userEvent.keyboard("{Escape}");
-      await userEvent.click(screen.getByText("load", { exact: true }));
+        .element(inspector.getByLabelText("Task SQL syntax highlighted code"))
+        .toHaveTextContent(/INSERT INTO\s+extract_target/);
       await userEvent.click(
-        screen.getByRole("button", { name: "View SQL for load" }),
+        inspector.getByRole("button", { name: "Close step" }),
       );
+      await expect.element(inspector).not.toBeInTheDocument();
+      await userEvent.click(screen.getByText("load", { exact: true }));
+      const load = screen.getByRole("complementary", { name: "Step load" });
       await expect
-        .element(
-          page
-            .getByRole("dialog")
-            .getByText("INSERT INTO load_target SELECT * FROM source_table"),
-        )
-        .toBeVisible();
-      await vi.waitFor(() => {
-        expect(
-          getComputedStyle(page.getByRole("dialog").element()).opacity,
-        ).toBe("1");
-      });
+        .element(load.getByLabelText("Task SQL syntax highlighted code"))
+        .toHaveTextContent(/INSERT INTO\s+load_target/);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
       await page.screenshot();
-      await userEvent.keyboard("{Escape}");
       await page.viewport(1280, 800);
     },
   );
+
+  it("shows what the selected step did in its latest run", async () => {
+    totalRuns = 2;
+    const screen = await renderDetail();
+    await userEvent.click(screen.getByText("load", { exact: true }));
+    const inspector = screen.getByRole("complementary", { name: "Step load" });
+    await userEvent.click(inspector.getByRole("tab", { name: "Runs" }));
+    await expect
+      .element(
+        inspector
+          .getByRole("alert")
+          .getByText("INSERT failed: target table does not exist"),
+      )
+      .toBeVisible();
+    await userEvent.click(inspector.getByRole("tab", { name: "Settings" }));
+    await expect.element(inspector.getByText("Manual")).toBeVisible();
+    await expect.element(inspector.getByText("alice")).toBeVisible();
+  });
 
   it("opens an error directly from a failed run in history", async () => {
     totalRuns = 2;

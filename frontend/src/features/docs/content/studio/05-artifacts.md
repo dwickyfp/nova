@@ -15,7 +15,7 @@ the numbers are current and show only the rows your role may read.
 
 ## Open a dashboard
 
-1. In Studio's left rail, click **Artifacts**.
+1. In LakeStudio's left sidebar, click **Dashboards**.
 2. Use **Search dashboards** to narrow the list. Each card shows the workspace,
    whether you can edit it, when it last changed, and **Published** or
    **Draft**.
@@ -27,4 +27,4 @@ see [Build a native dashboard](/docs/dataviz/native-dashboards).
 ## Limits
 
 - Charts and dashboards saved by the earlier BI tool are no longer available.
-  Rebuild them as native dashboards, or ask the Dataviz assistant to build one.
+  Rebuild them as native dashboards, or ask Astro on a dashboard to build one.

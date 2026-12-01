@@ -1,7 +1,4 @@
-import {
-  Box,
-  ChevronRight,
-} from 'lucide-react'
+import { Box, ChevronRight, Cloud, Code, Copy, Eye, MessageSquare, SquareTerminal } from 'lucide-react'
 import {
   Collapsible,
   CollapsibleContent,
@@ -11,12 +8,17 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
-import { SidebarMenuItem, SidebarMenuSub } from '@/components/ui/sidebar'
 import { cn } from '@/lib/utils'
-import { EMPTY_LABEL, getNodeIcon, LOADING_LABEL } from './helpers'
+import { compactCount, EMPTY_LABEL, getNodeIcon, LOADING_LABEL, qualifiedNameOf } from './helpers'
 import type { ExplorerNode } from './types'
+
+/** What the right-click menu of a table, view or materialized view does (04f). */
+export type ObjectAction = 'query' | 'preview' | 'ask' | 'copy-name' | 'copy-ddl'
+
+const RELATION_TYPES = new Set(['table', 'view', 'materialized_view'])
 
 export type TreeNodeRowProps = {
   node: ExplorerNode
@@ -25,8 +27,14 @@ export type TreeNodeRowProps = {
   onToggle: (id: string) => void
   onSelect: (id: string) => void
   onCreateStage?: (database: string) => void
+  /** Right-click actions on a relation; without it the row has no menu. */
+  onObjectAction?: (node: ExplorerNode, action: ObjectAction) => void
   /** Active search term; the matching slice of the label is highlighted. */
   searchQuery?: string
+  /** Nesting level: each level indents the row 14 px (design kit `tree`). */
+  depth?: number
+  /** Text on the right of a catalog row, e.g. the source it reads. */
+  catalogLabels?: Map<string, string>
 }
 
 // Highlights the slice of a label that matches the active search, so the eye
@@ -58,7 +66,7 @@ export function HighlightedLabel({
     parts.push(
       <mark
         key={`${matchIndex}-${matchEnd}`}
-        className='rounded-sm bg-search-highlight px-0.5 font-medium text-search-highlight-foreground'
+        className='rounded-xs bg-search-highlight px-0.5 text-search-highlight-foreground'
       >
         {label.slice(matchIndex, matchEnd)}
       </mark>,
@@ -69,6 +77,20 @@ export function HighlightedLabel({
   return <>{parts}</>
 }
 
+/** The figure on the right of a row: a group's count, a table's rows, a catalog's source. */
+function rightLabel(node: ExplorerNode, catalogLabels?: Map<string, string>): string | null {
+  if (node.type === 'catalog') return catalogLabels?.get(node.id) ?? null
+  if (node.type === 'group') return node.metadata.find((m) => m.label === 'Count')?.value ?? null
+  const rows = node.metadata.find((m) => m.label === 'Rows')?.value
+  return rows !== undefined && rows !== '' ? compactCount(Number(rows)) : null
+}
+
+// SPEC tree row (design kit `tree`): 24 high, radius 6, padding 0 8 0 6+14·depth,
+// gap 6, 12 px chevron, 14 px icon, Body label in text/secondary, Caption count
+// on the right. The selected row is bg/selected with a Body/Medium label.
+const rowClass =
+  'flex h-6 w-full min-w-0 items-center gap-1.5 rounded-sm pr-2 text-left type-body text-ink-secondary transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
 export function TreeNodeRow({
   node,
   expandedIds,
@@ -76,23 +98,45 @@ export function TreeNodeRow({
   onToggle,
   onSelect,
   onCreateStage,
+  onObjectAction,
   searchQuery,
+  depth = 0,
+  catalogLabels,
 }: TreeNodeRowProps) {
   const hasChildren = Boolean(node.children?.length)
   const isExpanded = expandedIds.has(node.id)
   const isSelected = selectedId === node.id
-  const Icon = getNodeIcon(node.type)
+  const Icon =
+    node.type === 'catalog' && catalogLabels?.get(node.id) === 'Snowflake'
+      ? Cloud
+      : getNodeIcon(node.type === 'group' && node.kind ? node.kind : node.type)
+  const indent = { paddingLeft: 6 + depth * 14 }
+  const right = rightLabel(node, catalogLabels)
+  const count = node.type === 'group' ? Number(right) : NaN
 
   // Placeholder rows: an empty group, or a database still loading
   if (node.label === EMPTY_LABEL || node.label === LOADING_LABEL) {
     return (
-      <SidebarMenuItem key={node.id}>
-        <div className='flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground'>
-          <span className='ml-4'>{node.label}</span>
-        </div>
-      </SidebarMenuItem>
+      <li className='flex h-6 items-center type-caption text-muted-foreground' style={{ paddingLeft: 6 + depth * 14 + 18 }}>
+        {node.label === EMPTY_LABEL ? 'None yet' : 'Loading…'}
+      </li>
     )
   }
+
+  const label = (
+    <span
+      className={cn(
+        'min-w-0 flex-1 truncate',
+        isSelected && 'type-body-medium text-foreground',
+        count === 0 && !isSelected && 'text-muted-foreground',
+      )}
+    >
+      <HighlightedLabel label={node.label} query={searchQuery} />
+    </span>
+  )
+  const figure = right ? (
+    <span className='shrink-0 type-caption text-muted-foreground tabular-nums'>{right}</span>
+  ) : null
 
   if (hasChildren) {
     const isStagesGroup = node.label === 'Stages' && node.type === 'group'
@@ -105,35 +149,33 @@ export function TreeNodeRow({
           onToggle(node.id)
           onSelect(node.id)
         }}
+        asChild
       >
-        <SidebarMenuItem className='min-w-0'>
+        <li className='min-w-0'>
           <CollapsibleTrigger asChild>
             <button
               type='button'
-              className={cn(
-                'flex min-w-0 w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted',
-                isSelected && 'bg-brand/10 font-medium text-brand dark:text-foreground',
-              )}
+              aria-current={isSelected ? 'true' : undefined}
+              className={cn(rowClass, isSelected && 'bg-selected hover:bg-selected')}
+              style={indent}
             >
               <ChevronRight
+                aria-hidden='true'
                 className={cn(
-                  'size-4 shrink-0 transition-transform duration-200',
+                  'size-3 shrink-0 text-muted-foreground transition-transform duration-200',
                   isExpanded && 'rotate-90',
                 )}
               />
               <Icon
-                className={cn(
-                  'size-4 shrink-0',
-                  isSelected ? 'text-brand dark:text-foreground' : 'text-muted-foreground',
-                )}
+                aria-hidden='true'
+                className={cn('size-3.5 shrink-0', isExpanded || isSelected ? 'text-ink-secondary' : 'text-muted-foreground')}
               />
-              <span className='flex-1 min-w-0 truncate text-left'>
-                <HighlightedLabel label={node.label} query={searchQuery} />
-              </span>
+              {label}
+              {figure}
             </button>
           </CollapsibleTrigger>
           <CollapsibleContent className='CollapsibleContent'>
-            <SidebarMenuSub>
+            <ul className='mt-px flex flex-col gap-px'>
               {node.children?.map((child) => (
                 <TreeNodeRow
                   key={child.id}
@@ -143,25 +185,26 @@ export function TreeNodeRow({
                   onToggle={onToggle}
                   onSelect={onSelect}
                   onCreateStage={onCreateStage}
+                  onObjectAction={onObjectAction}
                   searchQuery={searchQuery}
+                  depth={depth + 1}
+                  catalogLabels={catalogLabels}
                 />
               ))}
-            </SidebarMenuSub>
+            </ul>
           </CollapsibleContent>
-        </SidebarMenuItem>
+        </li>
       </Collapsible>
     )
 
     if (isStagesGroup && node.database && onCreateStage) {
       return (
         <ContextMenu>
-          <ContextMenuTrigger asChild>
-            <div>{collapsibleContent}</div>
-          </ContextMenuTrigger>
+          <ContextMenuTrigger asChild>{collapsibleContent}</ContextMenuTrigger>
           <ContextMenuContent>
             <ContextMenuItem onClick={() => onCreateStage(node.database!)}>
-              <Box className='mr-2 h-4 w-4' />
-              Create Stage
+              <Box />
+              Create stage
             </ContextMenuItem>
           </ContextMenuContent>
         </ContextMenu>
@@ -171,29 +214,59 @@ export function TreeNodeRow({
     return collapsibleContent
   }
 
-  return (
-    <SidebarMenuItem key={node.id} className='min-w-0'>
-      <button
-        type='button'
-        className={cn(
-          'flex min-w-0 w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted',
-          isSelected && 'bg-brand/10 font-medium text-brand dark:text-foreground',
-        )}
-        onClick={() => onSelect(node.id)}
-      >
-        <span className='flex h-4 w-4 shrink-0 items-center justify-center'>
-          <span className='h-1.5 w-1.5 rounded-full bg-border' />
-        </span>
-        <Icon
-          className={cn(
-            'size-4 shrink-0',
-            isSelected ? 'text-brand dark:text-foreground' : 'text-muted-foreground',
-          )}
-        />
-        <span className='flex-1 min-w-0 truncate text-left'>
-          <HighlightedLabel label={node.label} query={searchQuery} />
-        </span>
-      </button>
-    </SidebarMenuItem>
+  const leaf = (
+    <button
+      type='button'
+      aria-current={isSelected ? 'true' : undefined}
+      className={cn(
+        rowClass,
+        isSelected && 'bg-selected hover:bg-selected',
+        // The row a menu was opened from keeps a lake outline (04f).
+        'data-[state=open]:ring-[1.5px] data-[state=open]:ring-lake data-[state=open]:ring-inset',
+      )}
+      style={indent}
+      onClick={() => onSelect(node.id)}
+    >
+      <span aria-hidden='true' className='size-3 shrink-0' />
+      {label}
+      {figure}
+    </button>
   )
+
+  if (onObjectAction && RELATION_TYPES.has(node.type) && qualifiedNameOf(node)) {
+    return (
+      <li className='min-w-0'>
+        <ContextMenu>
+          <ContextMenuTrigger asChild>{leaf}</ContextMenuTrigger>
+          <ContextMenuContent className='w-[230px]'>
+            <ContextMenuItem onSelect={() => onObjectAction(node, 'query')}>
+              <SquareTerminal />
+              New query on {node.label}
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => onObjectAction(node, 'preview')}>
+              <Eye />
+              Preview data
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => onObjectAction(node, 'ask')}>
+              <MessageSquare />
+              Ask Astro about {node.label}
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={() => onObjectAction(node, 'copy-name')}>
+              <Copy />
+              Copy name
+            </ContextMenuItem>
+            {node.type === 'table' ? (
+              <ContextMenuItem onSelect={() => onObjectAction(node, 'copy-ddl')}>
+                <Code />
+                Copy CREATE statement
+              </ContextMenuItem>
+            ) : null}
+          </ContextMenuContent>
+        </ContextMenu>
+      </li>
+    )
+  }
+
+  return <li className='min-w-0'>{leaf}</li>
 }

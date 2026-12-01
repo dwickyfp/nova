@@ -405,7 +405,7 @@ describe("StudioApp thread routing", () => {
 
   it("keeps Studio focused on the agent conversation without the Neva panel", async () => {
     const screen = await renderStudio();
-    await expect.element(screen.getByRole("main", { name: "Nova Studio chat" })).toBeVisible();
+    await expect.element(screen.getByRole("main", { name: "LakeStudio chat" })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Ask Neva" })).not.toBeInTheDocument();
     await expect.element(screen.getByRole("heading", { name: "Nova Studio" })).not.toBeInTheDocument();
   });

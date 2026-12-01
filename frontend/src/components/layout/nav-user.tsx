@@ -1,24 +1,20 @@
-import { useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link } from '@tanstack/react-router'
 import {
-  ChevronsUpDown,
-  LogOut,
-  Moon,
-  Monitor,
-  Sun,
+  BookOpen,
   Check,
-  SquareUser,
-  Search,
+  ChevronDown,
   Info,
+  KeyRound,
+  LogOut,
+  Monitor,
+  Moon,
   Settings,
-  BookMarked,
-  SquareArrowOutUpRight,
-} from "lucide-react";
-import useDialogState from "@/hooks/use-dialog-state";
-import { api } from "@/lib/api-client";
-import { type AuthUser, useAuthStore } from "@/stores/auth-store";
-import { useTheme } from "@/context/theme-provider";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+  Sun,
+} from 'lucide-react'
+import useDialogState from '@/hooks/use-dialog-state'
+import { cn } from '@/lib/utils'
+import { type AuthUser } from '@/stores/auth-store'
+import { useTheme } from '@/context/theme-provider'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,240 +25,155 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  useSidebar,
-} from "@/components/ui/sidebar";
-import { SignOutDialog } from "@/components/sign-out-dialog";
-import { ConnectionInfoDialog } from "@/components/connection-info-dialog";
-import { Input } from "@/components/ui/input";
+} from '@/components/ui/dropdown-menu'
+import { useSidebar } from '@/components/ui/sidebar'
+import { SignOutDialog } from '@/components/sign-out-dialog'
+import { ConnectionInfoDialog } from '@/components/connection-info-dialog'
+import { RoleMenuItems } from './role-menu'
 
 type NavUserProps = {
-  user: AuthUser | null;
-};
+  user: AuthUser | null
+}
 
+/** SPEC "Avatar", Tone=Lake: initials in Caption/Medium on the lake tile. */
+export function UserAvatar({
+  name,
+  className,
+}: {
+  name: string
+  className?: string
+}) {
+  return (
+    <span
+      aria-hidden='true'
+      className={cn(
+        'inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-tile-lake-bg type-caption-medium text-lake-strong',
+        className
+      )}
+    >
+      {getInitials(name)}
+    </span>
+  )
+}
+
+/**
+ * The account card at the bottom of the sidebar and its menu (frame 82):
+ * the active role with Switch role, Appearance, Docs, Settings and Sign out.
+ */
 export function NavUser({ user }: NavUserProps) {
-  const { isMobile, setOpenMobile } = useSidebar();
-  const [open, setOpen] = useDialogState();
-  const [infoOpen, setInfoOpen] = useDialogState();
-  const { theme, setTheme } = useTheme();
-  const [roleSearch, setRoleSearch] = useState("");
-  const setUser = useAuthStore((state) => state.auth.setUser);
-  const username = user?.username ?? "Loading account";
-  const activeRole = user?.activeRole ?? "No role";
-  const initials = getInitials(username);
-  const availableRoles = user?.roles ?? [];
-
-  const filteredRoles = availableRoles.filter((r) =>
-    r.toLowerCase().includes(roleSearch.toLowerCase()),
-  );
-
-  async function handleSwitchRole(role: string) {
-    if (!user || role === activeRole) return;
-
-    const result = await api.post<{
-      username: string;
-      roles: string[];
-      active_role: string;
-      security_context_version: number;
-      session_id: string;
-    }>("/auth/switch-role", { role });
-
-    setUser({
-      username: result.username,
-      roles: result.roles,
-      activeRole: result.active_role,
-      securityContextVersion: result.security_context_version,
-    });
-
-    window.location.reload();
-  }
+  const { isMobile, state, setOpenMobile } = useSidebar()
+  const [open, setOpen] = useDialogState()
+  const [infoOpen, setInfoOpen] = useDialogState()
+  const { theme, setTheme } = useTheme()
+  const username = user?.username ?? 'Loading account'
+  const activeRole = user?.activeRole ?? 'No role'
+  const rail = state === 'collapsed' && !isMobile
 
   return (
     <>
-      <SidebarMenu>
-        <SidebarMenuItem>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <SidebarMenuButton
-                size="lg"
-                className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
-              >
-                <Avatar className="h-8 w-8 rounded-lg">
-                  <AvatarFallback className="rounded-lg bg-sidebar-accent font-medium text-sidebar-accent-foreground">
-                    {initials}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="grid min-w-0 flex-1 text-start text-sm leading-tight">
-                  <span className="truncate font-medium">{username}</span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {activeRole}
-                  </span>
-                </div>
-                <ChevronsUpDown className="ms-auto size-4" />
-              </SidebarMenuButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg"
-              side={isMobile ? "bottom" : "right"}
-              align="end"
-              sideOffset={4}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          {rail ? (
+            <button
+              type='button'
+              aria-label={`Account: ${username}, role ${activeRole}`}
+              className='flex size-8 items-center justify-center rounded-(--radius-nav) focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none'
             >
-              {/* ── User header ── */}
-              <DropdownMenuLabel className="p-0 font-normal">
-                <div className="flex items-center gap-2 px-1 py-1.5 text-start text-sm">
-                  <Avatar className="h-8 w-8 rounded-lg">
-                    <AvatarFallback className="rounded-lg bg-sidebar-accent font-medium text-sidebar-accent-foreground">
-                      {initials}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="grid min-w-0 flex-1 text-start text-sm leading-tight">
-                    <span className="truncate font-medium">{username}</span>
-                    <span className="truncate text-xs text-muted-foreground">
-                      {activeRole}
-                    </span>
-                  </div>
-                </div>
-              </DropdownMenuLabel>
-              <DropdownMenuSeparator />
-
-              {/* ── Role switcher (submenu) ── */}
-              <div className="px-2 ">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Switch Role
-                </span>
-              </div>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger className="gap-2 [&_svg]:shrink-0" title={activeRole}>
-                  <SquareUser className="size-4" />
-                  <span className="min-w-0 truncate">{activeRole}</span>
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="w-56">
-                  <div className="px-2 py-1.5">
-                    <div className="relative">
-                      <Search className="absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                      <Input
-                        placeholder="Search roles..."
-                        value={roleSearch}
-                        onChange={(e) => setRoleSearch(e.target.value)}
-                        className="h-7 pl-7 text-xs"
-                      />
-                    </div>
-                  </div>
-                  <DropdownMenuSeparator />
-                  {filteredRoles.length === 0 ? (
-                    <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                      No roles found
-                    </div>
-                  ) : (
-                    <div className="max-h-64 overflow-y-auto">
-                      {filteredRoles.map((role) => (
-                        <DropdownMenuItem
-                          key={role}
-                          className={`gap-2 ${role === activeRole ? "text-sidebar-accent-foreground font-medium" : ""}`}
-                          title={role}
-                          onSelect={() => void handleSwitchRole(role)}
-                        >
-                          <SquareUser className="size-4" />
-                          <span className="min-w-0 flex-1 truncate">{role}</span>
-                          {role === activeRole && (
-                            <Check className="size-4 text-sidebar-accent-foreground" />
-                          )}
-                        </DropdownMenuItem>
-                      ))}
-                    </div>
-                  )}
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-
-              <DropdownMenuSeparator />
-
-              {/* ── Appearance (submenu) ── */}
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger className="gap-2">
-                  {theme === "dark" ? (
-                    <Moon className="size-4" />
-                  ) : theme === "light" ? (
-                    <Sun className="size-4" />
-                  ) : (
-                    <Monitor className="size-4" />
-                  )}
-                  <span>Appearance</span>
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="w-36">
-                  {(["light", "dark", "system"] as const).map((t) => (
-                    <DropdownMenuItem
-                      key={t}
-                      className="gap-2"
-                      onSelect={() => setTheme(t)}
-                    >
-                      {t === "light" && <Sun className="size-4" />}
-                      {t === "dark" && <Moon className="size-4" />}
-                      {t === "system" && <Monitor className="size-4" />}
-                      <span className="flex-1 capitalize">{t}</span>
-                      {theme === t && <Check className="size-4" />}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-
-              <DropdownMenuSeparator />
-              {/* ── Information ── */}
-              <DropdownMenuItem onClick={() => setInfoOpen(true)}>
-                <Info />
-                Information
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <a href="/docs" target="_blank" rel="noopener">
-                  <BookMarked />
-                  <span className="flex-1">Docs</span>
-                  <SquareArrowOutUpRight
-                    className="text-muted-foreground"
-                    aria-label="Opens in a new tab"
-                  />
-                </a>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link
-                  to="/settings/profile"
-                  onClick={() => setOpenMobile(false)}
-                >
-                  <Settings />
-                  Settings
-                </Link>
-              </DropdownMenuItem>
-
-              <DropdownMenuSeparator />
-              {/* ── Sign out ── */}
-              <DropdownMenuItem
-                variant="destructive"
-                onClick={() => setOpen(true)}
-              >
-                <LogOut />
-                Sign out
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </SidebarMenuItem>
-      </SidebarMenu>
+              <UserAvatar name={username} />
+            </button>
+          ) : (
+            <button
+              type='button'
+              className='flex h-[38px] w-full min-w-0 items-center gap-2 rounded-[9px] border border-shell px-2 text-start transition-colors hover:bg-emphasis focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none data-[state=open]:bg-surface'
+            >
+              <UserAvatar name={username} />
+              <span className='flex min-w-0 flex-1 flex-col'>
+                <span className='truncate type-body-medium text-foreground'>{username}</span>
+                <span className='truncate type-caption text-muted-foreground'>{activeRole}</span>
+              </span>
+              <ChevronDown aria-hidden='true' className='size-3 shrink-0 text-muted-foreground' />
+            </button>
+          )}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          className='w-[238px]'
+          side={isMobile ? 'top' : rail ? 'right' : 'top'}
+          align='start'
+          sideOffset={6}
+        >
+          <DropdownMenuLabel className='flex h-auto items-center gap-2.5 px-2 py-1.5'>
+            <UserAvatar name={username} className='size-8' />
+            <span className='flex min-w-0 flex-col'>
+              <span className='truncate type-body-medium text-foreground'>{username}</span>
+              <span className='truncate type-caption text-muted-foreground'>Role {activeRole}</span>
+            </span>
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <KeyRound />
+              Switch role
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className='w-[218px]'>
+              <RoleMenuItems />
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              {theme === 'dark' ? <Moon /> : theme === 'light' ? <Sun /> : <Monitor />}
+              Appearance
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className='w-36'>
+              {(['light', 'dark', 'system'] as const).map((t) => (
+                <DropdownMenuItem key={t} onSelect={() => setTheme(t)}>
+                  {t === 'light' && <Sun />}
+                  {t === 'dark' && <Moon />}
+                  {t === 'system' && <Monitor />}
+                  <span className='flex-1 capitalize'>{t}</span>
+                  {theme === t && <Check className='text-lake' />}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuItem asChild>
+            <a href='/docs' target='_blank' rel='noopener'>
+              <BookOpen />
+              Docs
+              <span className='sr-only'>(opens in a new tab)</span>
+            </a>
+          </DropdownMenuItem>
+          <DropdownMenuItem asChild>
+            <Link to='/settings/profile' onClick={() => setOpenMobile(false)}>
+              <Settings />
+              Settings
+            </Link>
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setInfoOpen(true)}>
+            <Info />
+            Information
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant='destructive' onClick={() => setOpen(true)}>
+            <LogOut />
+            Sign out
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
 
       <SignOutDialog open={!!open} onOpenChange={setOpen} />
       <ConnectionInfoDialog open={!!infoOpen} onOpenChange={setInfoOpen} />
     </>
-  );
+  )
 }
 
-function getInitials(username: string): string {
-  const parts = username.split(/[_\s.-]+/).filter(Boolean);
+export function getInitials(username: string): string {
+  const parts = username.split(/[_\s.-]+/).filter(Boolean)
   if (parts.length > 1) {
     return parts
       .slice(0, 2)
       .map((part) => part[0])
-      .join("")
-      .toUpperCase();
+      .join('')
+      .toUpperCase()
   }
-  return username.slice(0, 2).toUpperCase();
+  return username.slice(0, 2).toUpperCase()
 }

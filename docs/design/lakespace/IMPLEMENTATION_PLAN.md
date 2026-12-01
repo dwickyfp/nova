@@ -546,7 +546,7 @@ them. A status report goes to the owner at the end of each stage.
 
 ---
 
-## Status when paused (2026-12-01)
+## Status when paused (2026-12-01, superseded by the section below)
 
 The owner paused the design work after stage 2 to focus on the Rust engine.
 Nothing is half-done: stage 3 had not started.
@@ -588,3 +588,68 @@ Nothing is half-done: stage 3 had not started.
 - In the `docker` project only the metadata database and the sandbox server run. StarRocks FE/BE, Redis, Ranger and MinIO are stopped.
 - The worker may not start them, so stage 2 screenshots used a Playwright harness with a mocked `/api/v1`.
 - Real-data verification of each page needs the owner to start the stack. Until then, each page report must say it was checked against mocks.
+
+## Status after stages 3–5i (2026-12-01, uncommitted checkpoint on `feat/lakespace-redesign`)
+
+This is a checkpoint, not a release. Every page was checked against a mocked
+`/api/v1` only: the dev metadata database is at schema 64 and the backend
+refuses to start until the owner decides on the 64 → 65 migration. No page is
+verified against real data yet.
+
+**Implemented and active (no flags, no parallel UI)**
+
+- Stage 3 base components to SPEC:
+  - Button, Input/Select (form fields 28, toolbar 26), Tabs (underline gap 18), menus with the lake check on the right, Context menu with icons and a destructive variant.
+  - Dialog 480 with `placement="top"` and full-bleed header/footer that switch off for zero-padding dialogs; AlertDialog as the 400 px destructive confirm; Sheet with `showCloseButton`.
+  - Command, Popover r10, Checkbox with an indeterminate dash, Calendar, SearchableSelect.
+  - PageHeader with back, tile and badge slots; MetricCard and EmptyState from SPEC; DataTablePagination as the 36 px footer.
+  - `cn` knows the `type-*` utilities, so a later type style replaces an earlier size, leading or weight.
+- Stage 4a shell:
+  - Sidebar with seven sections, the icon rail and section flyouts; top bar with breadcrumb, search, role switcher and Ask Astro; one content surface.
+  - Pages can set their own breadcrumb trail (`usePageBreadcrumb`).
+  - Logo, wordmark, favicons and touch icon redrawn from the LakeSpace mark; the Nova phoenix assets are removed.
+- Stage 4b rebrand: Nova → LakeSpace, Nova Studio → LakeStudio, Neva → Astro in UI text, `index.html` and `/docs`.
+  - `/docs` navigation paths follow the new sidebar.
+  - Quotes of backend messages that still say "Nova" are kept word for word until the backend strings change.
+- Stages 5a–5h, 5j and 5i: every rendered route was restyled by an area agent against its frames, light and dark:
+  - Home & Data, Workspaces, Intelligence, Access, Operations, Admin, Astro, Docs, overlays, LakeStudio chat, LakeStudio dashboards.
+  - Comparison images were kept in the session scratchpad and are not committed.
+- Removed dead styles:
+  - mode-switch glass;
+  - greeting gradient ink;
+  - welcome and rail animations;
+  - shimmer gradient;
+  - `faded-bottom`;
+  - `.shell-pane`.
+- `--viz-mark` now uses `chart/1` (RULES §4: lake is the leading chart series).
+
+**Partly matched or not built** (each traced to D2 "no endpoint/data", D4 "keep product feature", or a gap id)
+
+- G1–G4 Home extras (other metrics, Pinned, Activity, Customize).
+- G6 Explorer Insights and Lineage tabs.
+- G7 split editors.
+- G9 agent configuration sub-tabs.
+- G10 ontology graph.
+- G12 approval mode.
+- G14 memory edit and clear.
+- G15 artifacts other than dashboards (AR frames).
+- G16 My files.
+- G17 dashboard favourites, free layout, shapes, bookmarks and tooltip pages; D5 calculated field.
+- Tasks wizard and templates (08a/08b); 54a edit alert rule; 62b sessions list; 44d rule preview.
+- Columns and stats whose data no API returns.
+- The notification bell (G5) is not built.
+- The tablet dashboard scales to fit instead of reflowing (M15).
+
+**Deviations to confirm with the owner**
+
+- The dark primary button keeps a white label. The design's `#18181B` on `#2A6CD6` is 3.56:1 and fails WCAG AA; white is 4.98:1.
+
+**Gates on this checkpoint** (from `frontend/`, 2026-12-01, uncommitted source, mocked API only):
+
+- `pnpm exec tsc -b --noEmit`: clean.
+- `pnpm lint`: 0 errors, 39 warnings (all pre-existing).
+- `pnpm build`: passed.
+- `pnpm exec vitest run --maxWorkers=4`: 248 files, 2180 tests passed.
+- Earlier attempts, kept as evidence: the first full run exited 1 and its log was lost. The second run, made while other builds held the machine at load 36–60, failed about 150 tests on 15 s timeouts. Two failures were real. The command palette tests still used the old placeholder and empty text, and now use "Search pages and settings" and "No pages or settings match.", with `Theme` matched exactly. The assistant component contract had been renamed to LakeSpace in model-facing text that the backend validates against `ui_components.json`, so that text is back to the backend wording. The 47 timed-out files then passed with two workers: 511 tests.
+- Not run here: `pnpm test:coverage` thresholds (CI owns them), and checks against a live backend. The PG metadata database is at schema 64 while this branch needs 65, and the owner has not decided on that migration.
+- Open: renaming the product in model-facing assistant prompts needs a backend contract change and agent trajectory evals.

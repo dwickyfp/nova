@@ -1,17 +1,20 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Trash2, Users } from 'lucide-react'
+import { Share2, Users, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { workspaceApi } from '@/features/workspaces/explorer/api'
 import { ApiError } from '@/lib/api-client'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 import type { DashboardDefinition, GrantSummary } from '../contracts'
 import { nativeDocuments } from '../documents'
 import { gridWidgets } from './layout'
+import { InitialsAvatar, TileHeader } from '../lake-kit'
 
 type Permission = GrantSummary['permission']
 type Subject = { subject_type: 'user' | 'role'; subject_id: string; preset: Preset; export: boolean }
@@ -112,49 +115,69 @@ export function ShareDialog({ open, onOpenChange, dashboardId, workspaceId, defi
   }
 
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent className='sm:max-w-lg'>
-      <DialogHeader>
-        <DialogTitle>Share dashboard</DialogTitle>
+    <DialogContent className='sm:max-w-[580px]'>
+      <TileHeader tile={<Share2 />}>
+        <DialogTitle>Share “{definition.title}”</DialogTitle>
         <DialogDescription>Sharing lets people open this dashboard. They also need access to its workspace. It does not give access to data: every viewer sees only the rows and columns their own role can read.</DialogDescription>
-      </DialogHeader>
-      {personal ? <p className='rounded-md border border-dashed p-3 text-sm text-muted-foreground'>
-        Dashboards in your personal workspace stay private. Create the dashboard in a shared workspace to share it with people or roles.
+      </TileHeader>
+      {personal ? <p className='rounded-lg border border-dashed border-input px-3 py-2.5 type-body text-muted-foreground'>
+        Dashboards in your personal workspace stay private. Create the dashboard in a shared workspace to share it with roles.
       </p> : <>
-        <div className='flex gap-2'>
+        <div className='flex items-center gap-2'>
           <Select value={kind} onValueChange={value => setKind(value as 'role' | 'user')}>
-            <SelectTrigger aria-label='Share with' className='h-9 w-28'><SelectValue /></SelectTrigger>
+            <SelectTrigger aria-label='Share with' className='w-24 shrink-0'><SelectValue /></SelectTrigger>
             <SelectContent><SelectItem value='role'>Role</SelectItem><SelectItem value='user'>User</SelectItem></SelectContent>
           </Select>
-          <Input aria-label={kind === 'role' ? 'Role name' : 'User name'} placeholder={kind === 'role' ? 'ANALYST' : 'username'} value={name}
-            maxLength={128} className='h-9' onChange={event => setName(event.target.value)} />
+          <Input aria-label={kind === 'role' ? 'Role name' : 'User name'} placeholder={kind === 'role' ? 'Add a role, such as ANALYST' : 'Add a user name'} value={name}
+            maxLength={128} className='min-w-0 flex-1' onChange={event => setName(event.target.value)} />
           <Button variant='outline' disabled={!name.trim() || current.some(item => item.subject_type === kind && item.subject_id === name.trim())}
             onClick={() => { setSubjects([...current, { subject_type: kind, subject_id: name.trim(), preset: 'viewer', export: false }]); setName('') }}>Add</Button>
         </div>
-        <ul aria-label='People and roles with access' className='max-h-64 space-y-1 overflow-y-auto'>
-          {state.isPending ? <li role='status' className='text-sm text-muted-foreground'>Loading…</li>
-            : !current.length ? <li className='flex items-center gap-2 text-sm text-muted-foreground'><Users className='size-4' />Only you can open this dashboard.</li>
-              : current.map((subject, index) => <li key={`${subject.subject_type}:${subject.subject_id}`} className='flex flex-wrap items-center gap-2 rounded-md border px-3 py-2'>
-                <span className='min-w-0 flex-1 truncate text-sm'>{subject.subject_id} <span className='text-muted-foreground'>· {subject.subject_type}</span></span>
-                <Select value={subject.preset} onValueChange={preset => setSubjects(current.map((item, i) => i === index ? { ...item, preset: preset as Preset } : item))}>
-                  <SelectTrigger aria-label={`Access for ${subject.subject_id}`} className='h-8 w-44'><SelectValue /></SelectTrigger>
-                  <SelectContent>{(Object.keys(PRESETS) as Preset[]).map(preset => <SelectItem key={preset} value={preset}>{PRESETS[preset].label}</SelectItem>)}</SelectContent>
-                </Select>
-                <label className='flex items-center gap-1 text-xs'>
-                  <input type='checkbox' checked={subject.export} onChange={event => setSubjects(current.map((item, i) => i === index ? { ...item, export: event.target.checked } : item))} />
-                  Export
-                </label>
-                <Button variant='ghost' size='icon' className='size-8' aria-label={`Remove ${subject.subject_id}`}
-                  onClick={() => setSubjects(current.filter((_, i) => i !== index))}><Trash2 /></Button>
-                {outside(subject) && <p className='w-full text-xs text-muted-foreground'>
-                  {subject.subject_id} can’t open this dashboard yet: the workspace isn’t shared with it. The workspace owner can add it with <span className='font-medium text-foreground'>Share with roles…</span>
-                </p>}
-              </li>)}
-        </ul>
+        <div className='flex flex-col gap-2'>
+          <div className='flex items-center gap-2'>
+            <h3 className='flex-1 type-caption-medium text-ink-secondary'>Who has access</h3>
+            {current.length > 0 && <span className='type-caption text-muted-foreground tabular-nums'>{accessSummary(current)}</span>}
+          </div>
+          <ul aria-label='People and roles with access' className='max-h-72 overflow-y-auto rounded-lg border border-border'>
+            {state.isPending ? <li role='status' className='px-3 py-3 type-body text-muted-foreground'>Loading…</li>
+              : !current.length ? <li className='flex items-center gap-2 px-3 py-3 type-body text-muted-foreground'><Users aria-hidden className='size-[13px]' />Only you can open this dashboard.</li>
+                : current.map((subject, index) => <li key={`${subject.subject_type}:${subject.subject_id}`}
+                  className='flex flex-wrap items-center gap-2.5 border-b border-divider py-2.5 ps-3 pe-2.5 last:border-b-0'>
+                  {subject.subject_type === 'role'
+                    ? <span aria-hidden className='inline-flex size-6 shrink-0 items-center justify-center rounded-sm bg-muted text-ink-secondary'><Users className='size-[13px]' /></span>
+                    : <InitialsAvatar name={subject.subject_id} size={24} />}
+                  <span className='flex min-w-0 flex-1 flex-col'>
+                    <span className={cn('truncate text-foreground', subject.subject_type === 'role' ? 'font-mono type-caption' : 'type-body-medium')}>{subject.subject_id}</span>
+                    <span className='type-caption text-muted-foreground'>{subject.subject_type === 'role' ? 'Role' : 'User'}</span>
+                  </span>
+                  <label className='flex items-center gap-1.5 type-caption text-ink-secondary'>
+                    <Checkbox checked={subject.export} onCheckedChange={checked => setSubjects(current.map((item, i) => i === index ? { ...item, export: checked === true } : item))} />
+                    Export
+                  </label>
+                  <Select value={subject.preset} onValueChange={preset => setSubjects(current.map((item, i) => i === index ? { ...item, preset: preset as Preset } : item))}>
+                    <SelectTrigger aria-label={`Access for ${subject.subject_id}`} className='h-[26px] w-40'><SelectValue /></SelectTrigger>
+                    <SelectContent>{(Object.keys(PRESETS) as Preset[]).map(preset => <SelectItem key={preset} value={preset}>{PRESETS[preset].label}</SelectItem>)}</SelectContent>
+                  </Select>
+                  <Button variant='ghost' size='icon-sm' aria-label={`Remove ${subject.subject_id}`}
+                    onClick={() => setSubjects(current.filter((_, i) => i !== index))}><X /></Button>
+                  {outside(subject) && <p className='w-full ps-[34px] type-caption text-muted-foreground'>
+                    {subject.subject_id} can’t open this dashboard yet: the workspace isn’t shared with it. The workspace owner can add it with <span className='text-foreground'>Share with roles…</span>
+                  </p>}
+                </li>)}
+          </ul>
+        </div>
+        <p className='type-caption text-muted-foreground'>Sharing decides who can open it. Publish decides which version they see.</p>
       </>}
       <DialogFooter>
-        <Button variant='outline' onClick={() => onOpenChange(false)}>Close</Button>
+        <Button variant='ghost' onClick={() => onOpenChange(false)}>Close</Button>
         {!personal && <Button disabled={saving || subjects === null} onClick={() => void save()}>{saving ? 'Saving…' : 'Save sharing'}</Button>}
       </DialogFooter>
     </DialogContent>
   </Dialog>
+}
+
+function accessSummary(subjects: Subject[]) {
+  const roles = subjects.filter(item => item.subject_type === 'role').length
+  const users = subjects.length - roles
+  return [roles ? `${roles} ${roles === 1 ? 'role' : 'roles'}` : '', users ? `${users} ${users === 1 ? 'user' : 'users'}` : ''].filter(Boolean).join(' · ')
 }

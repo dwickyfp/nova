@@ -18,13 +18,17 @@ without a runtime, but executing Python or SQL needs one.
 ## Create and run
 
 1. Open **Workspaces** and select your folder.
-2. Open **More things to create**, beside **SQL file**, and choose **Notebook**.
-3. Click **Start runtime** and wait until it is ready.
-4. Use **Add cell** or **+ Python**, **+ SQL**, and **+ Markdown** between cells.
+2. Click **Add new** and choose **Notebook**.
+3. Click **Start runtime** and wait until the runtime status at the left of
+   the toolbar says **Python · Ready**.
+4. Use **Add cell**, or hover between two cells and click **Python**, **SQL**,
+   or **Markdown** to add a cell there.
 5. Click a cell's editor to enter code. Use **Run this cell** or **Ctrl+Enter**
    to execute it. **Cmd+Enter** also works on macOS.
 6. Use **Run all** to run the document in order. It stops on an error; the
-   adjacent **More ways to run** menu offers **Run all, continue after errors**.
+   adjacent **More ways to run** menu offers **Run all, continue after errors**,
+   **Run cells above the selected one**, **Run selected and below**, and
+   **Clear all outputs**.
 
 In a Python cell, this returns `[(42,)]`:
 
@@ -38,8 +42,9 @@ cell to edit it, or select the cell and press **Enter**. Press **Ctrl+Enter** or
 Markdown does not need a running runtime. It uses its own headings and has no title field.
 Python and SQL cells have an optional **Cell title** to identify them in the outline.
 
-Use the **Cell type** dropdown above each cell to choose **Python**, **SQL** or
-**Markdown**. It shows the current type even when the cell is not selected.
+Use the **Cell type** dropdown at the top left of each cell to choose
+**Python**, **SQL** or **Markdown**. A SQL cell shows its result name after
+**as**; click it to rename the result. It shows the current type even when the cell is not selected.
 SQL and Python syntax is highlighted as soon as the notebook opens.
 Syntax colors follow your theme before and during editing.
 
@@ -50,13 +55,18 @@ leaving. Open **Cell actions** for **Move up** and **Move down**, or use the
 drag handle to reorder a cell.
 **Undo the last cell change** restores the last supported document edit.
 
-Open **Outline, variables and packages** to inspect the notebook outline,
-live variables and package controls. **Keyboard shortcuts** lists the keys
-supported by the editor. **Download as .ipynb** downloads the notebook document.
+On a wide screen the **Outline** runs down the right side of the notebook;
+click an entry to jump to that cell. **Packages** in the toolbar opens the
+package controls, and **Outline, variables and packages** opens the side
+panel with live variables. The **Notebook menu** (the **...** in the toolbar)
+has **Outline**, **Variables**, **Packages**, **Download as .ipynb**,
+**Keyboard shortcuts**, **Undo the last cell change**, and **Clear all
+outputs**. The bar at the bottom shows how many cells there are, how many are
+running, and the runtime's CPU and memory use.
 
 ## Runtime controls
 
-Open the runtime status menu to stop the runtime or restart its kernel.
+Open the runtime status menu (**Python · Ready**) to stop the runtime or restart its kernel.
 Restarting clears Python variables and local SQL tables. Stopping releases
 the runtime; the saved document remains. Run the setup cells again after a
 restart or a new runtime.

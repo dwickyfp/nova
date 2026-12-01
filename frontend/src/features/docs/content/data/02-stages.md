@@ -5,12 +5,12 @@ description: Create a stage, upload, browse, download, and delete its files, and
 
 ## What it is
 
-A **stage** is a named folder of files that Nova can read. Each stage belongs
+A **stage** is a named folder of files that LakeSpace can read. Each stage belongs
 to one database. You upload files to it, then query or load them with SQL by
 writing `@` and the stage name, for example `@docs_qa_sql_files`.
 
 You never handle storage passwords or locations: the stage keeps them, and
-Nova checks your access to the stage's database before it opens a file.
+LakeSpace checks your access to the stage's database before it opens a file.
 
 ## Before you start
 
@@ -59,9 +59,9 @@ See [Query files in a stage](/docs/sql/query-files-in-stages) and
 ## Stage Manager
 
 The **Stage Manager** page lists every stage you can see, across databases.
-Open it by going to `/stages` in the address bar of the Nova console (it has
-no menu item). It shows each stage's **Scope** (database and schema),
-**Storage connection**, and **Created** date.
+Open it by going to `/stages` in the address bar of LakeSpace (it has
+no menu item). It shows each stage's **Stage** name, **Database** (database and
+schema), **Storage connection**, and **Created** date, 25 to a page.
 
 - **Create stage** opens a form with **Name**, **Database**, **Schema**,
   **Storage connection** (a connection name from the server configuration,
@@ -69,12 +69,18 @@ no menu item). It shows each stage's **Scope** (database and schema),
 - When your active role is **ACCOUNTADMIN**, the form also offers **Base prefix**
   to register an existing folder. Leave it empty to create a new folder. Having
   ACCOUNTADMIN assigned while another role is active does not grant this access.
-- **Browse** opens a stage. There you can **Upload**, open folders, download a
-  file by clicking it, and copy a file's query reference (for example
-  `@docs_qa_sql_files.new_orders.csv`) to paste into SQL.
-- **Upload** saves files in the folder you are viewing. Return to the stage
-  root first if you want to upload there.
-- The delete button removes the stage after you confirm.
+- Click a stage, or choose **Browse files** in its **...** menu, to open it.
+  The **Files** tab lists names, formats, sizes and dates. Search by name or
+  pick a format above the list. Click a folder to open it, and **Up one level**
+  to go back.
+- Click a file to see its path, size, format and date on the right, with a
+  ready query (`SELECT * FROM @stage.path LIMIT 100`). **Open in editor** or
+  **Query files** opens that query in a new worksheet; **Download** saves the
+  file. A file's **...** menu also has **Copy query reference** (for example
+  `@docs_qa_sql_files.new_orders.csv`) and **Delete file...**.
+- **Upload** saves files in the folder you are viewing, or in the **Folder**
+  you type. Return to the stage root first if you want to upload there.
+- **Delete stage...** in the stage's **...** menu removes it after you confirm.
 
 > **Warning:** Deleting a stage removes only its registration. Files already
 > stored under it are not deleted. Delete the files first if you no longer

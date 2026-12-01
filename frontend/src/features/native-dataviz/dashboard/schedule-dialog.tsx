@@ -83,15 +83,15 @@ export function ScheduleDialog({ open, onOpenChange, dashboardId, pages, pageId 
       </DialogHeader>
 
       <section aria-label='Current schedules' className='space-y-2'>
-        {listing.isPending ? <p className='text-sm text-muted-foreground'>Loading schedules…</p>
-          : listing.isError ? <p className='text-sm text-muted-foreground'>Schedules could not be loaded.</p>
-            : !listing.data.length ? <p className='text-sm text-muted-foreground'>Nothing is scheduled yet.</p>
+        {listing.isPending ? <p className='type-body text-muted-foreground'>Loading schedules…</p>
+          : listing.isError ? <p className='type-body text-muted-foreground'>Schedules could not be loaded.</p>
+            : !listing.data.length ? <p className='type-body text-muted-foreground'>Nothing is scheduled yet.</p>
               : <ul className='divide-y rounded-md border'>
                 {listing.data.map(item => <li key={item.schedule_id} className='flex items-center gap-3 px-3 py-2'>
                   <CalendarClock className='size-4 shrink-0 text-muted-foreground' aria-hidden />
                   <div className='min-w-0 flex-1'>
-                    <p className='truncate text-sm'>{pageTitle(item.page_id)}</p>
-                    <p className='truncate text-xs text-muted-foreground'>{describeSchedule(item)} · as {item.role}</p>
+                    <p className='truncate type-body'>{pageTitle(item.page_id)}</p>
+                    <p className='truncate type-caption text-muted-foreground'>{describeSchedule(item)} · as {item.role}</p>
                   </div>
                   {item.mine && <Button variant='ghost' size='icon' className='size-8 shrink-0' aria-label={`Remove the schedule for ${pageTitle(item.page_id)}`}
                     disabled={remove.isPending} onClick={() => remove.mutate(item.schedule_id)}><Trash2 /></Button>}
@@ -101,14 +101,14 @@ export function ScheduleDialog({ open, onOpenChange, dashboardId, pages, pageId 
 
       <div className='grid gap-3 sm:grid-cols-2'>
         <div className='space-y-1.5 sm:col-span-2'>
-          <Label htmlFor='schedule-page' className='text-xs text-muted-foreground'>Page</Label>
+          <Label htmlFor='schedule-page' className='type-caption text-muted-foreground'>Page</Label>
           <Select value={page} onValueChange={setPage}>
             <SelectTrigger id='schedule-page' className='w-full'><SelectValue /></SelectTrigger>
             <SelectContent>{pages.map(item => <SelectItem key={item.page_id} value={item.page_id}>{item.title}</SelectItem>)}</SelectContent>
           </Select>
         </div>
         <div className='space-y-1.5'>
-          <Label htmlFor='schedule-cadence' className='text-xs text-muted-foreground'>Repeat</Label>
+          <Label htmlFor='schedule-cadence' className='type-caption text-muted-foreground'>Repeat</Label>
           <Select value={cadence} onValueChange={value => setCadence(value as Cadence)}>
             <SelectTrigger id='schedule-cadence' className='w-full'><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -119,14 +119,14 @@ export function ScheduleDialog({ open, onOpenChange, dashboardId, pages, pageId 
           </Select>
         </div>
         {cadence === 'weekly' && <div className='space-y-1.5'>
-          <Label htmlFor='schedule-weekday' className='text-xs text-muted-foreground'>On</Label>
+          <Label htmlFor='schedule-weekday' className='type-caption text-muted-foreground'>On</Label>
           <Select value={String(weekday)} onValueChange={value => setWeekday(Number(value))}>
             <SelectTrigger id='schedule-weekday' className='w-full'><SelectValue /></SelectTrigger>
             <SelectContent>{WEEKDAYS.map((name, index) => <SelectItem key={name} value={String(index)}>{name}</SelectItem>)}</SelectContent>
           </Select>
         </div>}
         {cadence === 'monthly' && <div className='space-y-1.5'>
-          <Label htmlFor='schedule-day' className='text-xs text-muted-foreground'>Day of the month</Label>
+          <Label htmlFor='schedule-day' className='type-caption text-muted-foreground'>Day of the month</Label>
           <Select value={String(day)} onValueChange={value => setDay(Number(value))}>
             <SelectTrigger id='schedule-day' className='w-full'><SelectValue /></SelectTrigger>
             <SelectContent>{Array.from({ length: 28 }, (_, index) => index + 1).map(value =>
@@ -134,18 +134,18 @@ export function ScheduleDialog({ open, onOpenChange, dashboardId, pages, pageId 
           </Select>
         </div>}
         <div className='space-y-1.5'>
-          <Label htmlFor='schedule-time' className='text-xs text-muted-foreground'>Time</Label>
+          <Label htmlFor='schedule-time' className='type-caption text-muted-foreground'>Time</Label>
           <Input id='schedule-time' type='time' step={60} value={time} onChange={event => setTime(event.target.value.slice(0, 5))} />
         </div>
         <div className='space-y-1.5'>
-          <Label htmlFor='schedule-zone' className='text-xs text-muted-foreground'>Time zone</Label>
+          <Label htmlFor='schedule-zone' className='type-caption text-muted-foreground'>Time zone</Label>
           <Select value={timezone} onValueChange={setTimezone}>
             <SelectTrigger id='schedule-zone' className='w-full'><SelectValue /></SelectTrigger>
             <SelectContent className='max-h-72'>{zoneList.map(zone => <SelectItem key={zone} value={zone}>{zone.replace(/_/g, ' ')}</SelectItem>)}</SelectContent>
           </Select>
         </div>
       </div>
-      {problem && <p role='alert' className='rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive'>{problem}</p>}
+      {problem && <p role='alert' className='rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 type-body text-status-danger'>{problem}</p>}
       <DialogFooter>
         <Button variant='outline' onClick={() => onOpenChange(false)}>Close</Button>
         <Button disabled={save.isPending || !/^\d{2}:\d{2}$/.test(time)} onClick={() => save.mutate()}>

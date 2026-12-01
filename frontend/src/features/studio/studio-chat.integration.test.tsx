@@ -373,7 +373,7 @@ it("remembers Stop before acceptance and cancels the accepted server run", async
     <StudioChat agent={AGENT} agents={[AGENT]} onSelectAgent={() => {}}
       currentRole="ACCOUNTADMIN" activeThreadId={null} onThreadChange={() => {}} />
   </QueryClientProvider>);
-  await screen.getByRole("textbox", { name: "Message Nova" }).fill("Make a calculator");
+  await screen.getByRole("textbox", { name: "Message Astro" }).fill("Make a calculator");
   await screen.getByRole("button", { name: "Send", exact: true }).click();
   await vi.waitFor(() => expect(accept).toBeTypeOf("function"));
   await screen.getByRole("button", { name: "Stop", exact: true }).click();
@@ -432,7 +432,7 @@ it("shows a storage interruption beside the partial answer and removes consent",
     }
     return fallback(input, init);
   });
-  await screen.getByRole("textbox", { name: "Message Nova" }).fill("Read the synthetic result");
+  await screen.getByRole("textbox", { name: "Message Astro" }).fill("Read the synthetic result");
   await screen.getByRole("button", { name: "Send", exact: true }).click();
   await expect.element(screen.getByRole("button", { name: "Net revenue" })).toBeVisible();
   stream!.enqueue(new TextEncoder().encode(sse(
@@ -463,7 +463,7 @@ it("preserves the draft when the user switches agents", async () => {
     </QueryClientProvider>;
   }
   const screen = await render(<PickerHarness />);
-  const draft = screen.getByRole("textbox", { name: "Message Nova" });
+  const draft = screen.getByRole("textbox", { name: "Message Astro" });
   await userEvent.fill(draft, "Keep this draft");
   await screen.getByRole("button", { name: "Revenue Analyst" }).click();
   await page.getByRole("menuitem", { name: "Field Ops" }).click();
@@ -479,7 +479,7 @@ it("preserves the draft when the user switches agents", async () => {
 it("remembers the agent a message was sent with", async () => {
   window.localStorage.removeItem("nova.studio.lastAgent");
   const screen = await renderStudio();
-  await userEvent.fill(screen.getByRole("textbox", { name: "Message Nova" }), "Top SKUs");
+  await userEvent.fill(screen.getByRole("textbox", { name: "Message Astro" }), "Top SKUs");
   await screen.getByRole("button", { name: "Send", exact: true }).click();
   await expect.element(screen.getByText("Omzet tertinggi ada di", { exact: false })).toBeVisible();
   expect(window.localStorage.getItem("nova.studio.lastAgent")).toBe("a1");
@@ -503,12 +503,12 @@ it("explains that Studio needs an agent when the user has none", async () => {
   const screen = await render(<RouterProvider router={router} />);
   await expect.element(screen.getByRole("heading", { name: "You have no agent yet" })).toBeVisible();
   await expect.element(screen.getByRole("link", { name: "Go to Agents" })).toHaveAttribute("href", "/agents");
-  await expect.element(screen.getByRole("textbox", { name: "Message Nova" })).toBeDisabled();
+  await expect.element(screen.getByRole("textbox", { name: "Message Astro" })).toBeDisabled();
 });
 
 it("sends once when Enter is pressed twice", async () => {
   const screen = await renderStudio();
-  await userEvent.fill(screen.getByRole("textbox", { name: "Message Nova" }), "Review results");
+  await userEvent.fill(screen.getByRole("textbox", { name: "Message Astro" }), "Review results");
   await userEvent.keyboard("{Enter}{Enter}");
   await expect.element(screen.getByText("Omzet tertinggi ada di", { exact: false })).toBeVisible();
   const sent = vi.mocked(globalThis.fetch).mock.calls.filter(([input, init]) =>
@@ -616,7 +616,7 @@ describe("studio transcript click-through", () => {
 
     const selected = new File(["The answer is 42."], "facts.txt", { type: "text/plain" });
     await userEvent.upload(chooser, selected);
-    await userEvent.fill(page.getByRole("textbox", { name: "Message Nova" }), "Read the attachment");
+    await userEvent.fill(page.getByRole("textbox", { name: "Message Astro" }), "Read the attachment");
     await userEvent.click(page.getByRole("button", { name: "Send", exact: true }));
     await expect.element(page.getByText("facts.txt")).toBeVisible();
     await expect.element(page.getByText(/Omzet tertinggi/)).toBeVisible();
@@ -647,11 +647,11 @@ describe("studio transcript click-through", () => {
       page.getByLabelText("Choose files"),
       new File(["The answer is 42."], "facts.txt", { type: "text/plain" }),
     );
-    await userEvent.fill(page.getByRole("textbox", { name: "Message Nova" }), "Read the attachment");
+    await userEvent.fill(page.getByRole("textbox", { name: "Message Astro" }), "Read the attachment");
     await userEvent.click(page.getByRole("button", { name: "Send", exact: true }));
     await expect.element(page.getByText("The model provider is unavailable.")).toBeVisible();
     // The unsent draft returns to the composer; Retry does not take it.
-    await expect.element(page.getByRole("textbox", { name: "Message Nova" })).toHaveValue("Read the attachment");
+    await expect.element(page.getByRole("textbox", { name: "Message Astro" })).toHaveValue("Read the attachment");
 
     await userEvent.click(page.getByRole("button", { name: "Retry", exact: true }));
     await expect.element(page.getByText(/Omzet tertinggi/)).toBeVisible();
@@ -666,7 +666,7 @@ describe("studio transcript click-through", () => {
     // Both turns stay in the transcript; only the latest failed turn offers Retry.
     await expect.element(page.getByText("The model provider is unavailable.")).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Retry", exact: true })).not.toBeInTheDocument();
-    await expect.element(page.getByRole("textbox", { name: "Message Nova" })).toHaveValue("Read the attachment");
+    await expect.element(page.getByRole("textbox", { name: "Message Astro" })).toHaveValue("Read the attachment");
   });
 
   it("retries a stopped turn", async () => {
@@ -686,7 +686,7 @@ describe("studio transcript click-through", () => {
       }
       return fallback(input, init);
     });
-    await userEvent.fill(page.getByRole("textbox", { name: "Message Nova" }), "Top SKUs");
+    await userEvent.fill(page.getByRole("textbox", { name: "Message Astro" }), "Top SKUs");
     await userEvent.click(page.getByRole("button", { name: "Send", exact: true }));
     await expect.element(page.getByText("Stopped before the answer finished.")).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Retry", exact: true }));
@@ -723,7 +723,7 @@ describe("studio transcript click-through", () => {
     await userEvent.upload(page.getByLabelText("Choose files"), [pdf, image]);
     await expect.element(page.getByRole("button", { name: "Remove facts.pdf" })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Remove photo.png" })).toBeVisible();
-    await userEvent.fill(page.getByRole("textbox", { name: "Message Nova" }), "Read both files");
+    await userEvent.fill(page.getByRole("textbox", { name: "Message Astro" }), "Read both files");
     await userEvent.click(page.getByRole("button", { name: "Send", exact: true }));
     const messageCall = vi.mocked(globalThis.fetch).mock.calls.find(([url]) =>
       String(url).includes("/threads/") && String(url).endsWith("/messages"),
@@ -775,17 +775,17 @@ describe("studio transcript click-through", () => {
       </QueryClientProvider>,
     );
     await userEvent.fill(
-      page.getByRole("textbox", { name: "Message Nova" }),
+      page.getByRole("textbox", { name: "Message Astro" }),
       "/",
     );
     await userEvent.click(
       page.getByRole("option", { name: /^\/create-skill-with-chat/ }),
     );
     await expect
-      .element(page.getByRole("textbox", { name: "Message Nova" }))
+      .element(page.getByRole("textbox", { name: "Message Astro" }))
       .toHaveValue("/create-skill-with-chat ");
     await userEvent.fill(
-      page.getByRole("textbox", { name: "Message Nova" }),
+      page.getByRole("textbox", { name: "Message Astro" }),
       "/create-skill-with-chat Summarize weekly reports",
     );
     await userEvent.click(
@@ -839,10 +839,10 @@ describe("studio transcript click-through", () => {
       </QueryClientProvider>,
     );
     await expect
-      .element(page.getByRole("textbox", { name: "Message Nova" }))
+      .element(page.getByRole("textbox", { name: "Message Astro" }))
       .toHaveValue("/create-skill-with-chat ");
     await expect
-      .element(page.getByRole("heading", { name: "Create a skill with Nova" }))
+      .element(page.getByRole("heading", { name: "Create a skill with Astro" }))
       .toBeVisible();
   });
 
@@ -864,38 +864,37 @@ describe("studio transcript click-through", () => {
       .not.toBeInTheDocument();
   });
 
-  it("keeps welcome suggestions above a stationary composer across the first send", async () => {
+  it("puts the composer under the greeting, then pins it to the bottom after the first send", async () => {
     await renderStudio();
     const greetingLocator = page.getByRole("heading", {
       name: /Good (morning|afternoon|evening), Dwicky/,
     });
     await expect.element(greetingLocator).toBeVisible();
     const greeting = greetingLocator.element();
-    const composer = page.getByTestId("studio-composer").element();
-    const textarea = page.getByRole("textbox", { name: "Message Nova" }).element();
+    const welcomeComposer = page.getByTestId("studio-composer").element();
     const suggestion = page.getByRole("button", { name: "Top SKUs last quarter" }).element();
 
+    // Frame L1: greeting, then the composer, then the suggested questions.
     expect(greeting.getBoundingClientRect().bottom).toBeLessThan(
-      composer.getBoundingClientRect().top,
+      welcomeComposer.getBoundingClientRect().top,
     );
-    expect(suggestion.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-      composer.getBoundingClientRect().top,
+    expect(suggestion.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      welcomeComposer.getBoundingClientRect().bottom,
     );
-    const welcomeTop = composer.getBoundingClientRect().top;
+    expect(welcomeComposer.getBoundingClientRect().top).toBeLessThan(window.innerHeight / 2);
 
     await userEvent.fill(
-      page.getByRole("textbox", { name: "Message Nova" }),
+      page.getByRole("textbox", { name: "Message Astro" }),
       "Top SKUs",
     );
     await page.getByRole("button", { name: "Send" }).click();
     await expect.element(page.getByText("Revenue per SKU")).toBeVisible();
-    await Promise.all(composer.getAnimations().map((animation) => animation.finished));
 
-    expect(page.getByRole("textbox", { name: "Message Nova" }).element()).toBe(
-      textarea,
-    );
-    expect(composer.getBoundingClientRect().top).toBeCloseTo(welcomeTop, 0);
+    const composer = page.getByTestId("studio-composer").element();
+    await Promise.all(composer.getAnimations().map((animation) => animation.finished));
+    expect(composer.getBoundingClientRect().top).toBeGreaterThan(window.innerHeight / 2);
     expect(composer.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
+    await expect.element(page.getByRole("textbox", { name: "Message Astro" })).toHaveValue("");
     await expect
       .element(page.getByRole("button", { name: "Top SKUs last quarter" }))
       .not.toBeInTheDocument();
@@ -913,7 +912,7 @@ describe("studio transcript click-through", () => {
       return respond(input, init);
     });
 
-    const textbox = page.getByRole("textbox", { name: "Message Nova" });
+    const textbox = page.getByRole("textbox", { name: "Message Astro" });
     await expect.element(textbox).toBeVisible();
     await userEvent.fill(textbox, "Top SKUs");
     await page.getByRole("button", { name: "Send" }).click();
@@ -941,7 +940,7 @@ describe("studio transcript click-through", () => {
       return respond(input, init);
     });
 
-    const textbox = page.getByRole("textbox", { name: "Message Nova" });
+    const textbox = page.getByRole("textbox", { name: "Message Astro" });
     await expect.element(textbox).toBeVisible();
     await userEvent.fill(textbox, "Top SKUs");
     await page.getByRole("button", { name: "Send" }).click();
@@ -956,20 +955,22 @@ describe("studio transcript click-through", () => {
     const questions = Array.from({ length: 8 }, (_, index) => `Question ${index + 1} about sales performance`);
     await renderStudio("read_only", false, null, questions);
 
-    await expect.element(page.getByRole("textbox", { name: "Message Nova" })).toBeVisible();
+    await expect.element(page.getByRole("textbox", { name: "Message Astro" })).toBeVisible();
     const composer = page.getByTestId("studio-composer").element();
     const composerRect = composer.getBoundingClientRect();
-    expect(composerRect.top).toBeGreaterThan(window.innerHeight / 2);
+    expect(composerRect.top).toBeGreaterThan(0);
     expect(composerRect.bottom).toBeLessThanOrEqual(window.innerHeight);
+    // Four questions show as cards; the rest are one click away.
+    await expect.element(page.getByRole("button", { name: questions[3] })).toBeVisible();
     await expect.element(page.getByRole("button", { name: questions[4] })).not.toBeInTheDocument();
 
-    await page.getByRole("button", { name: "View all (8)" }).click();
+    await page.getByRole("button", { name: "See all (8)" }).click();
     await expect.element(page.getByRole("button", { name: questions[7] })).toBeVisible();
     await page.getByRole("button", { name: questions[7] }).click();
     await expect.element(page.getByText(questions[7])).toBeVisible();
   });
 
-  it("uses a white composer and a bordered text-only agent badge", async () => {
+  it("uses a white composer and a bordered agent pill", async () => {
     await renderStudio();
     await expect
       .element(page.getByPlaceholder("Ask a question about your data"))
@@ -978,7 +979,9 @@ describe("studio transcript click-through", () => {
     const textarea = document.querySelector<HTMLTextAreaElement>(
       'textarea[placeholder="Ask a question about your data"]',
     );
-    expect(textarea?.parentElement?.classList.contains("bg-card")).toBe(true);
+    const box = textarea?.closest<HTMLElement>(".rounded-3xl");
+    expect(box?.classList.contains("bg-surface")).toBe(true);
+    expect(box?.classList.contains("border-input")).toBe(true);
 
     const agentButton = [...document.querySelectorAll("button")].find(
       (button) => button.textContent?.includes("Revenue Analyst"),
@@ -1224,13 +1227,25 @@ describe("studio transcript click-through", () => {
     const call = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith("/feedback"));
     expect(String(call?.[0])).toContain("/threads/t-past/messages/m-assistant/feedback");
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ feedback: "dislike" });
+    // SPEC "User turn": primary text on a muted bubble, in both themes.
     const question = page.getByText("Omzet per SKU 3 bulan ke belakang").element();
-    expect(getComputedStyle(question).color).toBe("rgb(255, 255, 255)");
-    document.documentElement.classList.add("dark");
-    try {
-      expect(getComputedStyle(question).color).toBe("rgb(255, 255, 255)");
-    } finally {
-      document.documentElement.classList.remove("dark");
+    const bubble = question.parentElement!;
+    const token = (className: string, property: "color" | "backgroundColor") => {
+      const probe = document.createElement("span");
+      probe.className = className;
+      document.body.append(probe);
+      const value = getComputedStyle(probe)[property];
+      probe.remove();
+      return value;
+    };
+    for (const dark of [false, true]) {
+      document.documentElement.classList.toggle("dark", dark);
+      try {
+        expect(getComputedStyle(question).color).toBe(token("text-foreground", "color"));
+        expect(getComputedStyle(bubble).backgroundColor).toBe(token("bg-muted", "backgroundColor"));
+      } finally {
+        document.documentElement.classList.remove("dark");
+      }
     }
   });
 

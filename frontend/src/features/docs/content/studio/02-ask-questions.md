@@ -12,13 +12,13 @@ SQL or table names.
 
 ## Before you start
 
-- Open Studio from **Nova Studio** in the Console menu.
+- Open LakeStudio: in the LakeSpace sidebar, click **Studio**.
 - Check the role under your name in the bottom-left corner. The agent answers
   only from data that role may read.
 
 ## Steps
 
-1. Click **New chat** in the left rail.
+1. Click **New chat** in the left sidebar.
 2. Below the message box, click the agent button (it shows the current agent,
    or **Select an agent**) and choose an agent from the **Agents** list. Pick
    the one whose description matches your question, for example a sales
@@ -66,7 +66,7 @@ the box. Keep typing to narrow it. Use the up and down arrows to pick a
 command and press **Enter** or **Tab** to insert it, or click it. Press
 **Esc** to close the list.
 
-**/create-skill-with-chat** starts writing a skill with Nova. Type the task
+**/create-skill-with-chat** starts writing a skill with Astro. Type the task
 you repeat after the command and press **Enter**. See
 [Capabilities](/docs/studio/capabilities) for where your saved skills live.
 
@@ -197,19 +197,19 @@ What stays in place:
 
 When the agent schedules an automation, for example "Send a revenue summary
 every morning at 7", the answer states only the next run and the time zone
-that Nova's scheduler returned, for example 07:00 in Asia/Jakarta. If the
+that the LakeSpace scheduler returned, for example 07:00 in Asia/Jakarta. If the
 schedule could not be created, the answer says "Nothing was scheduled." and
 why. A failed scheduling step also shows its reason under **Tools used**, for
 example "Automations run at most every 60 minutes." or "An agent has at most 20
 automations. Remove an automation this agent no longer needs first." Each run
-appears in **History**.
+appears in **Recent**.
 
 A scheduled automation runs with nobody there, so it only reads: it answers
 from data and can call an outside tool whose server says it only reads, but it
 never takes an action, calls any other outside tool, or schedules another
 automation.
 
-Answers from **Neva** work differently: Neva asks before an action that changes
+Answers from **Astro** work differently: Astro asks before an action that changes
 something. See [Write SQL in the SQL Workspace](/docs/sql/sql-workspace).
 
 ## When the agent asks you
@@ -234,7 +234,7 @@ The card closes to one line, such as "You chose: By month". Click the line to
 see what was asked. Conversations from before agents acted on their own may
 show a closed approval line such as "You allowed this action"; it cannot be
 answered again. The same line appears when you
-open the conversation again from **History**.
+open the conversation again from **Recent**.
 
 A request waits up to 10 minutes; after that it shows "The request expired".
 Clicking **Stop** while a request is waiting closes it as "Stopped before you
@@ -249,7 +249,7 @@ request cannot be answered from another login, even for the same account.
 - When the latest question failed or you stopped it, click **Retry** under it
   to send the same question, with the same attached files, again as a new
   message. The failed attempt stays in the conversation. A question reopened
-  from **History** that had attached files does not offer **Retry**, because
+  from **Recent** that had attached files does not offer **Retry**, because
   the files are not kept; attach them again and ask. Check the results of any
   actions before retrying.
 
@@ -259,18 +259,18 @@ request cannot be answered from another login, even for the same account.
   same name in different areas) in its answer text rather than in a card,
   answer in the next message with the one you want.
 - "The agent run stopped. Review saved steps before retrying." means the run
-  was interrupted. Open the conversation again from **History**: anything the
+  was interrupted. Open the conversation again from **Recent**: anything the
   agent saved is shown. Check the results of any actions before asking again.
-- "Saved run events are unavailable." means Nova cannot replay all the saved
-  steps for a completed answer. Open the conversation from **History** to
+- "Saved run events are unavailable." means LakeSpace cannot replay all the saved
+  steps for a completed answer. Open the conversation from **Recent** to
   review what remains. Check any actions before asking again; this message
   does not mean an action failed.
-- "The run stopped because its progress could not be saved." means Nova
+- "The run stopped because its progress could not be saved." means LakeSpace
   stopped the agent after a storage problem. A partial answer may remain on
   screen. Waiting requests close, and an unfinished tool is marked **Result
-  not confirmed**. Review **History** and check any actions before trying
+  not confirmed**. Review **Recent** and check any actions before trying
   again; an action may have completed even if its result could not be saved.
 - "The run stopped because a check took too long to respond." means a
-  security check while Nova was updating the Mission did not answer in time.
-  The steps so far were saved. Review **History** and check any actions, then
+  security check while LakeSpace was updating the Mission did not answer in time.
+  The steps so far were saved. Review **Recent** and check any actions, then
   ask again in a moment.

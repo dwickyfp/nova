@@ -43,7 +43,7 @@ export function AgentOverviewTab({ agentId }: { agentId: string }) {
 
   return (
     <div className='space-y-6'>
-      <h2 className='text-lg font-medium'>Usage over the last 7 days</h2>
+      <h2 className='type-title-section'>Usage over the last 7 days</h2>
 
       <div className='grid gap-3 sm:grid-cols-3'>
         <StatCard
@@ -123,7 +123,7 @@ function StatCard({
         <Icon className='size-4' />
         {label}
       </div>
-      <div className='mt-2 text-3xl font-medium tracking-tight'>{value}</div>
+      <div className='mt-2 type-figure-large'>{value}</div>
     </div>
   )
 }

@@ -1,0 +1,187 @@
+import { FileCode, FileSpreadsheet, Inbox, NotebookPen, type LucideIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  compactSql,
+  formatDuration,
+  formatRelativeTime,
+  isFailedRun,
+  type QueryRun,
+  type RecentType,
+  type RecentWorkItem,
+} from "./home-data";
+
+const typeMeta: Record<RecentType, { label: string; icon: LucideIcon }> = {
+  query: { label: "SQL", icon: FileCode },
+  notebook: { label: "Notebook", icon: NotebookPen },
+  file: { label: "Data file", icon: FileSpreadsheet },
+};
+
+const frame = "overflow-hidden rounded-xl border border-border bg-surface";
+
+function activate(event: React.KeyboardEvent, run: () => void) {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    run();
+  }
+}
+
+/** Workspace files and saved-file runs: Name, Type, Location, Edited. */
+export function RecentWorkTable({
+  items,
+  loading,
+  hasError,
+  emptyText,
+  onSelect,
+}: {
+  items: RecentWorkItem[];
+  loading: boolean;
+  hasError: boolean;
+  emptyText: string;
+  onSelect: (item: RecentWorkItem) => void;
+}) {
+  if (loading && items.length === 0) return <SkeletonRows />;
+  if (items.length === 0) return <EmptyRows text={hasError ? "Your recent work could not be loaded." : emptyText} />;
+
+  return (
+    <div className={frame}>
+      {hasError ? <PartialNotice /> : null}
+      <Table>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead>Name</TableHead>
+            <TableHead className="w-[120px]">Type</TableHead>
+            <TableHead className="w-[200px]">Location</TableHead>
+            <TableHead className="w-[120px]">Edited</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {items.map((item) => {
+            const meta = typeMeta[item.type];
+            return (
+              <TableRow
+                key={item.id}
+                role="button"
+                tabIndex={0}
+                className="cursor-pointer focus-visible:bg-subtle focus-visible:outline-none"
+                onClick={() => onSelect(item)}
+                onKeyDown={(event) => activate(event, () => onSelect(item))}
+              >
+                <TableCell className="h-10 max-w-0">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <meta.icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate type-body-medium">{item.title}</span>
+                  </div>
+                </TableCell>
+                <TableCell className="h-10">{meta.label}</TableCell>
+                <TableCell className="h-10 max-w-[200px] truncate type-mono text-ink-secondary">
+                  {item.location}
+                </TableCell>
+                <TableCell className="h-10">{item.edited}</TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
+/** The user's own query runs: Query, Database, Rows, Time, Ran. */
+export function QueryRunsTable({
+  runs,
+  loading,
+  hasError,
+  onSelect,
+}: {
+  runs: QueryRun[];
+  loading: boolean;
+  hasError: boolean;
+  onSelect: (run: QueryRun) => void;
+}) {
+  if (loading && runs.length === 0) return <SkeletonRows />;
+  if (runs.length === 0)
+    return <EmptyRows text={hasError ? "Your query history could not be loaded." : "You have not run a query yet."} />;
+
+  return (
+    <div className={frame}>
+      <Table>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead>Query</TableHead>
+            <TableHead className="w-[120px]">Database</TableHead>
+            <TableHead className="w-[80px] text-right">Rows</TableHead>
+            <TableHead className="w-[80px] text-right">Time</TableHead>
+            <TableHead className="w-[90px]">Ran</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {runs.map((run) => {
+            const failed = isFailedRun(run);
+            return (
+              <TableRow
+                key={run.log_id || run.query_id}
+                role="button"
+                tabIndex={0}
+                className="cursor-pointer focus-visible:bg-subtle focus-visible:outline-none"
+                onClick={() => onSelect(run)}
+                onKeyDown={(event) => activate(event, () => onSelect(run))}
+              >
+                <TableCell className="h-10 max-w-0 truncate type-mono">{compactSql(run.sql_text)}</TableCell>
+                <TableCell className="h-10 max-w-[120px] truncate type-mono text-ink-secondary">
+                  {run.database_name || "—"}
+                </TableCell>
+                <TableCell className={cn("h-10 text-right tabular-nums", failed && "text-status-danger")}>
+                  {failed ? "Failed" : run.rows_affected === null || run.rows_affected === undefined ? "—" : run.rows_affected.toLocaleString()}
+                </TableCell>
+                <TableCell className="h-10 text-right tabular-nums">{formatDuration(run.duration_ms)}</TableCell>
+                <TableCell className="h-10">{formatRelativeTime(run.event_time)}</TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
+function PartialNotice() {
+  return (
+    <p role="status" className="border-b border-divider bg-status-warning-bg px-2.5 py-2 type-caption text-status-warning">
+      Some recent work could not be loaded.
+    </p>
+  );
+}
+
+function SkeletonRows() {
+  return (
+    <div className={cn(frame, "divide-y divide-divider")} aria-label="Loading recent work">
+      <div className="h-[30px] border-b border-border" />
+      {Array.from({ length: 3 }).map((_, index) => (
+        <div key={index} className="flex h-10 items-center gap-3 px-2.5">
+          <span className="h-2.5 w-48 animate-pulse rounded-xs bg-emphasis" />
+          <span className="ms-auto h-2 w-20 animate-pulse rounded-xs bg-muted" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** SPEC "Empty state": 36 px muted tile, Title/Section, Caption. */
+function EmptyRows({ text }: { text: string }) {
+  return (
+    <div className={cn(frame, "flex flex-col items-center gap-2.5 px-4 py-6 text-center")}>
+      <span className="flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+        <Inbox aria-hidden="true" className="size-[18px]" />
+      </span>
+      <p className="type-caption text-muted-foreground">{text}</p>
+    </div>
+  );
+}

@@ -1,15 +1,22 @@
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Check,
+  ChevronDown,
   Download,
+  Eye,
   FileCode,
   FileCode2,
   FileSpreadsheet,
   FolderInput,
   FolderPlus,
+  Minus,
   MoreHorizontal,
   NotebookPen,
   Pencil,
+  Plus,
+  RefreshCw,
+  Search,
   Share2,
   Trash2,
   User,
@@ -50,6 +57,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
 import { isEditableName, isNotebookName } from "../notebook/names";
 import type { WorkspaceEntry } from "../types";
 import { canEditSpace, downloadEntry, workspaceApi, type WorkspaceSpace } from "./api";
@@ -69,17 +77,16 @@ type MenuItem =
       destructive?: boolean;
     };
 
-const rootKey = (space: WorkspaceSpace) => `root:${space.id}`;
 const entryKey = (space: WorkspaceSpace, path: string) => `${space.id}:${path}`;
 
-function entryIcon(entry: WorkspaceEntry) {
+function entryIcon(entry: WorkspaceEntry, open = false) {
   const Icon = isNotebookName(entry.name)
     ? NotebookPen
     : isEditableName(entry.name)
       ? FileCode
       : FileSpreadsheet;
   return (
-    <FileTreeIcon>
+    <FileTreeIcon className={open ? "text-lake" : undefined}>
       <Icon />
     </FileTreeIcon>
   );
@@ -95,7 +102,7 @@ function RowMenu({ items, children }: { items: MenuItem[]; children: ReactNode }
           item.kind === "separator" ? (
             <ContextMenuSeparator key={index} />
           ) : item.kind === "label" ? (
-            <ContextMenuLabel key={index} className="text-xs font-normal text-muted-foreground">
+            <ContextMenuLabel key={index}>
               {item.text}
             </ContextMenuLabel>
           ) : (
@@ -105,7 +112,7 @@ function RowMenu({ items, children }: { items: MenuItem[]; children: ReactNode }
               onSelect={item.onSelect}
               className={item.destructive ? "text-destructive focus:text-destructive" : undefined}
             >
-              <item.icon className="size-4" />
+              <item.icon className="size-3.5" />
               {item.label}
             </ContextMenuItem>
           ),
@@ -119,13 +126,8 @@ function RowMenuButton({ items, label }: { items: MenuItem[]; label: string }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button
-          size="icon"
-          variant="ghost"
-          className="size-6 text-muted-foreground hover:text-foreground"
-          aria-label={label}
-        >
-          <MoreHorizontal className="size-3.5" />
+        <Button size="icon-sm" variant="ghost" aria-label={label}>
+          <MoreHorizontal />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
@@ -133,7 +135,7 @@ function RowMenuButton({ items, label }: { items: MenuItem[]; label: string }) {
           item.kind === "separator" ? (
             <DropdownMenuSeparator key={index} />
           ) : item.kind === "label" ? (
-            <DropdownMenuLabel key={index} className="text-xs font-normal text-muted-foreground">
+            <DropdownMenuLabel key={index}>
               {item.text}
             </DropdownMenuLabel>
           ) : (
@@ -143,7 +145,7 @@ function RowMenuButton({ items, label }: { items: MenuItem[]; label: string }) {
               onSelect={item.onSelect}
               className={item.destructive ? "text-destructive focus:text-destructive" : undefined}
             >
-              <item.icon className="size-4" />
+              <item.icon className="size-3.5" />
               {item.label}
             </DropdownMenuItem>
           ),
@@ -153,16 +155,127 @@ function RowMenuButton({ items, label }: { items: MenuItem[]; label: string }) {
   );
 }
 
+/** What the person calls a workspace: their own is always "My workspace". */
+export function spaceLabel(space: WorkspaceSpace) {
+  return space.kind === "personal" ? "My workspace" : space.name;
+}
+
+/** A 24 px icon tile (SPEC Icon tile, size 24). */
+function SpaceTile({ space }: { space: WorkspaceSpace }) {
+  const Icon = space.kind === "personal" ? User : Users;
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "flex size-6 shrink-0 items-center justify-center rounded-sm [&>svg]:size-3.5",
+        space.kind === "personal" ? "bg-tile-lake-bg text-tile-lake" : "bg-tile-green-bg text-tile-green",
+      )}
+    >
+      <Icon />
+    </span>
+  );
+}
+
 /**
- * The Workspaces file tree: "Personal Workspace" first, then every shared
- * workspace the person can open. Right-click (or the row's "⋯") creates,
- * renames, moves and deletes; on a shared workspace the owner also shares,
- * renames and deletes it.
+ * The workspace name at the top of the panel is a switcher (RULES 10, frame
+ * 02c): search, "Yours", "Shared with you" with each workspace's access, then
+ * Create workspace.
+ */
+function WorkspaceSwitcher({
+  current,
+  spaces,
+  onSwitch,
+  onCreate,
+}: {
+  current: WorkspaceSpace;
+  spaces: WorkspaceSpace[];
+  onSwitch: (space: WorkspaceSpace) => void;
+  onCreate: () => void;
+}) {
+  const [find, setFind] = useState("");
+  const query = find.trim().toLowerCase();
+  const visible = spaces.filter((space) => !query || spaceLabel(space).toLowerCase().includes(query));
+  const yours = visible.filter((space) => space.kind === "personal");
+  const shared = visible.filter((space) => space.kind === "shared");
+  const item = (space: WorkspaceSpace) => {
+    const on = space.id === current.id;
+    return (
+      <DropdownMenuItem
+        key={space.id}
+        onSelect={() => onSwitch(space)}
+        className={cn("h-10 gap-2.5 rounded-[7px] px-2", on && "bg-selected")}
+      >
+        <SpaceTile space={space} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate type-body-medium text-foreground">{spaceLabel(space)}</span>
+          <span className="truncate type-caption text-muted-foreground">
+            {space.kind === "personal"
+              ? "Private · default"
+              : space.permission === "owner"
+                ? "You own it"
+                : `Shared by ${space.owner}`}
+          </span>
+        </span>
+        {space.kind === "shared" && space.permission !== "owner" ? (
+          <span className="flex h-[18px] shrink-0 items-center gap-[3px] rounded-full bg-muted px-1.5 type-caption text-ink-secondary">
+            {space.permission === "edit" ? <Pencil className="size-[11px] text-muted-foreground" /> : <Eye className="size-[11px] text-muted-foreground" />}
+            {space.permission === "edit" ? "Can edit" : "Can view"}
+          </span>
+        ) : null}
+        {on ? <Check className="size-3.5 text-lake" /> : null}
+      </DropdownMenuItem>
+    );
+  };
+  return (
+    <DropdownMenu onOpenChange={(open) => !open && setFind("")}>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Switch workspace, current ${spaceLabel(current)}`}
+          className="flex h-6 min-w-0 items-center gap-1 rounded-sm pr-1.5 pl-1 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-emphasis"
+        >
+          <span className="truncate type-title-section text-foreground">{spaceLabel(current)}</span>
+          <ChevronDown aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" sideOffset={6} className="w-[300px] p-1.5">
+        <div className="flex h-[26px] items-center gap-1.5 rounded-md border border-input bg-surface px-2">
+          <Search aria-hidden className="size-[13px] shrink-0 text-muted-foreground" />
+          <input
+            aria-label="Find a workspace"
+            placeholder="Find a workspace"
+            value={find}
+            onChange={(event) => setFind(event.target.value)}
+            onKeyDown={(event) => event.stopPropagation()}
+            className="min-w-0 flex-1 bg-transparent type-body text-foreground outline-none placeholder:text-muted-foreground"
+          />
+        </div>
+        {yours.length ? <DropdownMenuLabel>Yours</DropdownMenuLabel> : null}
+        {yours.map(item)}
+        {shared.length ? <DropdownMenuLabel>Shared with you</DropdownMenuLabel> : null}
+        {shared.map(item)}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onCreate}>
+          <Plus className="size-3.5" />
+          Create workspace
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * The "Workspace files" section of the workspace panel (RULES 10, frame 02):
+ * the workspace switcher, search, Add new and the file tree of the workspace
+ * that is open. Right-click (or the row's "⋯") creates, renames, moves and
+ * deletes; in a shared workspace the owner also shares, renames and deletes
+ * it from the section menu.
  */
 export function WorkspaceExplorer({
   personal,
   personalEntries,
   search,
+  onSearchChange,
   activeEntryId,
   controller,
   onOpenFile,
@@ -170,10 +283,14 @@ export function WorkspaceExplorer({
   onNewNotebook,
   onDeleted,
   onRenamed,
+  collapsed = false,
+  onCollapsedChange,
+  addNew,
 }: {
   personal: WorkspaceSpace;
   personalEntries: WorkspaceEntry[];
   search: string;
+  onSearchChange?: (value: string) => void;
   activeEntryId: string | null;
   controller: ExplorerController;
   onOpenFile: (entry: WorkspaceEntry, space: WorkspaceSpace) => void;
@@ -182,6 +299,10 @@ export function WorkspaceExplorer({
   onDeleted: (entryIds: string[]) => void;
   /** A file kept its id under a new name: open tabs show the new name. */
   onRenamed?: (entryId: string, name: string) => void;
+  collapsed?: boolean;
+  onCollapsedChange?: (collapsed: boolean) => void;
+  /** The "Add new" control, rendered under the search field. */
+  addNew?: ReactNode;
 }) {
   const queryClient = useQueryClient();
   const spacesQuery = useQuery({
@@ -193,45 +314,54 @@ export function WorkspaceExplorer({
     () => (spacesQuery.data?.spaces ?? []).filter((space) => space.kind === "shared"),
     [spacesQuery.data],
   );
-  const sharedTrees = useQueries({
-    queries: shared.map((space) => ({
-      queryKey: ["workspace-space-tree", space.id],
-      queryFn: () => workspaceApi.sharedTree(space.id),
-      staleTime: 15_000,
-    })),
+  const [currentId, setCurrentId] = useState(personal.id);
+  const current =
+    (currentId === personal.id ? personal : shared.find((space) => space.id === currentId)) ?? personal;
+  const sharedTreeQuery = useQuery({
+    queryKey: ["workspace-space-tree", current.id],
+    queryFn: () => workspaceApi.sharedTree(current.id),
+    staleTime: 15_000,
+    enabled: current.kind === "shared",
   });
+  const sharedEntries = sharedTreeQuery.data?.entries;
 
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([rootKey(personal)]));
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [selected, setSelected] = useState<string | null>(null);
 
-  const spaceEntries = useMemo(() => {
-    const map = new Map<string, WorkspaceEntry[]>();
-    map.set(personal.id, personalEntries);
-    shared.forEach((space, index) => {
-      map.set(space.id, filterEntries(sharedTrees[index]?.data?.entries ?? [], search));
-    });
-    return map;
-  }, [personal.id, personalEntries, shared, sharedTrees, search]);
+  const entries = useMemo(
+    () => (current.kind === "personal" ? personalEntries : filterEntries(sharedEntries ?? [], search)),
+    [current.kind, personalEntries, sharedEntries, search],
+  );
 
-  // While searching, open every folder so matches are visible.
+  // Open the folders that lead to the open file, and while searching every
+  // folder, so the file in the editor and every match are visible.
   useEffect(() => {
-    if (!search.trim()) return;
-    setExpanded((current) => {
-      const next = new Set(current);
-      for (const [spaceId, entries] of spaceEntries) {
-        next.add(`root:${spaceId}`);
-        for (const entry of entries) {
-          if (entry.entry_type === "folder") next.add(`${spaceId}:${entry.path}`);
-        }
-      }
-      return next;
+    const open = new Set<string>();
+    if (search.trim()) {
+      for (const entry of entries) if (entry.entry_type === "folder") open.add(entryKey(current, entry.path));
+    }
+    const active = entries.find((entry) => entry.id === activeEntryId);
+    let parent = active?.parent_path ?? "";
+    while (parent) {
+      open.add(entryKey(current, parent));
+      parent = entries.find((entry) => entry.path === parent)?.parent_path ?? "";
+    }
+    if (!open.size) return;
+    setExpanded((now) => {
+      if ([...open].every((key) => now.has(key))) return now;
+      return new Set([...now, ...open]);
     });
-  }, [search, spaceEntries]);
+  }, [search, entries, activeEntryId, current]);
 
   const refresh = (space: WorkspaceSpace) =>
     queryClient.invalidateQueries({
       queryKey: space.kind === "personal" ? ["workspace-tree"] : ["workspace-space-tree", space.id],
     });
+
+  const switchTo = (space: WorkspaceSpace) => {
+    setCurrentId(space.id);
+    controller.setPlace({ space, parentPath: "" });
+  };
 
   const createItems = (place: Place): MenuItem[] => {
     const writable = canEditSpace(place.space);
@@ -245,8 +375,9 @@ export function WorkspaceExplorer({
     ];
   };
 
-  const rootItems = (space: WorkspaceSpace): MenuItem[] => {
+  const sectionItems = (space: WorkspaceSpace): MenuItem[] => {
     const items = createItems({ space, parentPath: "" });
+    items.push({ kind: "separator" }, { kind: "item", label: "Refresh", icon: RefreshCw, onSelect: () => void refresh(space) });
     if (space.kind === "shared") {
       items.push({ kind: "separator" });
       if (space.permission === "owner") {
@@ -282,6 +413,7 @@ export function WorkspaceExplorer({
       return [...createItems({ space, parentPath: entry.path }), { kind: "separator" }, ...changes];
     }
     return [
+      { kind: "item", label: "Open", icon: FileCode, onSelect: () => onOpenFile(entry, space) },
       { kind: "item", label: "Download", icon: Download,
         onSelect: () => void downloadEntry(entry).catch((error: Error) => toast.error(error.message)) },
       { kind: "separator" },
@@ -290,10 +422,10 @@ export function WorkspaceExplorer({
   };
 
   const renderEntries = (space: WorkspaceSpace, parentPath: string): ReactNode =>
-    childrenOf(spaceEntries.get(space.id) ?? [], parentPath).map((entry) => {
+    childrenOf(entries, parentPath).map((entry) => {
       const key = entryKey(space, entry.path);
+      const items = entryItems(space, entry);
       if (entry.entry_type === "folder") {
-        const items = entryItems(space, entry);
         return (
           <RowMenu key={entry.id} items={items}>
             <div>
@@ -311,15 +443,15 @@ export function WorkspaceExplorer({
           </RowMenu>
         );
       }
-      const items = entryItems(space, entry);
+      const open = entry.id === activeEntryId;
       return (
         <RowMenu key={entry.id} items={items}>
           <div>
             <FileTreeFile
               path={key}
               name={entry.name}
-              icon={entryIcon(entry)}
-              className={entry.id === activeEntryId ? "[&>button]:bg-brand/10 [&>button]:text-brand" : undefined}
+              icon={entryIcon(entry, open)}
+              className={open ? "[&>button]:bg-selected [&>button]:type-body-medium [&>button]:text-foreground" : undefined}
               actions={<RowMenuButton items={items} label={`Actions for ${entry.name}`} />}
               onOpen={() => {
                 controller.setPlace({ space, parentPath: entry.parent_path });
@@ -331,70 +463,100 @@ export function WorkspaceExplorer({
       );
     });
 
-  const roots = [personal, ...shared];
+  const items = sectionItems(current);
+  const loading = current.kind === "shared" && sharedTreeQuery.isLoading;
 
   return (
-    <>
-      <FileTree
-        aria-label="Workspaces"
-        className="px-2 py-2"
-        expanded={expanded}
-        onExpandedChange={setExpanded}
-        selectedPath={selected}
-        onSelect={(path) => {
-          setSelected(path);
-          const space = roots.find((root) => rootKey(root) === path);
-          if (space) controller.setPlace({ space, parentPath: "" });
-        }}
-      >
-        {roots.map((space) => {
-          const items = rootItems(space);
-          const entries = spaceEntries.get(space.id) ?? [];
-          return (
-            <RowMenu key={space.id} items={items}>
-              <div>
-                <FileTreeFolder
-                  path={rootKey(space)}
-                  name={
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="truncate font-medium">{space.name}</span>
-                      {space.kind === "shared" && space.permission === "view" ? (
-                        <span className="shrink-0 text-xs text-muted-foreground">View only</span>
-                      ) : null}
-                    </span>
-                  }
-                  icon={
-                    <FileTreeIcon>{space.kind === "personal" ? <User /> : <Users />}</FileTreeIcon>
-                  }
-                  actions={<RowMenuButton items={items} label={`Actions for ${space.name}`} />}
-                >
-                  {entries.length ? (
-                    renderEntries(space, "")
-                  ) : (
-                    <p className="py-1.5 pl-12 text-xs text-muted-foreground">
-                      {search.trim() ? "No matching files" : "No files yet"}
-                    </p>
-                  )}
-                </FileTreeFolder>
-              </div>
-            </RowMenu>
-          );
-        })}
-      </FileTree>
+    <section
+      aria-label="Workspace files"
+      className={cn(
+        "flex min-h-0 shrink-0 flex-col gap-1.5 border-b border-border px-2 pt-2 pb-2.5",
+        !collapsed && "max-h-[58%]",
+      )}
+    >
+      <div className="flex h-6 shrink-0 items-center gap-1 pl-1">
+        {current.kind === "personal" ? (
+          <User aria-hidden className="size-[13px] shrink-0 text-muted-foreground" />
+        ) : (
+          <Users aria-hidden className="size-[13px] shrink-0 text-muted-foreground" />
+        )}
+        <WorkspaceSwitcher
+          current={current}
+          spaces={[personal, ...shared]}
+          onSwitch={switchTo}
+          onCreate={() => controller.open({ kind: "new-workspace" })}
+        />
+        {current.kind === "shared" && current.permission === "view" ? (
+          <span className="shrink-0 type-caption text-muted-foreground">View only</span>
+        ) : null}
+        <span className="flex-1" />
+        <RowMenuButton items={items} label={`Actions for ${spaceLabel(current)}`} />
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={collapsed ? "Expand workspace files" : "Collapse workspace files"}
+          aria-expanded={!collapsed}
+          onClick={() => onCollapsedChange?.(!collapsed)}
+        >
+          {collapsed ? <Plus /> : <Minus />}
+        </Button>
+      </div>
+      {collapsed ? null : (
+        <>
+          <div className="flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-input bg-surface px-2 focus-within:border-lake focus-within:ring-[3px] focus-within:ring-lake/20">
+            <Search aria-hidden className="size-[13px] shrink-0 text-muted-foreground" />
+            <input
+              aria-label="Search files"
+              placeholder="Search files"
+              value={search}
+              onChange={(event) => onSearchChange?.(event.target.value)}
+              className="min-w-0 flex-1 bg-transparent type-body text-foreground outline-none placeholder:text-muted-foreground"
+            />
+          </div>
+          {addNew}
+          <RowMenu items={createItems({ space: current, parentPath: "" })}>
+            <div className="-mx-0 min-h-0 overflow-y-auto">
+              <FileTree
+                aria-label={`Files in ${spaceLabel(current)}`}
+                expanded={expanded}
+                onExpandedChange={setExpanded}
+                selectedPath={selected}
+                onSelect={setSelected}
+              >
+                {entries.length ? (
+                  renderEntries(current, "")
+                ) : (
+                  <p className="px-2 py-1.5 type-caption text-muted-foreground">
+                    {loading ? "Loading files" : search.trim() ? "No matching files" : "No files yet"}
+                  </p>
+                )}
+              </FileTree>
+            </div>
+          </RowMenu>
+        </>
+      )}
 
       <ExplorerDialogs
         controller={controller}
         entriesOf={(space) =>
-          space.kind === "personal"
-            ? personalEntries
-            : (sharedTrees[shared.findIndex((s) => s.id === space.id)]?.data?.entries ?? [])
+          space.kind === "personal" ? personalEntries : space.id === current.id ? (sharedEntries ?? []) : []
         }
         refresh={refresh}
-        onExpand={(key) => setExpanded((current) => new Set(current).add(key))}
-        onDeleted={onDeleted}
+        onExpand={(key) => {
+          if (key.startsWith("root:")) {
+            // A new shared workspace may not be listed yet; open it by id.
+            setCurrentId(key.slice("root:".length));
+            return;
+          }
+          setExpanded((now) => new Set(now).add(key));
+        }}
+        onDeleted={(ids) => {
+          onDeleted(ids);
+          if (controller.dialog?.kind === "delete-workspace") setCurrentId(personal.id);
+        }}
         onRenamed={onRenamed}
       />
-    </>
+    </section>
   );
 }
 

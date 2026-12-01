@@ -4,23 +4,19 @@ import { z } from 'zod'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Eye,
+  Lock,
+  MessageSquare,
   MoreHorizontal,
   Plus,
   RefreshCw,
+  SearchX,
   Shield,
   Trash2,
-  Users as UsersIcon,
+  UserCog,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import {
-  SimpleTablePagination,
-  SimpleTableToolbar,
-  SimpleTableViewport,
-} from '@/components/data-table/simple-table-controls'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { Search } from '@/components/search'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -37,12 +33,25 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { StatusBadge } from '@/components/ui/status-badge'
+import {
+  ContextChip,
+  IconTile,
+  InlineStat,
+  LakeEmpty,
+  ListRow,
+  PageTitle,
+  Segmented,
+  TableFooterBar,
+  Toolbar,
+  ToolbarSearch,
+  toneFor,
+} from '@/features/monitoring/components/lake-kit'
 import { api } from '@/lib/api-client'
 import { useNevaSurface } from '@/features/assistant/neva-surface-hook'
 import { choiceOf, defineNevaCapability } from '@/features/assistant/surface-registry'
 import { cn } from '@/lib/utils'
+import { CreateRoleDialog } from './role-dialogs'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -87,6 +96,13 @@ const PAGE_SIZE = 10
 /** Role type filter values; empty shows every role. */
 const ROLE_TYPE_FILTERS = ['', 'Built-in', 'Custom'] as const
 
+function roleDescription(role: RoleSummary, detail?: RoleDetail) {
+  if (role.is_protected) return 'Full control. Cannot be changed or dropped.'
+  const parents = detail?.members.parent_roles ?? []
+  if (parents.length) return `Granted to ${parents.join(', ')}`
+  return role.is_builtin ? 'Built-in role' : 'Custom role'
+}
+
 // ---------------------------------------------------------------------------
 // Main page component
 // ---------------------------------------------------------------------------
@@ -101,8 +117,6 @@ export function RolesPage() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(PAGE_SIZE)
   const [createOpen, setCreateOpen] = useState(false)
-  const [roleFormName, setRoleFormName] = useState('')
-  const [roleSubmitting, setRoleSubmitting] = useState(false)
   const [deletingRole, setDeletingRole] = useState<RoleSummary | null>(null)
   const [deleteSubmitting, setDeleteSubmitting] = useState(false)
 
@@ -152,7 +166,7 @@ export function RolesPage() {
       }),
     ],
     suggestedActions: [
-      { label: 'Explain role access', prompt: 'How do roles and grants work in Nova?' },
+      { label: 'Explain role access', prompt: 'How do roles and grants work in LakeSpace?' },
       { label: 'Find a role', prompt: 'Help me find the right role for a user.' },
     ],
   })
@@ -182,6 +196,12 @@ export function RolesPage() {
     }
     return map
   }, [detailQueries])
+
+  const privilegeCounts = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const [name, detail] of detailsMap) map.set(name, detail.privileges.length)
+    return map
+  }, [detailsMap])
 
   // -------------------------------------------------------------------------
   // Filtered + paginated list
@@ -216,31 +236,6 @@ export function RolesPage() {
   }, [filteredRoles, page, pageSize])
 
   // -------------------------------------------------------------------------
-  // Create role
-  // -------------------------------------------------------------------------
-  async function handleCreateRole() {
-    if (!roleFormName.trim()) {
-      toast.error('Role name is required')
-      return
-    }
-
-    setRoleSubmitting(true)
-    try {
-      await api.post('/users/roles', { role_name: roleFormName.trim() })
-      toast.success('Role created successfully')
-      setRoleFormName('')
-      setCreateOpen(false)
-      await queryClient.invalidateQueries({ queryKey: ['roles'] })
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : 'Failed to create role'
-      )
-    } finally {
-      setRoleSubmitting(false)
-    }
-  }
-
-  // -------------------------------------------------------------------------
   // Delete role
   // -------------------------------------------------------------------------
   async function handleDeleteRole(role: RoleSummary) {
@@ -264,263 +259,211 @@ export function RolesPage() {
   // -------------------------------------------------------------------------
   return (
     <>
-      <Header fixed>
-        <Search className='me-auto' />
+      <Header>
+        <PageTitle
+          title='Roles'
+          description='Groups of privileges. People switch between the roles they hold.'
+          actions={
+            <>
+              <Button
+                variant='ghost'
+                size='icon'
+                aria-label='Refresh roles'
+                onClick={() => void refetch()}
+                disabled={isFetching}
+              >
+                <RefreshCw className={cn(isFetching && 'animate-spin')} />
+              </Button>
+              <Button
+                variant='outline'
+                onClick={() =>
+                  void askNeva('Help me find the right role for a user.')
+                }
+              >
+                <MessageSquare />
+                Ask Astro
+              </Button>
+              <Button
+                onClick={() => setCreateOpen(true)}
+              >
+                <Plus />
+                Create role
+              </Button>
+            </>
+          }
+        />
       </Header>
 
-      <Main scroll className='flex flex-1 flex-col gap-6'>
-        {/* Page header */}
-        <div className='flex flex-wrap items-end justify-between gap-3'>
-          <div className='space-y-1'>
-            <div className='flex items-center gap-2 text-sm text-muted-foreground'>
-              <Shield className='size-4' />
-              Administrator
-            </div>
-            <h1 className='text-2xl leading-8 font-normal'>Roles</h1>
-            <p className='max-w-3xl text-sm text-muted-foreground'>
-              Manage roles, memberships, and scoped privileges.
-            </p>
-          </div>
-          <div className='flex items-center gap-2'>
-            <Button variant='outline' onClick={() => void askNeva('Help me find the right role for a user.')}>
-              Ask Neva
-            </Button>
-            <Button
-              variant='outline'
-              onClick={() => void refetch()}
-              disabled={isFetching}
-            >
-              <RefreshCw
-                className={cn('size-4', isFetching && 'animate-spin')}
-              />
-              Refresh
-            </Button>
-            <Button
-              onClick={() => {
-                setRoleFormName('')
-                setCreateOpen(true)
-              }}
-            >
-              <Plus className='size-4' />
-              Create Role
-            </Button>
-          </div>
-        </div>
-
-        {/* Search */}
-        <SimpleTableToolbar
-          search={search}
-          onSearchChange={(value) => {
-            setSearch(value)
-            setPage(1)
-          }}
-          searchPlaceholder='Search roles...'
-          resultLabel={`${filteredRoles.length} role${filteredRoles.length !== 1 ? 's' : ''}`}
-          filters={[
-            {
-              label: 'Type',
-              value: typeFilter,
-              options: ['Built-in', 'Custom'],
-              onChange: (value) => {
-                setTypeFilter(value)
-                setPage(1)
+      <Main className='flex flex-col gap-4'>
+        <Toolbar>
+          <ToolbarSearch
+            value={search}
+            onChange={(value) => {
+              setSearch(value)
+              setPage(1)
+            }}
+            placeholder='Search roles'
+          />
+          <Segmented
+            label='Role type'
+            value={typeFilter || 'All'}
+            onChange={(value) => {
+              setTypeFilter(value === 'All' ? '' : value)
+              setPage(1)
+            }}
+            items={[
+              { value: 'All', label: 'All', count: roles.length },
+              {
+                value: 'Custom',
+                label: 'Custom',
+                count: roles.filter((role) => !role.is_builtin).length,
               },
-              icon: <Shield className='size-3.5' />,
-            },
-          ]}
-        />
+              {
+                value: 'Built-in',
+                label: 'Built-in',
+                count: roles.filter((role) => role.is_builtin).length,
+              },
+            ]}
+          />
+        </Toolbar>
 
-        {/* Table */}
-        <section>
-          <SimpleTableViewport>
-            {isFetching && !isLoading ? (
-              <div className='pointer-events-none absolute inset-x-4 top-4 z-10 flex justify-center'>
-                <div className='w-full max-w-xs overflow-hidden rounded-full border border-border bg-background/95 shadow-lg backdrop-blur-sm'>
-                  <div className='h-1.5 w-full overflow-hidden bg-muted'>
-                    <div className='h-full w-1/3 animate-pulse rounded-full bg-brand' />
-                  </div>
-                  <div className='px-3 py-2 text-center text-xs font-medium text-foreground'>
-                    Refreshing roles...
-                  </div>
-                </div>
+        {isLoading ? (
+          <div className='flex flex-col gap-1.5'>
+            {Array.from({ length: 4 }, (_, i) => (
+              <div
+                key={i}
+                className='flex h-[52px] items-center gap-3 rounded-xl border border-border px-3.5'
+              >
+                <span className='size-7 rounded-md bg-muted' />
+                <span className='flex flex-col gap-2'>
+                  <span className='h-2.5 w-36 rounded-[5px] bg-emphasis' />
+                  <span className='h-2 w-52 rounded-xs bg-muted' />
+                </span>
               </div>
+            ))}
+          </div>
+        ) : visibleRoles.length === 0 ? (
+          <div className='rounded-xl border border-border'>
+            <LakeEmpty
+              icon={search || typeFilter ? SearchX : Shield}
+              title={search || typeFilter ? 'No roles match' : 'No roles yet'}
+              description={
+                search || typeFilter
+                  ? 'Clear the search or the type filter to see every role.'
+                  : 'Create a role, then give it privileges and members.'
+              }
+            />
+          </div>
+        ) : (
+          <div className='relative flex flex-col gap-1.5'>
+            {isFetching ? (
+              <span role='status' className='sr-only'>
+                Refreshing roles
+              </span>
             ) : null}
-
-            <table className='w-full'>
-              <thead>
-                <tr>
-                  <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                    Role
-                  </th>
-                  <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                    Type
-                  </th>
-                  <th className='px-4 py-3 text-center text-xs font-medium text-muted-foreground'>
-                    Members
-                  </th>
-                  <th className='px-4 py-3 text-center text-xs font-medium text-muted-foreground'>
-                    Privileges
-                  </th>
-                  <th className='w-[100px] px-4 py-3 text-right text-xs font-medium text-muted-foreground'>
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {isLoading ? (
-                  <tr>
-                    <td
-                      colSpan={5}
-                      className='px-4 py-12 text-center text-sm text-muted-foreground'
-                    >
-                      Loading roles...
-                    </td>
-                  </tr>
-                ) : visibleRoles.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={5}
-                      className='px-4 py-12 text-center text-sm text-muted-foreground'
-                    >
-                      No roles found.
-                    </td>
-                  </tr>
-                ) : (
-                  visibleRoles.map((role) => {
-                    const detail = detailsMap.get(role.name)
-                    const membersCount = detail
-                      ? detail.members.users.length +
-                        detail.members.nested_roles.length
-                      : null
-                    const privilegesCount = detail
-                      ? detail.privileges.length
-                      : null
-
-                    return (
-                      <tr
-                        key={role.name}
-                        className='cursor-pointer border-b border-border transition-colors hover:bg-muted/50'
-                        onClick={() =>
-                          navigate({
-                            to: '/roles/$name',
-                            params: { name: role.name },
-                          })
-                        }
-                      >
-                        {/* Role name */}
-                        <td className='px-4 py-3 text-sm'>
-                          <div className='flex flex-wrap items-center gap-2'>
-                            <span className='font-medium'>{role.name}</span>
-                            {role.is_protected ? (
-                              <Badge className='border-destructive/25 bg-destructive/10 text-destructive'>
-                                Protected
-                              </Badge>
-                            ) : null}
-                          </div>
-                        </td>
-
-                        {/* Type */}
-                        <td className='px-4 py-3 text-sm'>
-                          {role.is_builtin ? (
-                            <Badge
-                              variant='outline'
-                              className='border-warning/25 bg-warning/10 text-warning-strong'
+            {visibleRoles.map((role) => {
+              const detail = detailsMap.get(role.name)
+              const members = detail
+                ? detail.members.users.length
+                : null
+              const privileges = detail ? detail.privileges.length : null
+              const nested = detail ? detail.members.nested_roles.length : null
+              return (
+                <ListRow
+                  key={role.name}
+                  onOpen={() =>
+                    navigate({ to: '/roles/$name', params: { name: role.name } })
+                  }
+                  tile={
+                    <IconTile
+                      icon={role.is_protected ? Shield : UserCog}
+                      tone={role.is_protected ? 'amber' : toneFor(role.name)}
+                    />
+                  }
+                  name={role.name}
+                  description={roleDescription(role, detail)}
+                  context={
+                    <ContextChip
+                      icon={role.is_protected ? Lock : undefined}
+                      name='Type'
+                      value={
+                        role.is_protected
+                          ? 'Protected'
+                          : role.is_builtin
+                            ? 'Built-in'
+                            : 'Custom'
+                      }
+                    />
+                  }
+                  stats={
+                    <>
+                      <InlineStat label='Members' value={members ?? '—'} />
+                      <InlineStat
+                        label='Privileges'
+                        value={privileges ?? '—'}
+                      />
+                      <InlineStat
+                        label='Nested'
+                        value={nested ? nested : '—'}
+                      />
+                    </>
+                  }
+                  end={
+                    <>
+                      {role.is_builtin ? (
+                        <StatusBadge tone='neutral'>Built-in</StatusBadge>
+                      ) : members === null ? null : members > 0 ? (
+                        <StatusBadge tone='success'>In use</StatusBadge>
+                      ) : (
+                        <StatusBadge tone='neutral'>Unused</StatusBadge>
+                      )}
+                      {role.is_mutable ? (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant='ghost'
+                              size='icon-sm'
+                              aria-label={`Actions for ${role.name}`}
                             >
-                              Built-in
-                            </Badge>
-                          ) : (
-                            <Badge
-                              variant='outline'
-                              className='border-success/25 bg-success/10 text-success-strong'
+                              <MoreHorizontal />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align='end'>
+                            <DropdownMenuItem
+                              onSelect={() =>
+                                navigate({
+                                  to: '/roles/$name',
+                                  params: { name: role.name },
+                                })
+                              }
                             >
-                              Custom
-                            </Badge>
-                          )}
-                        </td>
+                              <Eye />
+                              Open
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              variant='destructive'
+                              onSelect={() => setDeletingRole(role)}
+                            >
+                              <Trash2 />
+                              Drop role
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      ) : (
+                        <span className='size-[22px]' />
+                      )}
+                    </>
+                  }
+                />
+              )
+            })}
+          </div>
+        )}
 
-                        {/* Members */}
-                        <td className='px-4 py-3 text-sm text-center'>
-                          {membersCount !== null ? (
-                            <div className='flex items-center justify-center gap-1.5'>
-                              <UsersIcon className='size-3.5 text-muted-foreground' />
-                              <span className='tabular-nums'>
-                                {membersCount}
-                              </span>
-                            </div>
-                          ) : (
-                            <span className='text-xs text-muted-foreground'>
-                              —
-                            </span>
-                          )}
-                        </td>
-
-                        {/* Privileges */}
-                        <td className='px-4 py-3 text-sm text-center'>
-                          {privilegesCount !== null ? (
-                            <div className='flex items-center justify-center gap-1.5'>
-                              <Shield className='size-3.5 text-muted-foreground' />
-                              <span className='tabular-nums'>
-                                {privilegesCount}
-                              </span>
-                            </div>
-                          ) : (
-                            <span className='text-xs text-muted-foreground'>
-                              —
-                            </span>
-                          )}
-                        </td>
-
-                        {/* Actions */}
-                        <td className='px-4 py-3 text-sm text-right'>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button
-                                variant='ghost'
-                                size='icon'
-                                className='size-8'
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <MoreHorizontal className='size-4' />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align='end'>
-                              <DropdownMenuItem
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  navigate({
-                                    to: '/roles/$name',
-                                    params: { name: role.name },
-                                  })
-                                }}
-                              >
-                                <Eye className='mr-2 size-4' />
-                                View Detail
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                className='text-destructive focus:text-destructive'
-                                disabled={!role.is_mutable}
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  setDeletingRole(role)
-                                }}
-                              >
-                                <Trash2 className='mr-2 size-4' />
-                                Delete
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </td>
-                      </tr>
-                    )
-                  })
-                )}
-              </tbody>
-            </table>
-          </SimpleTableViewport>
-
-          <div className='px-5 pb-4'>
-            <SimpleTablePagination
+        {!isLoading && filteredRoles.length > pageSize ? (
+          <div className='overflow-hidden rounded-xl border border-border [&>div]:border-t-0'>
+            <TableFooterBar
               page={page}
               pageSize={pageSize}
               total={filteredRoles.length}
@@ -531,77 +474,40 @@ export function RolesPage() {
               }}
             />
           </div>
-        </section>
+        ) : null}
       </Main>
 
-      {/* ----------------------------------------------------------------- */}
-      {/* Create Role Dialog                                                 */}
-      {/* ----------------------------------------------------------------- */}
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className='sm:max-w-md'>
-          <DialogHeader>
-            <DialogTitle>Create Role</DialogTitle>
-            <DialogDescription>
-              Create a new custom role. You can assign privileges and members
-              after creation.
-            </DialogDescription>
-          </DialogHeader>
-          <div className='space-y-4 py-2'>
-            <div className='space-y-2'>
-              <Label htmlFor='role-name'>Role name</Label>
-              <Input
-                id='role-name'
-                value={roleFormName}
-                onChange={(event) => setRoleFormName(event.target.value)}
-                placeholder='e.g. analyst_readonly'
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !roleSubmitting) {
-                    void handleCreateRole()
-                  }
-                }}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button
-              variant='outline'
-              onClick={() => setCreateOpen(false)}
-              disabled={roleSubmitting}
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={() => void handleCreateRole()}
-              disabled={roleSubmitting}
-            >
-              {roleSubmitting ? 'Creating...' : 'Create'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <CreateRoleDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        roles={roles.map((role) => role.name)}
+        privilegeCounts={privilegeCounts}
+        onCreated={async () => {
+          await queryClient.invalidateQueries({ queryKey: ['roles'] })
+        }}
+      />
 
-      {/* ----------------------------------------------------------------- */}
-      {/* Delete Role Confirmation Dialog                                    */}
-      {/* ----------------------------------------------------------------- */}
       <Dialog
         open={deletingRole !== null}
         onOpenChange={(open) => {
           if (!open) setDeletingRole(null)
         }}
       >
-        <DialogContent className='sm:max-w-md'>
-          <DialogHeader>
-            <DialogTitle>Delete Role</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to delete the role{' '}
-              <strong>{deletingRole?.name}</strong>? This action cannot be
-              undone. All privileges and memberships associated with this role
-              will be removed.
-            </DialogDescription>
+        <DialogContent className='sm:max-w-[440px]'>
+          <DialogHeader className='flex-row items-start gap-2.5'>
+            <IconTile icon={Trash2} tone='rose' />
+            <div className='flex flex-col gap-0.5'>
+              <DialogTitle>Drop role {deletingRole?.name}</DialogTitle>
+              <DialogDescription>
+                Its privileges and memberships are removed, and people who
+                hold it lose that access. This cannot be undone and is
+                recorded in Audit.
+              </DialogDescription>
+            </div>
           </DialogHeader>
           <DialogFooter>
             <Button
-              variant='outline'
+              variant='ghost'
               onClick={() => setDeletingRole(null)}
               disabled={deleteSubmitting}
             >
@@ -614,7 +520,7 @@ export function RolesPage() {
               }}
               disabled={deleteSubmitting}
             >
-              {deleteSubmitting ? 'Deleting...' : 'Delete Role'}
+              {deleteSubmitting ? 'Dropping...' : 'Drop role'}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -2,29 +2,34 @@ import type { LucideIcon } from 'lucide-react'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
 
-const metricCardVariants = cva('flex flex-col gap-1.5', {
-  variants: {
-    /**
-     * Hierarchy is deliberate: a metric that drives a decision reads larger
-     * than a supporting count. Do not uniform every card to `standard`.
-     */
-    weight: {
-      primary: 'min-h-[128px] justify-center',
-      standard: 'min-h-[108px] justify-center',
-      compact: 'min-h-[84px] justify-center',
+// SPEC "Metric card": 108 px, padding 12 14 10 14, gap 8, r12, 1 px border,
+// a 22 px icon tile, a Figure/Large value and a caption footer under a divider.
+const metricCardVariants = cva(
+  'flex flex-col gap-2 rounded-xl border border-border bg-surface px-3.5 pt-3 pb-2.5 text-foreground',
+  {
+    variants: {
+      /**
+       * Hierarchy is deliberate: a metric that drives a decision reads larger
+       * than a supporting count. Do not uniform every card to `standard`.
+       */
+      weight: {
+        primary: 'min-h-[128px]',
+        standard: 'min-h-[108px]',
+        compact: 'min-h-[84px]',
+      },
     },
-  },
-  defaultVariants: {
-    weight: 'standard',
-  },
-})
+    defaultVariants: {
+      weight: 'standard',
+    },
+  }
+)
 
-const metricValueVariants = cva('font-normal tabular-nums', {
+const metricValueVariants = cva('min-w-0 flex-1 truncate tabular-nums', {
   variants: {
     weight: {
-      primary: 'text-3xl sm:text-4xl',
-      standard: 'text-3xl',
-      compact: 'text-2xl',
+      primary: 'type-figure-large',
+      standard: 'type-figure-large',
+      compact: 'type-figure-small',
     },
   },
   defaultVariants: {
@@ -37,19 +42,24 @@ type MetricCardProps = React.ComponentProps<'div'> &
     label: string
     value: React.ReactNode
     icon?: LucideIcon
-    /** Tone colours the icon, never the number: the figure stays neutral. */
-    tone?: 'neutral' | 'success' | 'warning' | 'info' | 'danger' | 'primary'
+    /** Tone colours the icon tile, never the number: the figure stays neutral. */
+    tone?: 'neutral' | 'success' | 'warning' | 'info' | 'danger' | 'primary' | 'teal'
     /** A comparison the value is measured against, e.g. "vs previous 24h". */
     hint?: string
+    /** A trend badge shown beside the value. */
+    trend?: React.ReactNode
+    /** A menu button at the end of the title row. */
+    action?: React.ReactNode
   }
 
 const toneIcon = {
-  neutral: 'bg-muted text-muted-foreground',
-  success: 'bg-success/10 text-success-strong',
-  warning: 'bg-warning/10 text-warning-strong',
-  info: 'bg-info/10 text-info-strong',
-  danger: 'bg-destructive/10 text-destructive',
-  primary: 'bg-brand/10 text-brand',
+  neutral: 'bg-muted text-ink-secondary',
+  success: 'bg-status-success-bg text-status-success',
+  warning: 'bg-status-warning-bg text-status-warning',
+  info: 'bg-status-info-bg text-status-info',
+  danger: 'bg-status-danger-bg text-destructive',
+  primary: 'bg-tile-lake-bg text-lake',
+  teal: 'bg-tile-teal-bg text-tile-teal',
 } as const
 
 function MetricCard({
@@ -58,6 +68,8 @@ function MetricCard({
   icon: Icon,
   tone = 'neutral',
   hint,
+  trend,
+  action,
   weight,
   className,
   ...props
@@ -66,31 +78,37 @@ function MetricCard({
     <div
       data-slot='metric-card'
       data-weight={weight ?? 'standard'}
-      className={cn(
-        'rounded-xl border bg-surface-2 p-5 text-card-foreground',
-        metricCardVariants({ weight }),
-        className
-      )}
+      className={cn(metricCardVariants({ weight }), className)}
       {...props}
     >
-      <div className='flex items-center gap-3'>
+      <div className='flex min-h-[22px] items-center gap-2'>
         {Icon ? (
           <span
             aria-hidden='true'
             className={cn(
-              'flex size-9 shrink-0 items-center justify-center rounded-lg',
+              'flex size-[22px] shrink-0 items-center justify-center rounded-sm',
               toneIcon[tone]
             )}
           >
-            <Icon className='size-4' />
+            <Icon className='size-[13px]' />
           </span>
         ) : null}
-        <p className='text-sm font-medium text-muted-foreground'>{label}</p>
+        <p className='min-w-0 flex-1 truncate type-body-medium text-foreground'>
+          {label}
+        </p>
+        {action}
       </div>
-      <p className={cn('text-foreground', metricValueVariants({ weight }))}>
-        {value}
-      </p>
-      {hint ? <p className='text-xs text-muted-foreground'>{hint}</p> : null}
+      <div className='flex items-center gap-2'>
+        <p className={cn('text-foreground', metricValueVariants({ weight }))}>
+          {value}
+        </p>
+        {trend}
+      </div>
+      {hint ? (
+        <p className='mt-auto border-t border-divider pt-2 type-caption text-muted-foreground'>
+          {hint}
+        </p>
+      ) : null}
     </div>
   )
 }

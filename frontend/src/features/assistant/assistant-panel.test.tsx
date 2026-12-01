@@ -17,7 +17,7 @@ describe("AssistantPanel", () => {
       const { getByRole } = await render(
         <AssistantPanel open onOpenChange={() => {}} />,
       );
-      const panel = getByRole("complementary", { name: "Neva" });
+      const panel = getByRole("complementary", { name: "Astro" });
       await expect.element(panel).toBeInTheDocument();
     } finally {
       await page.viewport(375, 800);
@@ -28,7 +28,7 @@ describe("AssistantPanel", () => {
     const { getByText, getByRole } = await render(
       <AssistantPanel open onOpenChange={() => {}} />,
     );
-    await expect.element(getByText("How can I help you with Nova?")).toBeInTheDocument();
+    await expect.element(getByText(/^I'm Astro\./)).toBeInTheDocument();
     await expect
       .element(getByRole("button", { name: "Close assistant" }))
       .toBeInTheDocument();
@@ -41,7 +41,7 @@ describe("AssistantPanel", () => {
       </AssistantPanel>,
     );
     await expect.element(getByText("SELECT 1")).toBeInTheDocument();
-    expect(container.textContent).not.toContain("How can I help you with Nova?");
+    expect(container.textContent).not.toContain("I'm Astro.");
   });
 
   it("submits a trimmed message and clears the composer", async () => {
@@ -53,7 +53,7 @@ describe("AssistantPanel", () => {
         onSendMessage={onSendMessage}
       />,
     );
-    const field = getByPlaceholder("Ask a question or describe a query");
+    const field = getByPlaceholder("Ask about this page, your data or SQL");
     await field.fill("  how many rows?  ");
     await getByRole("button", { name: "Send message" }).click();
 
@@ -73,7 +73,7 @@ describe("AssistantPanel", () => {
     const send = getByRole("button", { name: "Send message" });
     await expect.element(send).toBeDisabled();
 
-    await getByPlaceholder("Ask a question or describe a query").fill("   ");
+    await getByPlaceholder("Ask about this page, your data or SQL").fill("   ");
     await expect.element(send).toBeDisabled();
     expect(onSendMessage).not.toHaveBeenCalled();
   });
@@ -87,37 +87,58 @@ describe("AssistantPanel", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("labels the header with the given title instead of the default", async () => {
-    const { getByText } = await render(
+  it("names the file Astro is looking at and asks about it", async () => {
+    const { getByText, getByPlaceholder } = await render(
       <AssistantPanel open onOpenChange={() => {}} title="sales.sql" />,
     );
-    await expect.element(getByText("sales.sql")).toBeInTheDocument();
+    await expect.element(getByText("Looking at sales.sql")).toBeInTheDocument();
+    await expect.element(getByText("Astro · sales.sql")).toBeInTheDocument();
+    await expect
+      .element(getByPlaceholder("Ask about this file, your data or SQL"))
+      .toBeInTheDocument();
   });
 
-  it("renders a seamless header without a bottom divider", async () => {
+  it("titles the header New chat until the conversation has a title", async () => {
     await page.viewport(1440, 900);
     try {
       const { getByRole } = await render(
         <AssistantPanel open onOpenChange={() => {}} />,
       );
-      const header = getByRole("heading", { name: "Neva" }).element()
-        .parentElement as HTMLElement;
-      expect(header.className).not.toContain("border-b");
+      await expect
+        .element(getByRole("heading", { name: "New chat" }))
+        .toBeInTheDocument();
     } finally {
       await page.viewport(375, 800);
     }
   });
 
-  it("uses the Nova mark in the header", async () => {
+  it("separates the 52 px header from the transcript with a divider", async () => {
+    await page.viewport(1440, 900);
+    try {
+      const { getByRole } = await render(
+        <AssistantPanel open onOpenChange={() => {}} />,
+      );
+      const header = getByRole("button", { name: "Close assistant" })
+        .element()
+        .closest("[data-slot=assistant-header]") as HTMLElement;
+      expect(header.className).toContain("border-b");
+      expect(header.className).toContain("h-[52px]");
+    } finally {
+      await page.viewport(375, 800);
+    }
+  });
+
+  it("uses the Astro mark in the header", async () => {
     await render(
       <AssistantPanel open onOpenChange={() => {}} />,
     );
 
-    const logo = document.querySelector<HTMLImageElement>(
-      'img[src="/images/nova-mark-128.png"]',
+    const mark = document.querySelector<HTMLElement>(
+      "[data-slot=astro-mark]",
     );
-    expect(logo).not.toBeNull();
-    expect(logo?.getAttribute("aria-hidden")).toBe("true");
+    expect(mark).not.toBeNull();
+    expect(mark?.getAttribute("aria-hidden")).toBe("true");
+    expect(document.querySelector("[data-slot=logo-mark]")).toBeNull();
   });
 
   it("gives every header action the same visual slot", async () => {
@@ -130,14 +151,20 @@ describe("AssistantPanel", () => {
     );
     const newChat = getByRole("button", { name: "New chat" }).element();
     const close = getByRole("button", { name: "Close assistant" }).element();
-    const protection = close.parentElement?.querySelector<HTMLElement>(
-      '[aria-label="Enterprise data protection"]',
-    );
 
-    expect(protection).not.toBeNull();
-    expect(protection?.classList.contains("size-9")).toBe(true);
-    expect(newChat.classList.contains("size-9")).toBe(true);
-    expect(close.classList.contains("size-9")).toBe(true);
+    // One 22 px ghost icon button for every header action (SPEC Icon button sm).
+    for (const el of [newChat, close]) {
+      expect(el.classList.contains("size-[22px]")).toBe(true);
+    }
+  });
+
+  it("states enterprise data protection under the title", async () => {
+    const { getByLabelText } = await render(
+      <AssistantPanel open onOpenChange={() => {}} />,
+    );
+    await expect
+      .element(getByLabelText("Enterprise data protection"))
+      .toBeInTheDocument();
   });
 
   it("greets the signed-in user in the empty state", async () => {
@@ -191,7 +218,7 @@ describe("AssistantPanel", () => {
     await expect
       .element(getByText("Revenue is grouped by region."))
       .toBeInTheDocument();
-    expect(container.textContent).not.toContain("How can I help you with Nova?");
+    expect(container.textContent).not.toContain("I'm Astro.");
   });
 
   it("swaps Send for Stop while streaming and fires onStop", async () => {

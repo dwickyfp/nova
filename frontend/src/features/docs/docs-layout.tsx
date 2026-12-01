@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
-import { ArrowLeft, Menu } from 'lucide-react'
-import { Logo } from '@/assets/logo'
+import { ArrowLeftRight, ChevronRight, Menu } from 'lucide-react'
+import { Wordmark } from '@/assets/wordmark'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Sheet,
@@ -12,31 +13,47 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
-import { docsLink, docsPath, docsSections } from './content'
+import { docsLink, docsPath, docsSections, findPage } from './content'
 import { DocsSearch } from './docs-search'
 
+/** The scrolling article surface; pages reset and jump within it. */
+export const DOCS_SCROLL_ID = 'docs-content'
+
+const navItem =
+  'flex min-h-7 items-center rounded-md px-2.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-lg:min-h-11'
+
+function navItemClass(active: boolean) {
+  return cn(
+    navItem,
+    active
+      ? 'bg-emphasis type-body-medium text-foreground'
+      : 'type-body text-ink-secondary hover:bg-muted hover:text-foreground',
+  )
+}
+
+function usePathname() {
+  return useRouterState({ select: (state) => state.location.pathname })
+}
+
+// 70 Docs nav: section captions (10 above, 4 below) over 28 px items with
+// 10 px padding and radius 8; the open page is bg/emphasis in Body/Medium.
 function DocsNav({ onNavigate }: { onNavigate?: () => void }) {
-  const pathname = useRouterState({ select: (state) => state.location.pathname })
+  const pathname = usePathname()
+  const home = pathname === '/docs' || pathname === '/docs/'
   return (
-    <nav aria-label='Documentation' className='space-y-6 pb-10'>
+    <nav aria-label='Documentation' className='flex flex-col gap-px pb-6'>
       <Link
         to='/docs'
         onClick={onNavigate}
-        className={cn(
-          'block rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-accent',
-          pathname === '/docs' || pathname === '/docs/'
-            ? 'bg-accent font-medium text-foreground'
-            : 'text-muted-foreground hover:text-foreground',
-        )}
+        aria-current={home ? 'page' : undefined}
+        className={navItemClass(home)}
       >
         Docs home
       </Link>
       {docsSections.map((section) => (
-        <div key={section.id}>
-          <h2 className='mb-1.5 px-2 text-xs font-medium text-muted-foreground'>
-            {section.title}
-          </h2>
-          <ul className='space-y-0.5'>
+        <div key={section.id} className='flex flex-col gap-px'>
+          <h2 className='mt-2.5 mb-1 type-caption text-muted-foreground'>{section.title}</h2>
+          <ul className='flex flex-col gap-px'>
             {section.pages.map((page) => {
               const path = docsPath(page)
               const active = pathname === path
@@ -46,12 +63,7 @@ function DocsNav({ onNavigate }: { onNavigate?: () => void }) {
                     {...docsLink(page)}
                     onClick={onNavigate}
                     aria-current={active ? 'page' : undefined}
-                    className={cn(
-                      'block rounded-md px-2 py-1.5 text-sm leading-snug transition-colors hover:bg-accent',
-                      active
-                        ? 'bg-accent font-medium text-foreground'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
+                    className={navItemClass(active)}
                   >
                     {page.title}
                   </Link>
@@ -65,56 +77,110 @@ function DocsNav({ onNavigate }: { onNavigate?: () => void }) {
   )
 }
 
+function DocsLogo() {
+  return (
+    <Link
+      to='/docs'
+      className='flex shrink-0 items-center gap-2.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+    >
+      <Wordmark />
+      <Badge variant='secondary'>Docs</Badge>
+    </Link>
+  )
+}
+
+/** Section › page, from the open route; the docs home has no trail. */
+function DocsBreadcrumb() {
+  const pathname = usePathname()
+  const [, , sectionId, slug] = pathname.split('/')
+  const page = sectionId && slug ? findPage(sectionId, slug) : undefined
+  if (!page) return null
+  const section = docsSections.find((s) => s.id === page.section)
+  return (
+    <nav aria-label='Breadcrumb' className='flex min-w-0 items-center gap-1.5 max-md:hidden'>
+      <ol className='flex min-w-0 items-center gap-1.5'>
+        {section ? (
+          <li className='flex shrink-0 items-center gap-1.5'>
+            <Link
+              {...docsLink(section.pages[0])}
+              className='rounded-xs type-body text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+            >
+              {section.title}
+            </Link>
+            <ChevronRight aria-hidden='true' className='size-3 text-muted-foreground rtl:rotate-180' />
+          </li>
+        ) : null}
+        <li className='min-w-0'>
+          <span aria-current='page' className='block truncate type-body-medium text-foreground'>
+            {page.title}
+          </span>
+        </li>
+      </ol>
+    </nav>
+  )
+}
+
+/**
+ * 70 Docs · Article: the docs nav (260) on the canvas, a 52 px top bar with the
+ * breadcrumb, "Search docs" and "Back to LakeSpace", and one white surface that
+ * holds the article and its "On this page" list.
+ */
 export function DocsLayout({ children }: { children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false)
   return (
-    <div className='min-h-svh bg-background text-foreground'>
-      <header className='sticky top-0 z-30 border-b border-surface-border bg-background'>
-        <div className='mx-auto flex h-14 max-w-screen-2xl items-center gap-3 px-4 sm:px-6'>
+    <div className='flex h-svh overflow-hidden bg-background text-foreground'>
+      <aside className='hidden w-[260px] shrink-0 flex-col overflow-y-auto px-3 py-3.5 lg:flex'>
+        <div className='ps-1.5 pb-2.5'>
+          <DocsLogo />
+        </div>
+        <DocsNav />
+      </aside>
+      <div className='flex min-w-0 flex-1 flex-col px-2.5 pb-2.5 lg:ps-0'>
+        <header className='flex h-[52px] shrink-0 items-center gap-2'>
           <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
             <SheetTrigger asChild>
-              <Button variant='ghost' size='icon' className='size-11 sm:size-9 lg:hidden' aria-label='Open documentation menu'>
-                <Menu className='size-5' />
+              <Button
+                variant='ghost'
+                size='icon'
+                className='size-11 lg:hidden'
+                aria-label='Open documentation menu'
+              >
+                <Menu className='size-4' />
               </Button>
             </SheetTrigger>
-            <SheetContent side='left' className='w-80 overflow-y-auto p-0'>
-              <SheetHeader className='border-b border-surface-border'>
-                <SheetTitle>Nova docs</SheetTitle>
+            <SheetContent side='left' className='w-[280px] overflow-y-auto p-0'>
+              <SheetHeader className='border-b border-border'>
+                <SheetTitle>LakeSpace docs</SheetTitle>
                 <SheetDescription className='sr-only'>All documentation pages</SheetDescription>
               </SheetHeader>
-              <div className='px-3 pt-4'>
-                <Link
-                  to='/'
-                  className='mb-4 flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:hidden'
-                >
-                  <ArrowLeft className='size-4' />
-                  Back to Nova
+              <div className='px-3 pt-2'>
+                <Link to='/' className={cn(navItemClass(false), 'mb-1 gap-2 sm:hidden')}>
+                  <ArrowLeftRight aria-hidden='true' className='size-3.5' />
+                  Back to LakeSpace
                 </Link>
                 <DocsNav onNavigate={() => setMenuOpen(false)} />
               </div>
             </SheetContent>
           </Sheet>
-          <Link to='/docs' className='flex shrink-0 items-center gap-2.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'>
-            <Logo className='size-7' />
-            <span className='text-lg leading-none font-medium text-primary'>nova</span>
-            <span className='text-sm text-muted-foreground'>Docs</span>
-          </Link>
-          <div className='ms-auto flex items-center gap-2'>
-            <DocsSearch className='size-11 justify-center sm:h-9 sm:w-64' />
-            <Button variant='ghost' size='sm' asChild className='hidden sm:inline-flex'>
-              <Link to='/'>
-                <ArrowLeft className='size-4' />
-                Back to Nova
-              </Link>
-            </Button>
+          <div className='lg:hidden'>
+            <DocsLogo />
           </div>
-        </div>
-      </header>
-      <div className='mx-auto flex max-w-screen-2xl gap-8 px-4 sm:px-6'>
-        <aside className='sticky top-14 hidden max-h-[calc(100svh-3.5rem)] w-64 shrink-0 overflow-y-auto pt-8 lg:block'>
-          <DocsNav />
-        </aside>
-        <main className='min-w-0 flex-1 pt-8 pb-16'>{children}</main>
+          <DocsBreadcrumb />
+          <span className='flex-1' />
+          <DocsSearch className='max-sm:size-11 max-sm:justify-center max-sm:px-0' />
+          <Button variant='secondary' asChild className='max-sm:hidden'>
+            <Link to='/'>
+              <ArrowLeftRight aria-hidden='true' />
+              Back to LakeSpace
+            </Link>
+          </Button>
+        </header>
+        <main
+          id={DOCS_SCROLL_ID}
+          className='min-h-0 flex-1 overflow-y-auto rounded-xl border border-shell bg-surface'
+        >
+          {children}
+        </main>
       </div>
     </div>
   )

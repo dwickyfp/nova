@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
+import { ArrowRight, BellRing, ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingLines } from "@/components/ui/loading-overlay";
 import { useAuthStore } from "@/stores/auth-store";
@@ -55,11 +56,11 @@ function Entry({
   return (
     <article
       data-slot="news-entry"
-      className="group -mx-4 cursor-pointer border-t px-4 py-10 transition-colors first:border-t-0 hover:bg-muted/40 sm:-mx-6 sm:px-6"
+      className="group -mx-4 cursor-pointer border-t border-divider px-4 py-6 transition-colors first:border-t-0 hover:bg-subtle sm:-mx-8 sm:px-8"
       onClick={() => onOpen(story.id)}
     >
       {lead && story.head !== false && (
-        <p className="mb-4 text-xs font-medium text-brand">
+        <p className="mb-3 type-caption-medium text-lake">
           Top story for you
           {story.reason ? (
             <span className="text-muted-foreground normal-case"> · {story.reason}</span>
@@ -67,14 +68,14 @@ function Entry({
         </p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-medium text-muted-foreground">
-          {desk(story) ? <span className="text-foreground">{desk(story)} · </span> : null}
+        <span className="type-caption text-muted-foreground">
+          {desk(story) ? <span className="type-caption-medium text-foreground">{desk(story)} · </span> : null}
           {kicker(story)}
         </span>
         <Severity story={story} />
       </div>
       <Heading
-        className={`mt-3 font-medium tracking-tight text-balance ${lead ? "text-3xl sm:text-4xl" : "text-xl sm:text-2xl"}`}
+        className={`mt-2 text-balance ${lead ? "type-display-small sm:type-display" : "type-display-small"}`}
       >
         <button
           type="button"
@@ -89,14 +90,14 @@ function Entry({
       </Heading>
       {lead ? (
         <>
-          <p className="mt-2 text-lg text-muted-foreground">{story.narrative.deck}</p>
+          <p className="mt-2 max-w-[760px] type-reading-lead text-ink-secondary">{story.narrative.deck}</p>
           <div className="mt-6">
             <HeadFigure story={story} large />
           </div>
           <div className="mt-6">
             <TrendChart story={story} height={260} detailed={false} />
           </div>
-          <p className="mt-5 text-sm leading-relaxed">
+          <p className="mt-5 max-w-[760px] type-reading">
             <Highlighted text={story.narrative.what_happened} story={story} />
           </p>
         </>
@@ -104,7 +105,7 @@ function Entry({
         <div className="mt-4 grid items-start gap-6 lg:grid-cols-5">
           <div className="min-w-0 lg:col-span-3">
             <HeadFigure story={story} />
-            <p className="mt-4 text-sm leading-relaxed">
+            <p className="mt-4 type-body-prose">
               <Highlighted text={story.narrative.what_happened} story={story} />
             </p>
           </div>
@@ -115,11 +116,11 @@ function Entry({
       )}
       <div className="mt-5 flex items-center justify-between gap-3">
         <Reactions story={story} reaction={story.reaction} onReact={onReact} />
-        <p className="flex items-center gap-1 text-sm font-medium">
+        <p className="flex items-center gap-1 type-body-medium text-lake">
           Read story
           <ArrowRight
             aria-hidden="true"
-            className="size-4 transition-transform group-hover:translate-x-0.5"
+            className="size-3.5 transition-transform group-hover:translate-x-0.5"
           />
         </p>
       </div>
@@ -160,42 +161,37 @@ function Edition({
   const critical = shown.filter((story) => story.severity === "critical").length;
   return (
     <>
-      <div className="border-b-2 border-foreground py-3">
-        <p className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
-          <span className="text-xs font-medium text-muted-foreground">
-            Edition at a glance
-          </span>
+      {/* SPEC "Desks": a row of desk tabs, the reader's choice in ink, and
+          the edition's counts as status dots on the right. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-divider py-2">
+        {desks.length > 1 ? (
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Desks">
+            <DeskTab pressed={!active} onClick={() => setOnly(null)} label="All desks" count={stories.length} />
+            {desks.map((item) => (
+              <DeskTab
+                key={item.id}
+                pressed={active === item.id}
+                onClick={() => setOnly(item.id)}
+                label={item.name}
+                count={item.count}
+              />
+            ))}
+          </div>
+        ) : null}
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 type-caption text-ink-secondary">
+          <span className="text-muted-foreground">Edition at a glance</span>
           <span className="tabular-nums">
             {shown.length} {shown.length === 1 ? "story" : "stories"}
           </span>
-          <span className="tabular-nums">{critical} critical</span>
-          <span className="tabular-nums">{shown.length - critical} material</span>
+          <span className="inline-flex items-center gap-1.5 tabular-nums">
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-status-danger" />
+            {critical} critical
+          </span>
+          <span className="inline-flex items-center gap-1.5 tabular-nums">
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-status-warning" />
+            {shown.length - critical} material
+          </span>
         </p>
-        {desks.length > 1 && (
-          <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Desks">
-            <Button
-              variant={active ? "outline" : "secondary"}
-              size="sm"
-              aria-pressed={!active}
-              onClick={() => setOnly(null)}
-            >
-              All desks
-              <span className="text-muted-foreground tabular-nums">{stories.length}</span>
-            </Button>
-            {desks.map((item) => (
-              <Button
-                key={item.id}
-                variant={active === item.id ? "secondary" : "outline"}
-                size="sm"
-                aria-pressed={active === item.id}
-                onClick={() => setOnly(item.id)}
-              >
-                {item.name}
-                <span className="text-muted-foreground tabular-nums">{item.count}</span>
-              </Button>
-            ))}
-          </div>
-        )}
       </div>
       <div>
         {shown.map((story, index) => (
@@ -208,10 +204,38 @@ function Edition({
           />
         ))}
       </div>
-      <p className="border-t-2 border-foreground pt-3 text-xs text-muted-foreground">
+      <p className="border-t border-foreground pt-3 type-caption text-muted-foreground">
         End of edition · {desks.map((item) => item.name).join(" · ")}
       </p>
     </>
+  );
+}
+
+/** One desk tab: ink when chosen, quiet otherwise; the count follows the name. */
+function DeskTab({
+  pressed,
+  onClick,
+  label,
+  count,
+}: {
+  pressed: boolean;
+  onClick: () => void;
+  label: string;
+  count: number;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={cn(
+        "flex h-[26px] items-center gap-1.5 rounded-md px-2.5 type-caption transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        pressed ? "bg-foreground text-background" : "text-ink-secondary hover:bg-subtle hover:text-foreground",
+      )}
+    >
+      <span className={pressed ? "type-caption-medium" : undefined}>{label}</span>
+      <span className={cn("tabular-nums", pressed ? "text-background/70" : "text-muted-foreground")}>{count}</span>
+    </button>
   );
 }
 
@@ -281,63 +305,62 @@ export function NewspaperPage({
     .pop();
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
-        <header className="border-b-2 border-foreground pb-4">
+      <div className="mx-auto max-w-[1126px] px-4 pt-5 pb-8 sm:px-8">
+        {/* SPEC "Masthead": the edition line and its controls, the paper's
+            name centred, then a double rule. */}
+        <header className="border-b-[3px] border-double border-foreground pb-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-4xl font-medium tracking-tight">News</h1>
-            <div className="flex items-center gap-1">
-              <Button variant="ghost" size="sm" onClick={onAlerts}>
-                Monitor alerts
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Refresh the edition"
-                onClick={() => void paper.refetch()}
-              >
-                <RefreshCw className="size-4" />
-              </Button>
-            </div>
-          </div>
-          {onEdition && (edition || paper.data?.edition_date) ? (
-            <div className="mt-3 flex flex-wrap items-center gap-1">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  onEdition(shiftDay(edition ?? paper.data!.edition_date!, -1))
-                }
-              >
-                <ChevronLeft className="size-4" />
-                Previous day
-              </Button>
-              {edition ? (
-                <>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => onEdition(shiftDay(edition, 1))}
-                  >
-                    Next day
-                    <ChevronRight className="size-4" />
-                  </Button>
-                  <Button variant="ghost" size="sm" onClick={() => onEdition()}>
-                    Latest edition
-                  </Button>
-                </>
-              ) : null}
-            </div>
-          ) : null}
-          <p className="mt-2 text-sm text-muted-foreground">
+            <p className="min-w-0 type-caption text-ink-secondary">
             {paper.data?.edition_date
               ? `${longDate(paper.data.edition_date)} · ${paper.data.sections.length} ${paper.data.sections.length === 1 ? "view" : "views"} covered${pressed ? ` · Pressed ${new Date(pressed).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" })}` : ""}`
               : edition
                 ? `${longDate(edition)}${paper.isFetching ? "" : " · no edition was pressed for this day"}`
                 : "Material changes in the business, from the Semantic Views you can read."}
-          </p>
+            </p>
+            <div className="flex flex-wrap items-center gap-1">
+              {onEdition && (edition || paper.data?.edition_date) ? (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      onEdition(shiftDay(edition ?? paper.data!.edition_date!, -1))
+                    }
+                  >
+                    <ChevronLeft aria-hidden="true" />
+                    Previous day
+                  </Button>
+                  {edition ? (
+                    <>
+                      <Button variant="ghost" size="sm" onClick={() => onEdition(shiftDay(edition, 1))}>
+                        Next day
+                        <ChevronRight aria-hidden="true" />
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => onEdition()}>
+                        Latest edition
+                      </Button>
+                    </>
+                  ) : null}
+                </>
+              ) : null}
+              <Button variant="outline" size="sm" onClick={onAlerts}>
+                <BellRing aria-hidden="true" />
+                Monitor alerts
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Refresh the edition"
+                onClick={() => void paper.refetch()}
+              >
+                <RefreshCw aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+          <h1 className="mt-2 text-center type-display-large">News</h1>
         </header>
         {react.isError && (
-          <p role="alert" className="mt-4 text-sm text-destructive">
+          <p role="alert" className="mt-4 type-body text-destructive">
             Your reaction could not be saved. Try again.
           </p>
         )}

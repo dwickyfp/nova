@@ -1,8 +1,21 @@
-import { Clock, Copy, RotateCcw } from 'lucide-react'
+import { Copy, RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { formatHistoryTime } from './result-format'
 import type { HistoryItem } from './types'
 
+function statusOf(item: HistoryItem) {
+  if (item.status === 'SUCCESS') return { label: 'Succeeded', dot: 'bg-status-success' }
+  if (item.status === 'CONFIRMATION_REQUIRED')
+    return { label: 'Asked for confirmation and did not run', dot: 'bg-status-neutral' }
+  return { label: item.error_message ? `Failed: ${item.error_message}` : 'Failed', dot: 'bg-status-danger' }
+}
+
+/**
+ * Query history (RULES 10): a status dot, when, how long, the query in Mono
+ * and the query ID, in 28 px rows. Selecting a row loads its SQL; copy and
+ * run again sit at the row's end on hover or focus.
+ */
 export function QueryHistory({
   items,
   loading,
@@ -16,128 +29,78 @@ export function QueryHistory({
 }) {
   if (loading) {
     return (
-      <div className='flex items-center justify-center p-6 text-sm text-muted-foreground'>
-        Loading history...
+      <div className='flex h-7 items-center px-3 type-caption text-muted-foreground'>
+        Loading history
       </div>
     )
   }
 
   if (!items.length) {
     return (
-      <div className='flex flex-col items-center justify-center gap-2 p-6 text-sm text-muted-foreground'>
-        <Clock className='size-8 opacity-40' />
-        <span>No query history yet.</span>
+      <div className='flex h-7 items-center px-3 type-caption text-muted-foreground'>
+        No queries run yet
       </div>
     )
   }
 
-  function formatTime(iso: string) {
-    if (!iso) return ''
-    const d = new Date(iso)
-    const now = new Date()
-    const isToday =
-      d.getFullYear() === now.getFullYear() &&
-      d.getMonth() === now.getMonth() &&
-      d.getDate() === now.getDate()
-    const time = d.toLocaleTimeString(undefined, {
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-    if (isToday) return time
-    const date = d.toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-    })
-    return `${date} ${time}`
-  }
-
+  const now = new Date()
   return (
-    <div className='flex flex-col'>
-      {items.map((item) => (
-        <div
-          key={item.query_id}
-          className='group flex items-start gap-3 border-b px-4 py-2.5 last:border-b-0 hover:bg-muted/50'
-        >
-          <div className='flex flex-1 flex-col gap-1 overflow-hidden'>
-            <div className='flex items-center gap-2'>
-              <span
-                title={
-                  item.status === 'CONFIRMATION_REQUIRED'
-                    ? 'Asked for confirmation and did not run'
-                    : undefined
-                }
-                className={cn(
-                  'inline-flex h-5 items-center rounded px-1.5 text-xs font-medium',
-                  item.status === 'SUCCESS'
-                    ? 'bg-success/10 text-success-strong'
-                    : item.status === 'CONFIRMATION_REQUIRED'
-                      ? 'bg-muted text-muted-foreground'
-                      : 'bg-destructive/10 text-destructive'
-                )}
-              >
-                {item.status === 'SUCCESS'
-                  ? 'OK'
-                  : item.status === 'CONFIRMATION_REQUIRED'
-                    ? 'NOT RUN'
-                    : 'ERR'}
-              </span>
-              <span className='text-xs text-muted-foreground'>
-                {formatTime(item.event_time)}
-              </span>
-              {item.duration_ms != null && (
-                <span className='text-xs text-muted-foreground'>
-                  {item.duration_ms}ms
-                </span>
-              )}
-              {item.rows_affected != null && (
-                <span className='text-xs text-muted-foreground'>
-                  {item.rows_affected} rows
-                </span>
-              )}
-              {item.database_name && (
-                <span className='text-xs text-muted-foreground'>
-                  {item.database_name}
-                  {item.schema_name ? `.${item.schema_name}` : ''}
-                </span>
-              )}
-            </div>
+    <ul className='flex flex-col'>
+      {items.map((item) => {
+        const status = statusOf(item)
+        return (
+          <li
+            key={item.query_id}
+            className='group relative flex h-7 items-center gap-3 border-b border-divider px-3 hover:bg-subtle'
+          >
+            <span
+              role='img'
+              aria-label={status.label}
+              title={status.label}
+              className={cn('size-1.5 shrink-0 rounded-full', status.dot)}
+            />
+            <span className='w-16 shrink-0 truncate type-caption text-muted-foreground'>
+              {formatHistoryTime(item.event_time, now)}
+            </span>
+            <span className='w-12 shrink-0 text-right type-caption text-ink-secondary tabular-nums'>
+              {item.duration_ms != null ? `${item.duration_ms} ms` : ''}
+            </span>
             <button
               type='button'
-              className='w-full cursor-pointer text-left'
+              className='min-w-0 flex-1 truncate text-left type-mono text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'
               onClick={() => onLoadSql(item.sql_text)}
-              title={item.sql_text}
+              title={`Open in the editor: ${item.sql_text}`}
             >
-              <code className='block truncate font-mono text-xs text-foreground/80'>
-                {item.sql_text}
-              </code>
+              {item.sql_text}
             </button>
-          </div>
-          <div className='flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100'>
-            <Button
-              type='button'
-              size='icon'
-              variant='ghost'
-              className='size-6'
-              title='Copy SQL'
-              aria-label='Copy SQL'
-              onClick={() => navigator.clipboard.writeText(item.sql_text)}
-            >
-              <Copy className='size-3' />
-            </Button>
-            <Button
-              type='button'
-              size='icon'
-              variant='ghost'
-              className='size-6'
-              title='Re-run query'
-              aria-label='Re-run query'
-              onClick={() => onReRun(item.sql_text)}
-            >
-              <RotateCcw className='size-3' />
-            </Button>
-          </div>
-        </div>
-      ))}
-    </div>
+            <span className='shrink-0 type-mono text-muted-foreground group-focus-within:invisible group-hover:invisible'>
+              {item.query_id.slice(0, 13)}
+            </span>
+            <span className='absolute right-2 hidden items-center gap-0.5 group-focus-within:flex group-hover:flex'>
+              <Button
+                type='button'
+                size='icon-sm'
+                variant='ghost'
+                title='Copy SQL'
+                aria-label='Copy SQL'
+                onClick={() => navigator.clipboard.writeText(item.sql_text)}
+              >
+                <Copy />
+              </Button>
+              <Button
+                type='button'
+                size='icon-sm'
+                variant='ghost'
+                title='Run again'
+                aria-label='Re-run query'
+                onClick={() => onReRun(item.sql_text)}
+              >
+                <RotateCcw />
+              </Button>
+            </span>
+          </li>
+        )
+      })}
+    </ul>
   )
 }

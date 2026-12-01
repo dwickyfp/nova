@@ -18,17 +18,38 @@ out of the features.
 
 ## Train a model
 
-1. Open **AI & ML → ML Models** and select **Models**.
-2. Click **Train model**. Enter **Model name**, **Model type**, and **Algorithm**.
-3. In **Training SQL Query**, enter your query. Set **Target column** to a
-   column returned by that query.
-4. Fill **Feature Columns (optional)** with comma-separated input columns, or
-   leave it empty to use every returned column except the target.
-5. Set **Test size**, the fraction of rows held aside for evaluation. The
-   default is 0.2, or 20%.
-6. Set **Database (optional)** to keep the model in the intended database.
-7. Click **Train Model** and wait for the result. Check **Status**, **Metrics**,
-   and **Rows** in the model list.
+1. Open **Machine learning → ML Models** and click **Train model**. The dialog
+   has three steps: **Data**, **Model** and **Review**.
+2. In **Data**, enter your query in **Training query** and set **Target column**
+   to a column it returns. Set **Database** to keep the model in the intended
+   database, or leave it empty for the current one.
+3. Fill **Feature columns** with comma-separated input columns, or leave it
+   empty to use every returned column except the target. Click **Next**.
+4. In **Model**, enter **Model name**. **Version** shows whether this adds a
+   new version to an existing model of that name or starts a new model.
+5. Under **What to predict**, choose **Yes or no** for classification or
+   **A number** for regression, then choose **Algorithm**.
+6. Set **Held out for testing**, the share of rows kept aside to score the
+   model. The default is 20%. **Hyperparameters** is optional JSON. Click
+   **Next**.
+7. Check **Review** and click **Train model**. The model appears in the list
+   with its status, headline metric, training rows and feature count.
+
+The cards above the list count the models an alias serves, the models that
+are ready, and the best score among models that report the same metric. Use
+**All**, **Serving** and **Training** or the search box to narrow the list.
+
+## Versions and deploying
+
+Click a model to open its versions. **Versions** lists each version with its
+status and metrics. Select a version to compare it with the version its alias
+serves. **Metrics**, **Serving** and **Lineage** show the latest scores, the
+aliases that point at the model, and the query, features and settings it was
+trained from.
+
+**Deploy** moves the model's alias to the selected ready version, so every
+caller that predicts through that alias uses it. A model with no alias cannot
+be deployed from here: create an alias on **Aliases** first.
 
 For classification, **Random Forest** is one available algorithm. Training can
 fail if the query omits the target or a selected feature. A model record by
@@ -41,8 +62,8 @@ for complete examples of all five model types.
 
 ## Give a version an alias
 
-Open **Aliases** and create an alias for a ready model version. Choose the
-model and version, then save. Aliases belong to the model's database: the same
+Open **Aliases**, click **New alias** and choose the model and version, then
+click **Save alias**. Aliases belong to the model's database: the same
 name in another database identifies a different alias.
 
 Changing an alias changes the version used by subsequent predictions. Check
@@ -53,10 +74,11 @@ its model, version, and database before using it.
 1. Open **Predict** and select the alias for the model you trained.
 2. Supply values for the model's feature columns. Keep numbers numeric; use
    the original category text for categorical features.
-3. Run the prediction and inspect the result. Classification can include a
+3. Click **Run prediction** and inspect the result. Classification can include a
    probability for each class.
 4. For batch prediction, supply a query that returns the required feature
-   columns. The result contains a prediction for each input row.
+   columns in **Prediction query** and click **Run batch prediction**. The
+   result contains a prediction for each input row.
 
 A prediction is an estimate. Check evaluation metrics and representative
 examples before using it to make decisions.

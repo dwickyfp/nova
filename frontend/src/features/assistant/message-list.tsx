@@ -1,4 +1,4 @@
-import { BookOpen, Database, FileCode, FileText, ShieldCheck } from "lucide-react";
+import { ArrowRight, BadgeCheck, BookOpen, Database, FileCode, FileText } from "lucide-react";
 import { CitationList, ResultChart } from "@/features/studio/result-cards";
 import { ResultTable } from "@/features/studio/result-table";
 import { cn } from "@/lib/utils";
@@ -74,21 +74,20 @@ function SentAttachmentCard({ attachment }: { attachment: AttachedQuery }) {
   const meta = [attachment.database, attachment.schema]
     .filter(Boolean)
     .join(" · ");
+  // A2 query chip: 26 high, white, bordered, lake file icon.
   return (
     <span
-      className="flex max-w-full items-center gap-1.5 rounded-md border border-primary-foreground/25 bg-primary-foreground/10 px-2 py-1 text-xs"
+      className="inline-flex h-[26px] max-w-full items-center gap-1.5 rounded-(--radius-nav) border border-border bg-surface px-2"
       title={attachment.sql}
     >
-      <FileCode aria-hidden="true" className="size-3 shrink-0 opacity-80" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">
-          {attachment.fileName || "Selection"}
-        </span>
-        {meta ? (
-          <span className="block truncate text-[11px] opacity-75">{meta}</span>
-        ) : null}
+      <FileCode aria-hidden="true" className="size-[13px] shrink-0 text-lake" />
+      <span className="min-w-0 truncate type-caption-medium text-foreground">
+        {attachment.fileName || "Selection"}
       </span>
-      <span className="shrink-0 text-[11px] opacity-75">
+      {meta ? (
+        <span className="min-w-0 truncate type-caption text-muted-foreground">{meta}</span>
+      ) : null}
+      <span className="shrink-0 type-caption text-muted-foreground tabular-nums">
         {attachment.endLine - attachment.startLine + 1} ln
       </span>
     </span>
@@ -134,64 +133,68 @@ function MessageBubble({
     ? (message.display_text ?? message.content)
     : message.content;
 
-  return (
-    <div className={cn("flex", isUser ? "justify-end" : "justify-start")}>
-      <div
-        data-role={message.role}
-        className={cn(
-          "max-w-[85%] min-w-0 rounded-lg px-3 py-2 text-sm",
-          isUser
-            ? "bg-primary text-primary-foreground whitespace-pre-wrap"
-            : "border bg-surface-2 text-foreground",
-          message.turn_state === "error" &&
-            "border-destructive/40 text-destructive",
-        )}
-      >
-        {isUser && message.file_names?.length ? (
-          <div className="mb-2 flex flex-wrap gap-1.5" aria-label="Attached files">
+  if (isUser) {
+    // A2: right-aligned; attachments as chips above a bg/muted bubble.
+    return (
+      <div data-role="user" className="flex min-w-0 flex-col items-end gap-1.5">
+        {message.file_names?.length ? (
+          <div className="flex max-w-full flex-wrap justify-end gap-1.5" aria-label="Attached files">
             {message.file_names.map((name) => (
               <span
                 key={name}
-                className="inline-flex max-w-full items-center gap-1 rounded-md bg-primary-foreground/15 px-1.5 py-0.5 text-xs"
+                className="inline-flex h-[26px] max-w-full items-center gap-1.5 rounded-(--radius-nav) border border-border bg-surface px-2"
               >
-                <FileText aria-hidden="true" className="size-3 shrink-0" />
-                <span className="truncate">{name}</span>
+                <FileText aria-hidden="true" className="size-[13px] shrink-0 text-lake" />
+                <span className="truncate type-caption-medium text-foreground">{name}</span>
               </span>
             ))}
           </div>
         ) : null}
-        {isUser && attachments.length > 0 ? (
-          <div
-            className="mb-2 flex flex-col gap-1.5"
-            aria-label="Attached queries"
-          >
+        {attachments.length > 0 ? (
+          <div className="flex max-w-full flex-col items-end gap-1.5" aria-label="Attached queries">
             {attachments.map((attachment) => (
               <SentAttachmentCard key={attachment.id} attachment={attachment} />
             ))}
           </div>
         ) : null}
-        {/* The model answers in markdown; a user's own text is shown verbatim. */}
-        {isUser ? (
-          text
-        ) : (
-          <Markdown runContext={runContext} onExecutionEvent={onExecutionEvent} onFixWithNeva={onFixWithNeva}>{message.content}</Markdown>
-        )}
-        {!isUser ? <AnswerBlocks message={message} /> : null}
-        {message.turn_state === "streaming" && !isUser ? (
-          <span className="mt-1 inline-block h-3 w-1.5 animate-pulse bg-foreground/60 align-middle" />
-        ) : null}
-        {marker ? (
-          <span className="mt-1 block text-xs text-muted-foreground italic">
-            {marker}
-          </span>
-        ) : null}
-        {!isUser && message.turn_state === "done" && message.source ? (
-          <SourceLabel source={message.source} />
-        ) : null}
-        {!isUser && message.turn_state !== "streaming" && message.suggestions?.length ? (
-          <FollowUps suggestions={message.suggestions} onAsk={onFixWithNeva} />
+        {text ? (
+          <div className="max-w-[80%] min-w-0 rounded-xl bg-muted px-3 py-2 type-body whitespace-pre-wrap break-words text-foreground">
+            {text}
+          </div>
         ) : null}
       </div>
+    );
+  }
+
+  // The answer is plain text on the panel, no bubble (A4).
+  return (
+    <div
+      data-role={message.role}
+      className={cn(
+        "flex min-w-0 flex-col type-body text-foreground",
+        message.turn_state === "error" &&
+          "rounded-lg bg-status-danger-bg px-3 py-2.5 text-status-danger",
+      )}
+    >
+      <Markdown runContext={runContext} onExecutionEvent={onExecutionEvent} onFixWithNeva={onFixWithNeva}>{text}</Markdown>
+      <AnswerBlocks message={message} />
+      {message.turn_state === "streaming" ? (
+        <span
+          aria-hidden="true"
+          className="mt-1 inline-block h-3.5 w-[7px] animate-pulse rounded-[1px] bg-lake motion-reduce:animate-none"
+        />
+      ) : null}
+      {marker ? (
+        <span className="mt-1.5 block type-caption text-muted-foreground">
+          {marker}
+        </span>
+      ) : null}
+      {message.turn_state === "done" && message.source ? (
+        <SourceLabel source={message.source} />
+      ) : null}
+      {message.turn_state !== "streaming" && message.suggestions?.length ? (
+        <FollowUps suggestions={message.suggestions} onAsk={onFixWithNeva} />
+      ) : null}
     </div>
   );
 }
@@ -234,35 +237,38 @@ const SOURCE_TEXT: Record<AnswerSource["kind"], string> = {
   glossary: "From the business glossary",
   query: "From a query on your data",
   catalog: "From the data catalog",
-  guide: "From Nova's guides",
+  guide: "From LakeSpace guides",
 };
 
 /** Where the answer came from; only governed sources say "Trusted". */
 function SourceLabel({ source }: { source: AnswerSource }) {
   const Icon = source.trusted
-    ? ShieldCheck
+    ? BadgeCheck
     : source.kind === "guide"
       ? BookOpen
       : Database;
   return (
     <p
       data-testid="answer-source"
-      className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground"
+      className="mt-3 flex items-center gap-1.5 type-caption text-ink-secondary"
     >
       <Icon
         aria-hidden="true"
-        className={cn("size-3.5 shrink-0", source.trusted && "text-success-strong")}
+        className={cn(
+          "size-[13px] shrink-0",
+          source.trusted ? "text-status-success" : "text-muted-foreground",
+        )}
       />
       {source.trusted ? (
-        <span className="font-medium text-foreground">Trusted</span>
+        <span className="type-caption-medium text-status-success">Trusted</span>
       ) : null}
-      {source.trusted ? <span aria-hidden="true">·</span> : null}
+      {source.trusted ? <span aria-hidden="true" className="text-muted-foreground">·</span> : null}
       <span>{SOURCE_TEXT[source.kind]}</span>
     </p>
   );
 }
 
-/** Questions Neva suggests next; choosing one asks it. */
+/** Questions Astro suggests next; choosing one asks it (A4). */
 function FollowUps({
   suggestions,
   onAsk,
@@ -272,15 +278,18 @@ function FollowUps({
 }) {
   if (!onAsk) return null;
   return (
-    <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Suggested follow-ups">
+    <div className="mt-3 flex flex-col gap-1" aria-label="Suggested follow-ups">
       {suggestions.map((suggestion) => (
         <button
           key={suggestion}
           type="button"
           onClick={() => onAsk(suggestion)}
-          className="rounded-full border bg-background px-2.5 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md border border-border px-2.5 text-start transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:min-h-11"
         >
-          {suggestion}
+          <ArrowRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate type-body text-ink-secondary">
+            {suggestion}
+          </span>
         </button>
       ))}
     </div>

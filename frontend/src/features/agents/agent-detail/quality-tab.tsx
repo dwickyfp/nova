@@ -250,7 +250,7 @@ function QualityWorkspace({
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-medium">Test questions</h2>
+            <h2 className="type-title-section">Test questions</h2>
             <p className="mt-1 text-sm text-muted-foreground">
               Questions people really ask, each with what a good answer must
               do. They are how you know a change made the agent better, not
@@ -314,7 +314,7 @@ function QualityWorkspace({
       </section>
       <section className="space-y-4">
         <div>
-          <h2 className="text-base font-medium">Test a version</h2>
+          <h2 className="type-title-section">Test a version</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Run every test question on a saved version of this agent. A version
             must pass its required tests before it can be published.
@@ -581,7 +581,7 @@ function QualityWorkspace({
         )}
       </section>
       <section className="space-y-4">
-        <h2 className="text-base font-medium">Test results</h2>
+        <h2 className="type-title-section">Test results</h2>
         {runs.isPending ? (
           <p role="status" className="text-sm">
             Loading evaluation runs…
@@ -934,9 +934,9 @@ function ProposalList({ agentId, epoch }: { agentId: string; epoch: number }) {
   });
   return (
     <section className="space-y-3">
-      <h2 className="text-base font-medium">Suggested fixes</h2>
+      <h2 className="type-title-section">Suggested fixes</h2>
       <p className="text-sm text-muted-foreground">
-        Fixes Nova worked out from failed tests. Accept one and it becomes a
+        Fixes LakeSpace worked out from failed tests. Accept one and it becomes a
         draft version; test it before you publish.
       </p>
       {query.isPending ? (
@@ -978,7 +978,7 @@ function ProposalList({ agentId, epoch }: { agentId: string; epoch: number }) {
               )}
               {item.suggestion && (
                 <p className="break-words text-sm">
-                  <span className="text-muted-foreground">Nova&apos;s advice: </span>
+                  <span className="text-muted-foreground">LakeSpace&apos;s advice: </span>
                   {item.suggestion}
                 </p>
               )}

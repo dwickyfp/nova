@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
-import { PageHeader } from '@/components/ui/page-header'
+import { PageTitle } from './lake-kit'
 
 /**
- * A monitoring view's header. On its own page it is the page title; inside
- * the Queries tabs the tab already names the view, so only the one-line
- * description and the actions remain.
+ * A monitoring view's header. Inside the Queries tabs the tab already names
+ * the view and the page header carries the description, so an embedded view
+ * shows only its actions, right-aligned above its toolbar.
  */
 export function MonitoringHeader({
   embedded = false,
@@ -17,13 +17,14 @@ export function MonitoringHeader({
   description: string
   actions?: ReactNode
 }) {
-  if (!embedded) {
-    return <PageHeader title={title} description={description} actions={actions} />
+  if (embedded) {
+    return actions ? (
+      <div className='flex flex-wrap items-center justify-end gap-2'>{actions}</div>
+    ) : null
   }
   return (
-    <div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
-      <p className='text-sm text-muted-foreground'>{description}</p>
-      {actions ? <div className='flex shrink-0 items-center gap-2'>{actions}</div> : null}
+    <div className='flex items-center gap-2.5'>
+      <PageTitle title={title} description={description} actions={actions} />
     </div>
   )
 }

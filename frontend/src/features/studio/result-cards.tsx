@@ -22,9 +22,9 @@ export const ResultChart = memo(function ResultChart({
   if (block.presmodel) {
     return (
       <div className="nova-chat-item min-w-0">
-        <div className="min-w-0 rounded-xl border bg-card p-4">
-          <div className="mb-2 flex min-h-7 items-center gap-2">
-            <p className="min-w-0 flex-1 truncate text-sm font-medium">
+        <div className="min-w-0 rounded-xl border bg-card px-3.5 py-3">
+          <div className="mb-2 flex min-h-6 items-center gap-2">
+            <p className="min-w-0 flex-1 truncate type-body-medium">
               {block.presmodel.title || "Chart"}
             </p>
             <AddToDatavizButton locator={dataviz ?? null} />
@@ -48,7 +48,10 @@ function webCitationHref(url: string | undefined): string | null {
   }
 }
 
-/** The sources an answer cited, so it can be checked. Web pages open in a new tab. */
+/**
+ * The sources an answer cited, so it can be checked: numbered chips in the
+ * order the answer cites them. Web pages open in a new tab.
+ */
 export const CitationList = memo(function CitationList({
   citations,
 }: {
@@ -56,40 +59,48 @@ export const CitationList = memo(function CitationList({
 }) {
   if (!citations.length) return null;
   return (
-    <div className="nova-chat-item flex flex-wrap gap-2">
-      {citations.map((citation, i) => (
-        <div
-          key={`${citation.source ?? citation.title ?? "source"}-${i}`}
-          className="max-w-xs rounded-lg border bg-muted/30 px-3 py-2"
-        >
-          {citation.source === "web" ? (
-            <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
-              <Globe aria-hidden className="size-3" />
-              Web source
-            </p>
-          ) : null}
-          <p className="truncate text-xs font-medium">
-            {webCitationHref(citation.url) ? (
-              <a
-                href={webCitationHref(citation.url)!}
-                target="_blank"
-                rel="noopener noreferrer nofollow"
-                className="underline-offset-2 hover:underline"
-              >
-                {citation.title ?? citation.url}
-              </a>
-            ) : (
-              citation.title ?? citation.source
-            )}
-          </p>
-          {citation.snippet ? (
-            <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
-              {citation.snippet}
-            </p>
-          ) : null}
-        </div>
-      ))}
-    </div>
+    <ol className="nova-chat-item flex flex-wrap items-center gap-1.5" aria-label="Sources">
+      {citations.map((citation, i) => {
+        const href = webCitationHref(citation.url);
+        const label = citation.title ?? citation.url ?? citation.source;
+        return (
+          <li
+            key={`${citation.source ?? citation.title ?? "source"}-${i}`}
+            className="flex min-h-5 max-w-full min-w-0 items-center gap-1.5 rounded-sm bg-muted py-0.5 pr-1.75 pl-0.75 type-caption text-ink-secondary"
+          >
+            <span
+              aria-hidden="true"
+              className="flex size-3.5 shrink-0 items-center justify-center rounded-xs bg-surface tabular-nums"
+            >
+              {i + 1}
+            </span>
+            {citation.source === "web" ? (
+              <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+                <Globe aria-hidden className="size-3" />
+                Web source
+              </span>
+            ) : null}
+            <span className="min-w-0 truncate">
+              {href ? (
+                <a
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer nofollow"
+                  className="text-foreground underline-offset-2 hover:underline"
+                >
+                  {label}
+                </a>
+              ) : (
+                label
+              )}
+            </span>
+            {citation.snippet ? (
+              <span className="min-w-0 max-w-48 truncate text-muted-foreground">· {citation.snippet}</span>
+            ) : null}
+          </li>
+        );
+      })}
+    </ol>
   );
 });
 
@@ -98,21 +109,21 @@ function StoredChart({ spec, dataviz }: { spec: string; dataviz?: DatavizLocator
   const plan = useMemo(() => specChart(spec), [spec]);
   const action = <AddToDatavizButton locator={dataviz ?? null} />;
   if (!plan)
-    return <p className="text-sm text-muted-foreground">This chart could not be displayed.</p>;
+    return <p className="type-body text-muted-foreground">This chart could not be displayed.</p>;
   if (!plan.rows.length)
     return (
-      <div className="nova-chat-item min-w-0 rounded-xl border bg-card p-4">
-        <div className="flex min-h-7 items-center gap-2">
-          <p className="min-w-0 flex-1 truncate text-sm font-medium">{plan.title || "Chart"}</p>
+      <div className="nova-chat-item min-w-0 rounded-xl border bg-card px-3.5 py-3">
+        <div className="flex min-h-6 items-center gap-2">
+          <p className="min-w-0 flex-1 truncate type-body-medium">{plan.title || "Chart"}</p>
           {action}
         </div>
-        <p className="mt-1 text-sm text-muted-foreground">This chart has no rows.</p>
+        <p className="mt-1 type-body text-muted-foreground">This chart has no rows.</p>
       </div>
     );
   return (
     <div className="nova-chat-item min-w-0">
       {plan.kind === "chart" ? (
-        <Suspense fallback={<div role="status" aria-label="Loading chart" className="h-64 rounded-xl bg-muted/60" />}>
+        <Suspense fallback={<div role="status" aria-label="Loading chart" className="h-60 rounded-xl bg-muted" />}>
           <SpecChartView plan={plan} action={action} />
         </Suspense>
       ) : (

@@ -45,14 +45,14 @@ describe("the Dataviz assistant panel", () => {
     expect(wrapper.className).toContain("motion-reduce:transition-none");
     expect(aside.inert).toBe(false);
 
-    await screen.getByRole("button", { name: "Close assistant" }).click();
+    await screen.getByRole("button", { name: "Close Astro" }).click();
     await vi.waitFor(() => expect(wrapper.dataset.state).toBe("closed"));
     expect(wrapper.style.width).toBe("0px");
     // Still mounted, so the conversation survives; inert keeps it unreachable.
     expect(aside.inert).toBe(true);
     expect(screen.getByText("Assistant transcript").query()).not.toBeNull();
 
-    await screen.getByRole("button", { name: "Assistant", exact: true }).click();
+    await screen.getByRole("button", { name: "Astro", exact: true }).click();
     await vi.waitFor(() => expect(wrapper.dataset.state).toBe("open"));
     expect(wrapper.style.width).toBe("400px");
     expect(aside.inert).toBe(false);
@@ -65,10 +65,10 @@ describe("the Dataviz assistant panel", () => {
     expect(wrapper.className).toContain("transition-transform");
     // The panel would cover the dashboard, so a phone starts with it closed.
     await vi.waitFor(() => expect(wrapper.dataset.state).toBe("closed"));
-    await screen.getByRole("button", { name: "Assistant", exact: true }).click();
+    await screen.getByRole("button", { name: "Astro", exact: true }).click();
     await vi.waitFor(() => expect(wrapper.dataset.state).toBe("open"));
     expect(wrapper.className).not.toContain("translate-x-full");
-    await screen.getByRole("button", { name: "Close assistant" }).last().click();
+    await screen.getByRole("button", { name: "Close Astro" }).last().click();
     await vi.waitFor(() => expect(wrapper.dataset.state).toBe("closed"));
     expect(wrapper.className).toContain("translate-x-full");
   });

@@ -127,7 +127,7 @@ describe("CodeCard", () => {
       type: "query_failed", status: "failure",
       payload: expect.objectContaining({ sql: "CREATE TABLE t (id BIGINT);", errorMessage: "Table does not exist" }),
     }));
-    await screen.getByRole("button", { name: "Fix with Neva" }).click();
+    await screen.getByRole("button", { name: "Fix with Astro" }).click();
     expect(onFixWithNeva).toHaveBeenCalledWith(expect.stringContaining("Fix the failed SQL"));
   });
 

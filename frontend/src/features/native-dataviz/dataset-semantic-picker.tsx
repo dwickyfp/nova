@@ -50,19 +50,19 @@ function SemanticPicker({ disabled, onSelect, securityEpoch }: Props & { securit
       </SelectItem>)}</SelectContent>
     </Select>
     {views.isPending || (viewId && detail.isPending)
-      ? <p role='status' className='text-sm text-muted-foreground'>Loading Semantic Views…</p>
+      ? <p role='status' className='type-body text-muted-foreground'>Loading Semantic Views…</p>
       : views.isError || detail.isError
-        ? <div role='alert' className='space-y-2 text-sm'>
-            <p className='text-destructive'>Semantic Views could not be loaded with your current access.</p>
+        ? <div role='alert' className='space-y-2 type-body'>
+            <p className='text-status-danger'>Semantic Views could not be loaded with your current access.</p>
             <Button type='button' variant='outline' disabled={disabled || views.isFetching || detail.isFetching}
               onClick={() => { onSelect(null); if (views.isError) void views.refetch(); else void detail.refetch() }}>
               Retry loading Semantic Views
             </Button>
           </div>
         : !published.length
-          ? <p role='status' className='text-sm text-muted-foreground'>No published Semantic Views are available with your current role.</p>
+          ? <p role='status' className='type-body text-muted-foreground'>No published Semantic Views are available with your current role.</p>
           : viewId && !current
-            ? <p role='alert' className='text-sm text-destructive'>This Semantic View no longer has an available published version. Choose another source.</p>
+            ? <p role='alert' className='type-body text-status-danger'>This Semantic View no longer has an available published version. Choose another source.</p>
             : null}
     {current && !detail.isError && <SemanticFields
       key={`${viewId}:${current.version}:${current.fingerprint}`} viewId={viewId}
@@ -103,22 +103,22 @@ function SemanticFields({ viewId, version, disabled, onSelect }: Props & {
   }
 
   return <div className='space-y-3'>
-    <p className='text-sm text-muted-foreground'>Published version {version.version}. Choose at least one metric; dimensions define the breakdown.</p>
+    <p className='type-body text-muted-foreground'>Published version {version.version}. Choose at least one metric; dimensions define the breakdown.</p>
     <Input aria-label='Search semantic fields' value={search} disabled={disabled}
       placeholder='Search metrics, dimensions and filters' onChange={event => setSearch(event.target.value)} />
     <div className='grid gap-3 md:grid-cols-3'>
       {groups.map(group => <fieldset key={group.label} className='min-w-0 rounded-md border p-2'>
-        <legend className='px-1 text-sm font-medium'>{group.label} ({group.selected.length})</legend>
+        <legend className='px-1 type-body-medium'>{group.label} ({group.selected.length})</legend>
         <div className='max-h-60 overflow-y-auto'>
           {group.names.filter(name => name.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
-            .map(name => <Label key={name} className='flex min-h-11 cursor-pointer items-center gap-2 py-2 text-sm font-normal'>
+            .map(name => <Label key={name} className='flex min-h-11 cursor-pointer items-center gap-2 py-2 type-body'>
               <Checkbox aria-label={`${group.label}: ${name}`} checked={group.selected.includes(name)}
                 disabled={disabled || (!group.selected.includes(name) && group.selected.length >= group.limit)}
                 onCheckedChange={() => toggle(group, name)} />
               <span className='min-w-0 break-words'>{name}</span>
             </Label>)}
           {!group.names.some(name => name.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
-            && <p className='py-2 text-xs text-muted-foreground'>No matching fields.</p>}
+            && <p className='py-2 type-caption text-muted-foreground'>No matching fields.</p>}
         </div>
       </fieldset>)}
     </div>

@@ -15,7 +15,7 @@ Each file is loaded once. The pipe keeps a list of the files it has seen
 (name and version), so a file that is already loaded is never loaded again,
 and a run that is interrupted never loads a file twice.
 
-A pipe uses StarRocks pipe syntax. Nova runs it, not the database engine:
+A pipe uses StarRocks pipe syntax. LakeSpace runs it, not the database engine:
 it runs with the pipe's **owner role**, and the stage's storage keys are
 used only while a run reads the files.
 
@@ -42,7 +42,7 @@ AS INSERT INTO <table> [(<column>, ...)]
 SELECT ... FROM FILES("path" = "@<stage>/<folder>/<pattern>", "format" = "<format>" [, ...])
 ```
 
-or, with the Nova stage shorthand:
+or, with the LakeSpace stage shorthand:
 
 ```sql
 CREATE PIPE <pipe_name>
@@ -68,19 +68,19 @@ SELECT id, name, amount FROM @landing/orders_csv/*.csv;
 ```
 
 The shorthand reads a CSV file the way a query on `@stage/file.csv` does:
-Nova detects the delimiter and uses the header row as column names. With
+LakeSpace detects the delimiter and uses the header row as column names. With
 `FILES(...)` you set the CSV options yourself, as in StarRocks, for example
 `"csv.column_separator" = ","` and `"csv.skip_header" = "1"`; the columns are
 then `$1`, `$2` and so on.
 
-What Nova checks when you create a pipe:
+What LakeSpace checks when you create a pipe:
 
 1. The statement is one `INSERT INTO <table> ... SELECT` that reads one stage
    path. `INSERT OVERWRITE`, `VALUES`, your own `WITH LABEL`, a storage
    address and storage keys are refused.
 2. Your role can insert into the table and read the stage.
-3. The `INSERT` works on the first file already in the folder (Nova runs
-   `EXPLAIN` for it as you). With no files yet, Nova checks that the table
+3. The `INSERT` works on the first file already in the folder (LakeSpace runs
+   `EXPLAIN` for it as you). With no files yet, LakeSpace checks that the table
    exists.
 
 When the pipe is created it starts loading the files already in the folder.
@@ -100,7 +100,7 @@ When the pipe is created it starts loading the files already in the folder.
 | Property | Default | What it does |
 | --- | --- | --- |
 | `AUTO_INGEST` | `TRUE` | `TRUE`: the pipe checks the folder every `POLL_INTERVAL` seconds and loads new or changed files. `FALSE`: it loads the files that are in the folder at its first run (right after it is created) and then stops in the `FINISHED` state. |
-| `POLL_INTERVAL` | `300` | Seconds between checks for new files, from 1 to 86400. Nova's scheduler looks for due pipes every 15 seconds, so shorter intervals are checked about every 15 seconds. |
+| `POLL_INTERVAL` | `300` | Seconds between checks for new files, from 1 to 86400. LakeSpace's scheduler looks for due pipes every 15 seconds, so shorter intervals are checked about every 15 seconds. |
 | `BATCH_SIZE` | `1GB` | The most data loaded by one `INSERT`. Write a number of bytes or a size such as `512MB`, `1GB` (`B`, `KB`, `MB`, `GB`, `TB`). A file larger than this is loaded on its own. |
 | `BATCH_FILES` | `256` | The most files loaded by one `INSERT`, from 1 to 100000. |
 
@@ -148,7 +148,7 @@ The order in which files load is not guaranteed.
 | `RUNNING` | Loads new files. |
 | `SUSPENDED` | Loads nothing until `ALTER PIPE ... RESUME`. You suspended it, or the owner role lost access; `LAST_ERROR` says which. |
 | `FINISHED` | `AUTO_INGEST` is `FALSE` and every file it found has been handled. A retried file, or `"AUTO_INGEST" = "TRUE"`, starts it again. |
-| `ERROR` | Not used by Nova pipes today; failed files are reported per file instead. |
+| `ERROR` | Not used by LakeSpace pipes today; failed files are reported per file instead. |
 
 ## Monitor a pipe
 

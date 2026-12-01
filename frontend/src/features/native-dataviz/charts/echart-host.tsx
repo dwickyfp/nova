@@ -137,7 +137,8 @@ export function EChartHost({ build, label, onSelect, className }: {
       try {
         // Reduced motion: charts appear without their entry and update animation.
         const still = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-        instance.current.setOption({ aria: { enabled: true, label: { description: label } }, ...build(readTokens(), width),
+        instance.current.setOption({ aria: { enabled: true, label: { description: label } }, // A dashboard page keeps the light theme in dark mode (RULES 5a): read its tokens there.
+          ...build(readTokens(container.current?.closest('.light') ? 'light' : 'current'), width),
           ...(still ? { animation: false } : {}) }, true)
       } catch {
         setFailed(true)
@@ -181,7 +182,7 @@ export function EChartHost({ build, label, onSelect, className }: {
     }
   }
 
-  if (failed) return <p role='alert' className='p-3 text-sm text-muted-foreground'>The chart could not be drawn.</p>
+  if (failed) return <p role='alert' className='p-3 type-body text-muted-foreground'>The chart could not be drawn.</p>
   const drawing = <div ref={container} role='img' aria-label={label} className={onSelect ? 'size-full min-h-0 min-w-0' : className ?? 'size-full min-h-0 min-w-0'} />
   if (!onSelect) return drawing
   return <div role='group' tabIndex={0} aria-label={`${label}. Use the arrow keys to move between marks and Enter to select one.`}

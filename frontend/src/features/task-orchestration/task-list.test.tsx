@@ -118,6 +118,14 @@ async function renderList(): Promise<RenderResult> {
   );
 }
 
+/** Opens the row ⋯ menu (08c) and returns its items. */
+async function openActions(screen: RenderResult, task = "nightly_load") {
+  await userEvent.click(
+    screen.getByRole("button", { name: `Actions for ${task}` }),
+  );
+  return page.getByRole("menu");
+}
+
 describe("TaskList", () => {
   it("shows ownership and prevents Run when another role is active", async () => {
     graphs = [graph({ owner_role: "etl_team", can_run: false })];
@@ -126,9 +134,11 @@ describe("TaskList", () => {
     await expect
       .element(screen.getByText("etl_team", { exact: true }))
       .toBeVisible();
+    const menu = await openActions(screen);
     await expect
-      .element(screen.getByRole("button", { name: "Run nightly_load" }))
-      .toBeDisabled();
+      .element(menu.getByRole("menuitem", { name: "Run nightly_load" }))
+      .toHaveAttribute("aria-disabled", "true");
+    await userEvent.keyboard("{Escape}");
     expect(runRequests).toEqual([]);
   });
 
@@ -160,7 +170,8 @@ describe("TaskList", () => {
         },
       ];
       const screen = await renderList();
-      await userEvent.click(screen.getByRole("button", { name: "View error" }));
+      const menu = await openActions(screen);
+      await userEvent.click(menu.getByRole("menuitem", { name: "View error" }));
       const dialog = page.getByRole("dialog", { name: "Run error" });
       await expect.element(dialog.getByText(/Table not found/)).toBeVisible();
       expect(navigate).not.toHaveBeenCalled();
@@ -193,7 +204,8 @@ describe("TaskList", () => {
       }),
     ];
     const screen = await renderList();
-    await userEvent.click(screen.getByRole("button", { name: "View error" }));
+    const menu = await openActions(screen);
+    await userEvent.click(menu.getByRole("menuitem", { name: "View error" }));
     await expect
       .element(page.getByText("Could not load the error"))
       .toBeVisible();
@@ -267,11 +279,12 @@ describe("TaskList", () => {
       runRequests.length = 0;
       navigate.mockClear();
       const screen = await renderList();
-      const button = screen.getByRole("button", { name: "Run nightly_load" });
-      await expect.element(button).toBeInTheDocument();
-      if (activation === "click") await userEvent.click(button);
+      const menu = await openActions(screen);
+      const item = menu.getByRole("menuitem", { name: "Run nightly_load" });
+      await expect.element(item).toBeInTheDocument();
+      if (activation === "click") await userEvent.click(item);
       else {
-        (button.element() as HTMLButtonElement).focus();
+        (item.element() as HTMLElement).focus();
         await userEvent.keyboard(activation === "Enter" ? "{Enter}" : " ");
       }
       await vi.waitFor(() =>
@@ -295,14 +308,20 @@ describe("TaskList", () => {
     graphs = [graph()];
     runStatus = 409;
     const screen = await renderList();
-    const button = screen.getByRole("button", { name: "Run nightly_load" });
-    await userEvent.click(button);
+    let menu = await openActions(screen);
+    await userEvent.click(
+      menu.getByRole("menuitem", { name: "Run nightly_load" }),
+    );
     await vi.waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
         "This task already has an active run",
       ),
     );
-    await expect.element(button).toBeEnabled();
+    menu = await openActions(screen);
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Run nightly_load" }))
+      .not.toHaveAttribute("aria-disabled", "true");
+    await userEvent.keyboard("{Escape}");
     runStatus = 202;
   });
   it("shows the run tallies for a task", async () => {
@@ -351,10 +370,7 @@ describe("TaskList", () => {
     ];
     const screen = await renderList();
 
-    await userEvent.fill(
-      screen.getByPlaceholder("Search task, database, schedule..."),
-      "other",
-    );
+    await userEvent.fill(screen.getByPlaceholder("Search tasks"), "other");
 
     await expect.element(screen.getByText("other_task")).toBeInTheDocument();
     await expect
@@ -362,7 +378,7 @@ describe("TaskList", () => {
       .not.toBeInTheDocument();
   });
 
-  it('shows a "never run" badge when a task has no runs', async () => {
+  it('shows a "Never run" badge when a task has no runs', async () => {
     graphs = [
       graph({
         last_run: null,
@@ -372,8 +388,27 @@ describe("TaskList", () => {
     const screen = await renderList();
 
     await expect
-      .element(screen.getByText("never run", { exact: true }))
+      .element(screen.getByText("Never run", { exact: true }))
       .toBeInTheDocument();
+  });
+
+  it("filters by status and names run states in sentence case", async () => {
+    graphs = [
+      graph(),
+      graph({
+        graph_id: "db1.default.g2",
+        root_task: "other_task",
+        lifecycle_state: "SUSPENDED",
+      }),
+    ];
+    const screen = await renderList();
+    await expect.element(screen.getByText("other_task")).toBeVisible();
+    await userEvent.click(screen.getByRole("tab", { name: /Paused/ }));
+    await expect.element(screen.getByText("other_task")).toBeVisible();
+    expect(screen.getByText("nightly_load").query()).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: /Active/ }));
+    await expect.element(screen.getByText("nightly_load")).toBeVisible();
+    expect(screen.getByText("other_task").query()).toBeNull();
   });
 
   it("shows an empty state when there are no tasks", async () => {
@@ -387,8 +422,12 @@ describe("TaskList", () => {
     graphs = [graph({ lifecycle_state: "SUSPENDED" })];
     runRequests.length = 0;
     const screen = await renderList();
-    await expect.element(screen.getByText("suspended")).toBeVisible();
-    await screen.getByRole("button", { name: "Resume nightly_load" }).click();
+    await expect
+      .element(screen.getByText("Paused", { exact: true }))
+      .toBeVisible();
+    const toggle = screen.getByRole("switch", { name: "Resume nightly_load" });
+    await expect.element(toggle).not.toBeChecked();
+    await toggle.click();
     expect(runRequests[runRequests.length - 1]).toContain(
       "/task-orchestration/graphs/db1.default.g1/lifecycle",
     );
@@ -398,11 +437,62 @@ describe("TaskList", () => {
   it("offers no Resume on a manual task", async () => {
     graphs = [graph({ schedule_kind: "manual", lifecycle_state: "SUSPENDED" })];
     const screen = await renderList();
+    const menu = await openActions(screen);
     await expect
-      .element(screen.getByRole("button", { name: "Run nightly_load" }))
+      .element(menu.getByRole("menuitem", { name: "Run nightly_load" }))
       .toBeVisible();
-    expect(screen.getByRole("button", { name: "Resume nightly_load" }).query()).toBeNull();
-    expect(screen.getByText("suspended").query()).toBeNull();
+    expect(
+      menu.getByRole("menuitem", { name: /Resume|Pause/ }).query(),
+    ).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    expect(
+      screen.getByRole("switch", { name: "Resume nightly_load" }).query(),
+    ).toBeNull();
+    expect(screen.getByText("Paused", { exact: true }).query()).toBeNull();
+  });
+
+  it("filters by owner role on Apply", async () => {
+    graphs = [
+      graph(),
+      graph({ graph_id: "g2", root_task: "other_task", owner_role: "finance" }),
+    ];
+    const screen = await renderList();
+    await expect.element(screen.getByText("other_task")).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Owner: Any role" }),
+    );
+    const roles = page.getByRole("group", { name: "Owner roles" });
+    await userEvent.click(roles.getByText("finance"));
+    expect(screen.getByText("nightly_load").query()).not.toBeNull();
+    await userEvent.click(page.getByRole("button", { name: "Apply" }));
+    await expect.element(screen.getByText("other_task")).toBeVisible();
+    expect(screen.getByText("nightly_load").query()).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Clear owner filter" }),
+    );
+    await expect.element(screen.getByText("nightly_load")).toBeVisible();
+  });
+
+  it("runs the selected tasks from the bulk bar", async () => {
+    graphs = [
+      graph(),
+      graph({ graph_id: "g2", root_task: "other_task", can_run: false }),
+    ];
+    runStatus = 202;
+    runRequests.length = 0;
+    const screen = await renderList();
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Select the tasks on this page" }),
+    );
+    const bar = screen.getByRole("toolbar", { name: "Selected tasks" });
+    await expect.element(bar.getByText("2 of 2 selected")).toBeVisible();
+    await userEvent.click(bar.getByRole("button", { name: "Run now" }));
+    await vi.waitFor(() =>
+      expect(runRequests).toEqual([
+        "/api/v1/task-orchestration/graphs/db1.default.g1/runs",
+      ]),
+    );
+    await userEvent.click(bar.getByRole("button", { name: "Clear selection" }));
+    await expect.element(bar).not.toBeInTheDocument();
   });
 });
-

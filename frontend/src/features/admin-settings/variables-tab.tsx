@@ -1,26 +1,39 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { AlertCircle, Pencil, RotateCcw, SearchX, Sliders } from 'lucide-react'
+import { AlertCircle, MoreHorizontal, Pencil, RotateCcw, SearchX, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { EmptyState } from '@/components/ui/empty-state'
+import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
+import { RadioGroup } from '@/components/ui/radio-group'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { LoadingLines } from '@/components/ui/loading-overlay'
 import { StatusBadge } from '@/components/ui/status-badge'
 import {
-  SimpleTablePagination,
-  SimpleTableViewport,
-} from '@/components/data-table/simple-table-controls'
-import { cn } from '@/lib/utils'
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import {
+  Callout,
+  IconTile,
+  LakeEmpty,
+  Segmented,
+  SkeletonRows,
+  TableCard,
+  TableFooterBar,
+  Toolbar,
+  ToolbarSearch,
+} from '@/features/monitoring/components/lake-kit'
+import { DialogTitleRow, OptionCard } from '@/features/monitoring/components/lake-overlays'
 import {
   isVariableChanged,
   setVariable,
@@ -32,12 +45,27 @@ import {
 export function VariablesTab({ scope }: { scope: VariableScope }) {
   const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
+  const [view, setView] = useState<'all' | 'changed'>('all')
   const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(25)
+  const [pageSize, setPageSize] = useState(50)
   const [editing, setEditing] = useState<VariableItem | null>(null)
   const [draftValue, setDraftValue] = useState('')
+  const [applyTo, setApplyTo] = useState<VariableScope>(scope)
 
   const variablesQuery = useQuery(variablesQueryOptions(scope))
+  // The Session tab sets each value beside the global one it overrides (61a).
+  const globalQuery = useQuery({
+    ...variablesQueryOptions('global'),
+    enabled: scope === 'session',
+  })
+  const globalValues = useMemo(
+    () =>
+      new Map(
+        (globalQuery.data?.variables ?? []).map((variable) => [variable.name, variable.value])
+      ),
+    [globalQuery.data]
+  )
+  const isSession = scope === 'session'
 
   useEffect(() => {
     if (variablesQuery.error) {
@@ -56,204 +84,209 @@ export function VariablesTab({ scope }: { scope: VariableScope }) {
       ),
     [variablesQuery.data, term]
   )
-  const total = matching.length
-  const items = matching.slice((page - 1) * pageSize, page * pageSize)
+  const changedMatching = useMemo(() => matching.filter(isVariableChanged), [matching])
+  const shown = view === 'changed' ? changedMatching : matching
+  const total = shown.length
+  const items = shown.slice((page - 1) * pageSize, page * pageSize)
 
   const updateMutation = useMutation({
-    mutationFn: (variable: VariableItem) => {
+    mutationFn: ({ variable, reset }: { variable: VariableItem; reset: boolean }) => {
       const value = draftValue.trim()
       return setVariable(
-        value === ''
-          ? { scope, name: variable.name, reset: true }
-          : { scope, name: variable.name, value }
+        reset || value === ''
+          ? { scope: applyTo, name: variable.name, reset: true }
+          : { scope: applyTo, name: variable.name, value }
       )
     },
     onSuccess: (updated) => {
       toast.success(updated.message)
       setEditing(null)
-      void queryClient.invalidateQueries({ queryKey: ['variables', scope] })
+      void queryClient.invalidateQueries({ queryKey: ['variables'] })
     },
     onError: (err: Error) =>
       toast.error('Could not set variable', { description: err.message }),
   })
 
-  const changedCount = useMemo(() => matching.filter(isVariableChanged).length, [matching])
+  const clearFilters = () => {
+    setSearch('')
+    setView('all')
+    setPage(1)
+  }
 
   return (
-    <div className='space-y-5'>
-      <div className='flex flex-wrap items-center gap-2'>
-        <Input
-          placeholder='Search variables'
+    <div className='flex flex-col gap-4'>
+      {isSession ? (
+        <Callout tone='info'>
+          Session values are what your queries start with, beside the global value. A value set
+          here does not carry over to your later queries; use Global for a lasting change.
+        </Callout>
+      ) : null}
+      <Toolbar>
+        <ToolbarSearch
           value={search}
-          onChange={(event) => {
-            setSearch(event.target.value)
+          onChange={(value) => {
+            setSearch(value)
             setPage(1)
           }}
-          className='h-9 w-full sm:max-w-xs'
-          aria-label='Search variables'
+          placeholder='Search variables'
+          className='sm:w-[300px]'
         />
-        <div className='ml-auto flex items-center gap-3 text-sm text-muted-foreground'>
-          {changedCount > 0 ? (
-            <StatusBadge tone='warning'>
-              {changedCount} changed
-            </StatusBadge>
-          ) : null}
-          <span>
-            {total} {total === 1 ? 'variable' : 'variables'}
-          </span>
-        </div>
-      </div>
+        <Segmented
+          label='Show variables'
+          items={[
+            { value: 'all', label: 'All', count: matching.length },
+            { value: 'changed', label: 'Changed', count: changedMatching.length },
+          ]}
+          value={view}
+          onChange={(value) => {
+            setView(value)
+            setPage(1)
+          }}
+        />
+      </Toolbar>
 
-      <SimpleTableViewport>
-        <table className='w-full'>
-          <thead>
-            <tr>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Name
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Value
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Default
-              </th>
-              <th className='w-24 px-4 py-3 text-right text-xs font-medium text-muted-foreground'>
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {variablesQuery.isLoading ? (
-              <tr>
-                <td colSpan={4} className='px-4 py-6'>
-                  <LoadingLines rows={6} />
-                </td>
-              </tr>
-            ) : variablesQuery.isError ? (
-              <tr>
-                <td colSpan={4} className='px-4 py-6'>
-                  <EmptyState
-                    variant='error'
-                    icon={AlertCircle}
-                    title='Could not load variables'
-                    description='The variables API did not respond. Check the connection and retry.'
-                    action={
-                      <Button
-                        variant='outline'
-                        size='sm'
-                        onClick={() => void variablesQuery.refetch()}
-                      >
-                        Retry
-                      </Button>
-                    }
-                  />
-                </td>
-              </tr>
-            ) : items.length === 0 ? (
-              <tr>
-                <td colSpan={4} className='px-4 py-6'>
-                  <EmptyState
-                    icon={SearchX}
-                    title={
-                      term
-                        ? 'No variables match this search'
-                        : `No ${scope} variables reported`
-                    }
-                    description={
-                      term
-                        ? 'Clear the search box to list every variable in this scope.'
-                        : 'The engine returned an empty list for this scope.'
-                    }
-                    action={
-                      term ? (
-                        <Button
-                          variant='outline'
-                          size='sm'
-                          onClick={() => {
-                            setSearch('')
-                            setPage(1)
-                          }}
-                        >
-                          Clear search
-                        </Button>
-                      ) : undefined
-                    }
-                  />
-                </td>
-              </tr>
-            ) : (
-              items.map((variable) => {
-                const changed = isVariableChanged(variable)
-                return (
-                  <tr
-                    key={variable.name}
-                    className='border-b border-border transition-colors last:border-0 hover:bg-muted/50'
-                  >
-                    <td className='px-4 py-3'>
-                      <span className='font-mono text-xs'>{variable.name}</span>
-                    </td>
-                    <td className='px-4 py-3'>
-                      <span
-                        className={cn(
-                          'font-mono text-xs',
-                          changed ? 'font-medium text-warning-strong' : 'text-foreground'
-                        )}
-                      >
-                        {variable.value || '-'}
-                      </span>
-                    </td>
-                    <td className='px-4 py-3 font-mono text-xs text-muted-foreground'>
-                      {variable.default ?? '-'}
-                    </td>
-                    <td className='px-4 py-3 text-right'>
-                      <div className='flex items-center justify-end gap-1'>
-                        {changed ? (
-                          <Button
-                            variant='ghost'
-                            size='sm'
-                            className='h-8 gap-1 px-2 text-xs text-muted-foreground'
-                            aria-label={`Reset ${variable.name} to its default`}
-                            onClick={() => {
-                              setDraftValue('')
-                              setEditing(variable)
-                            }}
-                          >
-                            <RotateCcw className='size-3.5' />
-                            Reset
-                          </Button>
+      <TableCard>
+        {variablesQuery.isLoading ? (
+          <SkeletonRows rows={6} label='Loading variables' />
+        ) : variablesQuery.isError ? (
+          <LakeEmpty
+            icon={AlertCircle}
+            title='Could not load variables'
+            description='The variables API did not respond. Check the connection and retry.'
+            action={
+              <Button variant='outline' onClick={() => void variablesQuery.refetch()}>
+                Retry
+              </Button>
+            }
+          />
+        ) : items.length === 0 ? (
+          <LakeEmpty
+            icon={SearchX}
+            title={
+              term || view === 'changed'
+                ? 'No variables match'
+                : `No ${scope} variables reported`
+            }
+            description={
+              term || view === 'changed'
+                ? 'Clear the filters to list every variable in this scope.'
+                : 'The engine returned an empty list for this scope.'
+            }
+            action={
+              term || view === 'changed' ? (
+                <Button variant='outline' onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className='ps-2.5'>Variable</TableHead>
+                  <TableHead className='w-[19%]'>{isSession ? 'This session' : 'Value'}</TableHead>
+                  <TableHead className='hidden w-[19%] sm:table-cell'>
+                    {isSession ? 'Global' : 'Default'}
+                  </TableHead>
+                  <TableHead className='hidden w-[130px] md:table-cell'>
+                    <span className='sr-only'>State</span>
+                  </TableHead>
+                  <TableHead className='w-[52px] pe-2.5'>
+                    <span className='sr-only'>Actions</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {items.map((variable) => {
+                  const changed = isVariableChanged(variable)
+                  const globalValue = isSession ? globalValues.get(variable.name) : undefined
+                  const sessionOnly = globalValue !== undefined && globalValue !== variable.value
+                  return (
+                    <TableRow key={variable.name}>
+                      <TableCell className='max-w-0 ps-2.5'>
+                        <span className='block truncate type-mono'>{variable.name}</span>
+                      </TableCell>
+                      <TableCell className='max-w-0'>
+                        <span className='block truncate type-mono' title={variable.value}>
+                          {variable.value || '—'}
+                        </span>
+                      </TableCell>
+                      <TableCell className='hidden max-w-0 sm:table-cell'>
+                        <span className='block truncate type-mono text-muted-foreground'>
+                          {isSession ? (globalValue ?? '—') : (variable.default ?? '—')}
+                        </span>
+                      </TableCell>
+                      <TableCell className='hidden md:table-cell'>
+                        {sessionOnly ? (
+                          <StatusBadge tone='info'>Session only</StatusBadge>
+                        ) : changed ? (
+                          <StatusBadge tone='warning'>Changed</StatusBadge>
                         ) : null}
-                        <Button
-                          variant='ghost'
-                          size='sm'
-                          className='size-8 p-0 text-muted-foreground'
-                          aria-label={`Edit ${variable.name}`}
-                          onClick={() => {
-                            setDraftValue(variable.value)
-                            setEditing(variable)
-                          }}
-                        >
-                          <Pencil className='size-3.5' />
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })
-            )}
-          </tbody>
-        </table>
-      </SimpleTableViewport>
+                      </TableCell>
+                      <TableCell className='pe-2.5 text-right'>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant='ghost'
+                              size='icon-sm'
+                              aria-label={`Actions for ${variable.name}`}
+                            >
+                              <MoreHorizontal />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align='end' className='rounded-lg'>
+                            <DropdownMenuItem
+                              onClick={() => {
+                                setDraftValue(variable.value)
+                                setApplyTo(scope)
+                                setEditing(variable)
+                              }}
+                            >
+                              <Pencil />
+                              Edit value
+                            </DropdownMenuItem>
+                            {changed ? (
+                              <DropdownMenuItem
+                                onClick={() => {
+                                  setDraftValue('')
+                                  setApplyTo(scope)
+                                  setEditing(variable)
+                                }}
+                              >
+                                <RotateCcw />
+                                Reset to default
+                              </DropdownMenuItem>
+                            ) : null}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+            <TableFooterBar
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              onPageChange={setPage}
+              onPageSizeChange={(value) => {
+                setPageSize(value)
+                setPage(1)
+              }}
+              pageSizes={[25, 50, 100]}
+            />
+          </>
+        )}
+      </TableCard>
 
-      <SimpleTablePagination
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        onPageChange={setPage}
-        onPageSizeChange={(value) => {
-          setPageSize(value)
-          setPage(1)
-        }}
-      />
+      {isSession ? null : (
+        <p className='type-caption text-muted-foreground'>
+          Global values affect every session on this engine.
+        </p>
+      )}
 
       <Dialog
         open={Boolean(editing)}
@@ -261,45 +294,90 @@ export function VariablesTab({ scope }: { scope: VariableScope }) {
           if (!open) setEditing(null)
         }}
       >
-        <DialogContent className='sm:max-w-md'>
-          <DialogHeader>
-            <DialogTitle>Set {editing?.name}</DialogTitle>
-            <DialogDescription>
-              Applies to the <span className='capitalize'>{scope}</span> scope. Leave
-              blank to reset to the engine default.
-            </DialogDescription>
-          </DialogHeader>
-          <div className='grid gap-1.5 py-2'>
-            <Label htmlFor='variable-value'>Value</Label>
-            <Input
-              id='variable-value'
-              value={draftValue}
-              onChange={(event) => setDraftValue(event.target.value)}
-              autoComplete='off'
-              className='font-mono'
-            />
+        <DialogContent placement='top' className='top-[150px]'>
+          <DialogTitleRow
+            tile={<IconTile icon={SlidersHorizontal} tone='slate' />}
+            title={`Edit ${editing?.name ?? ''}`}
+            description={
+              editing?.default != null
+                ? `Default ${editing.default}. Leave the value empty to reset it.`
+                : 'Leave the value empty to reset it to the engine default.'
+            }
+          />
+          <div className='flex flex-col gap-3.5'>
+            <div className='flex flex-col gap-1.5'>
+              <Label htmlFor='variable-value'>Value</Label>
+              <Input
+                id='variable-value'
+                value={draftValue}
+                onChange={(event) => setDraftValue(event.target.value)}
+                autoComplete='off'
+                className='type-mono'
+              />
+            </div>
+            <div className='flex flex-col gap-1.5'>
+              <span id='variable-apply-to' className='type-caption text-ink-secondary'>
+                Apply to
+              </span>
+              <RadioGroup
+                aria-labelledby='variable-apply-to'
+                value={applyTo}
+                onValueChange={(value) => setApplyTo(value as VariableScope)}
+                className='gap-2'
+              >
+                <OptionCard
+                  value='session'
+                  selected={applyTo === 'session'}
+                  title='My session'
+                  description='One connection only. Your later queries do not keep it.'
+                />
+                <OptionCard
+                  value='global'
+                  selected={applyTo === 'global'}
+                  title='Everyone'
+                  description='New sessions for every user. Open sessions keep their value.'
+                />
+              </RadioGroup>
+            </div>
+            {applyTo === 'global' ? (
+              <Callout tone='warning'>
+                This changes the engine for every new session. The change is recorded in
+                Audit as you.
+              </Callout>
+            ) : null}
           </div>
           <DialogFooter>
-            <Button variant='outline' onClick={() => setEditing(null)}>
+            {editing && isVariableChanged(editing) ? (
+              <Button
+                variant='ghost'
+                className='sm:me-auto'
+                disabled={updateMutation.isPending}
+                onClick={() => {
+                  if (editing) updateMutation.mutate({ variable: editing, reset: true })
+                }}
+              >
+                <RotateCcw />
+                Reset to default
+              </Button>
+            ) : null}
+            <Button variant='ghost' onClick={() => setEditing(null)}>
               Cancel
             </Button>
             <Button
               disabled={updateMutation.isPending}
               onClick={() => {
-                if (editing) updateMutation.mutate(editing)
+                if (editing) updateMutation.mutate({ variable: editing, reset: false })
               }}
             >
-              {updateMutation.isPending ? 'Saving...' : 'Save'}
+              {updateMutation.isPending
+                ? 'Saving…'
+                : applyTo === 'global'
+                  ? 'Save for everyone'
+                  : 'Save for my session'}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      <p className='flex items-center gap-1.5 text-xs text-muted-foreground'>
-        <Sliders className='size-3.5' />
-        Session values apply to your connection only; global values affect every
-        session on this engine.
-      </p>
     </div>
   )
 }

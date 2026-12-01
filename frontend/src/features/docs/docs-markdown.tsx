@@ -51,37 +51,42 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
     }
   }, [code])
 
+  const lines = code.split('\n')
+  // 70 code card: bg/subtle, radius 12, a 37 px line-number gutter and 11/18
+  // mono. Copy sits in the corner and shows on hover or focus.
   return (
-    <div className='group/code my-4 overflow-hidden rounded-lg border border-surface-border bg-surface-1'>
-      <div className='flex h-9 items-center justify-between border-b border-surface-border px-3'>
-        <span className='text-xs text-muted-foreground'>
-          {normalized ? normalized.toUpperCase() : 'Text'}
-        </span>
-        <button
-          type='button'
-          onClick={() => void copy()}
-          className='inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
-          aria-label={copied ? 'Copied' : 'Copy code'}
-        >
-          {copied ? <Check className='size-3.5' /> : <Copy className='size-3.5' />}
-          {copied ? 'Copied' : 'Copy'}
-        </button>
+    <div className='group/code relative my-3.5 overflow-hidden rounded-xl border border-border bg-subtle'>
+      <button
+        type='button'
+        onClick={() => void copy()}
+        className='absolute end-2 top-2 inline-flex h-[22px] items-center gap-1 rounded-(--radius-nav) border border-border bg-surface px-1.5 type-caption text-ink-secondary opacity-0 transition-opacity group-hover/code:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [@media(hover:none)]:opacity-100'
+        aria-label={copied ? 'Copied' : 'Copy code'}
+      >
+        {copied ? <Check aria-hidden className='size-3' /> : <Copy aria-hidden className='size-3' />}
+        {copied ? 'Copied' : 'Copy'}
+      </button>
+      <div className='flex overflow-x-auto py-3.5 font-mono text-[11px] leading-[18px]'>
+        <div aria-hidden className='w-[37px] shrink-0 text-end text-muted-foreground select-none'>
+          {lines.map((_, index) => (
+            <div key={index}>{index + 1}</div>
+          ))}
+        </div>
+        <pre className='min-w-0 flex-1 ps-4 pe-4'>
+          {html ? (
+            <code className='hljs' dangerouslySetInnerHTML={{ __html: html }} />
+          ) : (
+            <code>{code}</code>
+          )}
+        </pre>
       </div>
-      <pre className='overflow-x-auto p-3 font-mono text-[13px] leading-relaxed'>
-        {html ? (
-          <code className='hljs' dangerouslySetInnerHTML={{ __html: html }} />
-        ) : (
-          <code>{code}</code>
-        )}
-      </pre>
     </div>
   )
 }
 
 const CALLOUTS = {
-  note: { icon: Info, label: 'Note', className: 'border-info/40 bg-info/10', iconClass: 'text-info-strong' },
-  tip: { icon: Lightbulb, label: 'Tip', className: 'border-success/40 bg-success/10', iconClass: 'text-success-strong' },
-  warning: { icon: TriangleAlert, label: 'Warning', className: 'border-warning/40 bg-warning/10', iconClass: 'text-warning-strong' },
+  note: { icon: Info, label: 'Note', className: 'bg-status-info-bg', iconClass: 'text-status-info' },
+  tip: { icon: Lightbulb, label: 'Tip', className: 'bg-status-success-bg', iconClass: 'text-status-success' },
+  warning: { icon: TriangleAlert, label: 'Warning', className: 'bg-status-warning-bg', iconClass: 'text-status-warning' },
 } as const
 
 type CalloutKind = keyof typeof CALLOUTS
@@ -99,8 +104,9 @@ function Heading({ level, children }: { level: 2 | 3; children: ReactNode }) {
     <Tag
       id={id}
       className={cn(
-        'group/heading scroll-mt-20 font-medium text-foreground',
-        level === 2 ? 'mt-10 mb-3 border-b border-surface-border pb-2 text-lg' : 'mt-7 mb-2 text-base',
+        'group/heading scroll-mt-6 text-foreground',
+        'first:mt-0',
+        level === 2 ? 'mt-6 mb-3.5 type-title-section' : 'mt-5 mb-2 type-body-medium',
       )}
     >
       {children}
@@ -119,18 +125,18 @@ const components: Components = {
   h1: ({ children }) => <Heading level={2}>{children}</Heading>,
   h2: ({ children }) => <Heading level={2}>{children}</Heading>,
   h3: ({ children }) => <Heading level={3}>{children}</Heading>,
-  h4: ({ children }) => <h4 className='mt-5 mb-2 font-medium'>{children}</h4>,
-  p: ({ children }) => <p className='my-3 leading-7'>{children}</p>,
-  ul: ({ children }) => <ul className='my-3 list-disc space-y-1.5 ps-6 leading-7'>{children}</ul>,
-  ol: ({ children }) => <ol className='my-3 list-decimal space-y-1.5 ps-6 leading-7'>{children}</ol>,
+  h4: ({ children }) => <h4 className='mt-4 mb-1.5 type-body-medium'>{children}</h4>,
+  p: ({ children }) => <p className='my-3.5 first:mt-0'>{children}</p>,
+  ul: ({ children }) => <ul className='my-3.5 list-disc space-y-1 ps-5'>{children}</ul>,
+  ol: ({ children }) => <ol className='my-3.5 list-decimal space-y-1 ps-5'>{children}</ol>,
   li: ({ children }) => <li className='ps-1'>{children}</li>,
-  hr: () => <hr className='my-8 border-surface-border' />,
+  hr: () => <hr className='my-7 border-divider' />,
   strong: ({ children }) => <strong className='font-medium text-foreground'>{children}</strong>,
   img: ({ src, alt }) => (
-    <img src={typeof src === 'string' ? src : undefined} alt={alt ?? ''} className='my-4 rounded-lg border border-surface-border' />
+    <img src={typeof src === 'string' ? src : undefined} alt={alt ?? ''} className='my-3.5 rounded-xl border border-border' />
   ),
   a: ({ href = '', children }) => {
-    const className = 'font-medium text-info-strong underline underline-offset-4 hover:no-underline'
+    const className = 'text-lake underline underline-offset-2 hover:no-underline'
     const internal = parseDocsHref(href)
     if (internal) {
       return internal.section && internal.slug ? (
@@ -166,7 +172,7 @@ const components: Components = {
       return <CodeBlock code={text} language={match?.[1] ?? ''} />
     }
     return (
-      <code className='rounded-md border border-surface-border bg-surface-1 px-1.5 py-0.5 font-mono text-[0.85em]'>
+      <code className='rounded-xs bg-muted px-1 py-px font-mono text-[11px]'>
         {children}
       </code>
     )
@@ -176,7 +182,7 @@ const components: Components = {
     const kind = calloutKind(textOf(children))
     if (!kind) {
       return (
-        <blockquote className='my-4 border-s-2 border-surface-border ps-4 text-muted-foreground'>
+        <blockquote className='my-3.5 border-s-2 border-border ps-3.5 text-ink-secondary'>
           {children}
         </blockquote>
       )
@@ -185,26 +191,26 @@ const components: Components = {
     return (
       <aside
         aria-label={label}
-        className={cn('my-5 flex gap-3 rounded-lg border px-4 py-1', className)}
+        className={cn('my-3.5 flex gap-2.5 rounded-lg px-3 py-2.5', className)}
       >
-        <Icon className={cn('mt-4 size-4 shrink-0', iconClass)} aria-hidden />
-        <div className='min-w-0 flex-1 [&>p]:my-3'>{children}</div>
+        <Icon className={cn('mt-0.5 size-3.5 shrink-0', iconClass)} aria-hidden />
+        <div className='min-w-0 flex-1 [&>p]:my-0 [&>p+p]:mt-2'>{children}</div>
       </aside>
     )
   },
   table: ({ children }) => (
-    <div className='my-5 overflow-x-auto rounded-lg border border-surface-border'>
-      <table className='w-full border-collapse text-sm'>{children}</table>
+    <div className='my-3.5 overflow-x-auto rounded-xl border border-border'>
+      <table className='w-full border-collapse type-body'>{children}</table>
     </div>
   ),
-  thead: ({ children }) => <thead className='bg-surface-1'>{children}</thead>,
+  thead: ({ children }) => <thead>{children}</thead>,
   th: ({ children }) => (
-    <th scope='col' className='border-b border-surface-border px-3 py-2 text-start align-bottom font-medium'>
+    <th scope='col' className='h-[30px] border-b border-border px-2.5 text-start align-middle type-caption font-normal text-muted-foreground'>
       {children}
     </th>
   ),
   td: ({ children }) => (
-    <td className='border-b border-surface-border px-3 py-2 align-top leading-6 [tr:last-child_&]:border-b-0'>
+    <td className='border-b border-divider px-2.5 py-[11px] align-top [tr:last-child_&]:border-b-0'>
       {children}
     </td>
   ),
@@ -212,7 +218,7 @@ const components: Components = {
 
 export const DocsMarkdown = memo(function DocsMarkdown({ children }: { children: string }) {
   return (
-    <div className='docs-markdown text-[15px] text-foreground break-words'>
+    <div className='docs-markdown type-body text-foreground break-words'>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {children}
       </ReactMarkdown>

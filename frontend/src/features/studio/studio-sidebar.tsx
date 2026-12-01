@@ -1,14 +1,14 @@
 import { Logo } from "@/assets/logo";
-import { Wordmark } from "@/assets/wordmark";
 import { useEffect, useRef, useState } from "react";
 import {
-  LayoutGrid,
-  Newspaper,
-  MessageSquarePlus,
+  ArrowLeft,
+  Blocks,
+  LayoutDashboard,
   MoreHorizontal,
-  Package,
+  Newspaper,
   PanelLeft,
   Pencil,
+  SquarePen,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
@@ -32,17 +32,47 @@ import { relativeUpdatedAt } from "./thread-time";
 
 export type StudioView = "chat" | "artifacts" | "dashboards" | "capabilities" | "news";
 
+/**
+ * The sidebar's views. The product's dashboard list answers both the
+ * `dashboards` and the older `artifacts` view, so one item covers both.
+ */
 const NAV: {
-  id: Exclude<StudioView, "chat">;
+  id: Exclude<StudioView, "chat" | "artifacts">;
   label: string;
   icon: LucideIcon;
 }[] = [
   { id: "news", label: "News", icon: Newspaper },
-  { id: "artifacts", label: "Artifacts", icon: Package },
-  { id: "capabilities", label: "Capabilities", icon: LayoutGrid },
+  { id: "dashboards", label: "Dashboards", icon: LayoutDashboard },
+  { id: "capabilities", label: "Capabilities", icon: Blocks },
 ];
 
-/** Studio owns its navigation; its material is shared with the Console rail. */
+const focusRing =
+  "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none";
+
+/** SPEC "Nav item": 26 high, padding 0 8, gap 8, radius 7, 14 px icon. */
+const navItemClass = cn(
+  "flex h-[26px] w-full min-w-0 items-center gap-2 rounded-(--radius-nav) px-2 text-start type-body text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground",
+  "[&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-muted-foreground",
+  "data-[active=true]:bg-surface data-[active=true]:type-body-medium data-[active=true]:text-foreground data-[active=true]:shadow-(--sidebar-active-shadow) data-[active=true]:[&>svg]:text-lake",
+  focusRing,
+);
+
+/** A 32 x 28 rail button (RULES §9, collapsed sidebar). */
+const railItemClass = cn(
+  "flex h-7 w-8 shrink-0 items-center justify-center rounded-(--radius-nav) text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground [&>svg]:size-[15px]",
+  "data-[active=true]:bg-surface data-[active=true]:text-lake data-[active=true]:shadow-(--sidebar-active-shadow)",
+  focusRing,
+);
+
+/** The shortcut that starts a new chat, as the platform writes it. */
+const NEW_CHAT_KEYS =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
+
+/**
+ * LakeStudio's own sidebar (SPEC "LakeStudio · Studio sidebar"): 224 wide on
+ * the canvas, padding 10 4 4 4. The logo row, New chat, the views, Recent
+ * chats, Back to LakeSpace and the account menu. Collapsed it is a 44 px rail.
+ */
 export function StudioSidebar({
   view,
   onView,
@@ -85,200 +115,183 @@ export function StudioSidebar({
   onToggle: () => void;
 }) {
   const canManageThreads = Boolean(onDeleteThread || onRenameThread);
+  const activeView = view === "artifacts" ? "dashboards" : view;
+
+  if (!open) {
+    return (
+      <aside
+        data-state="collapsed"
+        aria-label="LakeStudio"
+        className="studio-sidebar sidebar-navigation-material flex h-full w-11 shrink-0 flex-col items-center gap-0.5 pt-2.5 pb-1 text-foreground"
+      >
+        <RailTip label="Expand sidebar">
+          <button type="button" onClick={onToggle} aria-label="Expand sidebar" className={cn("flex h-7 w-8 items-center justify-center rounded-md", focusRing)}>
+            <Logo />
+          </button>
+        </RailTip>
+        <div className="h-2 shrink-0" />
+        <RailTip label="New chat">
+          <button type="button" onClick={onNewChat} aria-label="New chat" className={railItemClass}>
+            <SquarePen aria-hidden="true" />
+          </button>
+        </RailTip>
+        {NAV.map((item) => (
+          <RailTip key={item.id} label={item.label}>
+            <button
+              type="button"
+              aria-label={item.label}
+              aria-current={activeView === item.id ? "page" : undefined}
+              data-active={activeView === item.id}
+              onClick={() => onView(item.id)}
+              className={railItemClass}
+            >
+              <item.icon aria-hidden="true" />
+            </button>
+          </RailTip>
+        ))}
+        <div className="flex-1" />
+        <RailTip label="Back to LakeSpace">
+          <a href="/" aria-label="Back to LakeSpace" className={railItemClass}>
+            <ArrowLeft aria-hidden="true" />
+          </a>
+        </RailTip>
+        <div className="h-1.5 shrink-0" />
+        {footer}
+      </aside>
+    );
+  }
+
   return (
     <aside
-      data-state={open ? "expanded" : "collapsed"}
-      className={cn(
-        "studio-sidebar sidebar-navigation-material relative flex h-full shrink-0 flex-col overflow-hidden border-r border-sidebar-border text-foreground transition-[width] duration-200 ease-out motion-reduce:transition-none",
-        open ? "w-64" : "w-14",
-      )}
+      data-state="expanded"
+      aria-label="LakeStudio"
+      className="studio-sidebar sidebar-navigation-material flex h-full w-56 shrink-0 flex-col gap-px overflow-hidden px-1 pt-2.5 pb-1 text-foreground"
     >
-      <div
+      <div className="flex h-7 shrink-0 items-center gap-1.5 ps-1.5">
+        <Logo />
+        <span className="truncate type-body-medium text-foreground">LakeStudio</span>
+        <span className="flex-1" />
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="text-ink-secondary"
+          onClick={onToggle}
+          aria-label="Collapse sidebar"
+        >
+          <PanelLeft aria-hidden="true" />
+        </Button>
+      </div>
+      <div className="h-2 shrink-0" />
+      <button
+        type="button"
+        onClick={onNewChat}
         className={cn(
-          "flex h-14 shrink-0 items-center gap-2",
-          open ? "px-4" : "justify-center px-2",
+          "flex h-[30px] w-full shrink-0 items-center gap-2 rounded-md border border-shell bg-surface px-2 text-start shadow-(--shadow-surface) transition-colors hover:bg-subtle",
+          focusRing,
         )}
       >
-        {open ? (
-          <>
-            <span className="flex size-9 shrink-0 items-center justify-center p-0.5">
-              <Logo sizes="40px"
-                className="size-full"
-              />
-            </span>
-            <Wordmark label="Studio" size={18} className="flex-1" />
-            <Button
-              variant="ghost"
-              size="icon"
-              className="sidebar-navigation-item ms-auto size-7 text-muted-foreground"
-              onClick={onToggle}
-              aria-label="Collapse sidebar"
-            >
-              <PanelLeft aria-hidden="true" className="size-4" />
-            </Button>
-          </>
-        ) : (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                className="flex size-9 items-center justify-center rounded-md p-0.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                onClick={onToggle}
-                aria-label="Expand sidebar"
-              >
-                <Logo sizes="40px"
-                  className="size-full"
-                />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="right">Expand sidebar</TooltipContent>
-          </Tooltip>
-        )}
-      </div>
-
-      <nav className={cn("mt-2 space-y-1", open ? "px-3" : "px-2")}>
-        <SidebarNavButton
-          label="New chat"
-          icon={MessageSquarePlus}
-          active={false}
-          open={open}
-          onClick={onNewChat}
-        />
+        <SquarePen aria-hidden="true" className="size-3.5 shrink-0 text-ink-secondary" />
+        <span className="min-w-0 flex-1 truncate type-body-medium text-foreground">New chat</span>
+        <kbd aria-hidden="true" className="inline-flex h-4 shrink-0 items-center rounded-[5px] bg-muted px-[5px] font-sans type-caption text-muted-foreground">
+          {NEW_CHAT_KEYS}
+        </kbd>
+      </button>
+      <div className="h-2 shrink-0" />
+      <nav aria-label="LakeStudio views" className="flex shrink-0 flex-col gap-px">
         {NAV.map((item) => (
-          <SidebarNavButton
+          <button
             key={item.id}
-            label={item.label}
-            icon={item.icon}
-            active={view === item.id}
-            open={open}
+            type="button"
             onClick={() => onView(item.id)}
-          />
+            aria-current={activeView === item.id ? "page" : undefined}
+            data-active={activeView === item.id}
+            className={navItemClass}
+          >
+            <item.icon aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+          </button>
         ))}
       </nav>
+      <div className="h-2.5 shrink-0" />
 
-      {open ? (
-        <ScrollArea className="mt-4 min-h-0 min-w-0 flex-1 px-3 [&_[data-slot=scroll-area-viewport]>div]:block!">
-          {/* Past conversations. Studio used to open every session empty, so a
-              conversation you wanted to return to was unreachable. The row
-              carries its own relative date: recency is how you find a
-              conversation again, and the title alone does not tell you which
-              "What was total revenue?" you meant. */}
-          <div className="pb-3">
-            <div className="flex items-center px-1 pb-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                History
-              </span>
+      <ScrollArea className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
+        {/* Past conversations, newest first. The full title and the relative
+            date are in the row's tooltip, so the row stays one line. */}
+        <section aria-label="Recent chats" className="flex flex-col gap-px pb-2">
+          <h2 className="flex h-[22px] shrink-0 items-center px-2 type-caption text-muted-foreground">
+            Recent
+          </h2>
+          {threadsError ? (
+            <div role="alert" className="px-2 py-1 type-caption text-muted-foreground">
+              Could not load conversations.
+              {onRetryThreads ? (
+                <Button variant="link" size="sm" className="h-auto px-1 type-caption" onClick={onRetryThreads}>
+                  Retry history
+                </Button>
+              ) : null}
             </div>
-            {threadsError ? (
-              <div role="alert" className="px-1 py-2 text-xs text-muted-foreground">
-                Could not load conversations.
-                {onRetryThreads ? <Button variant="link" size="sm" className="h-auto px-1 text-xs" onClick={onRetryThreads}>Retry history</Button> : null}
-              </div>
-            ) : null}
-            {threadsLoading ? (
-              <p className="px-1 py-2 text-xs text-muted-foreground">
-                Loading conversations
-              </p>
-            ) : threads.length === 0 && !threadsError && !hasMoreThreads ? (
-              <p className="px-1 py-2 text-xs text-muted-foreground">
-                No conversations yet. Ask something and it will appear here.
-              </p>
-            ) : (
-              <ul className="space-y-0.5">
-                {threads.map((thread) => (
-                  <ThreadRow
-                    key={thread.thread_id}
-                    thread={thread}
-                    active={thread.thread_id === activeThreadId}
-                    canManage={canManageThreads}
-                    onOpen={() => onOpenThread(thread.thread_id)}
-                    onDelete={
-                      onDeleteThread
-                        ? () => onDeleteThread(thread.thread_id)
-                        : undefined
-                    }
-                    onRename={
-                      onRenameThread
-                        ? (title) => onRenameThread(thread.thread_id, title)
-                        : undefined
-                    }
-                  />
-                ))}
-              </ul>
-            )}
-            {hasMoreThreads ? (
-              <Button type="button" variant="ghost" size="sm" className="mt-2 h-auto w-full py-3 sm:py-2"
-                disabled={loadingMoreThreads} onClick={onLoadMoreThreads}>
-                {loadingMoreThreads ? "Loading…" : "Load more conversations"}
-              </Button>
-            ) : null}
-          </div>
-        </ScrollArea>
-      ) : (
-        <div className="min-h-0 flex-1" />
-      )}
-
-      {footer ? (
-        <div
-          className={cn(
-            "flex border-t",
-            open ? "p-2" : "justify-center px-1.5 py-2",
+          ) : null}
+          {threadsLoading ? (
+            <p className="px-2 py-1 type-caption text-muted-foreground">
+              Loading conversations
+            </p>
+          ) : threads.length === 0 && !threadsError && !hasMoreThreads ? (
+            <p className="px-2 py-1 type-caption text-muted-foreground">
+              No conversations yet. Ask something and it will appear here.
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-px">
+              {threads.map((thread) => (
+                <ThreadRow
+                  key={thread.thread_id}
+                  thread={thread}
+                  active={thread.thread_id === activeThreadId}
+                  canManage={canManageThreads}
+                  onOpen={() => onOpenThread(thread.thread_id)}
+                  onDelete={onDeleteThread ? () => onDeleteThread(thread.thread_id) : undefined}
+                  onRename={onRenameThread ? (title) => onRenameThread(thread.thread_id, title) : undefined}
+                />
+              ))}
+            </ul>
           )}
-        >
-          {footer}
-        </div>
-      ) : null}
+          {hasMoreThreads ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="mt-1 w-full justify-start px-2 text-muted-foreground"
+              disabled={loadingMoreThreads}
+              onClick={onLoadMoreThreads}
+            >
+              {loadingMoreThreads ? "Loading…" : "Load more conversations"}
+            </Button>
+          ) : null}
+        </section>
+      </ScrollArea>
+
+      <a href="/" className={cn(navItemClass, "shrink-0")}>
+        <ArrowLeft aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate">Back to LakeSpace</span>
+      </a>
+      <div className="h-1.5 shrink-0" />
+      {footer ? <div className="shrink-0">{footer}</div> : null}
     </aside>
   );
 }
 
-function SidebarNavButton({
-  label,
-  icon: Icon,
-  active,
-  open,
-  onClick,
-}: {
-  label: string;
-  icon: LucideIcon;
-  active: boolean;
-  open: boolean;
-  onClick: () => void;
-}) {
-  const button = (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={open ? undefined : label}
-      aria-current={active ? "page" : undefined}
-      className={cn(
-        "sidebar-navigation-item flex items-center rounded-sm text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        open ? "w-full gap-2 px-3 py-2" : "size-9 justify-center",
-        "text-sidebar-foreground",
-      )}
-    >
-      <Icon aria-hidden="true" className="size-4 shrink-0" />
-      {open ? <span className="truncate">{label}</span> : null}
-    </button>
-  );
-
-  if (open) return button;
-
+function RailTip({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
       <TooltipContent side="right">{label}</TooltipContent>
     </Tooltip>
   );
 }
 
 /**
- * One conversation in the history list.
- *
- * The title is the whole point of the row, so it gets the width and stays a
- * single truncated line; the full title is always reachable from the tooltip
- * rather than hidden behind the truncation. Rename turns the row into an input
- * in place, which is the same rectangle the reader is already looking at.
+ * One conversation in Recent: a 26 px row with the title. The full title and
+ * when it was last updated are in the tooltip; rename turns the row into an
+ * input in place.
  */
 function ThreadRow({
   thread,
@@ -334,7 +347,6 @@ function ThreadRow({
               }
             }}
             aria-label="Conversation title"
-            className="h-10 text-sm"
           />
         </form>
       </li>
@@ -345,14 +357,11 @@ function ThreadRow({
     <li
       data-active={active}
       className={cn(
-        "sidebar-navigation-item group/thread flex min-w-0 items-center rounded-sm text-sidebar-foreground transition-colors",
+        "group/thread flex h-[26px] min-w-0 items-center rounded-(--radius-nav) transition-colors hover:bg-emphasis",
+        "data-[active=true]:bg-surface data-[active=true]:shadow-(--sidebar-active-shadow)",
       )}
     >
-      <Tooltip
-        open={tooltipOpen && !menuOpen}
-        onOpenChange={setTooltipOpen}
-        delayDuration={400}
-      >
+      <Tooltip open={tooltipOpen && !menuOpen} onOpenChange={setTooltipOpen} delayDuration={400}>
         <TooltipTrigger asChild>
           <button
             type="button"
@@ -367,28 +376,23 @@ function ThreadRow({
             }
             aria-current={active ? "true" : undefined}
             className={cn(
-              "flex min-w-0 flex-1 flex-col items-start gap-0.5 rounded-sm px-2 py-2 text-left text-sm",
-              "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              "flex h-full min-w-0 flex-1 items-center rounded-(--radius-nav) px-2 text-start",
+              focusRing,
             )}
           >
-            <span className="w-full truncate leading-tight font-medium">{label}</span>
-            {timestamp ? (
-              <span
-                className="text-xs leading-none text-muted-foreground"
-              >
-                {timestamp}
-              </span>
-            ) : null}
+            <span
+              className={cn(
+                "w-full truncate",
+                active ? "type-body-medium text-foreground" : "type-body text-ink-secondary",
+              )}
+            >
+              {label}
+            </span>
           </button>
         </TooltipTrigger>
-        <TooltipContent
-          side="top"
-          align="start"
-          sideOffset={8}
-          collisionPadding={8}
-          className="max-w-xs break-words"
-        >
+        <TooltipContent side="top" align="start" sideOffset={8} collisionPadding={8} className="max-w-xs break-words">
           {label}
+          {timestamp ? <span className="text-disabled"> · {timestamp}</span> : null}
         </TooltipContent>
       </Tooltip>
 
@@ -403,9 +407,9 @@ function ThreadRow({
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
-              size="icon"
+              size="icon-sm"
               className={cn(
-                "sidebar-navigation-item me-1 size-7 shrink-0 text-muted-foreground data-[state=open]:opacity-100",
+                "me-0.5 size-5 shrink-0 text-muted-foreground data-[state=open]:opacity-100",
                 "opacity-100 [@media(hover:hover)]:opacity-0",
                 "[@media(hover:hover)]:group-hover/thread:opacity-100",
                 "[@media(hover:hover)]:group-focus-within/thread:opacity-100",
@@ -414,7 +418,7 @@ function ThreadRow({
               onPointerEnter={() => setTooltipOpen(false)}
               onFocus={() => setTooltipOpen(false)}
             >
-              <MoreHorizontal aria-hidden="true" className="size-4" />
+              <MoreHorizontal aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent side="right" align="start">

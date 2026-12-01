@@ -13,7 +13,7 @@ three steps:
 2. **Show a person only some rows**, such as only the cities they look after.
 3. **Hide a sensitive column**, such as email addresses.
 
-Nova turns each step into a rule (a *policy*) that Apache Ranger enforces on
+LakeSpace turns each step into a rule (a *policy*) that Apache Ranger enforces on
 every query.
 
 ## Before you start
@@ -24,28 +24,36 @@ every query.
 
 ## The page at a glance
 
-In the left menu, under **Access Control**, click **Data Access**. The page is
-titled **Access Control** and has four tabs:
+In the sidebar, under **Governance**, click **Data Access**. The page has
+four tabs:
 
 | Tab | What it is for |
 | --- | --- |
-| **Roles** | Every role with its description and number of **People**, plus **Create a role**. |
-| **Data access** | The three steps above. |
-| **Policies** | Every rule Nova has written, for review. |
+| **Rules** | The three steps above, as cards, and every rule LakeSpace has written, for review. |
 | **Check access** | What one person really gets from one table under one role. |
+| **History** | Every access change made in LakeSpace: who changed it, which rule or role, and what changed. |
+| **Roles** | Every role with its description and number of **People**, plus **Create a role**. |
 
-Next to **Refresh** at the top, a status shows **Ranger healthy** (or the
-problem), how many changes are still **syncing** to the query engine, and how
-many are **out of sync**.
+Next to the page title, a status shows **Enforcing** when Ranger is healthy (or
+the problem), how many changes are still **syncing** to the query engine, and
+how many are **out of sync**.
+
+To start a rule, click its card on the **Rules** tab, or click **New rule** at
+the top. The **New rule** window has three steps: **Kind**, **Target and
+roles**, and **Review**. **New rule** starts at **Kind**: choose the kind and
+click **Next**. A card skips straight to **Target and roles**. Fill in the
+fields, click **Review** to read the rule back, then save it. **Back** returns
+to the step before.
 
 ## Step 1: Let a role use a table
 
-1. Open the **Data access** tab.
-2. Under **Let a role use a table**, choose the **Role**, the **Database**, and
+1. On the **Rules** tab, click **Let a role use a table**.
+2. Choose the **Role**, the **Database**, and
    the **Table**.
 3. In **Allowed to**, choose what the role may do: **Read**, **Add rows**,
    **Change rows**, **Delete rows**. **Read** is selected for you.
-4. Click **Give access**. Nova shows *Permission sent to Ranger*.
+4. Click **Review**, check the summary, then click **Give access**. LakeSpace
+   shows *Permission sent to Ranger*.
 
 Wait a few seconds, then people working under that role can query the table.
 
@@ -71,15 +79,16 @@ Access denied; you need (at least one of) the SELECT privilege(s) on COLUMN amou
 A row limit shows one person, under one role, only the rows whose column value
 is in their list.
 
-1. Under **Show a person only some rows**, choose the **Person** and the
-   **Role** they work under.
+1. On the **Rules** tab, click **Show only some rows**. Choose the **Person**
+   and the **Role** they work under.
 2. Choose the **Database** and **Table**.
 3. In **Limit by**, choose what to limit by, for example `city`. **Matching
    column** fills in with the same column; change it if the table names it
    differently.
 4. In **Allowed values**, type the values, separated by commas, for example
    `Jakarta, Bandung`. A row matching any of them is shown.
-5. Click **Limit rows**. Nova shows *Data scope sent to Ranger*.
+5. Click **Review**, then **Limit rows**. LakeSpace shows *Data scope sent to
+   Ranger*.
 
 Saving again for the same person, role, and table replaces their values.
 
@@ -106,8 +115,8 @@ The Surabaya row is not shown. (The email column is hidden by step 3.)
 
 ## Step 3: Hide a sensitive column
 
-1. Under **Hide a sensitive column**, choose the **Role**, **Database**,
-   **Table**, and **Column**.
+1. On the **Rules** tab, click **Hide a sensitive column**. Choose the
+   **Role**, **Database**, **Table**, and **Column**.
 2. In **Show values as**, choose how the column appears:
 
    | Choice | What people see |
@@ -116,25 +125,30 @@ The Surabaya row is not shown. (The email column is hidden by step 3.)
    | **Replace with a hash** | A long code of letters and digits. The same value always gives the same code, so people can still count or match values without seeing them. |
    | **Show as empty** | An empty value (`NULL`). |
 
-3. Click **Hide column**. Nova shows *Column mask sent to Ranger*.
+3. Click **Review**, then **Hide column**. LakeSpace shows *Column mask sent to
+   Ranger*.
 
 People under the role still see the column, but not its real values.
 Administrators and other roles are not affected.
 
 ## Review the rules
 
-Open the **Policies** tab. Each rule shows its **Policy** name, **Kind**
-(**Table access**, **Row limit**, or **Hidden column**), what it **Applies to**,
-and its **Roles**. Search with **Search policies, roles or tables**.
+The **Rules** tab lists every rule with its **Rule** name, **Kind** (**Allow**,
+**Row filter**, or **Mask**), what it **Applies to**, and its **Roles**. Choose
+**Allow**, **Row filters**, or **Masks** above the list to show one kind, and
+search with **Search rules**. Click a rule to read its details beside the
+list. Rules are read-only here; change one by writing a new rule or with SQL.
 
 ## Check what a person really gets
 
 1. Open the **Check access** tab.
-2. Choose the **Person**, the role they are **Using**, the **Database**, and
+2. Choose the **Person**, the **Role** they work under, the **Database**, and
    the **Table**.
-3. Click **Check access**.
+3. Click **Check**.
 
-**What they get** shows:
+The result says whether the role can read the table, with how many row
+filters and masks apply. **Rules that apply, in order** lists each rule with
+its **Kind** and **Effect**. The **What ROLE gets** panel shows:
 
 | Rule | Example result |
 | --- | --- |
@@ -142,7 +156,15 @@ and its **Roles**. Search with **Search policies, roles or tables**.
 | **Rows shown** | `city IN ('Bandung','Jakarta')` |
 | **Hidden columns** | `email (show as xxxx)` |
 
-**Policies behind this result** lists the rules that produced it.
+Checks read the rules Ranger enforces; they do not change any data.
+
+## See what changed
+
+Open the **History** tab. Each row shows **When**, **Changed by**, the **Rule
+or role**, the kind of **Change** (**Created**, **Changed**, or **Removed**),
+and **What changed** in words. **View** opens the full record on the
+[Audit](/docs/access-control/audit) page. Search with **Search rules or
+people**.
 
 ## Take access away
 

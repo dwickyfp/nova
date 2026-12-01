@@ -2,15 +2,10 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
-import {
-  AlertCircle,
-  Boxes,
-  ChevronRight,
-  FolderOpen,
-  Plus,
-  Trash2,
-} from 'lucide-react'
+import { AlertCircle, Ellipsis, FolderOpen, HardDrive, Plus, Trash2 } from 'lucide-react'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { Header } from '@/components/layout/header'
+import { Main } from '@/components/layout/main'
 import { EmptyState } from '@/components/ui/empty-state'
 import { LoadingLines } from '@/components/ui/loading-overlay'
 import { PageHeader } from '@/components/ui/page-header'
@@ -23,13 +18,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  SimpleTablePagination,
-  SimpleTableViewport,
-} from '@/components/data-table/simple-table-controls'
+import { cn } from '@/lib/utils'
 import { StageBrowser } from './stage-browser'
+import { formatModified } from './stage-format'
+import { TableFooterBar } from './stage-ui'
 import {
   createStage,
   deleteStage,
@@ -38,7 +39,7 @@ import {
   type StageCreatePayload,
 } from './api'
 
-const PAGE_SIZE = 10
+const PAGE_SIZE = 50
 
 const emptyForm: StageCreatePayload = {
   name: '',
@@ -103,18 +104,15 @@ function StageManager({ securityEpoch, canChoosePrefix }: {
     onSuccess: () => {
       toast.success('Stage deleted')
       setDropTarget(null)
+      setSelected(null)
       queryClient.invalidateQueries({ queryKey: ['stages'] })
     },
     onError: (err: Error) => toast.error('Could not delete stage', { description: err.message }),
   })
 
-  if (selected) {
-    return (
-      <StageBrowser
-        stage={selected}
-        onBack={() => setSelected(null)}
-      />
-    )
+  const openCreate = () => {
+    setForm({ ...emptyForm })
+    setCreateOpen(true)
   }
 
   const stages = stagesQuery.data?.stages ?? []
@@ -125,189 +123,34 @@ function StageManager({ securityEpoch, canChoosePrefix }: {
   const createDisabled =
     !form.name.trim() || !form.database_name.trim() || !form.schema_name.trim() || !form.storage_connection.trim()
 
-  return (
-    <div className='flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-hidden'>
-      <PageHeader
-        title='Stage Manager'
-        description='Named folders backed by object storage. Browse, upload, and query files through @stage references.'
-        actions={
-          <Button
-            size='sm'
-            onClick={() => {
-              setForm({ ...emptyForm })
-              setCreateOpen(true)
-            }}
-          >
-            <Plus className='me-1.5 size-4' />
-            Create stage
-          </Button>
-        }
-      />
-
-      <SimpleTableViewport className='min-h-0 flex-1 max-h-none'>
-        {stagesQuery.isFetching && !stagesQuery.isLoading ? (
-          <div className='border-b border-border bg-muted px-4 py-2 text-xs text-muted-foreground'>
-            Refreshing stages...
-          </div>
-        ) : null}
-        <table className='w-full'>
-          <thead>
-            <tr>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Stage
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Scope
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Storage connection
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Created
-              </th>
-              <th className='w-24 px-4 py-3 text-right text-xs font-medium text-muted-foreground'>
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {stagesQuery.isLoading ? (
-              <tr>
-                <td colSpan={5} className='px-4 py-6'>
-                  <LoadingLines rows={5} />
-                </td>
-              </tr>
-            ) : stagesQuery.isError ? (
-              <tr>
-                <td colSpan={5} className='px-4 py-6'>
-                  <EmptyState
-                    variant='error'
-                    icon={AlertCircle}
-                    title='Could not load stages'
-                    description='The stage service did not respond. Check the connection and retry.'
-                    action={
-                      <Button variant='outline' size='sm' onClick={() => void stagesQuery.refetch()}>
-                        Retry
-                      </Button>
-                    }
-                  />
-                </td>
-              </tr>
-            ) : stages.length === 0 ? (
-              <tr>
-                <td colSpan={5} className='px-4 py-6'>
-                  <EmptyState
-                    icon={Boxes}
-                    title='No stages registered'
-                    description='A stage is a named folder bound to a database and schema. Create one to upload and query files.'
-                    action={
-                      <Button size='sm' onClick={() => setCreateOpen(true)}>
-                        <Plus className='me-1.5 size-4' />
-                        Create stage
-                      </Button>
-                    }
-                  />
-                </td>
-              </tr>
-            ) : (
-              pageItems.map((stage) => (
-                <tr
-                  key={stage.id}
-                  className='cursor-pointer border-b border-border transition-colors hover:bg-muted/50'
-                  onClick={() => setSelected(stage)}
-                >
-                  <td className='px-4 py-3'>
-                    <div className='flex items-center gap-2'>
-                      <FolderOpen className='size-4 shrink-0 text-muted-foreground' />
-                      <span className='text-sm font-medium'>@{stage.name}</span>
-                    </div>
-                  </td>
-                  <td className='px-4 py-3 text-xs text-muted-foreground'>
-                    {stage.database_name}.{stage.schema_name}
-                  </td>
-                  <td className='px-4 py-3 text-xs text-muted-foreground'>
-                    {stage.storage_connection}
-                  </td>
-                  <td className='px-4 py-3 text-xs text-muted-foreground whitespace-nowrap'>
-                    {stage.created_at
-                      ? new Date(stage.created_at).toLocaleDateString(undefined, {
-                          year: 'numeric',
-                          month: 'short',
-                          day: 'numeric',
-                        })
-                      : '-'}
-                  </td>
-                  <td className='px-4 py-3 text-right'>
-                    <div className='flex items-center justify-end gap-1'>
-                      <Button
-                        variant='ghost'
-                        size='sm'
-                        className='h-8 gap-1 px-2 text-xs'
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          setSelected(stage)
-                        }}
-                      >
-                        Browse
-                        <ChevronRight className='size-3.5' />
-                      </Button>
-                      <Button
-                        variant='ghost'
-                        size='sm'
-                        className='size-8 p-0 text-muted-foreground hover:text-destructive'
-                        aria-label={`Delete stage ${stage.name}`}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          setDropTarget(stage)
-                        }}
-                      >
-                        <Trash2 className='size-3.5' />
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </SimpleTableViewport>
-
-      <SimpleTablePagination
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        onPageChange={setPage}
-        onPageSizeChange={(value) => {
-          setPageSize(value)
-          setPage(1)
-        }}
-      />
-
+  const dialogs = (
+    <>
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className='sm:max-w-lg'>
+        <DialogContent className='sm:max-w-[500px]'>
           <DialogHeader>
             <DialogTitle>Create stage</DialogTitle>
             <DialogDescription>
-              A stage is a virtual folder bound to one database and schema. Files land
-              in the configured storage connection.
+              A named place for files that queries read with FROM @name.
             </DialogDescription>
           </DialogHeader>
-          <div className='grid gap-4 py-2'>
+          <div className='grid gap-3.5'>
             <div className='grid gap-1.5'>
               <Label htmlFor='stage-name'>Name</Label>
               <Input
                 id='stage-name'
                 maxLength={128}
+                className='type-mono'
                 value={form.name}
                 onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
-                placeholder='stage1'
+                placeholder='finance_stage'
                 autoComplete='off'
               />
-              <p className='text-xs text-muted-foreground'>
-                Referenced in SQL as <code className='rounded bg-muted px-1 py-0.5'>@{form.name || 'stage1'}.file.csv</code>
+              <p className='type-caption text-muted-foreground'>
+                Queries read it as{' '}
+                <code className='type-mono'>@{form.name || 'finance_stage'}.file.csv</code>
               </p>
             </div>
-            <div className='grid gap-4 sm:grid-cols-2'>
+            <div className='grid gap-3 sm:grid-cols-2'>
               <div className='grid gap-1.5'>
                 <Label htmlFor='stage-database'>Database</Label>
                 <Input
@@ -317,7 +160,7 @@ function StageManager({ securityEpoch, canChoosePrefix }: {
                   onChange={(event) =>
                     setForm((prev) => ({ ...prev, database_name: event.target.value }))
                   }
-                  placeholder='DATALAKE'
+                  placeholder='sales_db'
                   autoComplete='off'
                 />
               </div>
@@ -347,15 +190,15 @@ function StageManager({ securityEpoch, canChoosePrefix }: {
                 placeholder='production'
                 autoComplete='off'
               />
-              <p className='text-xs text-muted-foreground'>
-                Use a configured connection name. Nova creates a separate folder
-                for each new stage.
+              <p className='type-caption text-muted-foreground'>
+                A configured connection name. LakeSpace creates a separate folder for each new
+                stage.
               </p>
             </div>
             {canChoosePrefix && (
               <div className='grid gap-1.5'>
                 <Label htmlFor='stage-prefix'>
-                  Base prefix <span className='font-normal text-muted-foreground'>(optional)</span>
+                  Base prefix <span className='text-muted-foreground'>(optional)</span>
                 </Label>
                 <Input
                   id='stage-prefix'
@@ -368,22 +211,21 @@ function StageManager({ securityEpoch, canChoosePrefix }: {
                   placeholder='datalake/bronze/stage1'
                   autoComplete='off'
                 />
-                <p id='stage-prefix-help' className='text-xs text-muted-foreground'>
-                  ACCOUNTADMIN can register an existing folder. Leave this empty for
-                  a new folder.
+                <p id='stage-prefix-help' className='type-caption text-muted-foreground'>
+                  ACCOUNTADMIN can register an existing folder. Leave this empty for a new folder.
                 </p>
               </div>
             )}
           </div>
           <DialogFooter>
-            <Button variant='outline' onClick={() => setCreateOpen(false)}>
+            <Button variant='ghost' onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>
             <Button
               disabled={createDisabled || createMutation.isPending}
               onClick={() => createMutation.mutate(form)}
             >
-              {createMutation.isPending ? 'Creating...' : 'Create stage'}
+              {createMutation.isPending ? 'Creating…' : 'Create stage'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -397,8 +239,9 @@ function StageManager({ securityEpoch, canChoosePrefix }: {
         title={`Delete @${dropTarget?.name ?? ''}?`}
         desc={
           <span>
-            This removes the stage registration. Files already stored under the
-            stage prefix are not deleted by this action.
+            This removes the stage registration, so queries that read from @
+            {dropTarget?.name ?? ''} stop working. Files already stored under the stage folder
+            are not deleted.
           </span>
         }
         destructive
@@ -408,6 +251,164 @@ function StageManager({ securityEpoch, canChoosePrefix }: {
           if (dropTarget) dropMutation.mutate(dropTarget.id)
         }}
       />
-    </div>
+    </>
+  )
+
+  if (selected) {
+    return (
+      <>
+        <StageBrowser
+          stage={selected}
+          onBack={() => setSelected(null)}
+          onDelete={() => setDropTarget(selected)}
+        />
+        {dialogs}
+      </>
+    )
+  }
+
+  return (
+    <>
+      <Header>
+        <PageHeader
+          className='flex-1'
+          title='Stages'
+          description='Named folders in object storage. Upload files and query them with @stage references.'
+          actions={
+            <Button onClick={openCreate}>
+              <Plus />
+              Create stage
+            </Button>
+          }
+        />
+      </Header>
+      <Main fixed fluid className='min-h-0'>
+        {stagesQuery.isLoading ? (
+          <LoadingLines rows={5} />
+        ) : stagesQuery.isError ? (
+          <EmptyState
+            variant='error'
+            icon={AlertCircle}
+            title='Could not load stages'
+            description='The stage service did not respond. Check the connection and retry.'
+            action={
+              <Button variant='outline' size='sm' onClick={() => void stagesQuery.refetch()}>
+                Retry
+              </Button>
+            }
+          />
+        ) : stages.length === 0 ? (
+          <EmptyState
+            icon={HardDrive}
+            title='No stages yet'
+            description='A stage is a named folder bound to a database and schema. Create one to upload and query files.'
+            action={
+              <Button size='sm' onClick={openCreate}>
+                <Plus />
+                Create stage
+              </Button>
+            }
+          />
+        ) : (
+          <div className='flex min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-surface'>
+            <div className='min-h-0 overflow-auto'>
+              <table className='w-full min-w-[640px]'>
+                <thead>
+                  <tr>
+                    <Th>Stage</Th>
+                    <Th>Database</Th>
+                    <Th>Storage connection</Th>
+                    <Th className='w-[120px]'>Created</Th>
+                    <Th className='w-11'>
+                      <span className='sr-only'>Actions</span>
+                    </Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pageItems.map((stage) => (
+                    <tr
+                      key={stage.id}
+                      className='h-[34px] cursor-pointer border-b border-divider transition-colors last:border-0 hover:bg-subtle'
+                      onClick={() => setSelected(stage)}
+                    >
+                      <td className='px-2.5'>
+                        <button
+                          type='button'
+                          className='flex min-w-0 items-center gap-2 rounded-xs text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            setSelected(stage)
+                          }}
+                        >
+                          <HardDrive aria-hidden='true' className='size-3.5 shrink-0 text-muted-foreground' />
+                          <span className='truncate type-body-medium text-foreground'>@{stage.name}</span>
+                        </button>
+                      </td>
+                      <td className='px-2.5 type-mono text-ink-secondary'>
+                        {stage.database_name}.{stage.schema_name}
+                      </td>
+                      <td className='px-2.5 type-body text-foreground'>{stage.storage_connection}</td>
+                      <td className='px-2.5 type-body whitespace-nowrap text-foreground'>
+                        {formatModified(stage.created_at)}
+                      </td>
+                      <td className='px-2.5 text-right'>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant='ghost'
+                              size='icon-sm'
+                              aria-label={`Actions for @${stage.name}`}
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              <Ellipsis />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align='end' onClick={(event) => event.stopPropagation()}>
+                            <DropdownMenuItem onClick={() => setSelected(stage)}>
+                              <FolderOpen />
+                              Browse files
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem variant='destructive' onClick={() => setDropTarget(stage)}>
+                              <Trash2 />
+                              Delete stage…
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <TableFooterBar
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              onPageChange={setPage}
+              onPageSizeChange={(value) => {
+                setPageSize(value)
+                setPage(1)
+              }}
+            />
+          </div>
+        )}
+      </Main>
+      {dialogs}
+    </>
+  )
+}
+
+function Th({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <th
+      scope='col'
+      className={cn(
+        'h-[30px] border-b border-border px-2.5 text-left type-caption font-normal text-muted-foreground',
+        className
+      )}
+    >
+      {children}
+    </th>
   )
 }

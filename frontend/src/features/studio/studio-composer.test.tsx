@@ -38,7 +38,7 @@ function Harness({ onKeyDown = () => {} }: { onKeyDown?: (e: React.KeyboardEvent
   );
 }
 
-const box = () => page.getByRole("textbox", { name: "Message Nova" });
+const box = () => page.getByRole("textbox", { name: "Message Astro" });
 const rect = (el: Element) => {
   const { x, y, width, height } = el.getBoundingClientRect();
   return { x, y, width, height };

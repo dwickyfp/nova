@@ -15,7 +15,7 @@ export const STUDIO_COMMANDS: readonly StudioCommand[] = [
   {
     name: CREATE_SKILL_COMMAND,
     argumentHint: "<task>",
-    description: "Describe a task you repeat and draft a skill for it with Nova",
+    description: "Describe a task you repeat and draft a skill for it with Astro",
     group: "Commands",
   },
 ];

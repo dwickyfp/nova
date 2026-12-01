@@ -5,44 +5,75 @@ description: Find your tasks, run, resume or suspend them, read their run histor
 
 ## The Tasks page
 
-Open **Tasks** in the sidebar, under **Data Management**. Each row is one task,
-or one [task graph](/docs/tasks/task-graphs) named after its first task.
+Open **Tasks** in the sidebar, under **Develop**. Four figures at the top are
+counted from the tasks you can see: **Active tasks** (with how many are
+paused), **Runs**, **Success rate** and **Failed** (tasks whose last run
+failed). Each row below is one task, or one
+[task graph](/docs/tasks/task-graphs) named after its first task.
 
 | Column | What it shows |
 | --- | --- |
-| **Name** | The task name, its owner role underneath, and a badge with the state of its last run (`success`, `failed`, `running`, `pending`, or `never run`). A scheduled task that is not started also shows `suspended`. |
-| **Total Run**, **Success**, **Failed** | How many runs the task has had, and how they ended. |
+| **Task** | The task name. A scheduled task that is not started also shows **Paused**. |
 | **Schedule** | `Manual`, `Interval · INTERVAL 1 MINUTE`, `Cron · 0 3 * * *`, or `On stream data`. |
-| **Database** | The database and schema the task lives in. |
-| **Created**, **Last run** | When the task was created and when its last run started. |
-| **Action** | Buttons for the task (see below). |
+| **Owner** | The role the task runs as. |
+| **Last run** | The state of its last run (**Succeeded**, **Failed**, **Running**, **Pending**, or **Never run**) and when it started. |
+| **Runs**, **Succeeded**, **Failed** | How many runs the task has had, and how they ended. |
+| **Database** | The database and schema the task lives in. Shown on wide screens. |
+| **Created** | When the task was created. Shown on wide screens. |
+| **On** | A switch on scheduled and stream-triggered tasks. On means the schedule is started; turning it off stops new runs (a run in progress finishes). A manual task shows **Manual**. |
 
-Use the search box above the table to filter by task name, database, schedule
-or owner role.
+Type in **Search tasks** to filter by task name, database, schedule or owner
+role, and use **All**, **Active**, **Paused** and **Failed** to filter by
+state. **Owner** lists the owner roles of your tasks with how many tasks each
+owns: tick one or more roles and choose **Apply**. The **×** on the filter
+clears it.
 
-### Buttons on a row
+### The row menu
 
-- **Run** starts a run now, the same as `EXECUTE TASK`.
-- **Resume** or **Suspend** appears on scheduled and stream-triggered tasks.
-  **Resume** starts the schedule; **Suspend** stops new runs (a run in progress
-  finishes).
+The **⋯** button at the end of a row opens its menu:
+
+- **Run now** starts a run now, the same as `EXECUTE TASK`.
+- **View runs** opens the task's detail page with its run history.
 - **View error** appears when the last run failed. It opens **Run error**,
   with the message of each step that failed.
+- **Pause** or **Resume** appears on scheduled and stream-triggered tasks and
+  does the same as the **On** switch.
+
+### Act on several tasks
+
+Tick the box at the start of a row, or the box in the header for every task on
+the page. A bar at the bottom shows how many are selected, with
+**Select all** to include every task that matches the filters. **Run now**,
+**Pause** and **Resume** act on each selected task you can run; a task your
+active role cannot run is left out. Each task is changed on its own, so one
+refusal does not stop the others.
 
 ## A task's detail page
 
 Click a row to open the task.
 
-1. The top shows the task name, how many tasks the graph has, its schedule,
-   and the state of its last run.
-2. The middle shows each task as a box, with arrows for the order they run in.
-   Click a box, then click **SQL** (or **Python** for a Python task) in the
-   top-right corner to read its code.
-3. The **Run history** panel at the bottom lists runs, newest first, with
+1. The top shows the task name and its state: **Active** or **Paused** for a
+   scheduled task, **Runs on demand** for a manual one, or **Last run failed**,
+   with the number of runs. **Run now** starts a run, like `EXECUTE TASK`. For
+   a scheduled or stream-triggered task, the **Active** switch resumes or
+   suspends it, like `ALTER TASK ... RESUME` and `SUSPEND`. These controls
+   appear only when your active role may run the task.
+2. The middle shows each step as a box, with lines for the order they run in.
+   Each box shows the step's kind (SQL, Python or Finalizer) and its last state.
+   The line at the top says which role the task runs as and its schedule.
+   Use **−**, **+** and **Fit** in the corner to zoom.
+3. Click a box to open the step on the right. **Query** (**Code** for a Python
+   step) shows its code; **Open in editor** opens SQL in a new worksheet and
+   **Copy SQL** copies it. **Settings** shows its schedule, time zone,
+   condition, overlap rule and creator. **Runs** shows the step in recent
+   runs: the error of a failed step, its output, and how long it took. Click a
+   run in **Recent runs** to see that run instead. Steps are changed with SQL,
+   so the panel only reads them.
+4. The **Run history** panel at the bottom lists runs, newest first, with
    **Started**, **Finished**, **State**, **Trigger** (`manual`, `schedule` or
    `stream`) and **Duration**. Drag its top edge to make it taller, or click the
    arrow to fold it away.
-4. Click a run to see each step: its name, state, attempt, start and finish
+5. Click a run to see each step: its name, state, attempt, start and finish
    times, and duration. It also shows who the run ran as (for example
    `Executed as nova_admin · ACCOUNTADMIN`), the **Error** of a failed step, and
    the **Output** of a multi-statement or Python step.
@@ -104,14 +135,14 @@ before it failed.
 
 An `abandoned` step means its outcome is unknown. This can happen when a worker
 stops reporting progress, a connection breaks during submission, or a native
-task's result cannot be confirmed before the observation deadline. Nova never
+task's result cannot be confirmed before the observation deadline. LakeSpace never
 repeats an abandoned step. While the step could still be making changes, its run
-stays `running`: Nova does not start the steps after it or its finalizer, and
+stays `running`: LakeSpace does not start the steps after it or its finalizer, and
 does not start an overlapping run.
 
-Nova then settles the run by itself:
+LakeSpace then settles the run by itself:
 
-- If Nova can read the native task's result, the step takes that result
+- If LakeSpace can read the native task's result, the step takes that result
   (`success` or `failed`) and the run continues as usual.
 - Otherwise, once the step can no longer be making changes, the run ends
   `failed`. By default that is about 70 minutes after the step stopped
@@ -122,7 +153,7 @@ Nova then settles the run by itself:
 
 ## Failures and retries
 
-Nova does **not** retry a failed run by itself. Read the error, fix the cause,
+LakeSpace does **not** retry a failed run by itself. Read the error, fix the cause,
 and run the task again (or wait for its next scheduled start).
 
 Common errors:

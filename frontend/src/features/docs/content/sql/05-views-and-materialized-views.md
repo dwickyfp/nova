@@ -6,7 +6,7 @@ description: Save a query as a view, or store its results as a materialized view
 ## What it is
 
 - A **view** is a saved query with a name. It stores no data; each time you
-  query the view, Nova runs the saved query.
+  query the view, LakeSpace runs the saved query.
 - A **materialized view** stores the query's results like a table and
   **refreshes** them, either on a schedule or when you ask. Queries against it
   are fast because the work is already done.

@@ -1,25 +1,26 @@
 import { useNavigate, useRouter } from '@tanstack/react-router'
+import { ShieldX } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ErrorScreen } from './error-screen'
 
 export function ForbiddenError() {
   const navigate = useNavigate()
   const { history } = useRouter()
   return (
-    <div className='h-svh'>
-      <div className='m-auto flex h-full w-full flex-col items-center justify-center gap-2'>
-        <h1 className='text-[7rem] leading-tight font-medium'>403</h1>
-        <span className='font-medium'>Access Forbidden</span>
-        <p className='text-center text-muted-foreground'>
-          You don't have necessary permission <br />
-          to view this resource.
-        </p>
-        <div className='mt-6 flex gap-4'>
-          <Button variant='outline' onClick={() => history.go(-1)}>
-            Go Back
+    <ErrorScreen
+      icon={ShieldX}
+      title='You do not have access to this page'
+      description='Your active role cannot open it. Switch to another role, or ask an administrator for access.'
+      actions={
+        <>
+          <Button variant='ghost' onClick={() => history.go(-1)}>
+            Go back
           </Button>
-          <Button onClick={() => navigate({ to: '/' })}>Back to Home</Button>
-        </div>
-      </div>
-    </div>
+          <Button variant='secondary' onClick={() => navigate({ to: '/' })}>
+            Go to Home
+          </Button>
+        </>
+      }
+    />
   )
 }

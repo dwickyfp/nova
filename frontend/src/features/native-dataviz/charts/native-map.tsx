@@ -130,14 +130,14 @@ export function NativeMap({ chart, result, onSelectGroup, selectedLabel = null, 
   const { byGroup } = useMemo(() => colours(chart, model.groups), [chart, model.groups, resolvedTheme])
 
   if (!model.points.length) {
-    return <p className='flex flex-1 items-center justify-center p-3 text-center text-sm text-muted-foreground'>
+    return <p className='flex flex-1 items-center justify-center p-3 text-center type-body text-muted-foreground'>
       No rows have a valid latitude and longitude.
     </p>
   }
   return <div className='flex min-h-0 flex-1 flex-col gap-1.5' role='figure' aria-label={label}>
     <div className='relative min-h-0 flex-1 overflow-hidden rounded-md border'>
       {failed
-        ? <p className='flex h-full items-center justify-center p-3 text-center text-sm text-muted-foreground'>
+        ? <p className='flex h-full items-center justify-center p-3 text-center type-body text-muted-foreground'>
           The map could not load. The points are still in this chart's data.
         </p>
         : <Map ref={ref} styles={PUBLIC_MAP_STYLES} theme={resolvedTheme} attributionControl={{ compact: true }}
@@ -146,7 +146,7 @@ export function NativeMap({ chart, result, onSelectGroup, selectedLabel = null, 
           onMapError={() => setFailed(true)}>
           <Points model={model} chart={chart} selected={model.groups.length && selectedLabel !== null && selectedLabel.length ? (typeof selectedLabel === 'string' ? [selectedLabel] : [...selectedLabel]) : null} onPick={row => { setPopup(row); onSelectGroup?.(row) }} />
           {point && <MapPopup longitude={point.longitude} latitude={point.latitude} onClose={() => setPopup(null)} closeButton>
-            <div className='space-y-0.5 text-xs'>
+            <div className='space-y-0.5 type-caption'>
               {point.group !== null && <p className='font-medium'>{point.group}</p>}
               <p className='text-muted-foreground'>{model.valueLabel}
                 <span className='viz-numerals ml-1.5 text-foreground'>{point.value === null ? '–' : formatNumber(point.value)}</span>
@@ -155,7 +155,7 @@ export function NativeMap({ chart, result, onSelectGroup, selectedLabel = null, 
           </MapPopup>}
         </Map>}
     </div>
-    {(legend || model.skipped > 0) && <div className='flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground'>
+    {(legend || model.skipped > 0) && <div className='flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 type-caption text-muted-foreground'>
       {legend && model.groups.slice(0, named).map((group, i) => <span key={group} className='inline-flex min-w-0 items-center gap-1.5'>
         <span aria-hidden className='size-2 shrink-0 rounded-full' style={{ background: byGroup[i] }} /><span className='truncate'>{group}</span>
       </span>)}

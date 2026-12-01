@@ -1,18 +1,18 @@
 ---
 title: Cluster Monitor
-description: Check that the query engine's nodes and Nova's background services are up and answering.
+description: Check that the query engine's nodes and LakeSpace's background services are up and answering.
 ---
 
 ## What it is
 
-Nova's query engine runs on two kinds of machines, called **nodes**:
+LakeSpace's query engine runs on two kinds of machines, called **nodes**:
 
 - **Frontends** receive SQL, plan it, and keep the catalog of databases and
   tables.
 - **Backends** store the data and do the heavy work of each query.
 
-Nova also runs background services of its own. The **Cluster Monitor** shows
-engine nodes and live health signals from Nova's services.
+LakeSpace also runs background services of its own. The **Cluster Monitor** shows
+engine nodes and live health signals from LakeSpace's services.
 
 ## Before you start
 
@@ -20,7 +20,7 @@ Use an administrator role, such as `ACCOUNTADMIN`.
 
 ## Open the page
 
-In the left menu, under **Operations** > **Monitoring**, click **Cluster
+In the sidebar, under **Monitor**, click **Cluster
 Monitor**. The page refreshes itself every 15 seconds; **Refresh** updates it at
 once.
 
@@ -28,9 +28,17 @@ once.
 
 | Section | What it tells you |
 | --- | --- |
-| **Nova services** | **Redis** answers a connection check; **Nova scheduler** has a current leadership lease; **Nova worker** has a recent heartbeat. **All healthy** means all three signals are current. |
-| **Frontend health** | Counters from the engine's frontend: **Success rate**, **Failed queries**, **Slow queries**, **Connections**, **Total queries**, and latency (**Avg latency**, **p95 latency**, **p99 latency**). |
-| **Frontends** and **Backends** | Each node's **Host**, **Role**, **Port**, **Last heartbeat**, and **State**. |
+| Service cards | **Session store** answers a connection check; **Scheduler** has a current leadership lease; **Workers** have a recent heartbeat. Each card shows **Healthy**, **Unhealthy**, or **Unknown** with a short note. |
+| **Query health** | Counters since the engine's frontend last started: **Success rate** (with the number of successful queries out of the total), **Failed**, **Slow**, **Connections**, and latency (**Average**, **p95**, **p99**). |
+| **Frontends** and **Backends** | Each node's **Host** and port, **Role**, **Heartbeat**, and **State**. |
+
+When a node is down, the page title shows how many.
+
+Click a node to open it beside the list. A backend shows its **Disk**,
+**CPU**, and **Memory** use and its number of **Tablets**; every node shows its
+**State**, **Role**, when it has been **Up since**, its last **Heartbeat**, its
+**Storage** and **Version**, then **Everything the engine reported** for it.
+**Copy host** copies its address.
 
 You can see the same node lists in a worksheet:
 
@@ -41,10 +49,10 @@ SHOW BACKENDS;
 
 ## What to do when something is down
 
-- A node whose **State** is not alive, or whose **Last heartbeat** is old, is
+- A node whose **State** is not **Alive**, or whose **Heartbeat** is old, is
   not answering. Queries that need it fail until it is back.
-- An unhealthy **Nova scheduler** has no current leadership lease. An unhealthy
-  **Nova worker** has no recent heartbeat. **Unknown** means Nova could not read
+- An unhealthy **Scheduler** has no current leadership lease. Unhealthy
+  **Workers** have no recent heartbeat. **Unknown** means LakeSpace could not read
   that signal; it does not confirm that the process stopped. These indicators
   do not prove that a particular task completed. Check its run history and
   [Production Health](/docs/monitoring/production-health) for the alert rules.

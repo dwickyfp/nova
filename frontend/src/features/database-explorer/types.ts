@@ -24,6 +24,8 @@ export type ExplorerNode = {
   database?: string
   /** Catalog a database node belongs to; external databases need this to list tables */
   catalog?: string
+  /** For a group node: the kind of object it lists, which picks its icon. */
+  kind?: ExplorerNodeType
 }
 
 // API response types

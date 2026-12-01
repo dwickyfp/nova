@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2 } from 'lucide-react'
+import { Check, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
@@ -32,6 +32,7 @@ import {
   clearConnectionWriteCredentials,
   type ConnectionSummary,
 } from './api'
+import { SourceTile } from './source-tile'
 import {
   CATALOG_SOURCES,
   SOURCES,
@@ -67,28 +68,65 @@ function SourcePicker({
       value={value}
       onValueChange={(next) => onChange(next as SourceType)}
       aria-label='Source'
-      className='grid gap-2 sm:grid-cols-3'
+      className='flex flex-col gap-2'
     >
       {sources.map((source) => {
         const id = `${idPrefix}-${source.type}`
+        const selected = value === source.type
         return (
           <Label
             key={source.type}
             htmlFor={id}
             className={cn(
-              'flex cursor-pointer flex-col items-start gap-1 rounded-lg border border-surface-border p-3 font-normal transition-colors hover:bg-surface-1',
-              value === source.type && 'border-brand bg-surface-1',
+              'flex min-h-[52px] cursor-pointer items-center gap-3 rounded-xl border border-border px-3.5 py-2 transition-colors hover:bg-subtle',
+              selected && 'border-[1.5px] border-lake bg-selected hover:bg-selected'
             )}
           >
-            <span className='flex items-center gap-2 text-sm font-medium'>
-              <RadioGroupItem id={id} value={source.type} />
-              {source.label}
+            <SourceTile type={source.type} />
+            <span className='flex min-w-0 flex-1 flex-col'>
+              <span className='type-body-medium text-foreground'>{source.label}</span>
+              <span className='type-caption text-ink-secondary'>{source.summary}</span>
             </span>
-            <span className='text-xs text-muted-foreground'>{source.summary}</span>
+            <RadioGroupItem id={id} value={source.type} />
           </Label>
         )
       })}
     </RadioGroup>
+  )
+}
+
+/** "1 Type — 2 Details": where the person is in a two-step dialog. */
+function DialogSteps({ step }: { step: 1 | 2 }) {
+  const items = ['Type', 'Details']
+  return (
+    <ol aria-label='Steps' className='flex items-center gap-2'>
+      {items.map((label, index) => {
+        const number = index + 1
+        const done = number < step
+        const current = number === step
+        return (
+          <li key={label} className='flex items-center gap-2'>
+            {index > 0 ? <span aria-hidden='true' className='h-px w-4 bg-border' /> : null}
+            <span
+              aria-hidden='true'
+              className={cn(
+                'flex size-[18px] items-center justify-center rounded-full type-caption tabular-nums',
+                current ? 'bg-lake text-primary-foreground' : 'bg-muted text-ink-secondary',
+                done && 'bg-transparent text-lake'
+              )}
+            >
+              {done ? <Check className='size-3' /> : number}
+            </span>
+            <span
+              aria-current={current ? 'step' : undefined}
+              className={cn('type-caption', current ? 'text-foreground' : 'text-ink-secondary')}
+            >
+              {label}
+            </span>
+          </li>
+        )
+      })}
+    </ol>
   )
 }
 
@@ -135,7 +173,7 @@ function AddressFields({
             <Label htmlFor={id}>
               {field.label}
               {field.required ? null : (
-                <span className='font-normal text-muted-foreground'> (optional)</span>
+                <span className='text-muted-foreground'> (optional)</span>
               )}
             </Label>
             <Input
@@ -147,7 +185,7 @@ function AddressFields({
               autoComplete='off'
               spellCheck={false}
             />
-            {field.hint ? <p className='text-xs text-muted-foreground'>{field.hint}</p> : null}
+            {field.hint ? <p className='type-caption text-muted-foreground'>{field.hint}</p> : null}
           </div>
         )
       })}
@@ -195,7 +233,7 @@ function CredentialFields({
         </div>
       </div>
       {source.passwordHint ? (
-        <p className='text-xs text-muted-foreground'>{source.passwordHint}</p>
+        <p className='type-caption text-muted-foreground'>{source.passwordHint}</p>
       ) : null}
     </div>
   )
@@ -213,10 +251,13 @@ export function AddConnectionDialog({
   open,
   onOpenChange,
   onCreated,
+  initialType,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onCreated?: (connection: ConnectionSummary) => void
+  /** The source chosen before the dialog opened ("Add another source"). */
+  initialType?: SourceType
 }) {
   const [name, setName] = useState('')
   const [type, setType] = useState<SourceType>('postgres')
@@ -227,9 +268,19 @@ export function AddConnectionDialog({
   const [secretRef, setSecretRef] = useState('')
   const [comment, setComment] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [step, setStep] = useState<1 | 2>(1)
+
+  // A source picked before opening ("Add another source") skips the type step.
+  useEffect(() => {
+    if (open && initialType) {
+      setType(initialType)
+      setStep(2)
+    }
+  }, [open, initialType])
 
   useEffect(() => {
     if (!open) {
+      setStep(1)
       setName('')
       setType('postgres')
       setAddress({})
@@ -278,15 +329,27 @@ export function AddConnectionDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-xl'>
-        <DialogHeader>
-          <DialogTitle>Add connection</DialogTitle>
-          <DialogDescription>
-            The address and credentials are stored on the server and are not
-            shown again. People pick this connection by its name.
-          </DialogDescription>
-        </DialogHeader>
-        <div className='space-y-4 py-2'>
+      <DialogContent className='flex max-h-[90vh] flex-col sm:max-w-[540px]'>
+        {step === 1 ? (
+          <DialogHeader>
+            <DialogTitle>New connection</DialogTitle>
+            <DialogDescription>
+              People query it with their own LakeSpace role. Choose the kind of source.
+            </DialogDescription>
+          </DialogHeader>
+        ) : (
+          <DialogHeader className='flex-row items-center gap-3'>
+            <SourceTile type={type} />
+            <div className='flex min-w-0 flex-col gap-0.5'>
+              <DialogTitle>New {source.label} connection</DialogTitle>
+              <DialogDescription>
+                The address and credentials are stored encrypted and never shown again.
+              </DialogDescription>
+            </div>
+          </DialogHeader>
+        )}
+        <DialogSteps step={step} />
+        {step === 1 ? (
           <SourcePicker
             value={type}
             onChange={(next) => {
@@ -295,6 +358,8 @@ export function AddConnectionDialog({
             }}
             idPrefix='connection-source'
           />
+        ) : (
+        <div className='-mx-5 min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 pb-1'>
           <div className='space-y-1.5'>
             <Label htmlFor='connection-name'>Name</Label>
             <Input
@@ -305,7 +370,7 @@ export function AddConnectionDialog({
               aria-invalid={name !== '' && !nameValid}
             />
             {name !== '' && !nameValid ? (
-              <p className='text-xs text-destructive'>{NAME_HINT}</p>
+              <p className='type-caption text-status-danger'>{NAME_HINT}</p>
             ) : null}
           </div>
           <AddressFields
@@ -319,7 +384,7 @@ export function AddConnectionDialog({
           <div className='space-y-1.5'>
             <Label htmlFor='connection-credential-mode'>Credentials</Label>
             <Select value={mode} onValueChange={(value) => setMode(value as CredentialMode)}>
-              <SelectTrigger id='connection-credential-mode'>
+              <SelectTrigger id='connection-credential-mode' className='w-full'>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -347,7 +412,7 @@ export function AddConnectionDialog({
                 placeholder={`aws://nova/sales-${type}`}
                 autoComplete='off'
               />
-              <p className='text-xs text-muted-foreground'>
+              <p className='type-caption text-muted-foreground'>
                 The name of a secret holding a username and password, not the
                 password itself.
               </p>
@@ -355,14 +420,9 @@ export function AddConnectionDialog({
           )}
           </>
           ) : null}
-          <p className='text-xs text-muted-foreground'>
-            {source.catalog
-              ? 'Use an account that can only read. Access to each table is still decided by the access policies of the person querying it.'
-              : 'After adding it, choose the roles that may load from it. Loads still need write access to their table.'}
-          </p>
           <div className='space-y-1.5'>
             <Label htmlFor='connection-comment'>
-              Description <span className='font-normal text-muted-foreground'>(optional)</span>
+              Description <span className='text-muted-foreground'>(optional)</span>
             </Label>
             <Input
               id='connection-comment'
@@ -370,15 +430,32 @@ export function AddConnectionDialog({
               onChange={(e) => setComment(e.target.value)}
             />
           </div>
+          <p className='rounded-xl bg-subtle px-3 py-2.5 type-caption text-ink-secondary'>
+            {source.catalog
+              ? 'Use an account that can only read. Access to each table is still decided by the access policies of the person querying it.'
+              : 'After adding it, choose the roles that may load from it. Loads still need write access to their table.'}
+          </p>
         </div>
+        )}
         <DialogFooter>
-          <Button variant='outline' onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button onClick={handleCreate} disabled={!ready || submitting}>
-            {submitting ? <Loader2 className='mr-2 h-4 w-4 animate-spin' /> : null}
-            Add connection
-          </Button>
+          {step === 1 ? (
+            <>
+              <Button variant='ghost' onClick={() => onOpenChange(false)}>
+                Cancel
+              </Button>
+              <Button onClick={() => setStep(2)}>Continue</Button>
+            </>
+          ) : (
+            <>
+              <Button variant='ghost' onClick={() => setStep(1)}>
+                Back
+              </Button>
+              <Button onClick={handleCreate} disabled={!ready || submitting}>
+                {submitting ? <Loader2 className='animate-spin' /> : null}
+                Add connection
+              </Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -471,18 +548,18 @@ export function CredentialsDialog({
           {writing && connection?.writable ? (
             <Button
               variant='ghost'
-              className='mr-auto text-destructive hover:text-destructive'
+              className='me-auto text-status-danger hover:text-status-danger'
               onClick={handleRemove}
               disabled={submitting}
             >
               Stop notebook writes
             </Button>
           ) : null}
-          <Button variant='outline' onClick={() => onOpenChange(false)}>
+          <Button variant='ghost' onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button onClick={handleSave} disabled={!username.trim() || !password || submitting}>
-            {submitting ? <Loader2 className='mr-2 h-4 w-4 animate-spin' /> : null}
+            {submitting ? <Loader2 className='animate-spin' /> : null}
             {writing ? 'Save write account' : 'Save credentials'}
           </Button>
         </DialogFooter>
@@ -648,7 +725,7 @@ export function AddCatalogDialog({
               aria-invalid={name !== '' && !nameValid}
             />
             {name !== '' && !nameValid ? (
-              <p className='text-xs text-destructive'>{NAME_HINT}</p>
+              <p className='type-caption text-status-danger'>{NAME_HINT}</p>
             ) : null}
           </div>
           <div className='space-y-1.5'>
@@ -674,7 +751,7 @@ export function AddCatalogDialog({
             </Select>
           </div>
           {creatingConnection ? (
-            <div className='space-y-4 rounded-lg border border-surface-border p-4'>
+            <div className='space-y-3.5 rounded-xl border border-border p-3.5'>
               <div className='space-y-1.5'>
                 <Label htmlFor='catalog-connection-name'>Connection name</Label>
                 <Input
@@ -685,7 +762,7 @@ export function AddCatalogDialog({
                   aria-invalid={connectionName !== '' && !connectionNameValid}
                 />
                 {connectionName !== '' && !connectionNameValid ? (
-                  <p className='text-xs text-destructive'>{NAME_HINT}</p>
+                  <p className='type-caption text-status-danger'>{NAME_HINT}</p>
                 ) : null}
               </div>
               <AddressFields
@@ -702,14 +779,14 @@ export function AddCatalogDialog({
                 onPassword={setPassword}
                 idPrefix='catalog-connection'
               />
-              <p className='text-xs text-muted-foreground'>
+              <p className='type-caption text-muted-foreground'>
                 Stored encrypted and never shown again. Use an account that can only read.
               </p>
             </div>
           ) : null}
           <div className='space-y-1.5'>
             <Label htmlFor='catalog-comment'>
-              Description <span className='font-normal text-muted-foreground'>(optional)</span>
+              Description <span className='text-muted-foreground'>(optional)</span>
             </Label>
             <Input
               id='catalog-comment'
@@ -719,11 +796,11 @@ export function AddCatalogDialog({
           </div>
         </div>
         <DialogFooter>
-          <Button variant='outline' onClick={() => onOpenChange(false)}>
+          <Button variant='ghost' onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button onClick={handleCreate} disabled={!ready || submitting}>
-            {submitting ? <Loader2 className='mr-2 h-4 w-4 animate-spin' /> : null}
+            {submitting ? <Loader2 className='animate-spin' /> : null}
             Add catalog
           </Button>
         </DialogFooter>
@@ -839,16 +916,16 @@ export function ConnectionRolesDialog({
             autoComplete='off'
             spellCheck={false}
           />
-          <p className='text-xs text-muted-foreground'>
+          <p className='type-caption text-muted-foreground'>
             Separate roles with commas. Security admins can always load.
           </p>
         </div>
         <DialogFooter>
-          <Button variant='outline' onClick={() => onOpenChange(false)}>
+          <Button variant='ghost' onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button onClick={handleSave} disabled={submitting}>
-            {submitting ? <Loader2 className='mr-2 h-4 w-4 animate-spin' /> : null}
+            {submitting ? <Loader2 className='animate-spin' /> : null}
             Save roles
           </Button>
         </DialogFooter>

@@ -18,7 +18,7 @@ You will save an `INSERT` statement as a task with `CREATE TASK`, run it with
   The task will run with this role (its **owner role**).
 - A task lives in a database. Either choose the database in the database
   selector at the top of the worksheet, or give the task a full name:
-  `database.schema.task_name`. Nova databases have one schema, `default`.
+  `database.schema.task_name`. LakeSpace databases have one schema, `default`.
 
 ## Steps
 
@@ -44,7 +44,7 @@ You will save an `INSERT` statement as a task with `CREATE TASK`, run it with
    note "Task run queued. Follow its progress in Tasks."
 5. Open **Tasks** in the sidebar. Find `log_orders` in the list. After a few
    seconds the badge next to its name changes to `success` (or `failed`), and
-   **Total Run** and **Success** count the run.
+   **Runs** and **Succeeded** count the run.
 6. Click the row to open the task. The **Run history** panel at the bottom
    lists the run. Click the run to see each step, its state, who it ran as,
    and how long it took.
@@ -93,6 +93,6 @@ shows under the new task with the same name.
 | `Task <name> already exists; drop it first with DROP TASK` | Task names are unique within a database. Drop the old task or pick another name. |
 | `Invalid SQL: ... Unexpected or missing SQL token near 'SELECT'` | The body is a bare `SELECT`. Use `INSERT INTO ... SELECT`. |
 
-> **Note:** Nova checks the task's text when you create it, but tables are
+> **Note:** LakeSpace checks the task's text when you create it, but tables are
 > checked when it runs. A task that writes to a table that does not exist is
 > saved, and its run fails with "Table ... is not found".

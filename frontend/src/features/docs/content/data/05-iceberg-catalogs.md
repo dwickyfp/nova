@@ -1,6 +1,6 @@
 ---
 title: Iceberg catalogs
-description: Connect an Iceberg REST catalog, then query, create, change and time-travel its tables from Nova with the same access policies as your other data.
+description: Connect an Iceberg REST catalog, then query, create, change and time-travel its tables from LakeSpace with the same access policies as your other data.
 ---
 
 ## What it is
@@ -10,10 +10,10 @@ object storage plus metadata that records every change as a **snapshot**. An
 **Iceberg REST catalog** is the service that keeps the list of namespaces and
 tables.
 
-In Nova you add an Iceberg REST catalog as a **connection** and build a
+In LakeSpace you add an Iceberg REST catalog as a **connection** and build a
 **catalog** from it. Its namespaces appear as databases and its tables as
 `catalog.database.table`. You can read and write them from the SQL worksheet,
-join them with Nova tables, look at older snapshots (time travel), and read the
+join them with LakeSpace tables, look at older snapshots (time travel), and read the
 table's own history.
 
 ## Before you start
@@ -44,14 +44,14 @@ table's own history.
    - **Access key ID** and **Secret access key**.
 5. Click **Add catalog**.
 
-Nova stores the secret key encrypted and never shows it again. It is sent only
+LakeSpace stores the secret key encrypted and never shows it again. It is sent only
 to the query engine, which uses it to read and write the table files.
 `SHOW CREATE CATALOG lake` shows the keys as `***`.
 
 The catalog then appears in Database Explorer. Its tables are listed as
 **Iceberg table** and its views as **Iceberg view**.
 
-To add only the connection, use **Add connection** on the **Connections** page
+To add only the connection, use **New connection** on the **Connections** page
 and choose **Iceberg**.
 
 ### With SQL
@@ -79,7 +79,7 @@ The `ENDPOINT` is the catalog URI followed by optional settings:
 | Setting | Meaning |
 | --- | --- |
 | `warehouse` | The warehouse location or name, when the catalog service does not set it. |
-| `s3_endpoint` | The storage service address, for self-hosted S3-compatible storage. Nova then uses path-style addressing. |
+| `s3_endpoint` | The storage service address, for self-hosted S3-compatible storage. LakeSpace then uses path-style addressing. |
 | `s3_region` | The storage region. Default `us-east-1`. |
 | `s3_path_style` | `true` or `false`, to override path-style addressing. |
 
@@ -167,7 +167,7 @@ dt          orders  total
 2026-11-17  1       7.25
 ```
 
-`INSERT OVERWRITE` replaces a whole partition. Nova asks you to confirm it:
+`INSERT OVERWRITE` replaces a whole partition. LakeSpace asks you to confirm it:
 
 ```sql
 INSERT OVERWRITE lake.sales.orders PARTITION (dt = '2026-11-16') SELECT 4, 'dewi', 5.00;
@@ -202,7 +202,7 @@ SELECT * FROM lake.sales.daily_totals ORDER BY dt;
 
 A view made by another engine (for example Spark) can get a StarRocks version
 of its query with `ALTER VIEW ... ADD DIALECT <query>`, and
-`ALTER VIEW ... MODIFY DIALECT <query>` replaces it. A view created in Nova
+`ALTER VIEW ... MODIFY DIALECT <query>` replaces it. A view created in LakeSpace
 already has one, so `ADD DIALECT` on it fails with
 `Cannot add multiple queries for dialect starrocks`.
 
@@ -307,7 +307,7 @@ second catalog) changes a table, refresh it:
 REFRESH EXTERNAL TABLE lake.sales.orders;
 ```
 
-To update the list of databases and tables Nova shows in Database Explorer and
+To update the list of databases and tables LakeSpace shows in Database Explorer and
 search, click **Refresh metadata** on the catalog, or run:
 
 ```sql

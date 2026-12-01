@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState } from "react";
-import { ArrowUp, ChevronDown, FileText, ImageIcon, Plus, Square, Telescope, X } from "lucide-react";
+import { ArrowUp, BrainCircuit, ChevronDown, FileText, ImageIcon, Paperclip, Telescope, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverAnchor } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -22,7 +22,12 @@ function AgentPicker({
   disabled: boolean;
 }) {
   if (agent?.agent_id === SKILL_AUTHOR_ID) {
-    return <span className="text-xs text-muted-foreground">Skill creator</span>;
+    return (
+      <span className="flex h-[26px] items-center gap-[5px] rounded-(--radius-nav) border border-border ps-[7px] pe-2 type-caption text-ink-secondary">
+        <BrainCircuit aria-hidden="true" className="size-[13px] text-lake" />
+        Skill creator
+      </span>
+    );
   }
   return (
     <DropdownMenu>
@@ -30,13 +35,14 @@ function AgentPicker({
         <button
           type="button"
           disabled={disabled}
-          className="flex h-8 min-w-0 items-center gap-1 rounded-full border border-border bg-card px-2.5 text-xs text-card-foreground shadow-xs transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="flex h-[26px] min-w-0 items-center gap-[5px] rounded-(--radius-nav) border border-border bg-surface ps-[7px] pe-1.5 type-caption text-ink-secondary transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60"
         >
+          <BrainCircuit aria-hidden="true" className="size-[13px] shrink-0 text-lake" />
           <span className="truncate">{agent?.name ?? "Select an agent"}</span>
-          <ChevronDown aria-hidden="true" className="size-3 shrink-0" />
+          <ChevronDown aria-hidden="true" className="size-[11px] shrink-0 text-muted-foreground" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-56 bg-card text-card-foreground">
+      <DropdownMenuContent align="start" className="w-56">
         <DropdownMenuLabel>Agents</DropdownMenuLabel>
         <DropdownMenuSeparator />
         {agents.length === 0 ? (
@@ -44,6 +50,7 @@ function AgentPicker({
         ) : (
           agents.map((a) => (
             <DropdownMenuItem key={a.agent_id} onSelect={() => onSelectAgent(a.agent_id)}>
+              <BrainCircuit aria-hidden="true" />
               {a.name}
             </DropdownMenuItem>
           ))
@@ -73,9 +80,12 @@ export const Composer = ({
   onSelectAgent,
   sendDisabled = false,
   agentPicker = true,
+  note = "Astro can make mistakes. Double-check what matters.",
 }: {
+  /** The line under the composer; null hides it (the welcome page). */
+  note?: string | null;
   sendDisabled?: boolean;
-  /** False where Nova picks the agent itself (the Dataviz assistant). */
+  /** False where Astro picks the agent itself (the Dataviz assistant). */
   agentPicker?: boolean;
   ref: React.RefObject<HTMLTextAreaElement | null>;
   value: string;
@@ -136,10 +146,12 @@ export const Composer = ({
   };
 
   return (
-    <div className="mx-auto w-full max-w-3xl">
+    <div className="mx-auto flex w-full max-w-[720px] flex-col items-center gap-1.5">
       <Popover open={menuOpen} onOpenChange={(open) => !open && setDismissedAt(value)}>
       <PopoverAnchor asChild>
-      <div ref={boxRef} className="flex w-full flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm transition-colors focus-within:border-ring">
+      {/* SPEC composer: radius 14, padding 12 10 10 14, a text area at least
+          three rows high over the toolbar. */}
+      <div ref={boxRef} className="flex w-full flex-col gap-2 overflow-hidden rounded-3xl border border-input bg-surface pt-3 pe-2.5 pb-2.5 ps-3.5 shadow-(--shadow-surface) transition-colors focus-within:border-lake">
         <input
           ref={fileInputRef}
           type="file"
@@ -154,16 +166,16 @@ export const Composer = ({
           }}
         />
         {attachments.length ? (
-          <div className="flex flex-wrap gap-1.5 px-3 pt-3" aria-label="Files ready to send">
+          <div className="flex flex-wrap gap-2" aria-label="Files ready to send">
             {attachments.map((item) => (
-              <span key={item.id} className="inline-flex max-w-full items-center gap-1 rounded-lg border bg-muted px-2 py-1 text-xs">
+              <span key={item.id} className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-sm border border-border bg-surface ps-2 pe-1 type-caption text-foreground">
                 {item.mediaType.startsWith("image/") ? (
                   <ImageIcon aria-hidden="true" className="size-3.5 shrink-0" />
                 ) : (
                   <FileText aria-hidden="true" className="size-3.5 shrink-0" />
                 )}
                 <span className="max-w-40 truncate" title={item.name}>{item.name}</span>
-                <button type="button" aria-label={`Remove ${item.name}`} disabled={streaming} onClick={() => onRemoveAttachment(item.id)} className="rounded p-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40">
+                <button type="button" aria-label={`Remove ${item.name}`} disabled={streaming} onClick={() => onRemoveAttachment(item.id)} className="rounded-xs p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40">
                   <X aria-hidden="true" className="size-3.5" />
                 </button>
               </span>
@@ -177,26 +189,26 @@ export const Composer = ({
           onKeyDown={handleKeyDown}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          aria-label="Message Nova"
+          aria-label="Message Astro"
           aria-autocomplete="list"
           aria-controls={menuOpen ? listId : undefined}
           aria-activedescendant={menuOpen ? commandOptionId(listId, active) : undefined}
           placeholder="Ask a question about your data"
           rows={1}
           disabled={disabled}
-          className="min-h-14 max-h-48 w-full shrink-0 resize-none bg-transparent px-4 pt-4 pb-2 text-sm leading-relaxed outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
+          className="min-h-12 max-h-36 w-full shrink-0 resize-none bg-transparent pt-0.5 pe-1 type-body text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
         />
-        <div className="flex items-center gap-1 px-2.5 pb-2.5">
+        <div className="flex h-7 items-center gap-1">
           <Button
             variant="ghost"
             size="icon"
-            className="size-8 rounded-full border border-border bg-card text-muted-foreground hover:bg-accent"
+            className="size-7 rounded-(--radius-nav) text-ink-secondary"
             disabled={disabled || streaming || readingFiles || attachments.length >= MAX_FILES}
             aria-label="Add file"
             title="Add text, PDF, or image (up to 3 files)"
             onClick={() => fileInputRef.current?.click()}
           >
-            <Plus aria-hidden="true" className="size-4" strokeWidth={1} />
+            <Paperclip aria-hidden="true" className="size-3.5" />
           </Button>
 
           {agentPicker ? (
@@ -210,13 +222,13 @@ export const Composer = ({
             <Button
               variant="ghost"
               size="sm"
-              className="h-8 rounded-full text-muted-foreground"
+              className="h-[26px] text-ink-secondary"
               disabled={disabled || value.trim().length < 3}
               title="Break the question into several investigations and write a report. Takes a few minutes."
               onClick={onResearch}
             >
-              <Telescope aria-hidden="true" className="size-4" />
-              <span className="hidden sm:inline">Deep research</span>
+              <Telescope aria-hidden="true" className="size-[13px]" />
+              <span className="hidden type-caption sm:inline">Deep research</span>
             </Button>
           ) : null}
           <button
@@ -225,16 +237,16 @@ export const Composer = ({
             disabled={disabled || sendDisabled || readingFiles || (!streaming && !value.trim() && !attachments.length)}
             aria-label={streaming ? "Stop" : "Send"}
             className={cn(
-              "flex size-9 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              "flex size-7 shrink-0 items-center justify-center rounded-md transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none",
               streaming
-                ? "bg-secondary text-foreground hover:bg-accent"
-                : "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
+                ? "bg-ink text-background"
+                : "bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground",
             )}
           >
             {streaming ? (
-              <Square aria-hidden="true" className="size-3.5 fill-current" />
+              <span aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />
             ) : (
-              <ArrowUp aria-hidden="true" className="size-4" />
+              <ArrowUp aria-hidden="true" className="size-[15px]" />
             )}
           </button>
         </div>
@@ -256,9 +268,7 @@ export const Composer = ({
           ? `${matches.length} ${matches.length === 1 ? "command" : "commands"} available. Use the up and down arrows to choose, Enter to insert.`
           : ""}
       </p>
-      <p className="mt-2 text-center text-xs text-muted-foreground">
-        Enter to send, Shift+Enter for a new line. Type / for commands.
-      </p>
+      {note ? <p className="type-caption text-muted-foreground">{note}</p> : null}
     </div>
   );
 };

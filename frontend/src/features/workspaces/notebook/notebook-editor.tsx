@@ -13,20 +13,26 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import {
-  Braces,
+  Boxes,
   ChevronDown,
+  Code,
+  Database,
   Download,
+  Ellipsis,
   Eraser,
-  FileText,
   Keyboard,
+  ListEnd,
   ListOrdered,
+  ListStart,
+  ListTree,
   PanelRight,
   Play,
   Plus,
   RotateCcw,
   Square,
-  TableProperties,
+  Type,
   Undo2,
+  Variable,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -55,6 +61,7 @@ import { cellForFile, isLive, NOVA_TABLE_MIME } from "./helpers";
 import { NotebookCellView, type CellCommand } from "./cell";
 import type { CellKeyAction } from "./cell-editor";
 import { RuntimeControl } from "./runtime-control";
+import { memoryLabel, useRuntimeMetrics } from "./runtime-metrics";
 import { NotebookNevaSurface, type CellProposal } from "./neva";
 import { NotebookSidePanel, type SidePanelTab } from "./side-panel";
 import type { CellKind, CellOutput, NotebookCell, RunMode, SqlEngine } from "./types";
@@ -524,7 +531,8 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
         const fallback = `${cell.kind === "sql" ? "SQL" : cell.kind === "python" ? "Python" : "Note"} cell ${index + 1}`;
         return {
           id: cell.id,
-          label: cell.title || heading || fallback,
+          label: cell.title || heading || cell.name || fallback,
+          mono: !cell.title && !heading && Boolean(cell.name),
           titled: Boolean(cell.title || heading),
           active: cell.id === activeId,
         };
@@ -533,9 +541,13 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
   );
 
   const narrow = width > 0 && width < 900;
+  const metrics = useRuntimeMetrics(notebookId, ready);
+  const runningCount = Object.values(runs).filter(
+    (run) => run.status === "running" || run.status === "queued",
+  ).length;
 
   if (model.loading) {
-    return <p className="px-6 py-6 text-sm text-muted-foreground">Opening notebook</p>;
+    return <p className="px-6 py-6 type-body text-muted-foreground">Opening notebook</p>;
   }
   if (model.loadError) {
     return (
@@ -552,99 +564,29 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
 
   return (
     <div className="@container/editor relative flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-surface-border px-4 py-2">
-        <div className="flex shrink-0 items-center gap-2">
-          {anyRunning ? (
-            <Button size="sm" variant="outline" onClick={() => void model.cancel()}>
-              <Square className="size-4" />
-              Stop
-            </Button>
-          ) : (
-            <div className="flex gap-px">
-              <Button
-                size="sm"
-                className="rounded-r-none"
-                disabled={!canRun || !cells.length}
-                onClick={() => void runCells("all")}
-              >
-                <Play className="size-4" />
-                Run all
-              </Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button size="sm" className="rounded-l-none px-2" aria-label="More ways to run" disabled={!canRun}>
-                    <ChevronDown className="size-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-64">
-                  <DropdownMenuItem onSelect={() => void runCells("all", undefined, "continue")}>
-                    <ListOrdered className="size-4" />
-                    Run all, continue after errors
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={!activeId}
-                    onSelect={() => activeId && void runCells("above", activeId)}
-                  >
-                    Run cells above the selected one
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={!activeId}
-                    onSelect={() => activeId && void runCells("below", activeId)}
-                  >
-                    Run selected and below
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => model.clearOutputs()}>
-                    <Eraser className="size-4" />
-                    Clear all outputs
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="outline" disabled={!canEdit}>
-                <Plus className="size-4" />
-                Add cell
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem onSelect={() => addCell("python", cells.length)}>
-                <Braces className="size-4" />
-                Python
-                <DropdownMenuShortcut>Y</DropdownMenuShortcut>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => addCell("sql", cells.length)}>
-                <TableProperties className="size-4" />
-                SQL
-                <DropdownMenuShortcut>S</DropdownMenuShortcut>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => addCell("markdown", cells.length)}>
-                <FileText className="size-4" />
-                Markdown
-                <DropdownMenuShortcut>M</DropdownMenuShortcut>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="size-8 text-muted-foreground"
-            aria-label="Undo the last cell change"
-            title="Undo the last cell change"
-            disabled={!model.canUndo}
-            onClick={() => {
-              const label = model.undo();
-              if (label) announce(`Undid: ${label}`);
-            }}
-          >
-            <Undo2 className="size-4" />
-          </Button>
-        </div>
+      <div className="flex h-[38px] shrink-0 items-center gap-1.5 border-b border-divider pr-2 pl-2.5">
+        <RuntimeControl
+          runtime={runtime}
+          limits={model.limits}
+          anyRunning={anyRunning}
+          onStart={model.startRuntime}
+          onStop={model.stopRuntime}
+          onRestart={model.restartRuntime}
+        />
+        <button
+          type="button"
+          className="flex h-6 shrink-0 items-center gap-1 rounded-sm px-1.5 type-caption text-ink-secondary outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label="Packages"
+          aria-pressed={panel === "packages"}
+          onClick={() => setPanel((current) => (current === "packages" ? null : "packages"))}
+        >
+          <Boxes className="size-3.5 text-muted-foreground" />
+          <span className="hidden @2xl/editor:inline">Packages</span>
+          <ChevronDown className="size-[11px] text-muted-foreground" />
+        </button>
         <span
           className={cn(
-            "text-xs",
+            "min-w-0 truncate px-1 type-caption",
             model.saveState === "conflict" || model.saveState === "error"
               ? "text-destructive"
               : "text-muted-foreground",
@@ -653,52 +595,163 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
         >
           {model.viewOnly ? "View only, you can run it" : SAVE_LABEL[model.saveState]}
         </span>
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
-          <RuntimeControl
-            notebookId={notebookId}
-            runtime={runtime}
-            limits={model.limits}
-            anyRunning={anyRunning}
-            onStart={model.startRuntime}
-            onStop={model.stopRuntime}
-            onRestart={model.restartRuntime}
-          />
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {runtime.active_role ? (
+            <span
+              className="hidden h-6 items-center gap-1.5 rounded-sm border border-border px-2 type-caption text-foreground @3xl/editor:flex"
+              title={`Data is read as ${runtime.active_role}`}
+            >
+              <span aria-hidden className="size-1.5 rounded-full bg-status-success" />
+              {runtime.active_role}
+            </span>
+          ) : null}
           <Button
-            size="icon"
+            size="icon-sm"
             variant="ghost"
-            className="size-8 text-muted-foreground"
-            aria-label="Download as .ipynb"
-            title="Download as .ipynb"
-            onClick={() => void exportNotebook()}
+            aria-label="Undo the last cell change"
+            title="Undo the last cell change"
+            disabled={!model.canUndo}
+            onClick={() => {
+              const label = model.undo();
+              if (label) announce(`Undid: ${label}`);
+            }}
           >
-            <Download className="size-4" />
+            <Undo2 />
           </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="secondary" disabled={!canEdit}>
+                <Plus />
+                Add cell
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => addCell("python", cells.length)}>
+                <Code />
+                Python
+                <DropdownMenuShortcut>Y</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => addCell("sql", cells.length)}>
+                <Database />
+                SQL
+                <DropdownMenuShortcut>S</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => addCell("markdown", cells.length)}>
+                <Type />
+                Markdown
+                <DropdownMenuShortcut>M</DropdownMenuShortcut>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {anyRunning ? (
+            <Button size="sm" variant="secondary" onClick={() => void model.cancel()}>
+              <Square />
+              Stop
+            </Button>
+          ) : (
+            <div className="flex h-6 items-stretch overflow-hidden rounded-[7px] bg-primary text-primary-foreground">
+              <Button
+                size="sm"
+                className="h-6 rounded-none"
+                disabled={!canRun || !cells.length}
+                onClick={() => void runCells("all")}
+              >
+                <Play />
+                Run all
+              </Button>
+              <span aria-hidden className="w-px bg-primary-foreground/25" />
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" className="h-6 w-[22px] rounded-none px-0" aria-label="More ways to run" disabled={!canRun}>
+                    <ChevronDown />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-64">
+                  <DropdownMenuItem onSelect={() => void runCells("all", undefined, "continue")}>
+                    <ListOrdered />
+                    Run all, continue after errors
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!activeId}
+                    onSelect={() => activeId && void runCells("above", activeId)}
+                  >
+                    <ListStart />
+                    Run cells above the selected one
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!activeId}
+                    onSelect={() => activeId && void runCells("below", activeId)}
+                  >
+                    <ListEnd />
+                    Run selected and below
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => model.clearOutputs()}>
+                    <Eraser />
+                    Clear all outputs
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="icon-sm" variant="ghost" aria-label="Notebook menu" title="Notebook menu">
+                <Ellipsis />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuItem onSelect={() => setPanel("outline")}>
+                <ListTree />
+                Outline
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setPanel("variables")}>
+                <Variable />
+                Variables
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setPanel("packages")}>
+                <Boxes />
+                Packages
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => void exportNotebook()}>
+                <Download />
+                Download as .ipynb
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setShortcutsOpen(true)}>
+                <Keyboard />
+                Keyboard shortcuts
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={!model.canUndo} onSelect={() => {
+                const label = model.undo();
+                if (label) announce(`Undid: ${label}`);
+              }}>
+                <Undo2 />
+                Undo the last cell change
+                <DropdownMenuShortcut>⌘Z</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => model.clearOutputs()}>
+                <Eraser />
+                Clear all outputs
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
-            size="icon"
-            variant="ghost"
-            className="size-8 text-muted-foreground"
-            aria-label="Keyboard shortcuts"
-            title="Keyboard shortcuts"
-            onClick={() => setShortcutsOpen(true)}
-          >
-            <Keyboard className="size-4" />
-          </Button>
-          <Button
-            size="icon"
+            size="icon-sm"
             variant={panel ? "secondary" : "ghost"}
-            className="size-8 text-muted-foreground"
             aria-label="Outline, variables and packages"
             title="Outline, variables and packages"
             aria-pressed={!!panel}
-            onClick={() => setPanel((current) => (current ? null : "outline"))}
+            onClick={() => setPanel((current) => (current ? null : "variables"))}
           >
-            <PanelRight className="size-4" />
+            <PanelRight />
           </Button>
         </div>
       </div>
 
       {model.saveState === "conflict" ? (
-        <div role="alert" className="flex items-center gap-3 border-b border-warning/30 bg-warning/10 px-4 py-2 text-sm text-warning-strong">
+        <div role="alert" className="flex items-center gap-3 border-b border-warning/30 bg-warning/10 px-4 py-2 type-body text-warning-strong">
           This notebook changed in another tab. Your last edits were not saved.
           <Button size="sm" variant="outline" className="ml-auto" onClick={() => void model.reload()}>
             <RotateCcw className="size-4" />
@@ -707,7 +760,7 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
         </div>
       ) : null}
       {runtime.status === "LOST" ? (
-        <div role="alert" className="border-b border-destructive/25 bg-destructive/5 px-4 py-2 text-sm text-destructive">
+        <div role="alert" className="border-b border-destructive/25 bg-destructive/5 px-4 py-2 type-body text-destructive">
           The runtime stopped. Files are saved, but variables have to be computed again.
         </div>
       ) : null}
@@ -733,10 +786,10 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
           onDrop={(event) => void onDrop(event)}
           className={cn(
             "min-h-0 flex-1 overflow-y-auto outline-none",
-            dropActive && "bg-surface-1",
+            dropActive && "bg-subtle",
           )}
         >
-          <div className="mx-auto flex w-full max-w-[1100px] flex-col gap-0 px-3 py-4 pr-4">
+          <div className="mx-auto flex w-full max-w-[780px] flex-col gap-0 px-5 pt-[18px] pb-10">
             {cells.length === 0 ? (
               <EmptyState
                 title="Start an analysis"
@@ -802,12 +855,37 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
               </DndContext>
             )}
             {dropActive ? (
-              <p className="pointer-events-none sticky bottom-4 mx-auto rounded-md border border-surface-border bg-popover px-3 py-1.5 text-sm text-foreground shadow-sm">
+              <p className="pointer-events-none sticky bottom-4 mx-auto rounded-md border border-border bg-popover px-3 py-1.5 type-body text-foreground shadow-sm">
                 Drop to add to this notebook
               </p>
             ) : null}
           </div>
         </div>
+        {!panel && cells.length ? (
+          <nav aria-label="Outline" className="hidden w-[168px] shrink-0 flex-col gap-0.5 overflow-y-auto border-l border-divider px-3 py-[18px] @4xl/editor:flex">
+            <span className="mb-1.5 type-caption text-muted-foreground">Outline</span>
+            {outline.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={item.active ? "true" : undefined}
+                onClick={() => focusCell(item.id)}
+                className="flex h-[22px] min-w-0 items-center gap-1.5 rounded-xs text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span aria-hidden className={cn("h-4 w-0.5 shrink-0 rounded-[1px]", item.active ? "bg-lake" : "bg-border")} />
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate",
+                    item.mono ? "type-mono" : "type-caption",
+                    item.active ? "text-lake" : item.mono ? "text-ink-secondary" : "text-foreground",
+                  )}
+                >
+                  {item.label}
+                </span>
+              </button>
+            ))}
+          </nav>
+        ) : null}
         {panel ? (
           <NotebookSidePanel
             tab={panel}
@@ -824,6 +902,17 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
         ) : null}
       </div>
 
+      <div className="flex h-7 shrink-0 items-center gap-1.5 border-t border-divider bg-subtle px-3 type-caption text-muted-foreground">
+        <span className="min-w-0 truncate">
+          {cells.length} {cells.length === 1 ? "cell" : "cells"}
+          {runningCount ? ` · ${runningCount} running` : ""}
+        </span>
+        {metrics ? (
+          <span className="ml-auto shrink-0 tabular-nums">
+            CPU {Math.round(metrics.cpu)}% · MEM {memoryLabel(metrics.used)} of {memoryLabel(metrics.total)}
+          </span>
+        ) : null}
+      </div>
       <div aria-live="polite" className="sr-only">
         {announcement}
       </div>
@@ -857,11 +946,11 @@ function ProposalReview({
 }) {
   const label =
     proposal.mode === "replace"
-      ? "Neva suggests changing this cell"
-      : `Neva suggests a new ${proposal.kind === "sql" ? "SQL" : proposal.kind === "python" ? "Python" : "Markdown"} cell below`;
+      ? "Astro suggests changing this cell"
+      : `Astro suggests a new ${proposal.kind === "sql" ? "SQL" : proposal.kind === "python" ? "Python" : "Markdown"} cell below`;
   return (
-    <div className="my-2 ml-14 flex flex-col gap-1">
-      <p className="text-xs text-muted-foreground">
+    <div className="my-2 flex flex-col gap-1">
+      <p className="type-caption text-muted-foreground">
         {label}
         {proposal.title ? `: ${proposal.title}` : ""}
       </p>
@@ -882,21 +971,29 @@ function InsertBar({
   onInsert: (kind: CellKind) => void;
   disabled: boolean;
 }) {
+  const kinds = [
+    ["python", "Python", Code],
+    ["sql", "SQL", Database],
+    ["markdown", "Markdown", Type],
+  ] as const;
   return (
-    <div className="group/insert flex h-6 items-center gap-2 pl-7 opacity-0 transition-opacity focus-within:opacity-100 hover:opacity-100">
-      <div className="h-px flex-1 bg-surface-border" />
-      {(["python", "sql", "markdown"] as const).map((kind) => (
-        <button
+    <div className="group/insert flex h-6 items-center gap-1.5 px-3 opacity-0 transition-opacity focus-within:opacity-100 hover:opacity-100">
+      <div className="h-px flex-1 bg-border" />
+      {kinds.map(([kind, label, Icon]) => (
+        <Button
           key={kind}
           type="button"
+          size="sm"
+          variant="ghost"
           disabled={disabled}
+          aria-label={`Add a ${label} cell here`}
           onClick={() => onInsert(kind)}
-          className="rounded px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
         >
-          + {kind === "python" ? "Python" : kind === "sql" ? "SQL" : "Markdown"}
-        </button>
+          <Icon />
+          {label}
+        </Button>
       ))}
-      <div className="h-px flex-1 bg-surface-border" />
+      <div className="h-px flex-1 bg-border" />
     </div>
   );
 }
@@ -922,12 +1019,12 @@ function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <DialogDescription>On a Mac, Ctrl is ⌘</DialogDescription>
         </DialogHeader>
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 type-body">
           {SHORTCUTS.map(([keys, label]) => (
             <div key={keys} className="contents">
               <dt className="flex gap-1">
                 {keys.split(" ").map((key) => (
-                  <kbd key={key} className="rounded border border-surface-border bg-muted px-1.5 font-mono text-xs">
+                  <kbd key={key} className="rounded-xs border border-border bg-muted px-1.5 type-mono">
                     {key}
                   </kbd>
                 ))}

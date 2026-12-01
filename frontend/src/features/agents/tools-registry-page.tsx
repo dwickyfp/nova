@@ -1,13 +1,15 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plug, Plus, RefreshCw, Trash2, Wrench } from 'lucide-react'
+import { Link2, Plug, Plus, RefreshCw, Server, Trash2, Wrench } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { PageHeader } from '@/components/ui/page-header'
 import { Badge } from '@/components/ui/badge'
-import { StateBadge } from '@/components/ui/status-badge'
+import { StateBadge, StatusBadge } from '@/components/ui/status-badge'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { ContextChip, IconTile, ListRow, ListRows, SectionHeading, SkeletonListRows, toneFor } from '@/features/intelligence/lake-kit'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -26,41 +28,62 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { mcpApi, toolsApi, type McpServer, type Tool } from './api'
 
+const TRANSPORT_LABEL: Record<string, string> = { http: 'HTTP', sse: 'SSE', stdio: 'Stdio' }
+
 export function ToolsRegistryPage() {
   const [tab, setTab] = useState('tools')
+  const [adding, setAdding] = useState(false)
+  const canManage = useAuthStore((state) => state.auth.user?.activeRole === 'ACCOUNTADMIN')
+  const toolsQuery = useQuery({ queryKey: ['tools'], queryFn: () => toolsApi.list() })
+  const serversQuery = useQuery({ queryKey: ['mcp-servers'], queryFn: () => mcpApi.list() })
+  const toolCount = (toolsQuery.data?.tools ?? []).filter((tool) => tool.source !== 'builtin').length
 
   return (
     <>
       <Header fixed />
-      <Main scroll>
+      <Main fixed fluid className='p-0'>
         <PageHeader
-          className='mb-6'
-          title='Tools Registry'
-          description='Tools agents get from connected MCP servers, and the servers that provide them'
+          className='shrink-0 px-5 pt-4 pb-2.5'
+          title='Tools'
+          description='Tools agents get from connected MCP servers, and the servers that provide them.'
+          actions={canManage ? (
+            <Button
+              onClick={() => {
+                setTab('mcp')
+                setAdding(true)
+              }}
+            >
+              <Plus />
+              Add MCP server
+            </Button>
+          ) : undefined}
         />
 
-        <Tabs value={tab} onValueChange={setTab}>
-          <TabsList>
-            <TabsTrigger value='tools' className='gap-1.5'>
-              <Wrench className='size-3.5' />
+        <Tabs value={tab} onValueChange={setTab} className='flex min-h-0 flex-1 flex-col gap-0'>
+          <TabsList className='h-8 w-full max-w-full shrink-0 justify-start gap-[18px] overflow-x-auto px-5 [scrollbar-width:none] [&>[role=tab]]:flex-none'>
+            <TabsTrigger value='tools'>
               Tools
+              {toolsQuery.data ? <span className='type-caption text-muted-foreground tabular-nums'>{toolCount}</span> : null}
             </TabsTrigger>
-            <TabsTrigger value='mcp' className='gap-1.5'>
-              <Plug className='size-3.5' />
+            <TabsTrigger value='mcp'>
               MCP servers
+              {serversQuery.data ? (
+                <span className='type-caption text-muted-foreground tabular-nums'>{serversQuery.data.servers.length}</span>
+              ) : null}
             </TabsTrigger>
           </TabsList>
-          <TabsContent value='tools'>
-            <ToolsList />
-          </TabsContent>
-          <TabsContent value='mcp'>
-            <McpServers />
-          </TabsContent>
+          <div className='min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-4'>
+            <TabsContent value='tools'>
+              <ToolsList />
+            </TabsContent>
+            <TabsContent value='mcp'>
+              <McpServers open={adding} setOpen={setAdding} />
+            </TabsContent>
+          </div>
         </Tabs>
       </Main>
     </>
@@ -79,7 +102,7 @@ function ToolsList() {
     onError: (e: Error) => toast.error(e.message),
   })
 
-  if (toolsQuery.isLoading) return <Skeleton className='mt-4 h-64 w-full' />
+  if (toolsQuery.isLoading) return <SkeletonListRows count={4} label='Loading tools' />
   if (toolsQuery.isError) return (
     <EmptyState variant='error' title='Could not load tools' description={toolsQuery.error.message}
       action={<Button variant='outline' onClick={() => toolsQuery.refetch()}>Retry</Button>} />
@@ -99,32 +122,47 @@ function ToolsList() {
   }
 
   return (
-    <div className='mt-4 space-y-2'>
-      {tools.map((tool) => (
-        <div
-          key={tool.tool_id}
-          className='flex items-start justify-between gap-4 rounded-lg border p-4'
-        >
-          <div className='min-w-0'>
-            <div className='flex items-center gap-2'>
-              <span className='font-mono text-sm font-medium'>{tool.name}</span>
-              <Badge variant='outline'>
-                {tool.source.startsWith('mcp:') ? 'MCP' : tool.source}
-              </Badge>
-            </div>
-            <p className='mt-1 text-sm text-muted-foreground'>{tool.description}</p>
-            {tool.source.startsWith('mcp:') ? <ServerHints tool={tool} /> : null}
-          </div>
-          <div className='flex shrink-0 items-center gap-2'>
-            <Switch
-              checked={tool.is_enabled}
-              disabled={toggle.isPending || (tool.owner_name !== user?.username && user?.activeRole !== 'ACCOUNTADMIN')}
-              onCheckedChange={(v) => toggle.mutate({ id: tool.tool_id, enabled: v })}
-              aria-label={`Enable ${tool.name}`}
-            />
-          </div>
-        </div>
-      ))}
+    <div className='flex flex-col gap-3'>
+      <SectionHeading
+        title='Connected tools'
+        count={tools.length}
+        description='Choose which tools agents may call. What each tool does is what its server says.'
+      />
+      <div className='overflow-hidden rounded-xl border border-border'>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className='w-[220px]'>Tool</TableHead>
+              <TableHead>What it does</TableHead>
+              <TableHead className='w-[110px]'>Source</TableHead>
+              <TableHead className='w-[220px]'>What the server says</TableHead>
+              <TableHead className='w-[90px]'>Allowed</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {tools.map((tool) => (
+              <TableRow key={tool.tool_id}>
+                <TableCell className='font-mono text-xs font-medium'>{tool.name}</TableCell>
+                <TableCell className='max-w-0 truncate whitespace-nowrap' title={tool.description}>
+                  {tool.description}
+                </TableCell>
+                <TableCell>
+                  <Badge variant='secondary'>{tool.source.startsWith('mcp:') ? 'MCP' : tool.source}</Badge>
+                </TableCell>
+                <TableCell>{tool.source.startsWith('mcp:') ? <ServerHints tool={tool} /> : null}</TableCell>
+                <TableCell>
+                  <Switch
+                    checked={tool.is_enabled}
+                    disabled={toggle.isPending || (tool.owner_name !== user?.username && user?.activeRole !== 'ACCOUNTADMIN')}
+                    onCheckedChange={(v) => toggle.mutate({ id: tool.tool_id, enabled: v })}
+                    aria-label={`Enable ${tool.name}`}
+                  />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
     </div>
   )
 }
@@ -142,10 +180,14 @@ function ServerHints({ tool }: { tool: Tool }) {
   else if (hints.readOnlyHint === false) label = 'Changes data'
   else label = 'Not described'
   return (
-    <p className='mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground'>
-      <span>The server says:</span>
-      <Badge variant={hints.destructiveHint === true ? 'destructive' : 'outline'}>{label}</Badge>
-    </p>
+    <span className='flex flex-wrap items-center gap-x-1.5 gap-y-1 type-caption text-muted-foreground'>
+      <span className='sr-only'>The server says:</span>
+      <StatusBadge
+        tone={hints.destructiveHint === true ? 'danger' : hints.readOnlyHint === true ? 'neutral' : hints.readOnlyHint === false ? 'warning' : 'neutral'}
+      >
+        {label}
+      </StatusBadge>
+    </span>
   )
 }
 
@@ -212,10 +254,9 @@ function AuthHeaderFields({
   )
 }
 
-function McpServers() {
+function McpServers({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
   const queryClient = useQueryClient()
   const canManage = useAuthStore((state) => state.auth.user?.activeRole === 'ACCOUNTADMIN')
-  const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState({
     name: '',
     description: '',
@@ -296,16 +337,14 @@ function McpServers() {
   const servers = serversQuery.data?.servers ?? []
 
   return (
-    <div className='mt-4'>
-      {canManage ? <div className='mb-4 flex justify-end'>
-        <Button onClick={() => setOpen(true)}>
-          <Plus className='size-4' />
-          Add MCP server
-        </Button>
-      </div> : <p className='mb-4 text-sm text-muted-foreground'>Managing MCP connectors requires the active ACCOUNTADMIN role.</p>}
+    <div className='flex flex-col gap-3'>
+      <SectionHeading
+        title='MCP servers'
+        description={canManage ? 'Connections that supply tools to agents.' : 'Managing MCP connectors requires the active ACCOUNTADMIN role.'}
+      />
 
       {serversQuery.isLoading ? (
-        <Skeleton className='h-40 w-full' />
+        <SkeletonListRows count={3} label='Loading MCP servers' />
       ) : serversQuery.isError ? (
         <EmptyState variant='error' title='Could not load MCP servers' description={serversQuery.error.message}
           action={<Button variant='outline' onClick={() => serversQuery.refetch()}>Retry</Button>} />
@@ -315,70 +354,71 @@ function McpServers() {
           title='No MCP servers'
           description='Internal connectors appear here after an administrator adds them.'
           action={
-            canManage ? <Button onClick={() => setOpen(true)}>
+            canManage ? <Button variant='outline' onClick={() => setOpen(true)}>
               <Plus className='size-4' />
               Add MCP server
             </Button> : undefined
           }
         />
       ) : (
-        <div className='space-y-2'>
+        <ListRows role='list' aria-label='MCP servers'>
           {servers.map((server) => (
-            <div
+            <ListRow
               key={server.server_id}
-              className='flex items-start justify-between gap-4 rounded-lg border p-4'
-            >
-              <div className='min-w-0'>
-                <div className='flex items-center gap-2'>
-                  <span className='font-medium'>{server.name}</span>
-                  <Badge variant='outline'>{server.transport}</Badge>
-                  {server.last_status ? (
-                    <StateBadge status={server.last_status} />
+              role='listitem'
+              tile={<IconTile icon={Server} tone={server.is_active ? toneFor(server.server_id) : 'slate'} />}
+              name={server.name}
+              description={
+                [
+                  canManage ? server.endpoint || server.command || server.description : server.description,
+                  canManage && server.auth_header_names?.length
+                    ? `Auth headers: ${server.auth_header_names.join(', ')} (values hidden)`
+                    : '',
+                ].filter(Boolean).join(' · ') || undefined
+              }
+              nameWidth={420}
+              chip={<ContextChip icon={Link2} label='Transport' value={TRANSPORT_LABEL[server.transport] ?? server.transport} />}
+              end={
+                <>
+                  {server.last_status ? <StateBadge status={server.last_status} /> : null}
+                  {canManage ? (
+                    <>
+                      {server.transport !== 'stdio' ? (
+                        <Button
+                          size='sm'
+                          variant='ghost'
+                          onClick={() => {
+                            setEditing(server)
+                            setReplacement([{ name: '', value: '' }])
+                          }}
+                        >
+                          Auth headers
+                        </Button>
+                      ) : null}
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        disabled={discover.isPending}
+                        onClick={() => discover.mutate(server.server_id)}
+                      >
+                        <RefreshCw />
+                        Discover
+                      </Button>
+                      <Button
+                        size='icon-sm'
+                        variant='ghost'
+                        onClick={() => remove.mutate(server.server_id)}
+                        aria-label={`Remove ${server.name}`}
+                      >
+                        <Trash2 />
+                      </Button>
+                    </>
                   ) : null}
-                </div>
-                <p className='mt-1 truncate text-sm text-muted-foreground'>
-                  {canManage ? server.endpoint || server.command || server.description : server.description}
-                </p>
-                {canManage && server.auth_header_names?.length ? (
-                  <p className='mt-1 text-xs text-muted-foreground'>
-                    Auth headers: {server.auth_header_names.join(', ')} (values hidden)
-                  </p>
-                ) : null}
-              </div>
-              {canManage ? <div className='flex shrink-0 items-center gap-1'>
-                {server.transport !== 'stdio' ? (
-                  <Button
-                    size='sm'
-                    variant='ghost'
-                    onClick={() => {
-                      setEditing(server)
-                      setReplacement([{ name: '', value: '' }])
-                    }}
-                  >
-                    Auth headers
-                  </Button>
-                ) : null}
-                <Button
-                  size='sm'
-                  variant='outline'
-                  disabled={discover.isPending}
-                  onClick={() => discover.mutate(server.server_id)}
-                >
-                  <RefreshCw className='size-3.5' />
-                  Discover
-                </Button>
-                <Button
-                  size='icon'
-                  variant='ghost'
-                  onClick={() => remove.mutate(server.server_id)}
-                  aria-label={`Remove ${server.name}`}
-                >
-                  <Trash2 className='size-4' />
-                </Button>
-              </div> : null}
-            </div>
+                </>
+              }
+            />
           ))}
-        </div>
+        </ListRows>
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
@@ -415,7 +455,7 @@ function McpServers() {
               </Select>
               {draft.transport === 'stdio' ? (
                 <p className='text-xs text-warning-strong'>
-                  stdio servers are stored for reference only. Nova does not run local
+                  stdio servers are stored for reference only. LakeSpace does not run local
                   commands; expose the server over HTTP to discover its tools.
                 </p>
               ) : null}

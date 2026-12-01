@@ -108,7 +108,7 @@ describe("Nova Intelligence", () => {
 
   it("queries a selected search index and displays authorized hits", async () => {
     const screen = await renderIntelligence();
-    await expect.element(screen.getByText("NOVA_SYSTEM.docs · ACTIVE · v1")).toBeVisible();
+    await expect.element(screen.getByText("NOVA_SYSTEM.docs · version 1")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: /docs/ }));
     await userEvent.fill(screen.getByRole("textbox", { name: "Search query" }), "shoe");
     await userEvent.click(screen.getByRole("button", { name: "Search", exact: true }));
@@ -149,27 +149,33 @@ describe("Nova Intelligence", () => {
 
   it("creates a lexical index from labeled fields", async () => {
     const screen = await renderIntelligence();
-    await userEvent.click(screen.getByText("Create a search index"));
+    await userEvent.click(screen.getByRole("button", { name: "New index" }));
+    // 17b: the form opens in a dialog; column pickers open over it.
+    const createDialog = page.getByRole("dialog", { name: "Create a search index" });
+    await expect.element(createDialog).toBeVisible();
+    const onlyTheDialog = () =>
+      expect.poll(() => page.getByRole("dialog").elements().length).toBe(1);
     await userEvent.fill(screen.getByRole("textbox", { name: "Index name" }), "catalog");
     await userEvent.click(screen.getByRole("button", { name: "Source relation database" }));
     await userEvent.click(screen.getByRole("button", { name: "NOVA_SYSTEM", exact: true }));
     // A closing popover returns focus to its trigger and would dismiss the next
     // one, so let it unmount before opening another.
-    await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+    await onlyTheDialog();
     await userEvent.click(screen.getByRole("button", { name: "Source relation relation" }));
     await userEvent.click(screen.getByRole("button", { name: "catalog", exact: true }));
-    await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+    await onlyTheDialog();
     await userEvent.click(screen.getByRole("button", { name: "Key columns" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "id", exact: true }));
     await userEvent.keyboard("{Escape}");
     // Wait for the closing popover to unmount, so only one column list exists.
-    await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+    await onlyTheDialog();
     await userEvent.click(screen.getByRole("button", { name: "Search text columns" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "body", exact: true }));
     await userEvent.keyboard("{Escape}");
-    await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+    await onlyTheDialog();
     await userEvent.click(screen.getByRole("button", { name: "Create search index" }));
     await expect.poll(() => mocks.post.mock.calls.length).toBe(1);
+    await expect.element(createDialog).not.toBeInTheDocument();
     expect(mocks.post).toHaveBeenCalledWith("/ai/search", expect.objectContaining({
       name: "catalog", source_relation: "NOVA_SYSTEM.catalog", key_columns: ["id"],
       content_columns: ["body"], model_alias: null,
@@ -187,7 +193,7 @@ describe("Nova Intelligence", () => {
       return defaultGet?.(path);
     });
     const screen = await renderIntelligence("features");
-    await expect.element(screen.getByText("ACTIVE · v2")).toBeVisible();
+    await expect.element(screen.getByText("Version 2")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: /customer_features/ }));
     await userEvent.click(screen.getByRole("button", { name: "Label relation database" }));
     await userEvent.click(screen.getByRole("button", { name: "NOVA_SYSTEM" }));
@@ -255,6 +261,7 @@ describe("Nova Intelligence", () => {
       return defaultGet?.(path);
     });
     const screen = await renderIntelligence("semantic", "sv1");
+    await screen.getByRole("tab", { name: /^Versions/ }).click();
     await expect.element(screen.getByText("Total revenue?: answer changed")).toBeVisible();
     await userEvent.click(screen.getByRole("checkbox", {
       name: "I reviewed the changed answers",
@@ -284,6 +291,7 @@ describe("Nova Intelligence", () => {
       return defaultGet?.(path);
     });
     const screen = await renderIntelligence("semantic", "sv1");
+    await screen.getByRole("tab", { name: /^Versions/ }).click();
     await userEvent.click(screen.getByRole("button", { name: "Use as draft" }));
     await expect.element(screen.getByRole("textbox", { name: /New version definition/ })).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Add version" }));
@@ -313,6 +321,7 @@ describe("Nova Intelligence", () => {
       return defaultGet?.(path);
     });
     const screen = await renderIntelligence("semantic", "sv1");
+    await screen.getByRole("tab", { name: "Overview" }).click();
     await userEvent.click(screen.getByRole("button", { name: "Numbers" }));
     await userEvent.click(screen.getByText("total_revenue", { exact: true }).last());
     await userEvent.keyboard("{Escape}");
@@ -379,12 +388,13 @@ describe("Nova Intelligence", () => {
     });
 
     const screen = await renderIntelligence("semantic", "sv1");
-    await screen.getByRole("tab", { name: "Definitions" }).click();
+    await screen.getByRole("tab", { name: "Definition", exact: true }).click();
     await expect.element(screen.getByText("NOVA_DEMO.orders", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("Unique keys: id + region", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("location", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("gross_revenue", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("order_customer", { exact: true })).toBeVisible();
+    await screen.getByRole("tab", { name: "Try and improve" }).click();
     await screen.getByRole("tab", { name: "Approved examples" }).click();
     await expect.element(screen.getByText("Revenue?", { exact: true })).toBeVisible();
     await screen.getByRole("tab", { name: "Health check" }).click();
@@ -417,7 +427,7 @@ describe("Nova Intelligence", () => {
     await page.viewport(320, 640);
     try {
       const screen = await renderIntelligence("semantic", "sv1");
-      await screen.getByRole("tab", { name: "Definitions" }).click();
+      await screen.getByRole("tab", { name: "Definition", exact: true }).click();
       await expect.element(screen.getByText("NOVA_DEMO.orders", { exact: true })).toBeVisible();
       const surface = screen.getByRole("region", { name: "Semantic View details" }).element();
       expect(surface.getBoundingClientRect().right).toBeLessThanOrEqual(320);
@@ -448,13 +458,15 @@ describe("Nova Intelligence", () => {
       return defaultGet?.(path);
     });
     const screen = await renderIntelligence("semantic", "legacy-1");
-    await screen.getByRole("tab", { name: "Definitions" }).click();
-    await expect.element(screen.getByText(/Legacy format: add a supported Ossie 0.1.1 version/).first()).toBeVisible();
+    await screen.getByRole("tab", { name: "Definition", exact: true }).click();
     await expect.element(screen.getByText("Original imported definition")).toBeVisible();
     await expect.element(screen.getByText(/scope pending review/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Check", exact: true }).elements()).toHaveLength(0);
+    await screen.getByRole("tab", { name: "Try and improve" }).click();
     await screen.getByRole("tab", { name: "Approved examples" }).click();
     await expect.element(screen.getByText("Old revenue?", { exact: true })).toBeVisible();
+    await screen.getByRole("tab", { name: /^Versions/ }).click();
+    await expect.element(screen.getByText(/Legacy format: add a supported Ossie 0.1.1 version/).first()).toBeVisible();
+    expect(screen.getByRole("button", { name: "Check", exact: true }).elements()).toHaveLength(0);
     await userEvent.click(screen.getByRole("button", { name: "Copy original to editor" }));
     await expect.element(screen.getByRole("textbox", { name: /New version definition/ })).toBeVisible();
     expect((screen.getByRole("textbox", { name: /New version definition/ }).element() as HTMLTextAreaElement).value)
@@ -471,7 +483,7 @@ describe("Nova Intelligence", () => {
     await expect.element(screen.getByText("Loading Semantic Views")).toBeVisible();
     finishList([]);
     await expect.element(screen.getByText(/No Semantic Views yet/)).toBeVisible();
-    await expect.element(screen.getByRole("link", { name: "Build visually" })).toHaveAttribute("href", "/semantic-views/builder");
+    await expect.element(screen.getByRole("link", { name: "New view" })).toHaveAttribute("href", "/semantic-views/builder");
   });
 
   it("shows a retry action when View quality cannot load", async () => {
@@ -486,6 +498,7 @@ describe("Nova Intelligence", () => {
       return defaultGet?.(path);
     });
     const screen = await renderIntelligence("semantic", "sv1");
+    await screen.getByRole("tab", { name: "Try and improve" }).click();
     await screen.getByRole("tab", { name: "Health check" }).click();
     await expect.element(screen.getByText("Could not load quality report")).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Retry" })).toBeVisible();

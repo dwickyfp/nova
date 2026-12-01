@@ -43,6 +43,9 @@ describe('SignOutDialog', () => {
       <SignOutDialog open onOpenChange={vi.fn()} />
     )
 
+    await expect
+      .element(getByRole('alertdialog', { name: 'Sign out of LakeSpace?' }))
+      .toBeVisible()
     await userEvent.click(getByRole('button', { name: /^Sign out$/i }))
 
     expect(reset).toHaveBeenCalledOnce()

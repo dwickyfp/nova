@@ -119,14 +119,14 @@ export function SemanticBuilderPage() {
           </div>
         </div>
 
-        <ol className='mb-6 grid gap-3 rounded-lg border bg-surface-1 p-4 text-sm sm:grid-cols-3'>
+        <ol className='mb-6 grid gap-3 rounded-xl border bg-surface p-4 text-sm sm:grid-cols-3'>
           <li><b>1. Name the view</b><p className='text-muted-foreground'>Describe the business topic.</p></li>
           <li><b>2. Add data</b><p className='text-muted-foreground'>Select a table; its columns are added automatically.</p></li>
           <li><b>3. Save a draft</b><p className='text-muted-foreground'>Validate and publish it from the view page.</p></li>
         </ol>
         <div className='min-h-0 space-y-6'>
             <div className='space-y-6'>
-              <section className='space-y-4 rounded-lg border p-4'>
+              <section className='space-y-4 rounded-xl border p-4'>
                 <div>
                   <h2 className='font-medium'>1. Name this view</h2>
                   <p className='text-sm text-muted-foreground'>Choose a short name and explain what questions it should answer.</p>
@@ -176,9 +176,9 @@ export function SemanticBuilderPage() {
               />
             </div>
 
-          <details className='rounded-lg border p-4'>
+          <details className='rounded-xl border p-4'>
             <summary className='cursor-pointer font-medium'>Preview generated Ossie YAML (advanced)</summary>
-            <p className='mt-2 text-sm text-muted-foreground'>Nova creates this definition from the fields above. You do not need to edit it to save the view.</p>
+            <p className='mt-2 text-sm text-muted-foreground'>LakeSpace creates this definition from the fields above. You do not need to edit it to save the view.</p>
             <Badge variant='outline' className='mt-3'>{yaml.split('\n').length} lines</Badge>
             <pre className='mt-3 max-h-96 overflow-auto rounded-md bg-muted p-3 text-xs leading-relaxed'>{yaml}</pre>
           </details>
@@ -263,12 +263,12 @@ function DatasetsSection({
   }
 
   return (
-    <section className='space-y-4 rounded-lg border p-4'>
+    <section className='space-y-4 rounded-xl border p-4'>
       <div className='flex items-center gap-2'>
         <Table2 className='size-4' />
         <h2 className='font-medium'>2. Add a source table</h2>
       </div>
-      <p className='text-sm text-muted-foreground'>Select a database and table. Nova imports its columns so you can choose which ones describe the business topic.</p>
+      <p className='text-sm text-muted-foreground'>Select a database and table. LakeSpace imports its columns so you can choose which ones describe the business topic.</p>
 
       <div className='grid gap-3 sm:grid-cols-[1fr_1fr_auto]'>
         <Select value={database || undefined} onValueChange={(v) => { setDatabase(v); setTable('') }}>
@@ -463,7 +463,7 @@ function MetricsSection({
   const remove = (id: string) => onChange(metrics.filter((m) => m.id !== id))
 
   return (
-    <section className='space-y-4 rounded-lg border p-4'>
+    <section className='space-y-4 rounded-xl border p-4'>
       <div className='flex items-center justify-between'>
         <div className='flex items-center gap-2'>
           <Sigma className='size-4' />
@@ -536,7 +536,7 @@ function RelationshipsSection({
   const remove = (id: string) => onChange(relationships.filter((r) => r.id !== id))
 
   return (
-    <section className='space-y-4 rounded-lg border p-4'>
+    <section className='space-y-4 rounded-xl border p-4'>
       <div className='flex items-center justify-between'>
         <div className='flex items-center gap-2'>
           <ArrowRight className='size-4' />

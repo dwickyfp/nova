@@ -3,7 +3,7 @@ import { render, type RenderResult } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
 import { SearchProvider } from '@/context/search-provider'
 
-const COMMAND_MENU_PLACEHOLDER = 'Type a command or search...'
+const COMMAND_MENU_PLACEHOLDER = 'Search pages and settings'
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -69,7 +69,7 @@ describe('SearchProvider and CommandMenu', () => {
     await expect
       .element(getByPlaceholder(COMMAND_MENU_PLACEHOLDER))
       .toBeInTheDocument()
-    await expect.element(getByText('Theme')).toBeInTheDocument()
+    await expect.element(getByText('Theme', { exact: true })).toBeInTheDocument()
     await expect.element(getByText('Light')).toBeInTheDocument()
     await expect.element(getByText('Dark')).toBeInTheDocument()
     await expect.element(getByText('System')).toBeInTheDocument()
@@ -109,8 +109,6 @@ describe('SearchProvider and CommandMenu', () => {
 
     await openCommandPalette(screen)
 
-    // 'Tasks' labels the Data Management entry and a nested Monitoring entry, so
-    // target the Data Management one by its accessible name and not by its text.
     await userEvent.click(
       screen.getByRole('option', { name: 'Tasks', exact: true })
     )
@@ -121,17 +119,14 @@ describe('SearchProvider and CommandMenu', () => {
       .not.toBeInTheDocument()
   })
 
-  it('navigates for nested sidebar items (group with sub-items)', async () => {
+  it('navigates for items inside a sidebar section', async () => {
     const screen = await renderWithSearchProvider()
     const { getByPlaceholder, getByRole } = screen
 
     await openCommandPalette(screen)
 
-    // Sub-items render as "<group title> <sub title>"; the Audit Trail label lives at
-    // /monitoring/audit under the Monitoring group.
-    await userEvent.click(
-      getByRole('option', { name: 'Monitoring Audit Trail' })
-    )
+    // Audit lives at /monitoring/audit under the Governance section.
+    await userEvent.click(getByRole('option', { name: 'Audit', exact: true }))
 
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/monitoring/audit' })
     await expect
@@ -163,7 +158,7 @@ describe('SearchProvider and CommandMenu', () => {
     )
 
     await expect
-      .element(screen.getByText('No results found.'))
+      .element(screen.getByText('No pages or settings match.'))
       .toBeInTheDocument()
   })
 })

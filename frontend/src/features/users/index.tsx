@@ -5,24 +5,24 @@ import { useNevaSurface } from "@/features/assistant/neva-surface-hook";
 import { choiceOf, defineNevaCapability } from "@/features/assistant/surface-registry";
 import {
   Database,
+  Download,
+  ExternalLink,
+  KeyRound,
+  Lock,
   MoreHorizontal,
   Plus,
   RefreshCw,
   SearchX,
   Shield,
+  Trash2,
+  UserMinus,
+  UserPlus,
   Users as UsersIcon,
 } from "lucide-react";
 import { toast } from "sonner";
-import {
-  SimpleTablePagination,
-  SimpleTableToolbar,
-  SimpleTableViewport,
-} from "@/components/data-table/simple-table-controls";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
-import { Search } from "@/components/search";
-import { EmptyState } from "@/components/ui/empty-state";
-import { LoadingLines } from "@/components/ui/loading-overlay";
+import { SimpleTableViewport } from "@/components/data-table/simple-table-controls";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,8 +38,30 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { StatusBadge } from "@/components/ui/status-badge";
+import {
+  ResetPasswordDialog,
+  RoleActionDialog,
+  type RoleActionState,
+} from "./components/user-access-dialogs";
+import { RoleTagsPicker } from "./components/role-tags-picker";
+import { DrawerTitleRow } from "@/features/monitoring/components/lake-overlays";
+import {
+  FilterPopover,
+  IconTile,
+  InitialsAvatar,
+  LakeEmpty,
+  PageTitle,
+  Segmented,
+  SkeletonRows,
+  TableCard,
+  TableFooterBar,
+  Toolbar,
+  ToolbarSearch,
+} from "@/features/monitoring/components/lake-kit";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -163,12 +185,6 @@ type UserFormState = {
   sessionProperties: string;
 };
 
-type RoleActionState = {
-  mode: "grant" | "revoke";
-  user: AdminUser;
-  role: string;
-};
-
 type RolePrivilegeFormState = {
   scope: PrivilegeScope;
   privilege: string;
@@ -266,17 +282,42 @@ function parseSessionProperties(value: string) {
   return { sessionProperties, clearKeys };
 }
 
-function formatLastLogin(value: string | null) {
+function formatLastLogin(value: string | null, now = new Date()) {
   if (!value) return "Never";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const time = date.toLocaleTimeString("en-GB", {
     hour: "2-digit",
     minute: "2-digit",
   });
+  if (date >= startOfToday) return `Today ${time}`;
+  const startOfYesterday = new Date(startOfToday);
+  startOfYesterday.setDate(startOfYesterday.getDate() - 1);
+  if (date >= startOfYesterday) return "Yesterday";
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+  });
+}
+
+const AUTH_MODE_LABELS: Record<string, string> = {
+  native_password: "Password",
+  mysql_native_password: "Password",
+  ldap_simple: "LDAP",
+  jwt: "JWT",
+  oauth2: "OAuth 2",
+  none: "No password",
+};
+
+function authModeLabel(user: { auth_mode: string; host: string }) {
+  const mode = AUTH_MODE_LABELS[user.auth_mode] ?? user.auth_mode;
+  return user.host && user.host !== "%" ? `${mode} · from ${user.host}` : mode;
+}
+
+function csvCell(value: string) {
+  return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
 function detailGrantLabel(grantable: string | null | undefined) {
@@ -350,6 +391,7 @@ export function Users() {
   const [databases, setDatabases] = useState<string[]>([]);
   const [searchUsers, setSearchUsers] = useState("");
   const [userAccessFilter, setUserAccessFilter] = useState("");
+  const [defaultRoleFilter, setDefaultRoleFilter] = useState<string[]>([]);
   const [usersPage, setUsersPage] = useState(1);
   const [usersPageSize, setUsersPageSize] = useState(PAGE_SIZE);
   const [createUserOpen, setCreateUserOpen] = useState(false);
@@ -360,11 +402,8 @@ export function Users() {
   const [resetPasswordUser, setResetPasswordUser] = useState<AdminUser | null>(
     null,
   );
-  const [generatedPassword, setGeneratedPassword] = useState("");
-  const [passwordResetSubmitting, setPasswordResetSubmitting] = useState(false);
   const [roleActionState, setRoleActionState] =
     useState<RoleActionState | null>(null);
-  const [roleActionSubmitting, setRoleActionSubmitting] = useState(false);
   const [userDetail, setUserDetail] = useState<UserDetail | null>(null);
   const [userDetailLoading] = useState(false);
   const [userForm, setUserForm] = useState<UserFormState>(DEFAULT_USER_FORM);
@@ -506,6 +545,11 @@ export function Users() {
     return visibleUsersList.filter((user) => {
       if (userAccessFilter === "Protected" && !user.is_protected) return false;
       if (userAccessFilter === "Standard" && user.is_protected) return false;
+      if (
+        defaultRoleFilter.length &&
+        !user.default_roles.some((role) => defaultRoleFilter.includes(role))
+      )
+        return false;
       if (!query) return true;
       return [
         user.username,
@@ -518,7 +562,48 @@ export function Users() {
         .toLowerCase()
         .includes(query);
     });
-  }, [searchUsers, userAccessFilter, visibleUsersList]);
+  }, [defaultRoleFilter, searchUsers, userAccessFilter, visibleUsersList]);
+
+  const defaultRoleOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const user of visibleUsersList)
+      for (const role of user.default_roles)
+        counts.set(role, (counts.get(role) ?? 0) + 1);
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([value, count]) => ({ value, count }));
+  }, [visibleUsersList]);
+
+  const hasUserFilters = Boolean(
+    searchUsers || userAccessFilter || defaultRoleFilter.length,
+  );
+  const passwordMismatch =
+    userForm.confirmPassword.length > 0 &&
+    userForm.password !== userForm.confirmPassword;
+
+  function handleExportUsers() {
+    const rows = [
+      ["user", "host", "default_role", "other_roles", "last_sign_in", "protected"],
+      ...filteredUsers.map((user) => [
+        user.username,
+        user.host,
+        user.default_roles.join(" "),
+        user.roles.filter((role) => !user.default_roles.includes(role)).join(" "),
+        user.last_login ?? "",
+        user.is_protected ? "yes" : "no",
+      ]),
+    ];
+    const blob = new Blob(
+      [rows.map((row) => row.map(csvCell).join(",")).join("\n") + "\n"],
+      { type: "text/csv" },
+    );
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "users.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
 
   useNevaSurface({
     id: "users.list",
@@ -599,7 +684,10 @@ export function Users() {
         username: userForm.username.trim(),
         password: userForm.password,
         host: "%",
-        granted_roles: selectedRole ? [selectedRole] : [],
+        granted_roles: [
+          ...(selectedRole ? [selectedRole] : []),
+          ...userForm.grantedRoles.filter((role) => role !== selectedRole),
+        ],
         default_role_mode: selectedRole ? "explicit" : "none",
         default_roles: selectedRole ? [selectedRole] : [],
         session_properties: sessionProperties,
@@ -684,68 +772,6 @@ export function Users() {
       );
     } finally {
       setDeleteUserSubmitting(false);
-    }
-  }
-
-  async function handleResetPassword() {
-    if (!resetPasswordUser) return;
-
-    setPasswordResetSubmitting(true);
-    try {
-      const response = await api.post<{
-        username: string;
-        host: string;
-        password: string;
-        message: string;
-      }>(
-        `/users/${encodeURIComponent(resetPasswordUser.username)}/reset-password?host=${encodeURIComponent(resetPasswordUser.host)}`,
-      );
-      setGeneratedPassword(response.password);
-      toast.success("Password reset successfully");
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Failed to reset password",
-      );
-    } finally {
-      setPasswordResetSubmitting(false);
-    }
-  }
-
-  async function handleRoleActionSubmit() {
-    if (!roleActionState || !roleActionState.role) {
-      toast.error("Select a role first");
-      return;
-    }
-
-    setRoleActionSubmitting(true);
-    try {
-      if (roleActionState.mode === "grant") {
-        await api.post(
-          `/users/${encodeURIComponent(roleActionState.user.username)}/roles`,
-          {
-            role: roleActionState.role,
-            host: roleActionState.user.host,
-          },
-        );
-      } else {
-        await api.delete(
-          `/users/${encodeURIComponent(roleActionState.user.username)}/roles/${encodeURIComponent(roleActionState.role)}?host=${encodeURIComponent(roleActionState.user.host)}`,
-        );
-      }
-
-      toast.success(
-        roleActionState.mode === "grant"
-          ? "Role granted successfully"
-          : "Role revoked successfully",
-      );
-      setRoleActionState(null);
-      await loadBaseData(false);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Failed to update role",
-      );
-    } finally {
-      setRoleActionSubmitting(false);
     }
   }
 
@@ -927,580 +953,424 @@ export function Users() {
 
   return (
     <>
-      <Header fixed>
-        <Search className="me-auto" />
+      <Header>
+        <PageTitle
+          title="Users"
+          description="People who can sign in, their default role and the roles they hold."
+          actions={
+            <>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Refresh users"
+                onClick={() => void loadBaseData(false)}
+                disabled={refreshing || loading}
+              >
+                <RefreshCw
+                  className={cn((refreshing || loading) && "animate-spin")}
+                />
+              </Button>
+              <Button
+                variant="outline"
+                onClick={handleExportUsers}
+                disabled={loading || filteredUsers.length === 0}
+              >
+                <Download />
+                Export
+              </Button>
+              <Button
+                onClick={() => {
+                  setUserForm(DEFAULT_USER_FORM);
+                  setCreateUserOpen(true);
+                }}
+              >
+                <UserPlus />
+                Create user
+              </Button>
+            </>
+          }
+        />
       </Header>
 
-      <Main scroll className="flex flex-1 flex-col gap-6">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Shield className="size-4" />
-              Administrator
+      <Main className="flex flex-col gap-4">
+        <Toolbar>
+          <ToolbarSearch
+            value={searchUsers}
+            onChange={(value) => {
+              setSearchUsers(value);
+              setUsersPage(1);
+            }}
+            placeholder="Search name or role"
+          />
+          <Segmented
+            label="Users"
+            value={userAccessFilter || "All"}
+            onChange={(value) => {
+              setUserAccessFilter(value === "All" ? "" : value);
+              setUsersPage(1);
+            }}
+            items={[
+              { value: "All", label: "All", count: visibleUsersList.length },
+              {
+                value: "Standard",
+                label: "Standard",
+                count: visibleUsersList.filter((user) => !user.is_protected)
+                  .length,
+              },
+              {
+                value: "Protected",
+                label: "Protected",
+                count: visibleUsersList.filter((user) => user.is_protected)
+                  .length,
+              },
+            ]}
+          />
+          <FilterPopover
+            label="Default role"
+            searchPlaceholder="Search roles"
+            mono
+            options={defaultRoleOptions}
+            value={defaultRoleFilter}
+            onChange={(value) => {
+              setDefaultRoleFilter(value);
+              setUsersPage(1);
+            }}
+          />
+        </Toolbar>
+
+        <TableCard className="relative">
+          {refreshing && !loading ? (
+            <div
+              role="status"
+              className="absolute inset-x-0 top-0 z-10 h-0.5 animate-pulse bg-lake"
+            >
+              <span className="sr-only">Refreshing users</span>
             </div>
-            <h1 className="text-2xl font-medium tracking-tight">Users & Roles</h1>
-            <p className="max-w-3xl text-sm text-muted-foreground">
-              Manage identities, role memberships, default roles, and scoped
-              privileges from one admin surface.
-            </p>
-          </div>
-          <Button
-            variant="outline"
-            onClick={() => void loadBaseData(false)}
-            disabled={refreshing || loading}
-          >
-            <RefreshCw
-              className={cn(
-                "size-4",
-                (refreshing || loading) && "animate-spin",
-              )}
-            />
-            Refresh
-          </Button>
-        </div>
-
-        <div className="flex flex-1 flex-col gap-4">
-          <div className="m-0 flex flex-col gap-4">
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-lg font-medium">Users</h3>
-                <p className="text-sm text-muted-foreground">
-                  Review identities, authentication mode, role ownership, and
-                  default access.
-                </p>
-              </div>
-
-              <SimpleTableToolbar
-                search={searchUsers}
-                onSearchChange={(value) => {
-                  setSearchUsers(value);
-                  setUsersPage(1);
-                }}
-                searchPlaceholder="Search user, auth, role..."
-                resultLabel={`${filteredUsers.length} user${filteredUsers.length !== 1 ? "s" : ""}`}
-                filters={[
-                  {
-                    label: "Access",
-                    value: userAccessFilter,
-                    options: ["Protected", "Standard"],
-                    onChange: (value) => {
-                      setUserAccessFilter(value);
-                      setUsersPage(1);
-                    },
-                    icon: <Shield className="size-3.5" />,
-                  },
-                ]}
-                actions={
-                  <Button
-                    onClick={() => {
-                      setUserForm(DEFAULT_USER_FORM);
-                      setCreateUserOpen(true);
-                    }}
-                  >
-                    <Plus className="size-4" />
-                    Create User
-                  </Button>
-                }
-              />
-
-              <SimpleTableViewport>
-                {refreshing && !loading ? (
-                  <div className="pointer-events-none absolute inset-x-4 top-4 z-10 flex justify-center">
-                    <div className="w-full max-w-xs overflow-hidden rounded-full border border-border bg-background/95 shadow-lg backdrop-blur-sm">
-                      <div className="h-1.5 w-full overflow-hidden bg-muted">
-                        <div className="h-full w-1/3 animate-pulse rounded-full bg-brand" />
-                      </div>
-                      <div className="px-3 py-2 text-center text-xs font-medium text-foreground">
-                        Refreshing users...
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
-                <table className="w-full">
-                  <thead>
-                    <tr>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground">
-                        Name
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground">
-                        Last Login
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground">
-                        Default Role
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground">
-                        Grant Roles
-                      </th>
-                      <th className="px-4 py-3 text-right text-xs font-medium text-muted-foreground">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {loading ? (
-                      <tr>
-                        <td colSpan={5} className="px-4 py-6">
-                          <LoadingLines rows={5} />
-                        </td>
-                      </tr>
-                    ) : visibleUsers.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="px-4 py-6">
-                          <EmptyState
-                            icon={
-                              filteredUsers.length === 0 &&
-                              (searchUsers || userAccessFilter)
-                                ? SearchX
-                                : UsersIcon
-                            }
-                            title={
-                              filteredUsers.length === 0 &&
-                              (searchUsers || userAccessFilter)
-                                ? "No users match these filters"
-                                : "No users yet"
-                            }
-                            description={
-                              filteredUsers.length === 0 &&
-                              (searchUsers || userAccessFilter)
-                                ? "Clear the search or the Protected/Standard filter to see every user."
-                                : "Users appear here once they are created or provisioned."
-                            }
-                            action={
-                              filteredUsers.length === 0 &&
-                              (searchUsers || userAccessFilter) ? (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => {
-                                    setSearchUsers("");
-                                    setUserAccessFilter("");
-                                    setUsersPage(1);
-                                  }}
-                                >
-                                  Clear filters
-                                </Button>
-                              ) : undefined
-                            }
-                          />
-                        </td>
-                      </tr>
+          ) : null}
+          <Table>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="ps-3">User</TableHead>
+                <TableHead className="w-[150px]">Default role</TableHead>
+                <TableHead className="w-[260px]">Other roles</TableHead>
+                <TableHead className="w-[140px]">Last sign-in</TableHead>
+                <TableHead className="w-[110px]">Status</TableHead>
+                <TableHead className="w-[52px]">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {loading ? (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={6} className="h-auto p-0">
+                    <SkeletonRows rows={5} height={52} />
+                  </TableCell>
+                </TableRow>
+              ) : visibleUsers.length === 0 ? (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={6} className="h-auto whitespace-normal">
+                    {filteredUsers.length === 0 && hasUserFilters ? (
+                      <LakeEmpty
+                        icon={SearchX}
+                        title="No users match these filters"
+                        description="Clear the search or the filters to see every user."
+                        action={
+                          <Button
+                            variant="outline"
+                            onClick={() => {
+                              setSearchUsers("");
+                              setUserAccessFilter("");
+                              setDefaultRoleFilter([]);
+                              setUsersPage(1);
+                            }}
+                          >
+                            Clear filters
+                          </Button>
+                        }
+                      />
                     ) : (
-                      visibleUsers.map((user) => (
-                        <tr
-                          key={user.identity}
-                          className="cursor-pointer border-b border-border transition-colors hover:bg-muted/50"
-                          onClick={() =>
-                            navigate({
-                              to: "/users/$username",
-                              params: { username: user.username },
-                            })
-                          }
-                        >
-                          <td className="px-4 py-3 align-top">
-                            <div className="space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-sm font-medium">
-                                  {user.username}
-                                </span>
-                                {user.is_protected ? (
-                                  <Badge className="border-destructive/25 bg-destructive/10 text-destructive">
-                                    Protected
-                                  </Badge>
-                                ) : null}
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3 align-top">
-                            <div className="text-sm">
-                              {formatLastLogin(user.last_login)}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3 align-top">
-                            {user.default_roles.length ? (
-                              <div className="flex flex-wrap gap-2">
-                                <Badge variant="secondary">
-                                  {user.default_roles.join(", ")}
-                                </Badge>
-                                {user.roles.length > 1 ? (
-                                  <span className="text-xs text-muted-foreground">
-                                    +{user.roles.length - 1} more
-                                  </span>
-                                ) : null}
-                              </div>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">
-                                None
-                              </span>
-                            )}
-                          </td>
-                          <td
-                            className="px-4 py-3 align-top"
-                            onClick={(event: React.MouseEvent) =>
-                              event.stopPropagation()
-                            }
-                          >
-                            {user.roles.length ? (
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    className="h-8 rounded-full px-3 text-xs"
-                                  >
-                                    {user.roles.length} role
-                                    {user.roles.length > 1 ? "s" : ""}
-                                  </Button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent
-                                  align="start"
-                                  className="w-48"
-                                >
-                                  {user.roles.map((role) => (
-                                    <DropdownMenuItem
-                                      key={`${user.identity}-${role}`}
-                                      disabled
-                                    >
-                                      {role}
-                                    </DropdownMenuItem>
-                                  ))}
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">
-                                0 role
-                              </span>
-                            )}
-                          </td>
-                          <td
-                            className="px-4 py-3 align-top"
-                            onClick={(event: React.MouseEvent) =>
-                              event.stopPropagation()
-                            }
-                          >
-                            <div className="flex justify-end">
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-8 w-8"
-                                  >
-                                    <MoreHorizontal className="h-4 w-4" />
-                                  </Button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent
-                                  align="end"
-                                  className="w-44"
-                                >
-                                  <DropdownMenuItem
-                                    onSelect={(event: Event) => {
-                                      event.preventDefault();
-                                      setResetPasswordUser(user);
-                                      setGeneratedPassword("");
-                                    }}
-                                    disabled={user.is_protected}
-                                  >
-                                    Reset password
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem
-                                    onSelect={(event: Event) => {
-                                      event.preventDefault();
-                                      setRoleActionState({
-                                        mode: "grant",
-                                        user,
-                                        role: "",
-                                      });
-                                    }}
-                                    disabled={user.is_protected}
-                                  >
-                                    Grant role
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem
-                                    onSelect={(event: Event) => {
-                                      event.preventDefault();
-                                      setRoleActionState({
-                                        mode: "revoke",
-                                        user,
-                                        role: "",
-                                      });
-                                    }}
-                                    disabled={
-                                      user.is_protected ||
-                                      user.roles.length === 0
-                                    }
-                                  >
-                                    Revoke role
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem
-                                    variant="destructive"
-                                    onSelect={(event: Event) => {
-                                      event.preventDefault();
-                                      setDeletingUser(user);
-                                    }}
-                                    disabled={user.is_protected}
-                                  >
-                                    Delete user
-                                  </DropdownMenuItem>
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
+                      <LakeEmpty
+                        icon={UsersIcon}
+                        title="No users yet"
+                        description="Users appear here once they are created or provisioned."
+                      />
                     )}
-                  </tbody>
-                </table>
-              </SimpleTableViewport>
-
-              <SimpleTablePagination
-                page={usersPage}
-                pageSize={usersPageSize}
-                total={filteredUsers.length}
-                onPageChange={setUsersPage}
-                onPageSizeChange={(value) => {
-                  setUsersPageSize(value);
-                  setUsersPage(1);
-                }}
-              />
-            </div>
-          </div>
-        </div>
+                  </TableCell>
+                </TableRow>
+              ) : (
+                visibleUsers.map((user) => {
+                  const otherRoles = user.roles.filter(
+                    (role) => !user.default_roles.includes(role),
+                  );
+                  return (
+                    <TableRow
+                      key={user.identity}
+                      className="cursor-pointer"
+                      onClick={() =>
+                        navigate({
+                          to: "/users/$username",
+                          params: { username: user.username },
+                        })
+                      }
+                    >
+                      <TableCell className="h-[52px] ps-3">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <InitialsAvatar name={user.username} />
+                          <div className="flex min-w-0 flex-col">
+                            <span className="truncate type-body-medium text-foreground">
+                              {user.username}
+                            </span>
+                            <span className="truncate type-caption text-muted-foreground">
+                              {authModeLabel(user)}
+                            </span>
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell className="h-[52px]">
+                        {user.default_roles.length ? (
+                          <span className="block max-w-[130px] truncate">
+                            {user.default_roles.join(", ")}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="h-[52px]">
+                        {otherRoles.length ? (
+                          <div className="flex max-w-[240px] items-center gap-1.5 overflow-hidden">
+                            {otherRoles.slice(0, 2).map((role) => (
+                              <Badge key={role} variant="secondary">
+                                {role}
+                              </Badge>
+                            ))}
+                            {otherRoles.length > 2 ? (
+                              <span className="type-caption text-muted-foreground">
+                                +{otherRoles.length - 2}
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="h-[52px] tabular-nums">
+                        {formatLastLogin(user.last_login)}
+                      </TableCell>
+                      <TableCell className="h-[52px]">
+                        {user.is_protected ? (
+                          <StatusBadge tone="neutral">Protected</StatusBadge>
+                        ) : (
+                          <StatusBadge tone="success">Active</StatusBadge>
+                        )}
+                      </TableCell>
+                      <TableCell
+                        className="h-[52px] pe-3 text-end"
+                        onClick={(event: React.MouseEvent) =>
+                          event.stopPropagation()
+                        }
+                      >
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={`Actions for ${user.username}`}
+                            >
+                              <MoreHorizontal />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-[212px]">
+                            <DropdownMenuItem
+                              onSelect={() =>
+                                navigate({
+                                  to: "/users/$username",
+                                  params: { username: user.username },
+                                })
+                              }
+                            >
+                              <ExternalLink />
+                              Open
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onSelect={(event: Event) => {
+                                event.preventDefault();
+                                setRoleActionState({
+                                  mode: "grant",
+                                  user,
+                                  role: "",
+                                });
+                              }}
+                              disabled={user.is_protected}
+                            >
+                              <Plus />
+                              Grant role
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onSelect={(event: Event) => {
+                                event.preventDefault();
+                                setRoleActionState({
+                                  mode: "revoke",
+                                  user,
+                                  role: "",
+                                });
+                              }}
+                              disabled={
+                                user.is_protected || user.roles.length === 0
+                              }
+                            >
+                              <UserMinus />
+                              Revoke role
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onSelect={(event: Event) => {
+                                event.preventDefault();
+                                setResetPasswordUser(user);
+                              }}
+                              disabled={user.is_protected}
+                            >
+                              <KeyRound />
+                              Reset password
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onSelect={(event: Event) => {
+                                event.preventDefault();
+                                setDeletingUser(user);
+                              }}
+                              disabled={user.is_protected}
+                            >
+                              <Trash2 />
+                              Delete user
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
+          {!loading && filteredUsers.length > 0 ? (
+            <TableFooterBar
+              page={usersPage}
+              pageSize={usersPageSize}
+              total={filteredUsers.length}
+              onPageChange={setUsersPage}
+              onPageSizeChange={(value) => {
+                setUsersPageSize(value);
+                setUsersPage(1);
+              }}
+            />
+          ) : null}
+        </TableCard>
       </Main>
 
-      <Dialog open={createUserOpen} onOpenChange={setCreateUserOpen}>
-        <DialogContent className="overflow-hidden border-border bg-popover p-0 text-popover-foreground sm:max-w-2xl">
-          <DialogHeader>
-            <div className="border-b border-border px-6 py-5 text-center">
-              <DialogTitle className="text-xl font-medium text-popover-foreground">
-                New user
-              </DialogTitle>
-              <DialogDescription className="mt-2 text-sm text-muted-foreground">
-                Create a new user
-              </DialogDescription>
-            </div>
-          </DialogHeader>
-          <div className="px-6 py-5">
-            <div className="grid gap-5">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label className="text-foreground">User name</Label>
-                  <Input
-                    value={userForm.username}
-                    onChange={(
-                      event: React.ChangeEvent<
-                        HTMLInputElement | HTMLTextAreaElement
-                      >,
-                    ) =>
-                      setUserForm((current) => ({
-                        ...current,
-                        username: event.target.value,
-                      }))
-                    }
-                    className="border-border bg-card text-popover-foreground"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label className="text-foreground">Default role</Label>
-                  <Select
-                    value={userForm.defaultRole}
-                    onValueChange={(value: string) =>
-                      setUserForm((current) => ({
-                        ...current,
-                        defaultRole: value,
-                      }))
-                    }
-                  >
-                    <SelectTrigger className="w-full border-border bg-card text-popover-foreground">
-                      <SelectValue placeholder="Select role" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {roleSelectionOptions.map((role) => (
-                        <SelectItem key={role} value={role}>
-                          {role}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+      <Sheet open={createUserOpen} onOpenChange={setCreateUserOpen}>
+        <SheetContent>
+          <DrawerTitleRow
+            tile={<IconTile icon={UserPlus} tone="lake" />}
+            eyebrow="Users"
+            title="Create user"
+          />
+          <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-[18px] py-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="create-user-name">Login name</Label>
+                <Input
+                  id="create-user-name"
+                  autoComplete="off"
+                  className="type-mono"
+                  value={userForm.username}
+                  onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
+                    setUserForm((current) => ({
+                      ...current,
+                      username: event.target.value,
+                    }))
+                  }
+                />
+                <p className="type-caption text-muted-foreground">
+                  Lowercase, used to sign in
+                </p>
               </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label className="text-foreground">Password</Label>
-                  <Input
-                    type="password"
-                    value={userForm.password}
-                    onChange={(
-                      event: React.ChangeEvent<
-                        HTMLInputElement | HTMLTextAreaElement
-                      >,
-                    ) =>
-                      setUserForm((current) => ({
-                        ...current,
-                        password: event.target.value,
-                      }))
-                    }
-                    className="border-border bg-card text-popover-foreground"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label className="text-foreground">Confirm password</Label>
-                  <Input
-                    type="password"
-                    value={userForm.confirmPassword}
-                    onChange={(
-                      event: React.ChangeEvent<
-                        HTMLInputElement | HTMLTextAreaElement
-                      >,
-                    ) =>
-                      setUserForm((current) => ({
-                        ...current,
-                        confirmPassword: event.target.value,
-                      }))
-                    }
-                    className="border-border bg-card text-popover-foreground"
-                  />
-                </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="create-user-host">Host</Label>
+                <Input
+                  id="create-user-host"
+                  className="type-mono"
+                  value={userForm.host}
+                  onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
+                    setUserForm((current) => ({
+                      ...current,
+                      host: event.target.value,
+                    }))
+                  }
+                />
+                <p className="type-caption text-muted-foreground">
+                  % lets them sign in from any host
+                </p>
               </div>
             </div>
-          </div>
-          <DialogFooter className="border-t border-border bg-popover px-6 py-4 sm:justify-end">
-            <Button
-              variant="outline"
-              onClick={() => setCreateUserOpen(false)}
-              className="border-border bg-transparent hover:bg-accent hover:text-foreground"
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={() => void handleCreateUser()}
-              disabled={userSubmitting}
-              className="bg-primary text-primary-foreground hover:bg-primary/90"
-            >
-              {userSubmitting ? "Creating..." : "Create User"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={Boolean(resetPasswordUser)}
-        onOpenChange={(open: boolean) => {
-          if (!open) {
-            setResetPasswordUser(null);
-            setGeneratedPassword("");
-          }
-        }}
-      >
-        <DialogContent className="border-border bg-popover text-popover-foreground sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="text-popover-foreground">
-              Reset Password
-            </DialogTitle>
-            <DialogDescription className="text-muted-foreground">
-              Confirm password reset for {resetPasswordUser?.username}. A new
-              password will be generated and shown once.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div className="rounded-lg border border-border bg-card px-4 py-3 text-sm text-muted-foreground">
-              This action will replace the user password immediately.
-            </div>
-            {generatedPassword ? (
-              <div className="space-y-2">
-                <Label className="text-foreground">Generated password</Label>
-                <div className="rounded-lg border border-success/25 bg-success/10 px-4 py-3 font-mono text-sm text-success-strong">
-                  {generatedPassword}
-                </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="create-user-password">Password</Label>
+                <Input
+                  id="create-user-password"
+                  type="password"
+                  autoComplete="new-password"
+                  value={userForm.password}
+                  onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
+                    setUserForm((current) => ({
+                      ...current,
+                      password: event.target.value,
+                    }))
+                  }
+                />
               </div>
-            ) : null}
-          </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setResetPasswordUser(null);
-                setGeneratedPassword("");
-              }}
-              className="border-border bg-transparent hover:bg-accent hover:text-foreground"
-            >
-              Close
-            </Button>
-            <Button
-              onClick={() => void handleResetPassword()}
-              disabled={passwordResetSubmitting || Boolean(generatedPassword)}
-              className="bg-primary text-primary-foreground hover:bg-primary/90"
-            >
-              {passwordResetSubmitting ? "Resetting..." : "Reset Password"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={Boolean(roleActionState)}
-        onOpenChange={(open: boolean) => {
-          if (!open) setRoleActionState(null);
-        }}
-      >
-        <DialogContent className="border-border bg-popover p-0 text-popover-foreground sm:max-w-xl">
-          <DialogHeader>
-            <div className="border-b border-border px-6 py-5 text-center">
-              <DialogTitle className="text-xl font-medium text-popover-foreground">
-                {roleActionState?.mode === "grant"
-                  ? "Grant User a Role"
-                  : "Revoke User Role"}
-              </DialogTitle>
-              <DialogDescription className="mt-2 text-sm text-muted-foreground">
-                {roleActionState?.mode === "grant"
-                  ? "Grant one role at a time to the selected user."
-                  : "Revoke one granted role at a time from the selected user."}
-              </DialogDescription>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="create-user-confirm">Confirm</Label>
+                <Input
+                  id="create-user-confirm"
+                  type="password"
+                  autoComplete="new-password"
+                  aria-invalid={passwordMismatch || undefined}
+                  value={userForm.confirmPassword}
+                  onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
+                    setUserForm((current) => ({
+                      ...current,
+                      confirmPassword: event.target.value,
+                    }))
+                  }
+                />
+                {passwordMismatch ? (
+                  <p className="type-caption text-status-danger">
+                    Does not match
+                  </p>
+                ) : null}
+              </div>
             </div>
-          </DialogHeader>
-          <div className="space-y-5 px-6 py-5">
-            <div className="space-y-2">
-              <Label className="text-foreground">
-                {roleActionState?.mode === "grant"
-                  ? "User to receive grant"
-                  : "User to revoke"}
-              </Label>
-              <Input
-                value={roleActionState ? roleActionState.user.username : ""}
-                readOnly
-                className="border-border bg-card text-popover-foreground"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label className="text-foreground">
-                {roleActionState?.mode === "grant"
-                  ? "Role to grant"
-                  : "Role to revoke"}
-              </Label>
+            <Separator className="bg-divider" />
+            <div className="flex flex-col gap-1.5">
+              <Label>Default role</Label>
               <Select
-                value={roleActionState?.role ?? ""}
+                value={userForm.defaultRole}
                 onValueChange={(value: string) =>
-                  setRoleActionState((current) =>
-                    current ? { ...current, role: value } : current,
-                  )
+                  setUserForm((current) => ({
+                    ...current,
+                    defaultRole: value,
+                    grantedRoles: current.grantedRoles.filter(
+                      (role) => role !== value,
+                    ),
+                  }))
                 }
               >
-                <SelectTrigger className="w-full border-border bg-card text-popover-foreground">
-                  <SelectValue
-                    placeholder={
-                      roleActionState?.mode === "grant"
-                        ? "Select a role"
-                        : "Select a granted role"
-                    }
-                  />
+                <SelectTrigger className="w-full" aria-label="Default role">
+                  <SelectValue placeholder="Select role" />
                 </SelectTrigger>
                 <SelectContent>
-                  {(roleActionState?.mode === "grant"
-                    ? roleSelectionOptions.filter(
-                        (role) => !roleActionState.user.roles.includes(role),
-                      )
-                    : (roleActionState?.user.roles ?? [])
-                  ).map((role) => (
+                  {roleSelectionOptions.map((role) => (
                     <SelectItem key={role} value={role}>
                       {role}
                     </SelectItem>
@@ -1508,31 +1378,56 @@ export function Users() {
                 </SelectContent>
               </Select>
             </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="create-user-other-roles">Other roles</Label>
+              <RoleTagsPicker
+                id="create-user-other-roles"
+                label="Other roles"
+                options={roleSelectionOptions.filter(
+                  (role) => role !== userForm.defaultRole,
+                )}
+                value={userForm.grantedRoles}
+                onChange={(value) =>
+                  setUserForm((current) => ({
+                    ...current,
+                    grantedRoles: value,
+                  }))
+                }
+              />
+              <p className="type-caption text-muted-foreground">
+                Only the default role is active at sign-in.
+              </p>
+            </div>
+            <p className="flex items-center gap-1.5 type-caption text-muted-foreground">
+              <Lock aria-hidden="true" className="size-[13px]" />
+              The password is set in the database. LakeSpace keeps no copy.
+            </p>
           </div>
-          <DialogFooter className="border-t border-border bg-popover px-6 py-4 sm:justify-end">
-            <Button
-              variant="outline"
-              onClick={() => setRoleActionState(null)}
-              className="border-border bg-transparent hover:bg-accent hover:text-foreground"
-            >
+          <SheetFooter>
+            <Button variant="ghost" onClick={() => setCreateUserOpen(false)}>
               Cancel
             </Button>
             <Button
-              onClick={() => void handleRoleActionSubmit()}
-              disabled={roleActionSubmitting || !roleActionState?.role}
-              className="bg-primary text-primary-foreground hover:bg-primary/90"
+              onClick={() => void handleCreateUser()}
+              disabled={userSubmitting}
             >
-              {roleActionSubmitting
-                ? roleActionState?.mode === "grant"
-                  ? "Granting..."
-                  : "Revoking..."
-                : roleActionState?.mode === "grant"
-                  ? "Grant"
-                  : "Revoke"}
+              {userSubmitting ? "Creating..." : "Create user"}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
+
+      <ResetPasswordDialog
+        user={resetPasswordUser}
+        onClose={() => setResetPasswordUser(null)}
+      />
+
+      <RoleActionDialog
+        state={roleActionState}
+        onStateChange={setRoleActionState}
+        roleOptions={roleSelectionOptions}
+        onDone={() => loadBaseData(false)}
+      />
 
       <ConfirmDialog
         open={Boolean(deletingUser)}

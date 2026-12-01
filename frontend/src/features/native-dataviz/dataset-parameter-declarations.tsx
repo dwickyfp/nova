@@ -20,15 +20,15 @@ export function DatasetParameterDeclarations({ drafts, disabled, onChange }: {
   }
   return <section aria-labelledby={headingId} className='min-w-0 space-y-3 rounded-md border p-3'>
     <div className='space-y-1'>
-      <h4 id={headingId} className='text-sm font-medium'>Parameters</h4>
-      <p className='text-xs text-muted-foreground'>
+      <h4 id={headingId} className='type-body-medium'>Parameters</h4>
+      <p className='type-caption text-muted-foreground'>
         Declare each named value the query uses, such as <code className='font-mono'>:region</code>. You supply the values when you preview the dataset.
       </p>
     </div>
     {drafts.map((draft, index) => <DeclarationRow key={draft.key} draft={draft} position={index + 1}
       disabled={disabled} onChange={changes => update(draft.key, changes)}
       onRemove={() => onChange(drafts.filter(item => item.key !== draft.key))} />)}
-    <Button type='button' variant='outline' className='h-11 sm:h-9' disabled={disabled || drafts.length >= MAX_PARAMETERS}
+    <Button type='button' variant='outline' className='h-11 sm:h-[26px]' disabled={disabled || drafts.length >= MAX_PARAMETERS}
       onClick={() => onChange([...drafts, newDeclaration()])}><Plus />Add parameter</Button>
   </section>
 }
@@ -63,12 +63,12 @@ function DeclarationRow({ draft, position, disabled, onChange, onRemove }: {
         <div className='min-w-0 space-y-1'>
           <Label htmlFor={ids.precision}>Precision</Label>
           <Input id={ids.precision} value={draft.precision} inputMode='numeric' maxLength={2}
-            className='h-11 sm:h-9' onChange={event => onChange({ precision: event.target.value })} />
+            className='h-11 sm:h-7' onChange={event => onChange({ precision: event.target.value })} />
         </div>
         <div className='min-w-0 space-y-1'>
           <Label htmlFor={ids.scale}>Scale</Label>
           <Input id={ids.scale} value={draft.scale} inputMode='numeric' maxLength={2}
-            className='h-11 sm:h-9' onChange={event => onChange({ scale: event.target.value })} />
+            className='h-11 sm:h-7' onChange={event => onChange({ scale: event.target.value })} />
         </div>
       </div>}
       <div className='min-w-0 space-y-1'>
@@ -93,7 +93,7 @@ function DeclarationRow({ draft, position, disabled, onChange, onRemove }: {
           onCheckedChange={checked => onChange({ multiple: checked === true })} />
         <Label htmlFor={ids.multiple} className='font-normal'>Allow several values, for use with IN (…)</Label>
       </div>
-      <Button type='button' variant='ghost' className='h-11 sm:h-9' disabled={disabled}
+      <Button type='button' variant='ghost' className='h-11 sm:h-[26px]' disabled={disabled}
         aria-label={`Remove ${label}`} onClick={onRemove}><Trash2 />Remove</Button>
     </div>
   </fieldset>

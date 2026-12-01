@@ -1,6 +1,9 @@
 import { lazy, Suspense } from 'react'
-import { LoadingLines } from '@/components/ui/loading-overlay'
-import { PageHeader } from '@/components/ui/page-header'
+import {
+  LakePage,
+  PAGE_TABS_LIST,
+  SkeletonRows,
+} from '../components/lake-kit'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 const MonitoringActiveQueries = lazy(() =>
@@ -38,20 +41,25 @@ export function MonitoringQueries({
   onTabChange: (tab: QueryTab) => void
 }) {
   return (
-    <div className='min-w-0 space-y-5'>
-      <PageHeader
+    <Tabs
+      value={tab}
+      onValueChange={(value) => onTabChange(value as QueryTab)}
+      className='flex min-w-0 flex-1 flex-col gap-0'
+    >
+      <LakePage
         title='Queries'
-        description='What runs now, what ran, what it cost, and how Autopilot can make it faster.'
-      />
-      <Tabs value={tab} onValueChange={(value) => onTabChange(value as QueryTab)} className='gap-5'>
-        <TabsList className='h-auto max-w-full shrink-0 justify-start self-start overflow-x-auto [scrollbar-width:none] [&>[role=tab]]:flex-none'>
-          {TABS.map((item) => (
-            <TabsTrigger key={item.value} value={item.value}>
-              {item.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        <Suspense fallback={<LoadingLines rows={6} />}>
+        description='Running queries, history, cost and Autopilot advice.'
+        tabs={
+          <TabsList className={PAGE_TABS_LIST}>
+            {TABS.map((item) => (
+              <TabsTrigger key={item.value} value={item.value}>
+                {item.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        }
+      >
+        <Suspense fallback={<SkeletonRows rows={6} />}>
           <TabsContent value='running' className='mt-0 min-w-0'>
             <MonitoringActiveQueries embedded />
           </TabsContent>
@@ -65,7 +73,7 @@ export function MonitoringQueries({
             <QueryAutopilot embedded />
           </TabsContent>
         </Suspense>
-      </Tabs>
-    </div>
+      </LakePage>
+    </Tabs>
   )
 }

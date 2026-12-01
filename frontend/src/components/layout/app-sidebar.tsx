@@ -1,42 +1,264 @@
-import { Fragment } from "react";
-import { useLayout } from "@/context/layout-provider";
-import { useAuthStore } from "@/stores/auth-store";
+import { useState } from 'react'
+import { Link, useLocation } from '@tanstack/react-router'
+import { Check, ChevronDown, ChevronRight, PanelLeft, PanelLeftOpen } from 'lucide-react'
+import { Logo } from '@/assets/logo'
+import { Wordmark } from '@/assets/wordmark'
+import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
+import { Button } from '@/components/ui/button'
 import {
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarHeader,
-  SidebarRail,
-  SidebarSeparator,
-} from "@/components/ui/sidebar";
-import { AppTitle } from "./app-title";
-import { sidebarData } from "./data/sidebar-data";
-import { NavGroup } from "./nav-group";
-import { NavUser } from "./nav-user";
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Sidebar, useSidebar } from '@/components/ui/sidebar'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { activeNavLink, sidebarData } from './data/sidebar-data'
+import { NavUser } from './nav-user'
+import { type NavLink, type NavSection } from './types'
+
+const focusRing =
+  'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none'
+
+/** SPEC "Nav item": 26 high, padding 0 8, gap 8, radius 7, 14 px icon. */
+const navItemClass = cn(
+  'flex h-[26px] w-full min-w-0 items-center gap-2 rounded-(--radius-nav) px-2 type-body text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground',
+  '[&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
+  'data-[active=true]:bg-surface data-[active=true]:type-body-medium data-[active=true]:text-foreground data-[active=true]:shadow-(--sidebar-active-shadow) data-[active=true]:[&>svg]:text-lake',
+  focusRing
+)
+
+function NavItem({ item, active }: { item: NavLink; active: boolean }) {
+  const { setOpenMobile } = useSidebar()
+  const body = (
+    <>
+      <item.icon aria-hidden='true' />
+      <span className='min-w-0 flex-1 truncate text-start'>{item.title}</span>
+      {item.badge ? (
+        <span className='shrink-0 type-caption text-muted-foreground'>{item.badge}</span>
+      ) : null}
+    </>
+  )
+  return item.newTab ? (
+    <a
+      href={String(item.url)}
+      target='_blank'
+      rel='noopener noreferrer'
+      className={navItemClass}
+      onClick={() => setOpenMobile(false)}
+    >
+      {body}
+      <span className='sr-only'>(opens in a new tab)</span>
+    </a>
+  ) : (
+    <Link
+      to={item.url}
+      activeOptions={{ exact: true, includeSearch: false }}
+      aria-current={active ? 'page' : undefined}
+      data-active={active}
+      className={navItemClass}
+      onClick={() => setOpenMobile(false)}
+    >
+      {body}
+    </Link>
+  )
+}
+
+function NavSectionGroup({
+  section,
+  activeUrl,
+  defaultOpen,
+}: {
+  section: NavSection
+  activeUrl: string | null
+  defaultOpen: boolean
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className='flex flex-col gap-px pt-[7px]'>
+      <CollapsibleTrigger
+        className={cn(
+          'flex h-[22px] w-full items-center gap-1 rounded-(--radius-nav) px-2 text-start type-caption text-muted-foreground hover:text-foreground',
+          focusRing
+        )}
+      >
+        <span className='min-w-0 flex-1 truncate'>{section.title}</span>
+        {open ? (
+          <ChevronDown aria-hidden='true' className='size-[11px] text-disabled' />
+        ) : (
+          <ChevronRight aria-hidden='true' className='size-[11px] text-disabled rtl:rotate-180' />
+        )}
+      </CollapsibleTrigger>
+      <CollapsibleContent className='flex flex-col gap-px'>
+        {section.items.map((item) => (
+          <NavItem key={String(item.url)} item={item} active={String(item.url) === activeUrl} />
+        ))}
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+/** SPEC "Sidebar": 212 wide on the canvas, padding 10 4 4 4, gap 1. */
+function ExpandedSidebar({ activeUrl, activeSection }: { activeUrl: string | null; activeSection: string | null }) {
+  const { toggleSidebar, isMobile } = useSidebar()
+  const user = useAuthStore((state) => state.auth.user)
+  return (
+    <nav aria-label='Main' className='flex h-full min-h-0 flex-col gap-px px-1 pt-2.5 pb-1'>
+      <div className='flex h-7 shrink-0 items-center ps-1.5'>
+        <Link to='/' activeOptions={{ exact: true }} className={cn('flex rounded-md', focusRing)} aria-label='LakeSpace home'>
+          <Wordmark />
+        </Link>
+        <span className='flex-1' />
+        {isMobile ? null : (
+          <Button variant='ghost' size='icon-sm' onClick={toggleSidebar} aria-label='Collapse sidebar'>
+            <PanelLeft />
+          </Button>
+        )}
+      </div>
+      <div className='h-2 shrink-0' />
+      <div className='flex min-h-0 flex-1 flex-col gap-px overflow-y-auto'>
+        {sidebarData.top.map((item) => (
+          <NavItem key={String(item.url)} item={item} active={String(item.url) === activeUrl} />
+        ))}
+        {sidebarData.sections.map((section) => (
+          <NavSectionGroup
+            key={section.key}
+            section={section}
+            activeUrl={activeUrl}
+            defaultOpen={!!section.defaultOpen || section.key === activeSection}
+          />
+        ))}
+        <div className='min-h-1.5 flex-1' />
+        {sidebarData.bottom.map((item) => (
+          <NavItem key={String(item.url)} item={item} active={String(item.url) === activeUrl} />
+        ))}
+      </div>
+      <div className='h-1.5 shrink-0' />
+      <div className='shrink-0'>
+        <NavUser user={user} />
+      </div>
+    </nav>
+  )
+}
+
+/** A 32 x 28 rail button with an ink tooltip (RULES §9, collapsed sidebar). */
+const railItemClass = cn(
+  'flex h-7 w-8 shrink-0 items-center justify-center rounded-(--radius-nav) text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground [&>svg]:size-[15px]',
+  'data-[active=true]:bg-surface data-[active=true]:text-lake data-[active=true]:shadow-(--sidebar-active-shadow)',
+  focusRing
+)
+
+function RailTip({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side='right'>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+function RailLink({ item, active }: { item: NavLink; active: boolean }) {
+  return (
+    <RailTip label={item.title}>
+      {item.newTab ? (
+        <a href={String(item.url)} target='_blank' rel='noopener noreferrer' aria-label={`${item.title} (opens in a new tab)`} className={railItemClass}>
+          <item.icon aria-hidden='true' />
+        </a>
+      ) : (
+        <Link
+          to={item.url}
+          activeOptions={{ exact: true, includeSearch: false }}
+          aria-label={item.title}
+          aria-current={active ? 'page' : undefined}
+          data-active={active}
+          className={railItemClass}
+        >
+          <item.icon aria-hidden='true' />
+        </Link>
+      )}
+    </RailTip>
+  )
+}
+
+function RailSection({ section, activeUrl }: { section: NavSection; activeUrl: string | null }) {
+  const current = section.items.some((item) => String(item.url) === activeUrl)
+  return (
+    <DropdownMenu>
+      <RailTip label={section.title}>
+        <DropdownMenuTrigger aria-label={section.title} data-active={current} className={railItemClass}>
+          <section.icon aria-hidden='true' />
+        </DropdownMenuTrigger>
+      </RailTip>
+      <DropdownMenuContent side='right' align='start' sideOffset={6} className='w-[200px]'>
+        <DropdownMenuLabel>{section.title}</DropdownMenuLabel>
+        {section.items.map((item) => {
+          const active = String(item.url) === activeUrl
+          return (
+            <DropdownMenuItem key={String(item.url)} asChild>
+              <Link to={item.url} activeOptions={{ exact: true, includeSearch: false }} aria-current={active ? 'page' : undefined}>
+                <item.icon />
+                <span className='min-w-0 flex-1 truncate'>{item.title}</span>
+                {active ? <Check className='text-lake' /> : null}
+              </Link>
+            </DropdownMenuItem>
+          )
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** Collapsed: a 44 px icon rail, one icon per section (S2, S3). */
+function RailSidebar({ activeUrl }: { activeUrl: string | null }) {
+  const { toggleSidebar } = useSidebar()
+  const user = useAuthStore((state) => state.auth.user)
+  return (
+    <nav aria-label='Main' className='flex h-full min-h-0 flex-col items-center gap-0.5 pt-2.5 pb-1'>
+      <Link to='/' activeOptions={{ exact: true }} aria-label='LakeSpace home' className={cn('flex h-7 w-8 items-center justify-center rounded-md', focusRing)}>
+        <Logo />
+      </Link>
+      <RailTip label='Expand sidebar'>
+        <button type='button' onClick={toggleSidebar} aria-label='Expand sidebar' className={railItemClass}>
+          <PanelLeftOpen aria-hidden='true' />
+        </button>
+      </RailTip>
+      <div className='h-2 shrink-0' />
+      {sidebarData.top.map((item) => (
+        <RailLink key={String(item.url)} item={item} active={String(item.url) === activeUrl} />
+      ))}
+      <div aria-hidden='true' className='my-1 h-px w-5 shrink-0 bg-input' />
+      {sidebarData.sections.map((section) => (
+        <RailSection key={section.key} section={section} activeUrl={activeUrl} />
+      ))}
+      <div className='flex-1' />
+      {sidebarData.bottom.map((item) => (
+        <RailLink key={String(item.url)} item={item} active={String(item.url) === activeUrl} />
+      ))}
+      <div className='h-1.5 shrink-0' />
+      <NavUser user={user} />
+    </nav>
+  )
+}
 
 export function AppSidebar() {
-  const { collapsible, variant } = useLayout();
-  const user = useAuthStore((state) => state.auth.user);
-
+  const { state, isMobile } = useSidebar()
+  const href = useLocation({ select: (location) => location.href })
+  const active = activeNavLink(href)
+  const activeUrl = active ? String(active.link.url) : null
   return (
-    <Sidebar material="navigation" collapsible={collapsible} variant={variant}>
-      <SidebarHeader>
-        <AppTitle />
-      </SidebarHeader>
-      <SidebarContent>
-        {sidebarData.navGroups.map((props, index) => (
-          <Fragment key={props.title}>
-            {index > 0 && (
-              <SidebarSeparator className="hidden w-8 self-center bg-sidebar-border group-data-[collapsible=icon]:block" />
-            )}
-            <NavGroup {...props} />
-          </Fragment>
-        ))}
-      </SidebarContent>
-      <SidebarFooter>
-        <NavUser user={user} />
-      </SidebarFooter>
-      <SidebarRail />
+    <Sidebar collapsible='icon' className='py-2 ps-2'>
+      {state === 'collapsed' && !isMobile ? (
+        <RailSidebar activeUrl={activeUrl} />
+      ) : (
+        <ExpandedSidebar activeUrl={activeUrl} activeSection={active?.section?.key ?? null} />
+      )}
     </Sidebar>
-  );
+  )
 }

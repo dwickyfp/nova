@@ -6,7 +6,7 @@ description: Open a SQL file in Workspaces, choose a database, run one or many s
 ## What it is
 
 **Workspaces** is where you write and run SQL. Each SQL file you open becomes a
-**tab** with an editor on top and a results panel below. Nova saves your files
+**tab** with an editor on top and a results panel below. LakeSpace saves your files
 for you, so you can close the browser and come back later.
 
 A few words used on this page:
@@ -15,7 +15,7 @@ A few words used on this page:
 | --- | --- |
 | SQL file (worksheet) | A saved text file of SQL statements, shown as a tab. |
 | Statement | One SQL command, such as one `SELECT`. Statements are separated by `;`. |
-| Database | A container for tables. In Nova a schema is the same thing as a database. |
+| Database | A container for tables. In LakeSpace a schema is the same thing as a database. |
 | Active role | The role your queries run under. It decides which data you can see. |
 
 ## Before you start
@@ -27,34 +27,46 @@ A few words used on this page:
 
 ## Open or create a SQL file
 
-1. In the left menu, under **Data Management**, click **Workspaces**.
-2. In the file panel on the left, make sure the **Workspaces** tab is selected.
-   Your files are listed under **Personal Workspace**.
-3. Click **SQL file** to create a new file. To create a **Notebook**, a
-   **Folder**, or a **Shared workspace** instead, click the arrow next to
-   **SQL file** and pick from the menu.
+1. In the sidebar, under **Develop**, click **Workspaces**.
+2. The panel on the left has two sections: **Workspace files** on top and
+   **Database explorer** below. Your own files are in **My workspace**. To see
+   a workspace someone shared with you, click the workspace name at the top of
+   the panel and pick it from the list.
+3. Click **Add new** and choose **SQL file**, **Notebook**, or **Folder**. The
+   menu shows where the new item goes, for example **In My workspace / reports**.
 4. Click any file in the list to open it as a tab. The **+** button at the end
-   of the tab strip also creates a new SQL file.
+   of the tab strip (**New file**) also creates a new SQL file. Type in
+   **Search files** to filter the list.
 
 To rename, move, or delete a file or folder, right-click it in the file panel
-(or click its **...** button) and choose **Rename**, **Move to...**, or
-**Delete**. A file's menu also has **Download**, which saves the file to your
-computer under its own name. Use it for files that do not open as a tab, such
-as Excel workbooks from a scheduled dashboard export. A tab's own menu (the
-three dots on the tab) has **Rename**, **Download SQL**, and **Close**.
+(or click its **...** button) and choose **Rename**, **Move**, or **Delete**.
+A file's menu also has **Download**, which saves the file to your computer
+under its own name. Use it for files that do not open as a tab, such as Excel
+workbooks from a scheduled dashboard export.
 
-> **Tip:** On a narrow screen the file panel folds away. Click the arrow button
-> at the top of the panel (**Expand file panel**) to open it again.
+Each tab has its own menus:
+
+- The three dots on a tab open **Rename file**. Type the new name and press
+  **Enter**; the extension stays as it was, and links to the file still work.
+  **F2** on a selected tab does the same.
+- Right-click a tab for **Rename**, **Copy link**, **Download SQL**, **Close**,
+  **Close other tabs**, **Close tabs to the right**, **Close saved tabs**, and
+  **Close all tabs**.
+
+> **Tip:** On a narrow screen the panel folds away. Click **Expand file panel**
+> at the start of the tab strip, or the panel button at the bottom left of the
+> editor, to open it again.
 
 ## Choose your role and database
 
-- The **active role** is shown at the top right of the editor, next to a
-  person icon. It is read-only here: change it from your account menu at the
-  bottom left (**Switch Role**), or run `USE ROLE` in the worksheet (see below).
-  The role applies to your whole session, in every tab.
-- Use the **Databases** and **Schemas** pickers next to the role to choose
-  where unqualified table names are looked up. Each tab remembers its own
-  database.
+- The **active role** is the pill at the right of the editor toolbar. Click
+  it to switch to another of your roles, or run `USE ROLE` in the worksheet
+  (see below). The role applies to your whole session, in every tab.
+- The database picker next to the role shows `catalog.database`. Click it,
+  pick a catalog on the left and a database on the right to choose where
+  unqualified table names are looked up. **Search catalogs and databases**
+  filters both lists, and only databases your role can read are listed. Each
+  tab remembers its own database.
 - Running `USE <database>` in a tab changes that tab's database too.
 
 ```sql
@@ -73,26 +85,26 @@ You can always name a table in full instead, as `database.table`, or
 ## Run SQL
 
 1. Type or paste SQL in the editor.
-2. Click **Run** (or press **Ctrl+Enter**, **Cmd+Enter** on a Mac). Nova runs
+2. Click **Run** (or press **Ctrl+Enter**, **Cmd+Enter** on a Mac). LakeSpace runs
    the statement under your cursor, or the text you have selected.
 3. To run every statement in the file from top to bottom, click the arrow next
-   to **Run** and choose **Run all** (**Shift+Cmd+Enter**). Run all stops at
-   the first statement that fails.
-4. While a query runs, the button changes to **Cancel** with a timer. Click it
-   to stop waiting.
+   to **Run** (**More ways to run**) and choose **Run all**
+   (**Shift+Cmd+Enter**). Run all stops at the first statement that fails.
+4. While a query runs, the button changes to **Cancel**. Click it to stop
+   waiting.
 
 When you run several statements, the results panel shows a small tab for each
 one (**Result 1**, **Result 2**, ...). A failed statement has a warning icon.
 
 ## Read the results
 
-The results panel has three tabs:
+Below the editor are the results panel and the **Query history** panel.
 
-| Tab | What it shows |
+| Where | What it shows |
 | --- | --- |
-| **Results** | The rows returned, with the total row count and time. Click a column header to sort. Right-click a cell to copy it. **Export** downloads the results as an Excel file. |
-| **History** | Queries you ran, newest first. **Current file** shows this file's queries; **All files** shows the queries you ran from any of your SQL files. A statement you did not confirm is marked **NOT RUN**. Each entry can be copied (**Copy SQL**) or run again (**Re-run query**). |
-| **Chart** | A quick chart of the current result. |
+| **Results** | The rows returned, with the row count and time. **Table** and **Chart** switch between the rows and a quick chart. Each column header shows the column's type and, under it, the range of its values. Click a header to sort, or open its **...** menu for **Sort ascending**, **Sort descending**, **Copy column**, and **Copy name**. Right-click a cell to copy it. **Download results** saves the rows as an Excel file. |
+| **Query details** | The last run: its status, the role it ran as, the database, the statement as it ran, the rows returned, the time and the run ID. **Copy run ID** copies the ID; **Ask Astro why** asks the assistant about the run. |
+| **Query history** | Queries you ran, newest first. **This file** shows this file's queries; **All files** shows the queries you ran from any of your SQL files. A dot shows whether each one succeeded. Click a query to load it into the editor; **Copy SQL** copies it and **Re-run query** runs it again. |
 
 The worksheet returns at most **500 rows** per statement. When a query returns
 more, a note above the table says so. Add a `WHERE` filter or a `LIMIT`, or
@@ -102,12 +114,15 @@ Statements that change data, such as `INSERT`, show
 `Query completed. Affected rows: N` instead of a table.
 
 When a query fails, the error is shown in the results panel. **Explain** and
-**Fix with Neva** ask the assistant to explain the error or suggest a fix.
+**Ask Astro to fix** ask the assistant to explain the error or suggest a fix.
+**Ask Astro about this query** in the editor toolbar sends the selected SQL, or
+the whole file, to the assistant. Right-click in the editor and choose
+**Attach to Astro** to do the same from the editor.
 
-### When Neva asks for approval
+### When Astro asks for approval
 
-Neva runs read-only queries without asking. It reads only what your active
-role may read. Statements that would change data are never run from a Neva
+Astro runs read-only queries without asking. It reads only what your active
+role may read. Statements that would change data are never run from a Astro
 question.
 
 An action that changes something, such as switching your role or changing a
@@ -115,12 +130,12 @@ file, shows an approval card first. **Allow** takes that one action and
 **Deny** skips it. Each approval covers one action: the next action asks
 again, and an approval does not carry over to a new login.
 
-Agents in Nova Studio work differently: they act without asking. See
+Agents in LakeStudio work differently: they act without asking. See
 [Ask a question](/docs/studio/ask-questions#what-the-agent-does-on-its-own).
 
 ## See a query plan
 
-Put `EXPLAIN` in front of a query to see how Nova will run it. The plan
+Put `EXPLAIN` in front of a query to see how LakeSpace will run it. The plan
 appears in the **Results** tab with an **Explain** label.
 
 ```sql
@@ -134,17 +149,19 @@ reports what actually happened.
 
 ## Format and version history
 
-- **Format SQL** (the braces icon, or **Ctrl+Shift+F**, **Cmd+Shift+F** on a
-  Mac) tidies the layout of the SQL in the editor.
-- **Version history** (the clock icon) lists earlier saved versions of the
-  file. Click a version to read it.
+- **Format SQL** (the wand icon in the editor toolbar, or **Ctrl+Shift+F**,
+  **Cmd+Shift+F** on a Mac) tidies the layout of the SQL in the editor.
+- **Version history**, in the **File menu** (the **...** at the right of the
+  editor toolbar), lists earlier saved versions of the file. Click a version
+  to read it. The same menu has **Format SQL**, **Toggle comment**,
+  **Find and replace**, **Copy link**, and **Download .sql**.
 
 Files are saved automatically a moment after you stop typing, and again each
 time you run a query.
 
 ## Confirm statements that change or delete data
 
-Before a statement that can change or remove existing data runs, Nova asks
+Before a statement that can change or remove existing data runs, LakeSpace asks
 you to confirm. A dialog titled **Run destructive query?** appears. Click
 **Run query** to go ahead or **Cancel** to run nothing.
 
@@ -154,7 +171,7 @@ changes `ALTER TABLE ... TRUNCATE PARTITION`, `ALTER TABLE ... REPLACE PARTITION
 and `ALTER TABLE ... SWAP WITH`. Adding data with `INSERT` or creating objects
 does not ask.
 
-When you run a script, Nova checks the whole script first. If any statement
+When you run a script, LakeSpace checks the whole script first. If any statement
 needs confirmation, nothing runs until you confirm.
 
 > **Note:** **Run all** sends statements one at a time. When it reaches a
@@ -186,7 +203,7 @@ settings and user variables you set in a SQL file stay in effect for later runs
 of that same file, until you clear them, switch role, or sign out.
 
 When a run contains `SET`, `SET @variable`, `BEGIN`, `COMMIT` or `ROLLBACK`, or
-the file already has settings kept from an earlier run, Nova runs every
+the file already has settings kept from an earlier run, LakeSpace runs every
 statement of that run on one connection, as you and with your active role.
 Other runs work as before.
 
@@ -235,7 +252,7 @@ SELECT /*+ SET_VAR(query_timeout = 600) */ COUNT(*) FROM information_schema.tabl
 
 ### Clear a setting
 
-Set it back to `DEFAULT`. Nova stops applying it to later runs.
+Set it back to `DEFAULT`. LakeSpace stops applying it to later runs.
 
 ```sql
 SET time_zone = DEFAULT;
@@ -272,7 +289,7 @@ top_level  person_fields
 1          3
 ```
 
-The value can also come from a query or an expression. Nova keeps the value
+The value can also come from a query or an expression. LakeSpace keeps the value
 the variable had at the end of the run, not the query, so a later run does not
 run the query again:
 
@@ -337,11 +354,11 @@ INSERT INTO note_log VALUES (1, 'added two');
 COMMIT;
 ```
 
-- If a run ends with the transaction still open, Nova rolls it back and the
+- If a run ends with the transaction still open, LakeSpace rolls it back and the
   last result says `The run ended with a transaction still open, so Nova rolled
   it back and kept none of its changes. End the transaction with COMMIT in the
   same run to keep them.`
-- If a statement inside the transaction fails, the run stops there and Nova
+- If a statement inside the transaction fails, the run stops there and LakeSpace
   rolls the transaction back. The failed result adds `A statement failed inside
   a transaction, so Nova rolled the transaction back and kept none of its
   changes.`
@@ -369,14 +386,15 @@ now(1)  2026-11-16T21:25:38.500000
 ```
 
 `SHOW PROCESSLIST\G` and `SHOW CREATE TABLE <table>\G` work the same way.
-Nova removes `\G` before it runs the statement; a `\G` inside quotes, such as
+LakeSpace removes `\G` before it runs the statement; a `\G` inside quotes, such as
 `SELECT 'a\Gb'`, is left alone. Paging and right-click copy work as in the
 normal table; sorting by column is only in the normal table.
 
 ## Share files with your team
 
-Click the arrow next to **SQL file** and choose **Shared workspace** to create
-a workspace other people can see. Right-click it and choose **Share with
+Click the workspace name at the top of the panel and choose **Create
+workspace** to create a workspace other people can see. With that workspace
+selected, open the **...** menu of **Workspace files** and choose **Share with
 roles...** to pick which roles may **view** or **edit** its files. Sharing
 shares the files only: when someone runs a query, it runs with their own role
 and permissions.
@@ -390,7 +408,7 @@ and permissions.
 | `Invalid SQL: 1:13 Unexpected or missing SQL token ...` | A syntax error. The numbers are the line and column. In a script, nothing runs until every statement is valid. |
 | `The run ended with a transaction still open, so Nova rolled it back ...` | Add `COMMIT` (or `ROLLBACK`) at the end of the same run. |
 | `The remembered setting <name> could not be applied again and was cleared.` | A setting kept from an earlier run is no longer accepted by the engine. Set it again if you still need it. |
-| `This file's stored contents do not match what was saved, so it was not opened. ...` | Nova checks every file and saved version against what was saved. The stored copy was changed or damaged outside Nova, so it is not shown. Ask an administrator to restore it. Other versions of the file may still open. |
+| `This file's stored contents do not match what was saved, so it was not opened. ...` | LakeSpace checks every file and saved version against what was saved. The stored copy was changed or damaged outside LakeSpace, so it is not shown. Ask an administrator to restore it. Other versions of the file may still open. |
 
 - Some statements are always refused, for example dropping the `root` user or
   changing the protected `ACCOUNTADMIN` role. Writing query results to files

@@ -12,8 +12,10 @@ a concept to a calculation in a published Semantic View.
 
 ## Find a definition
 
-1. Open **AI & ML → Business Ontology**.
-2. Select **Concepts** and find the business term.
+1. Open **Semantics → Business Ontology**.
+2. Select **Concepts** and find the business term. Each row shows the concept's
+   name, label and kind, any other names, its unit and whether it is
+   **Approved** or **Deprecated**.
 3. Open its name to read the definition, **Unit**, **Other names**,
    **Classification**, and **Version**.
 4. Review **Computed by** for its metric bindings and **Related concepts** for
@@ -22,6 +24,13 @@ a concept to a calculation in a published Semantic View.
 
 Different names may describe the same concept. Check the definition and unit
 before treating two similarly named measures as interchangeable.
+
+## Propose a concept
+
+Click **New concept** in the page header, or **Propose a concept** on the
+**Concepts** tab. Fill in the domain, name, label and definition, then click
+**Send for review**. A steward of that domain approves or rejects the proposal
+before it can reach a release.
 
 ## Review ownership and proposed changes
 
@@ -47,9 +56,12 @@ readable source and a published calculation.
 
 ## See what Studio uses
 
-Open **Releases** and inspect **In use by Studio**. Release history distinguishes
-prepared changes from the definitions selected for use. **Export as OSI** is
-available on this page for exporting the ontology.
+Open **Releases**. The top line names the release Studio uses and when it was
+published. Prepared releases appear below it as drafts marked **Not published**
+(or **Blocked** when a check fails), each with its note, counts and check results
+and a **Publish** button. The published list marks the current release **Live**;
+**Roll back** on an earlier release makes it the one Studio uses again.
+**Export as OSI** is available on this page for exporting the ontology.
 
 ## Limits
 

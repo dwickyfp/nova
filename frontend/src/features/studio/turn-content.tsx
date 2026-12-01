@@ -100,7 +100,7 @@ export function TurnContent({
         selected={selectedContentId === "answer"}
         onSelect={onSelectContent ? () => onSelectContent(null) : undefined}
       >
-        <div className="nova-chat-item min-w-0 max-w-3xl text-sm">
+        <div className="nova-chat-item min-w-0 max-w-3xl type-body-prose">
           <Markdown offline runContext={runContext}>
             {turn.answer}
           </Markdown>
@@ -113,8 +113,8 @@ export function TurnContent({
     <div className="flex flex-col gap-3" data-testid="ordered-response">
       {ordered.map((item, itemIndex) => folded(item) ? (
         item.id === sourceTables[0]?.id ? (
-          <details key={item.id} className="min-w-0 text-sm">
-            <summary className="w-fit cursor-pointer rounded-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <details key={item.id} className="min-w-0 type-caption">
+            <summary className="w-fit cursor-pointer rounded-sm py-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               Source data ({sourceTables.length} {sourceTables.length === 1 ? "table" : "tables"})
             </summary>
             <div className="mt-3 flex flex-col gap-3">
@@ -143,7 +143,7 @@ export function TurnContent({
           }
         >
           {item.type === "text" ? (
-            <div className="nova-chat-item min-w-0 max-w-3xl text-sm">
+            <div className="nova-chat-item min-w-0 max-w-3xl type-body-prose">
               <StreamingMarkdown
                 text={item.text}
                 animate={running}
@@ -160,8 +160,8 @@ export function TurnContent({
             <DashboardArtifactCard block={item.block} />
           ) : item.type === "ui" ? (
             item.tooLarge ? (
-              <div className="text-sm">
-                <p role="status" className="mb-2 text-muted-foreground">
+              <div className="type-body-prose">
+                <p role="status" className="mb-2 type-body text-muted-foreground">
                   This interactive answer is too large to show. Here is the written answer.
                 </p>
                 <Markdown offline>{item.block.fallback}</Markdown>
@@ -196,8 +196,8 @@ export function TurnContent({
 /** The answer was sent after its figures were checked against the turn's results. */
 function VerifiedNote({ state }: { state: "verified" | "adjusted" }) {
   return (
-    <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="answer-verified">
-      <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />
+    <p className="mt-2 flex items-center gap-1.5 type-caption text-muted-foreground" data-testid="answer-verified">
+      <ShieldCheck aria-hidden="true" className="size-3.25 shrink-0 text-success-strong" />
       {state === "verified"
         ? "Figures checked against the results"
         : "Figures checked against the results; unsupported ones were left out"}

@@ -8,6 +8,22 @@ import { AssistantDock } from "./assistant-dock";
 
 const GRANT_PROMPT = "Grant SELECT on NOVA_SALES.fact_sales to ACCOUNTADMIN";
 
+/** Mirrors the top bar's "Astro" control (components/layout/top-bar.tsx). */
+function AstroToggle() {
+  const { open, toggle } = useAssistant();
+  return (
+    <button
+      type="button"
+      aria-label="Ask Astro"
+      aria-expanded={open}
+      aria-controls="assistant-panel"
+      onClick={toggle}
+    >
+      Astro
+    </button>
+  );
+}
+
 function GrantLaunch() {
   const { newChatAndSend } = useAssistant();
   return (
@@ -75,6 +91,7 @@ function LayoutHarness({ route }: { route: string }) {
   return (
     <div className="flex h-svh">
       <div data-testid="route">{route}</div>
+      <AstroToggle />
       <GrantLaunch />
       <AssistantDock />
     </div>
@@ -115,9 +132,13 @@ describe("AssistantDock", () => {
         .element(getByRole("button", { name: "Close assistant" }))
         .toBeInTheDocument();
       await expect
-        .element(getByPlaceholder("Ask a question or describe a query"))
+        .element(getByPlaceholder("Ask about this page, your data or SQL"))
         .toHaveValue("");
-      await expect.element(getByText(GRANT_PROMPT)).toBeInTheDocument();
+      // The request is sent as the first message, which also titles the chat.
+      await expect
+        .element(getByRole("heading", { name: GRANT_PROMPT }))
+        .toBeInTheDocument();
+      await expect.element(getByText(GRANT_PROMPT).last()).toBeInTheDocument();
     } finally {
       await page.viewport(375, 800);
     }
@@ -131,7 +152,7 @@ describe("AssistantDock", () => {
       );
 
       await expect
-        .element(getByRole("button", { name: "Ask Neva" }))
+        .element(getByRole("button", { name: "Ask Astro" }))
         .toBeInTheDocument();
       await expect
         .poll(() =>
@@ -151,7 +172,7 @@ describe("AssistantDock", () => {
       );
 
       await expect
-        .element(getByRole("button", { name: "Ask Neva" }))
+        .element(getByRole("button", { name: "Ask Astro" }))
         .toBeInTheDocument();
       expect(
         container.querySelector("#assistant-panel")?.hasAttribute("inert"),
@@ -161,14 +182,14 @@ describe("AssistantDock", () => {
     }
   });
 
-  it("opens from the FAB and closes from the header control", async () => {
+  it("opens from the Astro control and closes from the header control", async () => {
     await page.viewport(1440, 900);
     try {
       const { getByRole, container } = await renderLayout(
         makeTree({ assistant_collapsed: true }),
       );
 
-      await getByRole("button", { name: "Ask Neva" }).click();
+      await getByRole("button", { name: "Ask Astro" }).click();
       await expect
         .element(getByRole("button", { name: "Close assistant" }))
         .toBeInTheDocument();
@@ -178,7 +199,7 @@ describe("AssistantDock", () => {
 
       await getByRole("button", { name: "Close assistant" }).click();
       await expect
-        .element(getByRole("button", { name: "Ask Neva" }))
+        .element(getByRole("button", { name: "Ask Astro" }))
         .toBeInTheDocument();
       expect(
         container.querySelector("#assistant-panel")?.hasAttribute("inert"),
@@ -203,7 +224,7 @@ describe("AssistantDock", () => {
         </QueryClientProvider>,
       );
 
-      await getByRole("button", { name: "Ask Neva" }).click();
+      await getByRole("button", { name: "Ask Astro" }).click();
       await expect
         .element(getByRole("button", { name: "Close assistant" }))
         .toBeInTheDocument();
@@ -243,34 +264,25 @@ describe("AssistantDock", () => {
     }
   });
 
-  it("hides the floating FAB once the panel is open", async () => {
+  it("has no floating toggle and reflects the open state on the Astro control", async () => {
     await page.viewport(1440, 900);
     try {
-      // The browser test runner does not load the Tailwind stylesheet, so the
-      // measured geometry is the UA default. Assert the position contract here;
-      // the live click-through measures the real boxes.
       const { getByRole, container } = await renderLayout(
         makeTree({ assistant_collapsed: true }),
       );
 
-      // The toggle anchors to the right edge through a wrapper whose `bottom`
-      // is inline (the draggable offset), so the position contract is the
-      // wrapper's style rather than a `bottom-4` class.
-      const closed = getByRole("button", { name: "Ask Neva" }).element();
-      const anchor = closed.closest("div[style]") as HTMLElement | null;
-      // `bottom-4` (1rem) plus the resting offset, which centres the toggle
-      // three quarters of the way down a 900px window (189px).
-      expect(anchor?.style.bottom).toContain("1rem");
-      expect(anchor?.style.bottom).toContain("189px");
+      const toggle = getByRole("button", { name: "Ask Astro" });
+      await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect.element(toggle).toHaveAttribute("aria-controls", "assistant-panel");
 
-      await getByRole("button", { name: "Ask Neva" }).click();
-      // Closing lives in the header; no FAB floats over it.
-      await expect
-        .poll(
-          () =>
-            container.querySelectorAll('button[aria-label="Ask Neva"]').length,
-        )
-        .toBe(0);
+      await toggle.click();
+      await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+      // The panel opens as a column of the content surface; the only open
+      // control is the top bar's, so nothing floats over the page.
+      expect(
+        container.querySelectorAll('button[aria-controls="assistant-panel"]').length,
+      ).toBe(1);
+      expect(container.querySelector("#assistant-panel [class*='fixed']")).toBeNull();
       await expect
         .element(getByRole("button", { name: "Close assistant" }))
         .toBeInTheDocument();
@@ -286,9 +298,9 @@ describe("AssistantDock", () => {
         makeTree({ assistant_collapsed: false }),
         "database-explorer",
       );
-      await wide.getByRole("button", { name: "Ask Neva" }).click();
+      await wide.getByRole("button", { name: "Ask Astro" }).click();
       await expect
-        .element(wide.getByRole("complementary", { name: "Neva" }))
+        .element(wide.getByRole("complementary", { name: "Astro" }))
         .toBeInTheDocument();
       await expect
         .element(wide.getByRole("button", { name: "Close assistant" }))
@@ -301,9 +313,9 @@ describe("AssistantDock", () => {
         "database-explorer",
       );
       await expect.element(narrow.getByRole("dialog")).not.toBeInTheDocument();
-      await narrow.getByRole("button", { name: "Ask Neva" }).click();
+      await narrow.getByRole("button", { name: "Ask Astro" }).click();
       // Below lg the panel is a Sheet overlay with its own close control; the
-      // FAB is the trigger that opened it and is inert behind the overlay.
+      // top bar control that opened it is inert behind the overlay.
       const dialog = narrow.getByRole("dialog");
       await expect.element(dialog).toBeInTheDocument();
       await expect

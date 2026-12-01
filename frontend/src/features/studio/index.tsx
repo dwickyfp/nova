@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -17,7 +17,9 @@ import { NewspaperPage } from "./news/newspaper-page";
 import { CREATE_SKILL_COMMAND, SKILL_AUTHOR_ID } from "./skill-document";
 import { pickDefaultAgent, rememberLastAgent } from "./default-agent";
 import { DatavizWorkspace } from "./dataviz/dataviz-workspace";
-import { StudioTabSwitch, StudioTabs, type StudioTab } from "./studio-tabs";
+import { StudioTabSwitch, type StudioTab } from "./studio-tabs";
+import { StudioTopBar } from "./studio-top-bar";
+import { CAPABILITY_LABEL, type CapabilityTab } from "./capability-tabs";
 
 export function StudioApp() {
   return <StudioAppContent />;
@@ -210,6 +212,39 @@ function StudioAppContent() {
     });
   };
 
+  // Capabilities' tab lives here so the breadcrumb names it and the account
+  // menu's Memory shortcut can open it.
+  const [capabilityTab, setCapabilityTab] = useState<CapabilityTab>("skills");
+  const openMemory = () => {
+    setCapabilityTab("memory");
+    setMobileSidebarOpen(false);
+    navigate({
+      to: "/studio",
+      search: { agent: agentId ?? undefined, thread: activeThreadId ?? undefined, view: "capabilities" },
+      replace: true,
+    });
+  };
+
+  // The sidebar's New chat shortcut (⌘K, Ctrl K elsewhere). LakeStudio has no
+  // search of its own, so the key is free here.
+  const startNewChatRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "k" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      startNewChatRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
+    startNewChatRef.current = () => {
+      if (tab !== "agent") selectTab("agent");
+      void startNewChat();
+    };
+  });
+
   const removeThread = useMutation({
     mutationFn: (threadId: string) => {
       const owner = threadAgentId(threadId);
@@ -256,9 +291,23 @@ function StudioAppContent() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const refreshIdentity = () =>
+    queryClient.invalidateQueries({ queryKey: ["studio", "settings"] });
+  const activeThread = threads.find((thread) => thread.thread_id === activeThreadId);
+  const crumbs =
+    tab === "dataviz"
+      ? ["Dataviz"]
+      : view === "chat"
+        ? [activeThread?.title || "New chat"]
+        : view === "news"
+          ? ["News"]
+          : view === "capabilities"
+            ? ["Capabilities", CAPABILITY_LABEL[capabilityTab]]
+            : ["Dashboards"];
+
   return (
     <div
-      className="relative flex h-dvh w-full overflow-hidden bg-background text-foreground"
+      className="relative flex h-dvh w-full gap-2 overflow-hidden bg-background p-2 text-foreground max-md:gap-0 max-md:p-0"
       onKeyDown={(event) => {
         if (event.key === "Escape") setMobileSidebarOpen(false);
       }}
@@ -266,16 +315,18 @@ function StudioAppContent() {
       {isMobile && mobileSidebarOpen ? (
         <button
           aria-label="Close navigation"
-          className="absolute inset-0 z-30 bg-background/80"
+          className="absolute inset-0 z-30 bg-foreground/20"
           onClick={() => setMobileSidebarOpen(false)}
         />
       ) : null}
       <div
         data-mobile-navigation={isMobile && mobileSidebarOpen}
         className={
-          isMobile && mobileSidebarOpen
-            ? "absolute inset-y-0 left-0 z-40"
-            : "shrink-0"
+          isMobile
+            ? mobileSidebarOpen
+              ? "absolute inset-y-0 start-0 z-40 flex"
+              : "hidden"
+            : "flex shrink-0"
         }
       >
         <StudioSidebar
@@ -294,7 +345,7 @@ function StudioAppContent() {
             });
           }}
           threads={threads}
-          activeThreadId={activeThreadId}
+          activeThreadId={view === "chat" && tab === "agent" ? activeThreadId : null}
           onOpenThread={selectThread}
           onNewChat={startNewChat}
           onDeleteThread={(threadId) => removeThread.mutate(threadId)}
@@ -311,36 +362,44 @@ function StudioAppContent() {
           onToggle={toggleSidebar}
           footer={
             <StudioAccountMenu
-              identity={settingsQuery.data?.identity}
-              memoryAgentId={agent && agent.agent_id !== SKILL_AUTHOR_ID ? agent.agent_id : null}
-              onIdentityChange={() =>
-                queryClient.invalidateQueries({
-                  queryKey: ["studio", "settings"],
-                })
-              }
+              identity={identity}
+              displayName={settingsQuery.data?.preferences.preferred_name}
+              onIdentityChange={refreshIdentity}
+              onOpenMemory={openMemory}
               collapsed={!visibleSidebarOpen}
             />
           }
         />
       </div>
 
-      <main aria-label={tab === "dataviz" ? "Nova Studio Dataviz" : view === "chat" ? "Nova Studio chat" : view} className="@container/studio shell-pane relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-        {/* On Dataviz the switch sits in the workspace's own band (DatavizWorkspace). */}
-        {tab === "agent" ? <StudioTabs tab={tab} onSelect={selectTab} reserveRow={view !== "chat"} /> : null}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <StudioTopBar
+          crumbs={crumbs}
+          identity={identity}
+          onIdentityChange={refreshIdentity}
+          onOpenMenu={isMobile ? () => setMobileSidebarOpen(true) : undefined}
+        >
+          <StudioTabSwitch tab={tab} onSelect={selectTab} />
+        </StudioTopBar>
+      <main
+        aria-label={tab === "dataviz" ? "LakeStudio Dataviz" : view === "chat" ? "LakeStudio chat" : view}
+        data-slot="content-surface"
+        className="@container/studio relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-shell bg-surface shadow-(--shadow-surface) max-md:rounded-none max-md:border-x-0 max-md:border-b-0"
+      >
         {needsRole ? (
-          <div role="status" className="mt-14 flex shrink-0 flex-wrap items-center justify-center gap-x-2 gap-y-1 border-b border-border px-4 py-2 text-xs text-muted-foreground">
+          <div role="status" className="flex shrink-0 flex-wrap items-center justify-center gap-x-2 gap-y-1 border-b border-divider px-4 py-2 type-caption text-muted-foreground">
             <span>Choose a role to see your data and conversations.</span>
             {roleChoices.slice(0, 4).map((role) => (
-              <Button key={role} type="button" variant="link" size="sm" className="h-auto px-0 text-xs" onClick={() => void chooseRole(role)}>
+              <Button key={role} type="button" variant="link" size="sm" className="h-auto px-0 type-caption" onClick={() => void chooseRole(role)}>
                 {role}
               </Button>
             ))}
             {roleChoices.length > 4 ? <span>More roles are in the account menu.</span> : null}
           </div>
         ) : agentsQuery.isError ? (
-          <div role="status" className="mt-14 flex shrink-0 flex-wrap items-center justify-center gap-x-2 border-b border-border px-4 py-2 text-xs text-muted-foreground">
+          <div role="status" className="flex shrink-0 flex-wrap items-center justify-center gap-x-2 border-b border-divider px-4 py-2 type-caption text-muted-foreground">
             <span>Your agents could not load.</span>
-            <Button type="button" variant="link" size="sm" className="h-auto px-0 text-xs" onClick={() => void agentsQuery.refetch()}>
+            <Button type="button" variant="link" size="sm" className="h-auto px-0 type-caption" onClick={() => void agentsQuery.refetch()}>
               Retry
             </Button>
           </div>
@@ -364,7 +423,6 @@ function StudioAppContent() {
                 settingsQuery.data?.identity.username
               }
               visible={tab === "dataviz"}
-              tabs={<StudioTabSwitch tab={tab} onSelect={selectTab} />}
             />
           </div>
         ) : null}
@@ -399,6 +457,8 @@ function StudioAppContent() {
             initialPrompt={initialPrompt}
             handoff={handoff}
             noAgents={agentsQuery.isSuccess && agents.length === 0}
+            recentChats={threads.slice(0, 3)}
+            onOpenThread={(id) => void selectThread(id)}
           />
         ) : view === "news" && !search.item && search.desk !== "alerts" ? (
           <NewspaperPage
@@ -431,6 +491,10 @@ function StudioAppContent() {
           <StudioArtifacts onSelectAgent={selectAgent} />
         ) : (
           <StudioCapabilities
+            tab={capabilityTab}
+            onTabChange={setCapabilityTab}
+            memoryAgentId={agent && agent.agent_id !== SKILL_AUTHOR_ID ? agent.agent_id : null}
+            memoryAgentName={agent && agent.agent_id !== SKILL_AUTHOR_ID ? agent.name : null}
             onCreateWithChat={() => {
               if (!createSkillChat.isPending) createSkillChat.mutate();
             }}
@@ -439,6 +503,7 @@ function StudioAppContent() {
         )}
         </div>
       </main>
+      </div>
     </div>
   );
 }

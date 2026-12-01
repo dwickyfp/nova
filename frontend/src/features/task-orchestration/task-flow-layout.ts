@@ -3,15 +3,19 @@ import {
   type Edge,
   type Node,
   type Rect,
+  type BuiltInEdge,
 } from "@xyflow/react";
 import type { GraphEdge, GraphNode, ScheduleKind, TaskRunState } from "./api";
 import { formatSchedule, type ToneName } from "./presentation";
 
-/** Dagre-free layered layout: parent ranks left, child ranks right. */
+/** Dagre-free layered layout: parent ranks above, child ranks below (frame 09). */
 
 export type TaskNodeData = {
   label: string;
   schedule: string;
+  /** What the step runs: "SQL", "3 statements", "Python". */
+  kind: string;
+  language: "sql" | "python";
   isFinalizer: boolean;
   lastState: TaskRunState | null;
   tone: ToneName;
@@ -20,10 +24,11 @@ export type TaskNodeData = {
 
 export type TaskFlowNode = Node<TaskNodeData, "task">;
 
-export const NODE_WIDTH = 200;
-export const NODE_HEIGHT = 74;
-const H_GAP = 72;
-const V_GAP = 32;
+export const NODE_WIDTH = 280;
+export const NODE_HEIGHT = 52;
+/** The connector between two ranks (frame 09: a 22 px link). */
+export const V_GAP = 22;
+export const H_GAP = 24;
 
 const DEFAULT_POSITION = { x: 0, y: 0 };
 
@@ -99,11 +104,11 @@ export function buildTaskFlow(
   for (const column of columns.values()) column.sort();
 
   const positionOf = new Map<string, { x: number; y: number }>();
-  for (const [rank, column] of columns) {
-    column.forEach((name, index) => {
+  for (const [rank, row] of columns) {
+    row.forEach((name, index) => {
       positionOf.set(name, {
-        x: rank * (NODE_WIDTH + H_GAP),
-        y: index * (NODE_HEIGHT + V_GAP),
+        x: (index - (row.length - 1) / 2) * (NODE_WIDTH + H_GAP),
+        y: rank * (NODE_HEIGHT + V_GAP),
       });
     });
   }
@@ -120,12 +125,14 @@ export function buildTaskFlow(
       ]
         .filter(Boolean)
         .join(" · "),
+      kind: bodyLabel(node) || "SQL",
+      language: node.language === "python" ? "python" : "sql",
       isFinalizer: node.is_finalizer,
       lastState: node.last_state,
       tone: taskNodeTone(node),
     },
-    sourcePosition: "LR" as never,
-    targetPosition: "LR" as never,
+    sourcePosition: "bottom" as never,
+    targetPosition: "top" as never,
   }));
 
   const flowEdges: Edge[] = [];
@@ -134,17 +141,21 @@ export function buildTaskFlow(
       positionOf.has(edge.parent_task) && positionOf.has(edge.child_task);
     if (!known) continue;
     const isFinalizer = edge.edge_kind === "finalize";
-    flowEdges.push({
+    const flowEdge: BuiltInEdge = {
       id: `${edge.parent_task}->${edge.child_task}:${edge.edge_kind}`,
       source: edge.parent_task,
       target: edge.child_task,
+      type: "smoothstep",
+      // The rows sit 22 px apart, so the bend must fit inside that gap.
+      pathOptions: { offset: 6, borderRadius: 6 },
       animated: false,
-      style: isFinalizer ? { strokeDasharray: "6 4" } : undefined,
-      label: isFinalizer ? "FINALIZE" : undefined,
-      labelStyle: { fontSize: 10 },
-      labelBgStyle: { fill: "transparent" },
-      labelBgPadding: [2, 4] as [number, number],
-    });
+      style: isFinalizer ? { strokeDasharray: "4 3" } : undefined,
+      label: isFinalizer ? "Finalize" : undefined,
+      labelStyle: { fontSize: 11 },
+      labelBgStyle: { fill: "var(--bg-subtle, transparent)" },
+      labelBgPadding: [4, 2] as [number, number],
+    };
+    flowEdges.push(flowEdge);
   }
 
   return { nodes: flowNodes, edges: flowEdges };

@@ -12,6 +12,8 @@ type EmptyStateProps = React.ComponentProps<'div'> & {
   variant?: 'default' | 'error'
 }
 
+// SPEC "Empty state": padding 24 16, gap 10, a 36 px r10 icon tile, a
+// Title/Section heading and a caption, then the action. No box around it.
 function EmptyState({
   icon: Icon,
   title,
@@ -27,37 +29,33 @@ function EmptyState({
       data-variant={variant}
       role={variant === 'error' ? 'alert' : undefined}
       className={cn(
-        'flex flex-col items-center justify-center rounded-lg border border-dashed px-6 py-10 text-center',
-        variant === 'error'
-          ? 'border-destructive/35 bg-destructive/5'
-          : 'border-border',
+        'flex flex-col items-center justify-center gap-2.5 px-4 py-6 text-center',
         className
       )}
       {...props}
     >
       {Icon ? (
-        <Icon
+        <span
           aria-hidden='true'
           className={cn(
-            'mb-3 size-5',
-            variant === 'error' ? 'text-destructive' : 'text-muted-foreground'
+            'flex size-9 shrink-0 items-center justify-center rounded-lg',
+            variant === 'error'
+              ? 'bg-status-danger-bg text-destructive'
+              : 'bg-muted text-ink-secondary'
           )}
-        />
+        >
+          <Icon className='size-[18px]' />
+        </span>
       ) : null}
-      <p
-        className={cn(
-          'text-sm font-medium',
-          variant === 'error' ? 'text-destructive' : 'text-foreground'
-        )}
-      >
-        {title}
-      </p>
-      {description ? (
-        <p className='mt-1 max-w-sm text-xs text-muted-foreground'>
-          {description}
-        </p>
-      ) : null}
-      {action ? <div className='mt-4'>{action}</div> : null}
+      <div className='flex max-w-[280px] flex-col items-center gap-0.5'>
+        <p className='type-title-section text-foreground'>{title}</p>
+        {description ? (
+          <p className='max-w-[260px] type-caption text-muted-foreground'>
+            {description}
+          </p>
+        ) : null}
+      </div>
+      {action ? <div className='flex items-center gap-2'>{action}</div> : null}
     </div>
   )
 }

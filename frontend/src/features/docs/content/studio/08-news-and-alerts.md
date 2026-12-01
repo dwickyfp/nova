@@ -1,6 +1,6 @@
 ---
 title: News and alerts
-description: Understand Studio's News page, who can see it, and where monitor alerts appear.
+description: Understand LakeStudio's News page, who can see it, and where monitor alerts appear.
 ---
 
 ## What it is
@@ -14,15 +14,16 @@ evidence and investigation behind them.
 ## Before you start
 
 News is a managerial page, so it is **off** for every user until an
-administrator switches it on for that user. The setting is per user, under
-**Users & Roles** in the Console. Ask your administrator if you need it.
+administrator switches it on for that user. The setting is per user: in the
+LakeSpace sidebar, under **Governance**, click **Users**, open the user, and
+turn on **Studio News**. Ask your administrator if you need it.
 
 News access never widens data access: it shows only changes in data your
 active role may read.
 
 ## Open News
 
-1. In Studio's left rail, click **News**.
+1. In LakeStudio's left sidebar, click **News**.
 2. If News is on for you, the latest edition opens. The refresh button at the
    top right reloads it.
 

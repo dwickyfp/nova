@@ -1,6 +1,6 @@
 ---
 title: Add, change, and delete rows
-description: Use INSERT, UPDATE, DELETE, MERGE INTO, and TRUNCATE, and understand when Nova asks you to confirm.
+description: Use INSERT, UPDATE, DELETE, MERGE INTO, and TRUNCATE, and understand when LakeSpace asks you to confirm.
 ---
 
 ## What it is
@@ -77,7 +77,7 @@ To load rows from a file, see
 UPDATE orders SET status = 'shipped' WHERE order_id = 101;
 ```
 
-Nova asks you to confirm, then reports `Affected rows: 1`.
+LakeSpace asks you to confirm, then reports `Affected rows: 1`.
 
 > **Warning:** Always include a `WHERE` clause. Without one, every row in the
 > table changes.

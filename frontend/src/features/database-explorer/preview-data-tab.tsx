@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { AlertCircle, RefreshCw, Table2 } from 'lucide-react'
+import { AlertCircle, FileCode, RefreshCw, Table2 } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import { api } from '@/lib/api-client'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -13,10 +14,13 @@ export function PreviewDataTab({
   catalog = 'default_catalog',
   database,
   table,
+  onOpenInEditor,
 }: {
   catalog?: string
   database: string
   table: string
+  /** Opens the preview statement in a SQL editor. */
+  onOpenInEditor?: (sql: string) => void
 }) {
   const [refetchKey, setRefetchKey] = useState(0)
 
@@ -42,6 +46,18 @@ export function PreviewDataTab({
       : null
 
   const rows = useMemo(() => result?.rows ?? [], [result])
+  // A column whose every value is a number is right-aligned.
+  const numeric = useMemo(
+    () =>
+      (result?.columns ?? []).map((_, index) =>
+        rows.length > 0 &&
+        rows.every((row) => {
+          const cell = row[index]
+          return cell === null || cell === undefined || typeof cell === 'number' || (typeof cell === 'string' && /^-?\d+(\.\d+)?$/.test(cell))
+        }),
+      ),
+    [result, rows],
+  )
 
   if (previewQuery.isLoading) {
     return <LoadingLines rows={6} />
@@ -78,32 +94,41 @@ export function PreviewDataTab({
   }
 
   return (
-    <div className='space-y-3'>
-      <div className='flex items-center justify-between gap-2 text-sm text-muted-foreground'>
-        <span>
+    <div className='flex flex-col gap-3'>
+      <div className='flex min-h-[26px] flex-wrap items-center gap-2 type-caption text-muted-foreground'>
+        <span className='me-auto'>
           Previewing the first {rows.length} of up to {PREVIEW_LIMIT} rows
           {result.elapsed_ms ? ` · ${formatElapsed(result.elapsed_ms)}` : ''}
         </span>
+        {onOpenInEditor ? (
+          <Button variant='outline' size='sm' onClick={() => onOpenInEditor(`${previewRequest(catalog, database, table).sql};`)}>
+            <FileCode />
+            Open in editor
+          </Button>
+        ) : null}
         <Button
           variant='ghost'
           size='sm'
-          className='h-8 gap-1.5 px-2 text-xs'
           onClick={() => setRefetchKey((key) => key + 1)}
           disabled={previewQuery.isFetching}
         >
-          <RefreshCw
-            className={`size-3.5 ${previewQuery.isFetching ? 'animate-spin' : ''}`}
-          />
+          <RefreshCw className={previewQuery.isFetching ? 'animate-spin' : undefined} />
           Refresh
         </Button>
       </div>
 
-      <div className='overflow-x-auto rounded-lg border border-border'>
-        <table className='w-full text-sm'>
-          <thead className='bg-muted'>
-            <tr className='border-b border-border text-left text-xs font-medium text-muted-foreground'>
+      <div className='overflow-x-auto rounded-xl border border-border'>
+        <table className='w-full'>
+          <thead className='bg-subtle'>
+            <tr className='border-b border-border text-left type-caption text-muted-foreground'>
+              <th className='h-[30px] w-10 px-2.5 text-right'>
+                <span className='sr-only'>Row</span>
+              </th>
               {result.columns.map((column, index) => (
-                <th key={`${column}-${index}`} className='px-4 py-3 whitespace-nowrap'>
+                <th
+                  key={`${column}-${index}`}
+                  className={cn('h-[30px] border-s border-divider px-2.5 whitespace-nowrap', numeric[index] && 'text-right')}
+                >
                   {column}
                 </th>
               ))}
@@ -113,15 +138,21 @@ export function PreviewDataTab({
             {rows.map((row, rowIndex) => (
               <tr
                 key={rowIndex}
-                className='border-b border-border transition-colors last:border-0 hover:bg-muted/50'
+                className='border-b border-divider transition-colors last:border-0 hover:bg-subtle'
               >
+                <td className='h-7 w-10 px-2.5 text-right type-caption text-muted-foreground tabular-nums'>
+                  {rowIndex + 1}
+                </td>
                 {row.map((cell, cellIndex) => (
                   <td
                     key={cellIndex}
-                    className='px-4 py-2.5 font-mono text-xs whitespace-nowrap'
+                    className={cn(
+                      'h-7 border-s border-divider px-2.5 type-body whitespace-nowrap text-foreground tabular-nums',
+                      numeric[cellIndex] && 'text-right',
+                    )}
                   >
                     {cell === null || cell === undefined ? (
-                      <span className='font-mono text-xs text-muted-foreground'>NULL</span>
+                      <span className='text-muted-foreground'>NULL</span>
                     ) : (
                       String(cell)
                     )}

@@ -1,12 +1,12 @@
 ---
 title: Load data from files
-description: Copy rows from files in a stage into a table with COPY INTO or INSERT ... SELECT, and get results out of Nova.
+description: Copy rows from files in a stage into a table with COPY INTO or INSERT ... SELECT, and get results out of LakeSpace.
 ---
 
 ## What it is
 
 **Loading** means copying rows from files into a table, so you can query them
-quickly and change them later. In Nova the files first go into a
+quickly and change them later. In LakeSpace the files first go into a
 [stage](/docs/data/stages); then one SQL statement copies them into a table.
 
 ## Before you start
@@ -65,7 +65,7 @@ CREATE TABLE june_orders AS
 SELECT * FROM @docs_qa_sql_files/new_orders.csv;
 ```
 
-Nova guesses each column's type from the file. In this example `order_date`
+LakeSpace guesses each column's type from the file. In this example `order_date`
 and `status` became long text columns. When types matter, create the table
 first with the types you want and load it with `COPY INTO` or
 `INSERT ... SELECT`.
@@ -97,7 +97,7 @@ SELECT order_id, amount FROM orders WHERE order_id >= 200 ORDER BY order_id;
 Loads you run in the worksheet appear in its **History** tab like any other
 query.
 
-## Get results out of Nova
+## Get results out of LakeSpace
 
 - In the worksheet, click **Export** above a result to download it as an
   Excel file.

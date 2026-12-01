@@ -167,7 +167,7 @@ export function CellEditor({
       >
         <span
           aria-hidden
-          className="pr-3 pl-2 text-right text-muted-foreground tabular-nums select-none"
+          className="pr-3 pl-2 text-right text-disabled tabular-nums select-none"
           style={{ minWidth: `calc(${GUTTER_CHARS}ch + 20px)` }}
         >
           {lines.map((_, index) => (
@@ -202,7 +202,7 @@ export function CellEditor({
       className="relative min-w-0 overflow-hidden"
       onFocusCapture={onActivate}
     >
-      {ready ? null : <div className="absolute inset-0 z-10 bg-card">{preview}</div>}
+      {ready ? null : <div className="absolute inset-0 z-10 bg-subtle">{preview}</div>}
       <Editor
         height="100%"
         language={language}
@@ -220,7 +220,7 @@ export function CellEditor({
           lineNumbers: "on",
           glyphMargin: false,
           folding: false,
-          lineDecorationsWidth: 12,
+          lineDecorationsWidth: 14,
           lineNumbersMinChars: GUTTER_CHARS,
           automaticLayout: true,
           wordWrap: "on",

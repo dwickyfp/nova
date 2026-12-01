@@ -1,8 +1,8 @@
 import { SearchIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useSearch } from '@/context/search-provider'
-import { Button } from './ui/button'
 
+/** SPEC "Search field": 220 x 26, opens the command menu (⌘K). */
 export function Search({
   className = '',
   placeholder = 'Search',
@@ -10,25 +10,21 @@ export function Search({
 }: React.ComponentProps<'button'> & { placeholder?: string }) {
   const { setOpen } = useSearch()
   return (
-    <Button
+    <button
+      type='button'
       {...props}
-      variant='outline'
       className={cn(
-        'group relative h-8 w-full flex-1 justify-start rounded-md bg-muted/25 text-sm font-normal text-muted-foreground shadow-none hover:bg-accent sm:w-40 sm:pe-12 md:flex-none lg:w-52 xl:w-64',
+        'flex h-[26px] w-[220px] min-w-0 shrink items-center gap-1.5 rounded-(--radius-nav) border border-shell bg-surface ps-2 pe-[5px] text-start transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
         className
       )}
       aria-keyshortcuts='Meta+K Control+K'
       onClick={() => setOpen(true)}
     >
-      <SearchIcon
-        aria-hidden='true'
-        className='absolute inset-s-1.5 top-1/2 -translate-y-1/2'
-        size={16}
-      />
-      <span className='ms-4'>{placeholder}</span>
-      <kbd className='pointer-events-none absolute inset-e-[0.3rem] top-[0.3rem] hidden h-5 items-center gap-1 rounded border bg-muted px-1.5 font-mono text-xs font-medium opacity-100 select-none group-hover:bg-accent sm:flex'>
-        <span className='text-xs'>⌘</span>K
+      <SearchIcon aria-hidden='true' className='size-[13px] shrink-0 text-muted-foreground' />
+      <span className='min-w-0 flex-1 truncate type-body text-muted-foreground'>{placeholder}</span>
+      <kbd className='pointer-events-none hidden h-4 shrink-0 items-center rounded-xs bg-muted px-[5px] font-sans type-caption text-muted-foreground select-none sm:inline-flex'>
+        ⌘K
       </kbd>
-    </Button>
+    </button>
   )
 }

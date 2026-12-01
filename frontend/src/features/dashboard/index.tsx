@@ -1,142 +1,97 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
-  AlertCircle,
   Bot,
   ChevronRight,
   Clock3,
   Database,
-  FileCode2,
+  FileCode,
   FileSearch,
-  FileSpreadsheet,
-  NotebookPen,
+  LayoutDashboard,
   Plus,
   Search,
-  ShieldCheck,
-  Sparkles,
   Table2,
   Upload,
   Users,
   WandSparkles,
   Workflow,
+  type LucideIcon,
 } from "lucide-react";
 import { api } from "@/lib/api-client";
-import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+import { useAuthStore } from "@/stores/auth-store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PageHeader } from "@/components/ui/page-header";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
-import {
-  isEditableName,
-  isNotebookName,
-} from "@/features/workspaces/notebook/names";
 import { starterTemplates } from "@/features/workspaces/starter-templates";
 import { DocsMatches } from "./docs-matches";
+import {
+  RECENT_WORK_LIMIT,
+  buildRecentWorkItems,
+  greeting,
+  type QueryHistoryResponse,
+  type QueryRun,
+  type RecentWorkItem,
+  type WorkspaceTreeResponse,
+} from "./home-data";
+import { HomeMetrics } from "./home-metrics";
+import { QueryVolumeCard } from "./query-volume";
+import { QueryRunsTable, RecentWorkTable } from "./recent-work";
 
-type RecentType = "query" | "notebook" | "file";
-type RecentTab = "all" | "query";
+type RecentTab = "all" | "query" | "notebook";
+type Tone = "lake" | "green" | "amber" | "teal" | "rose" | "slate";
 
-type RecentWorkItem = {
-  id: string;
-  title: string;
-  type: RecentType;
-  location: string;
-  viewed: string;
-  updated: string;
-  sortTime: number;
-  fileId: string | null;
-  sql: string | null;
+const tileClass: Record<Tone, string> = {
+  lake: "bg-tile-lake-bg text-tile-lake",
+  green: "bg-tile-green-bg text-tile-green",
+  amber: "bg-tile-amber-bg text-tile-amber",
+  teal: "bg-tile-teal-bg text-tile-teal",
+  rose: "bg-tile-rose-bg text-tile-rose",
+  slate: "bg-tile-slate-bg text-tile-slate",
 };
 
-type QueryHistoryResponse = {
-  items: {
-    log_id: string;
-    query_id: string;
-    event_time: string;
-    sql_text: string;
-    database_name: string | null;
-    schema_name: string | null;
-    file_id: string | null;
-  }[];
-  total: number;
-};
-
-type WorkspaceTreeResponse = {
-  entries: {
-    id: string;
-    name: string;
-    path: string;
-    entry_type: string;
-    created_at: string | null;
-    updated_at: string | null;
-  }[];
-};
-
-const RECENT_WORK_LIMIT = 10;
-
-const quickActions = [
-  {
-    title: "New SQL query",
-    description: "Open a worksheet and start querying your data.",
-    href: "/workspaces",
-    icon: FileCode2,
-  },
-  {
-    title: "Upload files to stage",
-    description: "Load local data through a governed stage.",
-    href: "/workspaces",
-    icon: Upload,
-  },
-  {
-    title: "Browse databases",
-    description: "Explore schemas, tables, views, and columns.",
-    href: "/database-explorer",
-    icon: Database,
-  },
-  {
-    title: "Manage users",
-    description: "Review identities, roles, and privileges.",
-    href: "/users",
-    icon: Users,
-  },
+const quickActions: { title: string; description: string; href: string; icon: LucideIcon; tone: Tone }[] = [
+  { title: "New SQL query", description: "Open a worksheet and query your data", href: "/workspaces", icon: FileCode, tone: "lake" },
+  { title: "Upload files to stage", description: "Load local data through a governed stage", href: "/workspaces", icon: Upload, tone: "teal" },
+  { title: "Browse databases", description: "Schemas, tables, views and columns", href: "/database-explorer", icon: Database, tone: "green" },
+  { title: "Manage users", description: "Identities, roles and privileges", href: "/users", icon: Users, tone: "amber" },
 ];
 
-const starterTemplateIcons = {
-  "query-stage": FileSearch,
-  "demo-sales": Table2,
-  "profile-sales": Clock3,
-  "demo-order-anomalies": WandSparkles,
-  "classify-products": Bot,
-  "daily-sales-task": Workflow,
+const templateMeta: Record<(typeof starterTemplates)[number]["id"], { icon: LucideIcon; tone: Tone }> = {
+  "query-stage": { icon: FileSearch, tone: "teal" },
+  "demo-sales": { icon: Table2, tone: "lake" },
+  "profile-sales": { icon: Clock3, tone: "green" },
+  "demo-order-anomalies": { icon: WandSparkles, tone: "rose" },
+  "classify-products": { icon: Bot, tone: "amber" },
+  "daily-sales-task": { icon: Workflow, tone: "slate" },
 };
 
 const recentTabs: { value: RecentTab; label: string }[] = [
   { value: "all", label: "All" },
   { value: "query", label: "Queries" },
+  { value: "notebook", label: "Notebooks" },
 ];
-
-const recentTypeMeta: Record<
-  RecentType,
-  { label: string; icon: typeof FileCode2 }
-> = {
-  query: { label: "SQL query", icon: FileCode2 },
-  notebook: { label: "Notebook", icon: NotebookPen },
-  file: { label: "Data file", icon: FileSpreadsheet },
-};
 
 export function Dashboard() {
   const navigate = useNavigate();
+  const username = useAuthStore((state) => state.auth.user?.username);
+  // One clock per visit, so every figure on the page uses the same windows.
+  const [now] = useState(() => new Date());
   const [searchQuery, setSearchQuery] = useState("");
+  const [tab, setTab] = useState<RecentTab>("all");
+  const recentRef = useRef<HTMLElement>(null);
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const workspaceQuery = useQuery<WorkspaceTreeResponse>({
@@ -146,401 +101,264 @@ export function Dashboard() {
 
   const queryHistoryQuery = useQuery<QueryHistoryResponse>({
     queryKey: ["dashboard", "query-history"],
-    queryFn: () => api.get<QueryHistoryResponse>("/query/history?limit=10&files_only=true"),
+    queryFn: () => api.get<QueryHistoryResponse>(`/query/history?limit=${RECENT_WORK_LIMIT}&files_only=true`),
+  });
+
+  const runsQuery = useQuery<QueryHistoryResponse>({
+    queryKey: ["dashboard", "recent-runs"],
+    queryFn: () => api.get<QueryHistoryResponse>(`/query/history?limit=${RECENT_WORK_LIMIT}`),
+    enabled: tab === "query",
   });
 
   const recentWork = useMemo(
-    () =>
-      buildRecentWorkItems({
-        workspace: workspaceQuery.data,
-        queryHistory: queryHistoryQuery.data,
-      }),
+    () => buildRecentWorkItems({ workspace: workspaceQuery.data, queryHistory: queryHistoryQuery.data }),
     [queryHistoryQuery.data, workspaceQuery.data],
   );
 
-  const recentWorkLoading =
-    workspaceQuery.isLoading || queryHistoryQuery.isLoading;
+  const matches = (text: string) => !normalizedQuery || text.toLowerCase().includes(normalizedQuery);
 
-  const recentWorkHasError =
-    workspaceQuery.isError || queryHistoryQuery.isError;
+  const filteredRecentWork = recentWork.filter((item) =>
+    matches([item.title, item.type, item.location].join(" ")),
+  );
+  const filteredRuns = (runsQuery.data?.items ?? []).filter((run) =>
+    matches([run.sql_text, run.database_name ?? ""].join(" ")),
+  );
+  const filteredTemplates = starterTemplates.filter((item) =>
+    matches([item.title, item.category, item.topic].join(" ")),
+  );
 
   const openRecentWork = (item: RecentWorkItem) => {
-    void navigate({
-      to: "/workspaces",
-      search: {
-        file: item.fileId ?? undefined,
-        q: item.sql ?? undefined,
-      },
-    });
+    void navigate({ to: "/workspaces", search: { file: item.fileId ?? undefined, q: item.sql ?? undefined } });
+  };
+  const openRun = (run: QueryRun) => {
+    void navigate({ to: "/workspaces", search: { file: run.file_id ?? undefined, q: run.sql_text } });
+  };
+  const viewQueries = () => {
+    setTab("query");
+    recentRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   };
 
-  const filteredRecentWork = useMemo(
-    () =>
-      recentWork.filter((item) => {
-        if (!normalizedQuery) return true;
-        return [item.title, item.type, item.location]
-          .join(" ")
-          .toLowerCase()
-          .includes(normalizedQuery);
-      }),
-    [normalizedQuery, recentWork],
-  );
-
-  const filteredTemplates = useMemo(
-    () =>
-      starterTemplates.filter((item) => {
-        if (!normalizedQuery) return true;
-        return [item.title, item.category, item.topic]
-          .join(" ")
-          .toLowerCase()
-          .includes(normalizedQuery);
-      }),
-    [normalizedQuery],
-  );
+  const name = username ? username.charAt(0).toUpperCase() + username.slice(1) : "";
 
   return (
     <>
       <Header>
-        <div className="me-auto" />
-        <Button asChild>
-          <Link to="/workspaces">
-            <Plus className="size-4" />
-            New query
-          </Link>
-        </Button>
+        <PageHeader
+          className="flex-1"
+          title={name ? `${greeting(now)}, ${name}` : greeting(now)}
+          description="Here is what changed in your queries since yesterday."
+          actions={<NewMenu />}
+        />
       </Header>
 
-      <Main fixed fluid className="min-h-0 p-0">
-        <div className="minimal-scrollbar min-h-0 w-full flex-1 overflow-y-auto">
-          <div className="space-y-10 px-4 py-6 pb-12 @7xl/content:mx-auto @7xl/content:w-full @7xl/content:max-w-7xl">
-            <section className="space-y-6">
-              <div className="flex flex-col gap-3">
-                <h1 className="text-2xl leading-8 font-normal">Home</h1>
-              </div>
+      <Main fluid className="flex flex-col gap-4">
+        <HomeMetrics now={now} onViewQueries={viewQueries} />
 
-              <div className="relative max-w-5xl">
-                <Search className="pointer-events-none absolute start-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+          <QueryVolumeCard now={now} />
+          <SideCard title="Quick actions">
+            {quickActions.map((action) => (
+              <SideItem
+                key={action.title}
+                to={action.href}
+                icon={action.icon}
+                tone={action.tone}
+                title={action.title}
+                description={action.description}
+              />
+            ))}
+          </SideCard>
+        </div>
+
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+          <section
+            ref={recentRef}
+            aria-labelledby="recent-work-title"
+            className="flex min-w-0 flex-1 scroll-mt-4 flex-col gap-2.5"
+          >
+            <div className="flex min-h-7 flex-wrap items-center gap-2">
+              <h2 id="recent-work-title" className="me-auto type-title-section text-foreground">
+                Recent work
+              </h2>
+              <div className="relative w-full sm:w-[220px]">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                />
                 <Input
+                  type="search"
+                  aria-label="Search your work and the docs"
                   value={searchQuery}
                   onChange={(event) => setSearchQuery(event.target.value)}
-                  className="h-11 rounded-md border-border/80 bg-background ps-11 text-sm shadow-none"
-                  placeholder="Search Nova objects and docs"
+                  className="ps-8"
+                  placeholder="Search work and docs"
                 />
               </div>
-              <DocsMatches query={searchQuery} />
-            </section>
-
-            <section className="space-y-4">
-              <h2 className="text-lg font-heading">Quick actions</h2>
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                {quickActions.map((action) => (
-                  <Link
-                    key={action.title}
-                    to={action.href}
-                    className="group flex min-h-28 rounded-lg border border-border/75 bg-card p-4 transition-colors hover:border-brand/35 hover:bg-brand/3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <div className="flex min-w-0 flex-col gap-3">
-                      <action.icon className="size-4 text-brand" />
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-medium">
-                            {action.title}
-                          </span>
-                          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-                        </div>
-                        <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">
-                          {action.description}
-                        </p>
-                      </div>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </section>
-
-            <section className="space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-lg font-heading">Recent work</h2>
-                <Button variant="ghost" size="sm" asChild>
-                  <Link to="/workspaces">View all</Link>
-                </Button>
-              </div>
-
-              <Tabs defaultValue="all" className="gap-4">
-                <div className="w-full overflow-x-auto border-b border-border/80">
-                  <TabsList indicatorVariant="underline" className="h-10 rounded-none bg-transparent p-0">
-                    {recentTabs.map((tab) => (
-                      <TabsTrigger
-                        key={tab.value}
-                        value={tab.value}
-                        className="rounded-none border-0 bg-transparent px-0 me-7 text-muted-foreground shadow-none data-[state=active]:bg-transparent data-[state=active]:text-brand data-[state=active]:shadow-none"
-                      >
-                        {tab.label}
-                      </TabsTrigger>
-                    ))}
-                  </TabsList>
-                </div>
-
-                {recentTabs.map((tab) => (
-                  <TabsContent key={tab.value} value={tab.value}>
-                    <RecentWorkTable
-                      items={filteredRecentWork.filter(
-                        (item) =>
-                          tab.value === "all" || item.type === tab.value,
-                      )}
-                      hasError={recentWorkHasError}
-                      loading={recentWorkLoading}
-                      onSelect={openRecentWork}
-                    />
-                  </TabsContent>
-                ))}
+              <Tabs value={tab} onValueChange={(value) => setTab(value as RecentTab)}>
+                <TabsList indicatorVariant="pill" aria-label="Recent work type">
+                  {recentTabs.map((item) => (
+                    <TabsTrigger key={item.value} value={item.value}>
+                      {item.label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
               </Tabs>
-            </section>
+            </div>
 
-            <section id="starter-templates" className="space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <h2 className="text-lg font-heading">
-                    Start with a template
-                  </h2>
-                  <p className="text-sm text-muted-foreground">
-                    Explore Nova features with editable SQL and sample data.
-                  </p>
-                </div>
-                <Button variant="ghost" size="sm" asChild>
-                  <a href="#starter-templates">Browse templates</a>
-                </Button>
-              </div>
+            {tab === "query" ? (
+              <QueryRunsTable
+                runs={filteredRuns}
+                loading={runsQuery.isLoading}
+                hasError={runsQuery.isError}
+                onSelect={openRun}
+              />
+            ) : (
+              <RecentWorkTable
+                items={filteredRecentWork.filter((item) => tab === "all" || item.type === tab)}
+                loading={workspaceQuery.isLoading || queryHistoryQuery.isLoading}
+                hasError={workspaceQuery.isError || queryHistoryQuery.isError}
+                emptyText={
+                  normalizedQuery
+                    ? "Nothing matches your search."
+                    : tab === "notebook"
+                      ? "You have no notebooks yet."
+                      : "Files you open and queries you save show here."
+                }
+                onSelect={openRecentWork}
+              />
+            )}
+            <DocsMatches query={searchQuery} />
+          </section>
 
-              <div className="grid gap-3 lg:grid-cols-2 xl:grid-cols-3">
-                {filteredTemplates.map((template) => {
-                  const Icon = starterTemplateIcons[template.id];
-                  return (
-                    <Link
-                      key={template.id}
-                      to="/workspaces"
-                      search={{ template: template.id }}
-                      className="group flex min-h-20 items-center justify-between gap-4 rounded-lg border border-border/75 bg-card px-4 py-3 transition-colors hover:border-brand/35 hover:bg-brand/3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <div className="flex min-w-0 items-start gap-3">
-                        <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground group-hover:text-brand" />
-                        <div className="min-w-0 space-y-2">
-                          <p className="truncate text-sm font-medium">
-                            {template.title}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                            <span>{template.category}</span>
-                            <span aria-hidden="true">-</span>
-                            <span>{template.topic}</span>
-                          </div>
-                        </div>
-                      </div>
-                      <Plus className="size-4 shrink-0 text-muted-foreground group-hover:text-brand" />
-                    </Link>
-                  );
-                })}
-              </div>
-            </section>
-          </div>
+          <SideCard id="starter-templates" title="Start with a template" description="Editable SQL with sample data">
+            {filteredTemplates.length === 0 ? (
+              <li className="px-1.5 py-1 type-caption text-muted-foreground">No template matches your search.</li>
+            ) : (
+              filteredTemplates.map((template) => {
+                const meta = templateMeta[template.id];
+                return (
+                  <SideItem
+                    key={template.id}
+                    to="/workspaces"
+                    search={{ template: template.id }}
+                    icon={meta.icon}
+                    tone={meta.tone}
+                    title={template.title}
+                    description={`${template.category} · ${template.topic}`}
+                  />
+                );
+              })
+            )}
+          </SideCard>
         </div>
       </Main>
     </>
   );
 }
 
-function buildRecentWorkItems({
-  workspace,
-  queryHistory,
-}: {
-  workspace?: WorkspaceTreeResponse;
-  queryHistory?: QueryHistoryResponse;
-}): RecentWorkItem[] {
-  const workspaceItems =
-    workspace?.entries
-      .filter((entry) => entry.entry_type === "file")
-      .map((entry) => {
-        const updatedAt = entry.updated_at ?? entry.created_at;
-        return {
-          id: `workspace:${entry.id}`,
-          title: entry.name,
-          type: workspaceEntryType(entry.name),
-          location: entry.path || "WORKSHEETS",
-          viewed: formatRelativeTime(updatedAt),
-          updated: formatRelativeTime(updatedAt),
-          sortTime: toTime(updatedAt),
-          fileId: entry.id,
-          sql: null,
-        };
-      }) ?? [];
-
-  const queryItems =
-    queryHistory?.items.map((item) => {
-      const title = compactSql(item.sql_text);
-      const location = [item.database_name, item.schema_name]
-        .filter(Boolean)
-        .join(".");
-      return {
-        id: `query:${item.log_id || item.query_id}`,
-        title,
-        type: "query" as const,
-        location: location || "QUERY HISTORY",
-        viewed: formatRelativeTime(item.event_time),
-        updated: formatRelativeTime(item.event_time),
-        sortTime: toTime(item.event_time),
-        fileId: item.file_id,
-        sql: item.sql_text,
-      };
-    }) ?? [];
-
-  return [...workspaceItems, ...queryItems]
-    .sort((a, b) => b.sortTime - a.sortTime || a.title.localeCompare(b.title))
-    .slice(0, RECENT_WORK_LIMIT);
-}
-
-/** Notebooks and uploaded data are not queries; label them as what they are. */
-function workspaceEntryType(name: string): RecentType {
-  if (isNotebookName(name)) return "notebook";
-  return isEditableName(name) ? "query" : "file";
-}
-
-function toTime(value: string | null | undefined) {
-  if (!value) return 0;
-  const time = new Date(value).getTime();
-  return Number.isNaN(time) ? 0 : time;
-}
-
-function formatRelativeTime(value: string | null | undefined) {
-  const time = toTime(value);
-  if (!time) return "-";
-
-  const diffMs = Date.now() - time;
-  if (diffMs < 0) return "Just now";
-
-  const minute = 60 * 1000;
-  const hour = 60 * minute;
-  const day = 24 * hour;
-
-  if (diffMs < minute) return "Just now";
-  if (diffMs < hour) return `${Math.floor(diffMs / minute)}m ago`;
-  if (diffMs < day) return `${Math.floor(diffMs / hour)}h ago`;
-  if (diffMs < 7 * day) return `${Math.floor(diffMs / day)}d ago`;
-
-  return new Date(time).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year:
-      new Date(time).getFullYear() === new Date().getFullYear()
-        ? undefined
-        : "numeric",
-  });
-}
-
-function compactSql(sql: string) {
-  const compact = sql.replace(/\s+/g, " ").trim();
-  if (!compact) return "Untitled query";
-  return compact.length > 72 ? `${compact.slice(0, 72).trim()}...` : compact;
-}
-
-function RecentWorkTable({
-  items,
-  loading,
-  hasError,
-  onSelect,
-}: {
-  items: RecentWorkItem[];
-  loading: boolean;
-  hasError: boolean;
-  onSelect: (item: RecentWorkItem) => void;
-}) {
-  if (loading && items.length === 0) {
-    return (
-      <div className="space-y-3 py-2">
-        {Array.from({ length: 5 }).map((_, index) => (
-          <div
-            key={index}
-            className="h-11 animate-pulse rounded-md bg-muted/70"
-          />
-        ))}
-      </div>
-    );
-  }
-
-  if (items.length === 0) {
-    return (
-      <div className="flex min-h-44 flex-col items-center justify-center rounded-lg border border-dashed border-border/80 text-center">
-        <Sparkles className="mb-3 size-5 text-muted-foreground" />
-        <p className="text-sm font-medium">No matching work found</p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          Try another search term or switch tabs.
-        </p>
-      </div>
-    );
-  }
-
+/** The primary "New query" button opens the Create menu (frame 01a). */
+function NewMenu() {
   return (
-    <div className="space-y-3 overflow-x-auto">
-      {hasError && (
-        <div className="flex items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning-strong">
-          <AlertCircle className="size-3.5 shrink-0" />
-          Some recent work sources could not be loaded.
-        </div>
-      )}
-      <Table>
-        <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            <TableHead className="min-w-[260px]">Title</TableHead>
-            <TableHead className="min-w-[150px]">Type</TableHead>
-            <TableHead className="min-w-[220px]">Location</TableHead>
-            <TableHead className="min-w-[130px]">Viewed</TableHead>
-            <TableHead className="min-w-[130px] text-right">Updated</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {items.map((item) => {
-            const meta = recentTypeMeta[item.type];
-            return (
-              <TableRow
-                key={item.id}
-                role="button"
-                tabIndex={0}
-                className="cursor-pointer focus-visible:bg-muted/60 focus-visible:outline-none"
-                onClick={() => onSelect(item)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    onSelect(item);
-                  }
-                }}
-              >
-                <TableCell>
-                  <div className="flex min-w-0 items-center gap-3">
-                    <meta.icon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate font-medium">{item.title}</span>
-                  </div>
-                </TableCell>
-                <TableCell>
-                  <Badge variant="secondary" className="font-normal">
-                    {meta.label}
-                  </Badge>
-                </TableCell>
-                <TableCell className="font-mono text-xs text-muted-foreground">
-                  {item.location}
-                </TableCell>
-                <TableCell className="text-muted-foreground">
-                  {item.viewed}
-                </TableCell>
-                <TableCell className="text-right text-muted-foreground">
-                  {item.updated}
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
-      <div className="mt-4 flex items-center gap-2 text-xs text-muted-foreground">
-        <ShieldCheck className="size-3.5" />
-        Stage access follows schema privileges and never exposes credentials.
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button>
+          <Plus />
+          New query
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-[234px]">
+        <DropdownMenuLabel>Create</DropdownMenuLabel>
+        <DropdownMenuItem asChild>
+          <Link to="/workspaces">
+            <FileCode />
+            SQL file
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link to="/studio" search={{ view: "dashboards" }}>
+            <LayoutDashboard />
+            Dashboard
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link to="/tasks">
+            <Workflow />
+            Task
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link to="/stages">
+            <Upload />
+            Upload to a stage
+          </Link>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** A 360 px side card in the frame's Pinned and Activity column. */
+function SideCard({
+  id,
+  title,
+  description,
+  children,
+}: {
+  id?: string;
+  title: string;
+  description?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section
+      id={id}
+      aria-label={title}
+      className="flex w-full shrink-0 flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5 lg:w-[360px]"
+    >
+      <div className="flex min-h-6 flex-col justify-center gap-0.5">
+        <h2 className="type-title-section text-foreground">{title}</h2>
+        {description ? <p className="type-caption text-muted-foreground">{description}</p> : null}
       </div>
-    </div>
+      <ul className="-mx-1.5 flex flex-col gap-1">{children}</ul>
+    </section>
+  );
+}
+
+function SideItem({
+  to,
+  search,
+  icon: Icon,
+  tone,
+  title,
+  description,
+}: {
+  to: string;
+  search?: Record<string, string>;
+  icon: LucideIcon;
+  tone: Tone;
+  title: string;
+  description: string;
+}) {
+  return (
+    <li>
+      <Link
+        to={to}
+        search={search}
+        className="group flex min-h-10 items-center gap-2.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span
+          aria-hidden="true"
+          className={cn("flex size-7 shrink-0 items-center justify-center rounded-md", tileClass[tone])}
+        >
+          <Icon className="size-4" />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate type-body-medium text-foreground">{title}</span>
+          <span className="truncate type-caption text-muted-foreground">{description}</span>
+        </span>
+        <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+      </Link>
+    </li>
   );
 }

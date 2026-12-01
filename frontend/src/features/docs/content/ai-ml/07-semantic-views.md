@@ -17,7 +17,7 @@ grant access to its sources.
 
 ## Build a draft
 
-1. Open **AI & ML → Semantic Views** and click **Build visually**.
+1. Open **Semantics → Semantic Views** and click **New view**.
 2. Enter **View name** and **Description**.
 3. Choose **Source database** and **Source table**, then click **Add table**.
 4. Review the imported fields and their expressions. Select **Breakdown** for
@@ -36,31 +36,46 @@ grant access to its sources.
 1. In **Versions**, click **Check** for the draft.
 2. Resolve blocking problems. Review suggestions even when the check passes.
 3. Click **Make live** for the checked version.
-4. Confirm that **At a glance** identifies the live version.
+4. Open **Overview** and confirm that **At a glance** identifies the live
+   version.
 
 A saved draft is not live. Publishing selects the version used by agents.
 Source changes or missing access can still prevent a query from running after
 a definition passes validation.
 
+## Read a view
+
+Open a view from **Semantic Views**. The tabs across the top are **Metrics**,
+**Dimensions**, **Relationships**, **Definition**, **Versions**, **Overview**
+and **Try and improve**. The version picker at the end of the tab row chooses
+which version the page shows.
+
+**Metrics** lists each metric with its definition, format and table. Click a
+row to open it on the right: **Details** shows its description, expression and
+settings, **Preview** runs it on a live version under your active role, and
+**Lineage** shows the table and fields it is built from. **Dimensions** works
+the same way for the fields people break numbers down by. Use the search box
+and the **Table** filter to narrow either list.
+
 ## Try a question and run a query
 
-**Try a question** shows how the selected version interprets a business
-question. It does not run the question on the data. Use **Definitions** to
-inspect measures and fields, and **Health check** for definition quality.
+In **Try and improve**, **Try a question** shows how the selected version
+interprets a business question. It does not run the question on the data.
+**Health check** reports definition quality, **Approved examples** holds
+reviewed examples, **Concepts** connects the view to business definitions and
+**Suggestions** holds proposed improvements. **Definition** shows everything
+the version defines.
 
-Under **Explore the numbers**, choose **Numbers**, **Break down by**, and any
-available **Filters**, then click **Show results**. This runs a published
-version using your active role. A source column must be defined as a breakdown
-before it can be used to group the result.
-
-**Approved examples** holds reviewed examples. **Concepts** connects the view
-to business definitions. **Suggestions** holds proposed improvements.
+On **Overview**, under **Explore the numbers**, choose **Numbers**, **Break
+down by**, and any available **Filters**, then click **Show results**. This
+runs a published version using your active role. A source column must be
+defined as a breakdown before it can be used to group the result.
 
 ## Versions and BI
 
-**Use as draft** loads a saved version for another edit. Changes create a new
-version instead of rewriting published history. **Edit definition directly
-(advanced)** exposes the definition for detailed editing.
+**Edit** in the page header, or **Use as draft** in **Versions**, loads a
+saved version into **Edit definition directly (advanced)** on **Definition**. Changes create a new
+version instead of rewriting published history.
 
 **BI datasets** shows the datasets associated with the published view. Review
 these before building [charts](/docs/dataviz/native-dashboards) from its measures.

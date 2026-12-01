@@ -5,7 +5,7 @@ description: Give a Studio agent its instructions, resources, and a published co
 
 ## What it is
 
-An agent answers questions in [Nova Studio](/docs/studio/what-is-studio).
+An agent answers questions in [LakeStudio](/docs/studio/what-is-studio).
 Its configuration describes the work it should do and the tools and resources
 it may use. Each Studio turn uses one selected agent.
 
@@ -17,8 +17,10 @@ sources. An agent's configuration does not grant access to the owner's data.
 
 ## Create an agent
 
-1. Open **AI & ML → Agent** and create an agent.
-2. Give it a name that describes its job and a short description.
+1. Open **AI → Agents** and click **New agent**.
+2. Enter a **Name** that describes its job and, under **What should it answer?**,
+   a short description. Optionally choose its **Main source**, a published
+   Semantic View, then click **Create agent**.
 3. Open its detail page and select **Configuration**.
 4. Under **General**, review **Display name**, **Description**, and **Analysis depth**.
 5. Use **Instructions** for directions that affect answers. The description is
@@ -43,7 +45,7 @@ changed; check the resources as well as the saved settings.
 
 ## Try the agent
 
-Click **Open in Nova Studio**. Ask a question with a clear period and measure,
+Click **Open in Studio**. Ask a question with a clear period and measure,
 then inspect the evidence supporting the answer. See
 [Ask questions](/docs/studio/ask-questions) for the conversation workflow.
 
@@ -69,9 +71,10 @@ wait until changes are available again before retrying a save.
 Scheduled reports keep the owner's selected role. A lost role assignment or an
 unavailable data source can stop a run. If a delivery is marked **VERIFYING**
 or **BLOCKED**, ask your administrator to check its outcome before creating a
-replacement schedule. Nova does not automatically repeat an external delivery
+replacement schedule. LakeSpace does not automatically repeat an external delivery
 whose outcome is unknown.
 
-Click the trash icon and confirm **Delete agent** to delete an agent; this
+To delete an agent, click the trash icon on its page, or **Delete agent** in the
+⋯ menu of its row in **Agents**, and confirm **Delete agent**; this
 cannot be undone. Deleting an agent also removes its active memories. If cleanup fails, the agent
 and its memories stay available so you can resolve the error before trying again.

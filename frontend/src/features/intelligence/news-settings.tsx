@@ -23,7 +23,7 @@ const CADENCE = [
   { minutes: 360, label: "Every 6 hours" },
   { minutes: 1440, label: "Once a day" },
 ];
-const select = "flex h-10 w-full rounded-md border bg-background px-3 text-sm";
+const select = "flex h-10 w-full rounded-md border bg-surface px-3 text-sm";
 const humanize = (name: string) => name.split("_").join(" ");
 
 function Choices({

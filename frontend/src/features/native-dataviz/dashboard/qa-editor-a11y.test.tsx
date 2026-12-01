@@ -181,7 +181,7 @@ describe('QA accessibility', { timeout: 30_000 }, () => {
     for (const name of ['Chart', 'Text', 'Filters']) await tabTo(toolbar.getByRole('button', { name }).element() as HTMLElement)
     await tabBackTo(screen.getByRole('button', { name: 'Publish' }).element() as HTMLElement)
     await userEvent.keyboard('{Enter}')
-    await expect.element(page.getByRole('dialog', { name: 'Publish dashboard' })).toBeVisible()
+    await expect.element(page.getByRole('dialog', { name: 'Publish changes' })).toBeVisible()
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(768)
   })
 

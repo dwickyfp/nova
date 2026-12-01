@@ -1,6 +1,5 @@
-import { Logo } from "@/assets/logo";
 import { useEffect, useRef, useState } from "react";
-import { MessageSquarePlus, PanelRightClose, ShieldCheck } from "lucide-react";
+import { ShieldCheck, SquarePen, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -26,6 +25,7 @@ import type { TranscriptMessage } from "./use-assistant-transcript";
 import type { AttachedQuery } from "./query-attach";
 import type { SentFile } from "./stream-client";
 import { useIsNarrowForAssistant } from "./use-assistant-panel";
+import { AstroMark } from "./astro-mark";
 
 export type AssistantPanelProps = {
   open: boolean;
@@ -73,6 +73,8 @@ export type AssistantPanelProps = {
   title?: string;
   /** Name the empty state's greeting addresses. */
   userName?: string | null;
+  /** Role Astro answers as, named in the welcome. */
+  activeRole?: string | null;
   /** Recent conversations listed in the empty state; omitted hides the section. */
   recentThreads?: ThreadView[];
   suggestedActions?: readonly NevaSuggestedAction[];
@@ -81,6 +83,7 @@ export type AssistantPanelProps = {
 };
 
 function AssistantBody({
+  onViewAllChats,
   children,
   onSendMessage,
   disabled,
@@ -106,7 +109,9 @@ function AssistantBody({
   suggestedActions,
   onExecutionEvent,
   onFixWithNeva,
-}: AssistantPanelProps) {
+  activeRole,
+  title,
+}: AssistantPanelProps & { onViewAllChats?: () => void }) {
   const hasTranscript = Boolean(children) || Boolean(messages?.length);
   const scrollRef = useRef<HTMLDivElement>(null);
   const prependScrollRef = useRef<{ height: number; top: number } | null>(null);
@@ -142,10 +147,15 @@ function AssistantBody({
       {/* `h-0` + `flex-1` pins the scroll area to the leftover space in the
           column, so the transcript scrolls inside the panel rather than the
           page growing taller. */}
-      <ScrollArea ref={scrollRef} className="h-0 min-h-0 flex-1">
-        <div className="flex min-h-full w-0 min-w-full flex-col p-3">
+      <ScrollArea
+        ref={scrollRef}
+        // The viewport's content box fills the height, so the welcome can
+        // pin Recent chats to the bottom (A1).
+        className="h-0 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!flex [&_[data-slot=scroll-area-viewport]>div]:min-h-full [&_[data-slot=scroll-area-viewport]>div]:flex-col"
+      >
+        <div className="flex w-0 min-w-full flex-1 flex-col px-3.5 pt-3.5 pb-2">
           {hasOlderMessages && !loadingThread ? (
-            <Button type="button" variant="ghost" size="sm" className="mb-2 h-auto self-center py-3 sm:py-2"
+            <Button type="button" variant="ghost" size="sm" className="mb-3 self-center max-sm:h-11"
               disabled={loadingOlderMessages || streaming} onClick={async () => {
                 const viewport = scrollRef.current?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
                 if (viewport) prependScrollRef.current = { height: viewport.scrollHeight, top: viewport.scrollTop };
@@ -155,7 +165,7 @@ function AssistantBody({
             </Button>
           ) : null}
           {loadingThread ? (
-            <p className="p-4 text-center text-xs text-muted-foreground">
+            <p role="status" className="p-4 text-center type-caption text-muted-foreground">
               Loading conversation…
             </p>
           ) : (
@@ -173,11 +183,18 @@ function AssistantBody({
             ) : (
               <AssistantEmptyState
                 userName={userName}
+                activeRole={activeContext?.role ?? activeRole}
                 onSendMessage={onSendMessage}
                 onOpenThread={onOpenThread}
+                onViewAllChats={onViewAllChats}
                 activeThreadId={activeThreadId}
                 recentThreads={recentThreads}
-                surfaceTitle={activeContext?.appContext?.surface.title}
+                surfaceTitle={title ?? activeContext?.appContext?.surface.title}
+                surfaceDetail={
+                  [activeContext?.database, activeContext?.schema]
+                    .filter(Boolean)
+                    .join(" · ") || null
+                }
                 suggestedActions={suggestedActions}
               />
             )))
@@ -193,11 +210,58 @@ function AssistantBody({
         onSelectModel={onSelectModel}
         attachments={attachments}
         onRemoveAttachment={onRemoveAttachment}
+        placeholder={
+          title
+            ? "Ask about this file, your data or SQL"
+            : "Ask about this page, your data or SQL"
+        }
       />
     </div>
   );
 }
 
+/** The chat title: the thread's name once it has one, "New chat" before. */
+function chatTitle({
+  activeThreadId,
+  recentThreads,
+  messages,
+}: Pick<AssistantPanelProps, "activeThreadId" | "recentThreads" | "messages">) {
+  const stored = recentThreads?.find(
+    (thread) => thread.thread_id === activeThreadId,
+  )?.title?.trim();
+  if (stored) return stored;
+  const firstQuestion = messages?.find((message) => message.role === "user");
+  const text = (firstQuestion?.display_text ?? firstQuestion?.content ?? "").trim();
+  return text || "New chat";
+}
+
+function HeaderButton({
+  label,
+  className,
+  ...props
+}: React.ComponentProps<typeof Button> & { label: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={label}
+          className={cn("[&_svg]:size-3.5", className)}
+          {...props}
+        />
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * SPEC A1 header: 52 high, padding 0 10 0 14, gap 8, bottom border. The
+ * Astro mark, the chat title over a line naming what Astro is looking at with
+ * the data-protection shield, then History, New chat and Close.
+ */
 function AssistantHeader({
   onClose,
   onNewChat,
@@ -205,67 +269,64 @@ function AssistantHeader({
   activeThreadId,
   busy,
   title,
+  lookingAt,
+  historyOpen,
+  onHistoryOpenChange,
 }: {
   onClose: () => void;
   onNewChat?: () => void;
   onOpenThread?: (threadId: string) => void | Promise<void>;
   activeThreadId?: string | null;
   busy?: boolean;
-  title?: string;
+  title: string;
+  lookingAt?: string | null;
+  historyOpen: boolean;
+  onHistoryOpenChange: (open: boolean) => void;
 }) {
   return (
-    // Deliberately borderless: the header floats over the panel so the surface
-    // reads as one continuous sheet rather than a framed card.
-    <div className="flex items-center gap-2 px-3 py-2">
-      <Logo sizes="40px"
-        className="size-4 shrink-0"
-      />
-      <h2 className="min-w-0 flex-1 truncate text-sm font-medium">
-        {title ?? "Neva"}
-      </h2>
-      <div className="flex shrink-0 items-center gap-0">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span
-              className="grid size-9 shrink-0 place-items-center text-success-strong"
-              aria-label="Enterprise data protection"
-            >
-              <ShieldCheck aria-hidden="true" className="size-4" />
-            </span>
-          </TooltipTrigger>
-          <TooltipContent
-            arrowClassName="!bg-background !fill-background border-r border-b"
-            className="border bg-background text-foreground"
-          >
-            <div className="text-sm">
+    <div
+      data-slot="assistant-header"
+      className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border ps-3.5 pe-2.5"
+    >
+      <AstroMark />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <h2 className="truncate type-body-medium text-foreground">{title}</h2>
+        <p className="flex min-w-0 items-center gap-1 type-caption text-muted-foreground">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span
+                tabIndex={0}
+                className="grid shrink-0 place-items-center rounded-xs text-status-success focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                aria-label="Enterprise data protection"
+              >
+                <ShieldCheck aria-hidden="true" className="size-[11px]" />
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>
               <a
                 href="https://docs.starrocks.io"
                 target="_blank"
                 rel="noreferrer"
-                className="block font-medium text-brand underline underline-offset-2"
+                className="underline underline-offset-2"
               >
                 Enterprise data protection
-              </a>
-              <p>applies to this chat.</p>
-            </div>
-          </TooltipContent>
-        </Tooltip>
-        {onNewChat ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={onNewChat}
-            disabled={busy}
-            aria-label="New chat"
-          >
-            <MessageSquarePlus aria-hidden="true" className="size-4" />
-          </Button>
-        ) : null}
+              </a>{" "}
+              applies to this chat.
+            </TooltipContent>
+          </Tooltip>
+          <span className="truncate">
+            {lookingAt ? `Astro · ${lookingAt}` : "Astro"}
+          </span>
+        </p>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
         {onOpenThread ? (
           <ThreadHistory
             activeThreadId={activeThreadId ?? null}
             onOpenThread={onOpenThread}
+            onNewChat={onNewChat}
+            open={historyOpen}
+            onOpenChange={onHistoryOpenChange}
             // The open conversation was deleted: start a fresh one.
             onDeletedThread={(threadId) => {
               if (threadId === activeThreadId) onNewChat?.();
@@ -273,15 +334,14 @@ function AssistantHeader({
             disabled={busy}
           />
         ) : null}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={onClose}
-          aria-label="Close assistant"
-        >
-          <PanelRightClose className="size-4" />
-        </Button>
+        {onNewChat ? (
+          <HeaderButton label="New chat" onClick={onNewChat} disabled={busy}>
+            <SquarePen aria-hidden="true" />
+          </HeaderButton>
+        ) : null}
+        <HeaderButton label="Close assistant" onClick={onClose}>
+          <X aria-hidden="true" />
+        </HeaderButton>
       </div>
     </div>
   );
@@ -294,6 +354,7 @@ export function AssistantPanel(props: AssistantPanelProps) {
   // Live width during a drag, so the panel edge tracks the pointer instead of
   // only snapping to the committed value on release.
   const [previewWidth, setPreviewWidth] = useState<number | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const header = (
     <AssistantHeader
@@ -302,7 +363,10 @@ export function AssistantPanel(props: AssistantPanelProps) {
       onOpenThread={props.onOpenThread}
       activeThreadId={props.activeThreadId}
       busy={busy}
-      title={props.title}
+      title={chatTitle(props)}
+      lookingAt={props.title ?? props.activeContext?.appContext?.surface.title}
+      historyOpen={historyOpen}
+      onHistoryOpenChange={setHistoryOpen}
     />
   );
 
@@ -311,12 +375,14 @@ export function AssistantPanel(props: AssistantPanelProps) {
       <Sheet open={open} onOpenChange={onOpenChange}>
         <SheetContent
           side="right"
-          className="flex w-[22rem] flex-col p-0 sm:max-w-[22rem]"
+          // The header has its own Close; the sheet's built-in one is hidden.
+          className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-[360px]"
+          showCloseButton={false}
         >
-          <SheetTitle className="sr-only">Neva</SheetTitle>
+          <SheetTitle className="sr-only">Astro</SheetTitle>
           <div className="flex h-full min-h-0 flex-col">
             {header}
-            <AssistantBody {...props} />
+            <AssistantBody {...props} onViewAllChats={props.onOpenThread ? () => setHistoryOpen(true) : undefined} />
           </div>
         </SheetContent>
       </Sheet>
@@ -354,15 +420,13 @@ export function AssistantPanel(props: AssistantPanelProps) {
       ) : null}
       <aside
         id="assistant-panel"
-        aria-label="Neva"
+        aria-label="Astro"
         inert={!open}
         style={{ width }}
-        className="flex h-full min-h-0 flex-col border-l bg-background"
+        className="flex h-full min-h-0 flex-col border-l border-border bg-surface"
       >
-        {/* Closing lives in the header now, so the layout FAB is only the
-            open control and is hidden while the panel is open. */}
         {header}
-        <AssistantBody {...props} />
+        <AssistantBody {...props} onViewAllChats={props.onOpenThread ? () => setHistoryOpen(true) : undefined} />
       </aside>
     </div>
   );

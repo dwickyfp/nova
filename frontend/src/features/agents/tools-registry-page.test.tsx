@@ -126,7 +126,7 @@ it('sends auth headers write-only and shows only their names', async () => {
   await screen.getByRole('button', { name: 'Add server' }).click()
   await vi.waitFor(() => expect(created).toHaveLength(1))
   expect(created[0].auth_headers).toEqual({ Authorization: 'Bearer fixture-secret' })
-  await expect.element(screen.getByText('Auth headers: Authorization (values hidden)')).toBeVisible()
+  await expect.element(screen.getByText('Auth headers: Authorization (values hidden)', { exact: false })).toBeVisible()
   expect(document.body.textContent).not.toContain('fixture-secret')
 })
 

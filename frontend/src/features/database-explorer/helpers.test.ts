@@ -6,7 +6,10 @@ import {
   buildCatalogTree,
   buildDatabaseChildren,
   catalogObjectGroups,
+  catalogSourceLabel,
   collectMatchingAncestorIds,
+  compactCount,
+  formatModel,
 } from './helpers'
 import type { CatalogInfo, DatabaseObjectsResponse, ExplorerNode } from './types'
 
@@ -31,9 +34,26 @@ describe('buildCatalogTree', () => {
     expect(internal.children?.[0].id).not.toBe(external.children?.[0].id)
   })
 
-  it('labels the internal catalog as Nova Catalog', () => {
+  it('labels the internal catalog by its name', () => {
     const tree = buildCatalogTree(catalog('default_catalog', []))
-    expect(tree.label).toBe('Nova Catalog')
+    expect(tree.label).toBe('default_catalog')
+  })
+})
+
+describe('tree labels', () => {
+  it('sorts declared groups into tree order and names the internal source LakeSpace', () => {
+    expect(catalogObjectGroups({ ...catalog('default_catalog', []), object_groups: ['tasks', 'tables', 'functions'] }))
+      .toEqual(['tables', 'tasks', 'functions'])
+    expect(catalogSourceLabel(catalog('default_catalog', []))).toBe('LakeSpace')
+    expect(compactCount(48_210_904)).toBe('48M')
+    expect(compactCount(1_204_330)).toBe('1.2M')
+    expect(compactCount(6)).toBe('6')
+  })
+
+  it('names a table model in sentence case', () => {
+    expect(formatModel('DUPLICATE_KEYS')).toBe('Duplicate keys')
+    expect(formatModel('PRIMARY_KEYS')).toBe('Primary keys')
+    expect(formatModel(null)).toBe('Unknown')
   })
 })
 
@@ -139,7 +159,7 @@ describe('buildDatabaseChildren', () => {
       object_groups: ['tables', 'views', 'materialized_views'],
     })
     const children = buildDatabaseChildren(objects(), 'pg_shop', groups)
-    expect(children.map((g) => g.label)).toEqual(['Tables', 'Views', 'Materialized Views'])
+    expect(children.map((g) => g.label)).toEqual(['Tables', 'Views', 'Materialized views'])
     const leaves = children.flatMap((g) => g.children ?? [])
     expect(leaves.map((n) => [n.type, n.label, n.catalog])).toEqual([
       ['table', 'orders', 'pg_shop'],
@@ -150,11 +170,11 @@ describe('buildDatabaseChildren', () => {
     expect(leaves[0].metadata).toEqual([{ label: 'Kind', value: 'Partitioned table' }])
   })
 
-  it('keeps every Nova group, in order, for the internal catalog', () => {
+  it('keeps every LakeSpace group, in tree order, for the internal catalog', () => {
     const children = buildDatabaseChildren(objects(), 'default_catalog', NATIVE_OBJECT_GROUPS)
     expect(children.map((g) => g.label)).toEqual([
-      'Tables', 'Views', 'Materialized Views', 'Entities', 'Semantic Views', 'Feature Views',
-      'Functions', 'Pipes', 'Stages', 'Tasks',
+      'Tables', 'Views', 'Materialized views', 'Pipes', 'Stages', 'Tasks', 'Functions',
+      'Semantic views', 'Entities', 'Feature views',
     ])
     expect(children.find((g) => g.label === 'Pipes')?.children?.[0].label).toBe(EMPTY_LABEL)
   })
