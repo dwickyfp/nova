@@ -22,10 +22,15 @@
 //! race Nova's own writers or ref changes. Iceberg REST has no requirement
 //! that asserts the set of refs, so a ref that another engine creates on a
 //! candidate is caught by a re-read of the refs just before the commit, but
-//! not within the last round trip (Iceberg Java's expiry has the same gap). An unknown outcome is resent, which is safe
-//! because removing snapshots moves no ref. If the outcome stays unknown,
-//! the expiry is left begun: new pins on the candidates stay refused, which
-//! is the conservative state until a later run resolves it.
+//! not within the last round trip (Iceberg Java's expiry has the same gap).
+//! An unknown outcome is reconciled before anything is resent: the table is
+//! read again, and only candidates it still lists are sent (none: the first
+//! send landed). Resending snapshots already removed is not harmless: the
+//! catalog sizes the remaining list as `snapshots - removed`, and refuses
+//! the commit when more were removed than remain. A resend is safe because
+//! removing snapshots moves no ref. If the outcome stays unknown, the expiry
+//! is left begun: new pins on the candidates stay refused, which is the
+//! conservative state until a later run resolves it.
 //!
 //! Every run, dry runs and failures included, is recorded in the
 //! maintenance audit (`maintenance_runs`).
@@ -377,14 +382,17 @@ async fn commit(
             sends: 0,
         });
     }
-    let updates = vec![TableUpdate::RemoveSnapshots {
-        snapshot_ids: plan.expirable.clone(),
-    }];
-    let gone = |t: &iceberg::table::Table| {
+    let still_listed = |t: &iceberg::table::Table| -> Vec<i64> {
         plan.expirable
             .iter()
-            .all(|id| t.metadata().snapshot_by_id(*id).is_none())
+            .copied()
+            .filter(|id| t.metadata().snapshot_by_id(*id).is_some())
+            .collect()
     };
+    let gone = |t: &iceberg::table::Table| still_listed(t).is_empty();
+    let mut updates = vec![TableUpdate::RemoveSnapshots {
+        snapshot_ids: plan.expirable.clone(),
+    }];
     let mut sends = 0;
     let mut unknown = false;
     loop {
@@ -396,8 +404,15 @@ async fn commit(
         {
             CommitOutcome::Committed => break,
             CommitOutcome::Unknown(m) if sends < 4 => {
-                log::warn!("expiry of {table}: outcome unknown ({m}); sending again");
                 unknown = true;
+                // Reconcile before resending (see the module notes).
+                let left = still_listed(&c.load(ident).await?);
+                if left.is_empty() {
+                    log::warn!("expiry of {table}: outcome unknown ({m}); it landed");
+                    break;
+                }
+                log::warn!("expiry of {table}: outcome unknown ({m}); sending again");
+                updates = vec![TableUpdate::RemoveSnapshots { snapshot_ids: left }];
             }
             CommitOutcome::Unknown(m) => {
                 return Err(Error::new(
