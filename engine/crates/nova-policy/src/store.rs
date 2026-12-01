@@ -404,8 +404,10 @@ impl Governance {
     /// itself or what it inherits (the role set its reads use). Every case
     /// needs `USAGE` on the database and the schema. `CREATE` is asked on a
     /// schema and needs `CREATE TABLE` (or `ALL`) on it, or its ownership;
-    /// `ALTER`, `DROP` and `OWNERSHIP` are asked on a table and need its
-    /// ownership. Anything else is refused.
+    /// `ALTER`, `DROP`, `OPERATE` (table maintenance, grammar/maintenance.md)
+    /// and `OWNERSHIP` are asked on a table and need its ownership: `OPERATE`
+    /// is not a grantable table privilege (grammar/governance.md). Anything
+    /// else is refused.
     pub fn may_ddl(&self, role: &str, privilege: &str, object: &Object) -> bool {
         let (d, s) = match object {
             Object::Schema(d, s) => (d, s),
@@ -420,7 +422,7 @@ impl Governance {
                     self.has_privilege(role, "CREATE TABLE", object)
                         || self.has_privilege(role, OWNERSHIP, object)
                 }
-                ("ALTER" | "DROP" | OWNERSHIP, Object::Table(_)) => {
+                ("ALTER" | "DROP" | "OPERATE" | OWNERSHIP, Object::Table(_)) => {
                     self.has_privilege(role, OWNERSHIP, object)
                 }
                 _ => false,
