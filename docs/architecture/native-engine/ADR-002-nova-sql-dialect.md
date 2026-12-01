@@ -334,11 +334,12 @@ Rules:
   `comment` are `NULL` until the Nova object store records them. The other
   `SHOW` and `DESCRIBE` kinds are `NOVA_FEATURE_UNSUPPORTED` until their
   objects exist.
-- **Table DDL** (NSQL-DDL-001, -003, -005, -011, -012, -014): `CREATE TABLE`
+- **Table DDL** (NSQL-DDL-001, -003, -005, -009, -010, -011, -012, -014): `CREATE TABLE`
   with columns, `NOT NULL`, `COMMENT`, `PARTITION BY` (identity, `YEAR`,
   `MONTH`, `DAY`, `HOUR`, `BUCKET`, `TRUNCATE`) and the table properties
   `COMMENT` and `RETENTION` (whole days); `ALTER TABLE ... SET | UNSET` of
-  those properties, `ADD
+  those properties, `UNDROP TABLE [RENAME TO]` (served ahead of v1.x, in
+  its own schema, with `CREATE` on it), `ADD
   COLUMN` (nullable), `DROP COLUMN`, `RENAME COLUMN`, `ALTER COLUMN ... SET
   DATA TYPE` and `DROP NOT NULL`; and `DROP TABLE [IF EXISTS]`. The session
   hands them to its `TableDdl` hook after a privilege check through the
@@ -348,7 +349,10 @@ Rules:
   so DDL goes straight to the catalog and the change is visible to the
   next statement. The gateway records each table in the engine object
   catalog (`nova_engine.engine_objects`): the creating role as owner, the
-  comment and retention, and on DROP the last metadata file. `SHOW` and
+  comment and retention, and on DROP the last metadata file, which `UNDROP`
+  registers again while the table's `RETENTION` lasts (1 day without one).
+  Each table gets its own location (`<schema>/<name>_<id>`), so a table
+  created under a dropped table's name never shares its files. `SHOW` and
   `information_schema` read the owner, comment and creation time from it.
   The recorded owner does not authorize yet: `PolicyProvider::may` answers
   from governance grants, so the creating role needs a granted `OWNERSHIP`
@@ -358,7 +362,7 @@ Rules:
   nothing and returns a `nova.warning`. Forms that need more of the object
   store or the grammar (`OR REPLACE`, `AS query`, `DEFAULT`,
   `PRIMARY KEY`, `CLUSTER BY`, other properties, masking policies, views,
-  `UNDROP`, `CASCADE`, `DATE` to `TIMESTAMP`) are
+  `UNDROP` of other kinds, `CASCADE`, `DATE` to `TIMESTAMP`) are
   `NOVA_FEATURE_UNSUPPORTED`.
 - **Unsigned integers** are not Nova types. External unsigned columns read as
   the next wider signed type, or `DECIMAL(20,0)` for 64-bit.

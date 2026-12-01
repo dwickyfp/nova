@@ -105,6 +105,14 @@ impl TableDdl for Recorder {
         Ok(())
     }
 
+    async fn undrop_table(&self, table: &TableReference, target: &TableReference) -> Result<()> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("undrop {table} as {target}"));
+        Ok(())
+    }
+
     async fn objects(&self, database: &str) -> Result<Vec<ObjectInfo>> {
         assert_eq!(database, "nova");
         Ok(vec![ObjectInfo {
@@ -813,4 +821,29 @@ fn show_tables_reads_what_the_object_catalog_recorded() {
         .downcast_ref::<TimestampMicrosecondArray>()
         .unwrap();
     assert_eq!(at.value(0), 1_700_000_000_000_000);
+}
+
+/// The session half of NSQL-DDL-009 and NSQL-DDL-010: `UNDROP TABLE [RENAME
+/// TO]` reaches the hook after a `CREATE` check on its own schema.
+#[test]
+fn undrop_needs_create_on_its_schema_and_stays_in_it() {
+    let (out, _, calls) = run("builder", "undrop table gone");
+    out.unwrap();
+    assert_eq!(calls, ["undrop nova.public.gone as nova.public.gone"]);
+    let (out, _, calls) = run("builder", "undrop table gone rename to back");
+    out.unwrap();
+    assert_eq!(calls, ["undrop nova.public.gone as nova.public.back"]);
+    // A role without CREATE learns nothing.
+    let (out, _, calls) = run("reader", "undrop table gone");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert!(calls.is_empty());
+    for sql in [
+        "undrop table gone rename to other.back",
+        "undrop view gone",
+        "undrop schema gone",
+    ] {
+        let (out, _, calls) = run("builder", sql);
+        assert_eq!(code(&out), Some(ErrorCode::FeatureUnsupported), "{sql}");
+        assert!(calls.is_empty(), "{sql}");
+    }
 }

@@ -863,8 +863,9 @@ mod iceberg_stack {
 
     /// Table DDL through the gateway as `cy` (role builder), on the table
     /// `m`, the partitioned table `p` and the table `q` made outside Nova
-    /// (NSQL-DDL-001, NSQL-DDL-003, NSQL-DDL-005, NSQL-DDL-011,
-    /// NSQL-DDL-012, NSQL-DDL-014), and what the object catalog records.
+    /// (NSQL-DDL-001, NSQL-DDL-003, NSQL-DDL-005, NSQL-DDL-009,
+    /// NSQL-DDL-010, NSQL-DDL-011, NSQL-DDL-012, NSQL-DDL-014), and what
+    /// the object catalog records.
     #[allow(clippy::too_many_arguments)]
     async fn ddl(
         cy: &mut FlightSqlServiceClient<Channel>,
@@ -1145,6 +1146,11 @@ mod iceberg_stack {
             .unwrap()
             .metadata_location()
             .map(str::to_owned);
+        let m_id = objects.get(&name(m)).await.unwrap().unwrap().id;
+        // A table whose retention is over cannot be restored.
+        query(cy, &format!("alter table {p} set retention = 0 days"))
+            .await
+            .unwrap();
         for t in [m, p, q] {
             assert_eq!(
                 nova_code(bob, &format!("drop table {t}")).await,
@@ -1170,6 +1176,57 @@ mod iceberg_stack {
         assert_eq!(gone.len(), 1);
         assert!(gone[0].dropped_at.is_some());
         assert_eq!(gone[0].metadata_location, last);
+
+        // DDL-009: UNDROP restores the table, its data and its grants within
+        // its retention; a role without CREATE on the schema changes nothing.
+        let undrop = format!("undrop table {m}");
+        assert_eq!(nova_code(bob, &undrop).await, "NOVA_PERMISSION_DENIED");
+        assert!(!writer.table_exists(&ident(m)).await.unwrap());
+        assert_eq!(warning(cy, &undrop).await, None);
+        assert_eq!(
+            query(cy, &format!("select sum(units) from {m}")).await,
+            Ok(vec!["12".into()])
+        );
+        let back = objects.get(&name(m)).await.unwrap().unwrap();
+        assert_eq!((back.id.as_str(), back.dropped_at), (m_id.as_str(), None));
+        assert_eq!(nova_code(cy, &undrop).await, "NOVA_OBJECT_NOT_FOUND");
+        assert_eq!(
+            nova_code(cy, &format!("undrop table {p}")).await,
+            "NOVA_OBJECT_NOT_FOUND"
+        );
+        assert!(!writer.table_exists(&ident(p)).await.unwrap());
+
+        // DDL-010: a taken name is never overwritten; RENAME TO restores the
+        // table under a free one.
+        query(cy, &format!("drop table {m}")).await.unwrap();
+        query(cy, &format!("create table {m} (id BIGINT)"))
+            .await
+            .unwrap();
+        assert_eq!(nova_code(cy, &undrop).await, "NOVA_OBJECT_EXISTS");
+        // The new table does not share the dropped one's files.
+        let new_location = writer
+            .load_table(&ident(m))
+            .await
+            .unwrap()
+            .metadata()
+            .location()
+            .to_owned();
+        assert!(
+            !last
+                .as_deref()
+                .unwrap()
+                .starts_with(&format!("{new_location}/"))
+        );
+        let old = format!("{m}_old");
+        query(cy, &format!("undrop table {m} rename to {old}"))
+            .await
+            .unwrap();
+        let restored = writer.load_table(&ident(&old)).await.unwrap();
+        assert!(restored.metadata().current_snapshot().is_some());
+        assert_eq!(objects.get(&name(&old)).await.unwrap().unwrap().id, m_id);
+        assert_ne!(objects.get(&name(m)).await.unwrap().unwrap().id, m_id);
+        query(cy, &format!("drop table {m}")).await.unwrap();
+        writer.drop_table(&ident(&old)).await.unwrap();
     }
 
     /// Table maintenance through the gateway as `dee` (role operator, with

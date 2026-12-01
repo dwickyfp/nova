@@ -45,8 +45,8 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-DDL-006 | v1 | An unknown property is `NOVA_INVALID_PROPERTY`; a repeated one is `NOVA_PROPERTY_CONFLICT` |
 | NSQL-DDL-007 | v1 | `DROP` defaults to `RESTRICT` and fails while a view depends on the table |
 | NSQL-DDL-008 | v1 | `DROP ... CASCADE` drops dependents in one metadata commit |
-| NSQL-DDL-009 | v1.x | `UNDROP TABLE` restores data and grants within retention; fails after it |
-| NSQL-DDL-010 | v1.x | `UNDROP ... RENAME TO` restores under a new name when the old one is taken |
+| NSQL-DDL-009 | v1 | `UNDROP TABLE` restores data and grants within retention; fails after it |
+| NSQL-DDL-010 | v1 | `UNDROP ... RENAME TO` restores under a new name when the old one is taken |
 | NSQL-DDL-011 | v1 | `PARTITION BY` with each Iceberg transform writes the matching partition spec |
 | NSQL-DDL-012 | v1 | Allowed type promotions succeed; others fail with a hint |
 | NSQL-DDL-013 | v1 | `ADD COLUMN ... DEFAULT` sets `initial-default`; old rows read the default |

@@ -861,6 +861,12 @@ impl NovaSession {
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)
             }
+            Statement::Undrop(u) => {
+                self.undrop(u)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
             Statement::AlterSession(change) => {
                 self.alter_session(change)
                     .map_err(|e| e.at(stmt.position))?;
@@ -1294,6 +1300,43 @@ impl NovaSession {
             }
             other => other,
         }
+    }
+
+    /// `UNDROP TABLE t [RENAME TO u]`, after a `CREATE` privilege check on
+    /// the schema it restores into.
+    async fn undrop(&self, u: &crate::ast::Undrop) -> Result<()> {
+        if u.kind != crate::ast::ObjectKind::Table {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("UNDROP {} is not served yet", u.kind),
+            ));
+        }
+        let table = self.full_name(&u.name)?;
+        let target = match &u.rename_to {
+            Some(n) => self.full_name(n)?,
+            None => table.clone(),
+        };
+        if (target.catalog(), target.schema()) != (table.catalog(), table.schema()) {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                "UNDROP ... RENAME TO another schema is not served yet",
+            )
+            .with_hint("restore it in its own schema"));
+        }
+        self.authorize(
+            policy::Privilege::Create,
+            &policy::Securable::Schema {
+                database: target.catalog().unwrap_or_default().to_owned(),
+                schema: target.schema().unwrap_or_default().to_owned(),
+            },
+        )?;
+        let Some(hook) = &self.table_ddl else {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("the database of table {table} does not take DDL"),
+            ));
+        };
+        hook.undrop_table(&table, &target).await
     }
 
     fn leave_notice(&self, notice: String) {

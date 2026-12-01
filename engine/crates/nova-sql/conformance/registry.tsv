@@ -22,8 +22,8 @@ NSQL-DDL-005	v1	frontend	tests/it/ddl.rs	A-W3
 NSQL-DDL-006	v1	pass	tests/it/frontend.rs	-
 NSQL-DDL-007	v1	pending	-	A-W3
 NSQL-DDL-008	v1	pending	-	A-W3
-NSQL-DDL-009	v1.x	pending	-	A-W3
-NSQL-DDL-010	v1.x	pending	-	A-W3
+NSQL-DDL-009	v1	frontend	tests/it/ddl.rs	A-W3
+NSQL-DDL-010	v1	frontend	tests/it/ddl.rs	A-W3
 NSQL-DDL-011	v1	frontend	tests/it/ddl.rs	A-W3
 NSQL-DDL-012	v1	frontend	tests/it/ddl.rs	A-W3
 NSQL-DDL-013	v1	pending	-	A-W3

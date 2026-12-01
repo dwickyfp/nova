@@ -24,6 +24,10 @@
 //!
 //! `IF NOT EXISTS` on an existing table and `IF EXISTS` on a missing one do
 //! nothing and leave a notice ([`NovaSession::notice`](super::NovaSession::notice)).
+//!
+//! `UNDROP TABLE t [RENAME TO u]` needs `CREATE` on the schema it restores
+//! into, which must be the schema `t` was dropped from; the hook restores
+//! the most recently dropped `t` while its `RETENTION` lasts.
 //! Each statement is one catalog commit.
 
 use std::fmt::Debug;
@@ -124,6 +128,15 @@ pub trait TableDdl: Debug + Send + Sync {
 
     /// Drops `table`; `NOVA_OBJECT_NOT_FOUND` if it does not exist.
     async fn drop_table(&self, table: &TableReference) -> Result<()>;
+
+    /// Restores the most recently dropped table named `table` as `target`
+    /// (`table` itself without `RENAME TO`) while it is inside its retention
+    /// window. `NOVA_OBJECT_NOT_FOUND` when no dropped table of that name
+    /// can be restored; `NOVA_OBJECT_EXISTS` when `target` is taken.
+    async fn undrop_table(&self, table: &TableReference, target: &TableReference) -> Result<()> {
+        let _ = (table, target);
+        Err(unsupported("UNDROP TABLE"))
+    }
 
     /// The recorded tables of `database`. A table without a record is
     /// absent; its owner, creation time and comment read as `NULL`.

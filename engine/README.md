@@ -122,7 +122,9 @@ in one JSON file, kept outside Git with the deployment's other files:
   the engine database whose commit gate `ALTER TABLE` takes so a schema
   change never races a data commit, and whose object catalog records each
   table's owner (the creating role), `COMMENT`, `RETENTION` and, after
-  `DROP`, its last metadata file; they come together. A table created
+  `DROP`, its last metadata file, which `UNDROP TABLE [RENAME TO]`
+  registers again while its `RETENTION` lasts (1 day without one); they come
+  together. Each table is created at its own location under `lake_root`. A table created
   outside Nova is recorded on its first DDL statement, with no owner. A role's
   `privileges` grant `create` on `database.schema`, and `alter`, `drop` or
   `ownership` on a table, which may not exist yet. Everything else is
