@@ -46,7 +46,10 @@ Semantics:
 - `DRY RUN` returns what would be removed and changes nothing.
 - Destructive maintenance (`EXPIRE SNAPSHOTS`, `REMOVE ORPHAN FILES` without
   `DRY RUN`) needs the destructive-action confirmation and the `OPERATE`
-  privilege on the table.
+  privilege on the table. Every other action, and any `DRY RUN`, is an
+  `ALTER TABLE` action and needs `ALTER`. `OWNERSHIP` covers both; `OPERATE`
+  is not grantable on a table ([governance.md](governance.md)), so
+  destructive maintenance is the owner's.
 - Maintenance runs as a Nova maintenance job. The statement returns one row:
   `status` (`QUEUED`, `ALREADY_QUEUED` when an open job of the same kind
   already covers the table, `DRY_RUN` or `SKIPPED` when the table's

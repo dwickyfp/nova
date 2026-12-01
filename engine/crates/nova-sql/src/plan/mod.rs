@@ -1173,8 +1173,9 @@ impl NovaSession {
         self.run_table_ddl(&a.name, planned).await
     }
 
-    /// A maintenance action on a table: `OPERATE` first, then the checked
-    /// action through the hook. `None` when `IF EXISTS` met no table.
+    /// A maintenance action on a table: its privilege first (`OPERATE` when
+    /// destructive, else `ALTER`), then the checked action through the hook.
+    /// `None` when `IF EXISTS` met no table.
     async fn maintain_table(&self, a: &crate::ast::Alter) -> Result<Option<RecordBatch>> {
         let Some(m) = maintenance_of(a) else {
             return Err(NovaError::new(
@@ -1184,7 +1185,7 @@ impl NovaSession {
         };
         let reference = self.full_name(&a.name)?;
         self.authorize(
-            policy::Privilege::Operate,
+            maintenance::privilege(m),
             &policy::Securable::Table(reference.clone()),
         )?;
         let (action, dry_run) = maintenance::plan(m)?;

@@ -3,10 +3,13 @@
 //! `SHOW TABLE HEALTH`, carried out by the session's [`TableMaintenance`]
 //! hook.
 //!
-//! - **Privilege first.** A maintenance action needs `OPERATE` (or
-//!   `OWNERSHIP`) on the table
+//! - **Privilege first.** Destructive maintenance (`EXPIRE SNAPSHOTS` and
+//!   `REMOVE ORPHAN FILES` without `DRY RUN`) needs `OPERATE` on the table;
+//!   every other action, dry runs included, is an `ALTER TABLE` action and
+//!   needs `ALTER`. `OWNERSHIP` covers both
 //!   ([`PolicyProvider::may`](super::policy::PolicyProvider::may), which
-//!   denies by default).
+//!   denies by default). The check reads the statement only, so a refused
+//!   role learns nothing from option checks.
 //! - **Checked before the hook.** Options are read into
 //!   [`MaintenanceAction`]; a value the hook could not honor is refused, not
 //!   dropped. `OPTIMIZE WHERE` is `NOVA_FEATURE_UNSUPPORTED` until partition
@@ -32,6 +35,7 @@ use datafusion::common::TableReference;
 
 use crate::ast::{Duration, DurationUnit, ExpireKeep, Maintenance, Property, PropertyValue};
 use crate::error::{ErrorCode, NovaError, Result};
+use crate::plan::policy::Privilege;
 
 /// Carries out maintenance after the session's checks.
 #[async_trait]
@@ -97,6 +101,15 @@ pub struct HealthRow {
     pub oldest_snapshot_at_ms: Option<i64>,
     pub last_optimize_at_ms: Option<i64>,
     pub recommended_action: String,
+}
+
+/// The privilege `m` needs on its table (grammar/maintenance.md §1).
+pub(crate) fn privilege(m: &Maintenance) -> Privilege {
+    match m {
+        Maintenance::ExpireSnapshots { dry_run: false, .. }
+        | Maintenance::RemoveOrphanFiles { dry_run: false, .. } => Privilege::Operate,
+        _ => Privilege::Alter,
+    }
 }
 
 fn invalid(msg: impl Into<String>) -> NovaError {

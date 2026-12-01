@@ -12,8 +12,9 @@
   `EXPIRE SNAPSHOTS`, `REMOVE ORPHAN FILES`, `REWRITE MANIFESTS`, `DRY RUN`)
   and `SHOW TABLE HEALTH` move from v1.x to v1. The owner lists `ALTER TABLE
   OPTIMIZE` and `EXPIRE SNAPSHOTS` as part of the Nova dialect, and the engine
-  ships its maintenance (M4) with v1; the statements run as maintenance jobs
-  behind the `OPERATE` privilege. Approved by the coordinator.
+  ships its maintenance (M4) with v1; the statements run as maintenance jobs,
+  with `OPERATE` for destructive actions and `ALTER` for the others
+  ([maintenance.md](grammar/maintenance.md)). Approved by the coordinator.
 - Date: 2026-11-30.
 - Scope: the public SQL language of the Rust SQL frontend decided in
   [ADR-001](ADR-001-engine-strategy.md) (Q4, Q12, Q13): lexical rules,

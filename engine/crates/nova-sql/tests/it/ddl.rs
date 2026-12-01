@@ -24,8 +24,9 @@ use nova_sql::plan::{NovaSession, Output};
 use nova_sql::types::NovaType;
 
 /// `builder` may create in `nova.public` and owns `nova.public.t`;
-/// `janitor` may drop `nova.public.t`; `operator` may run maintenance on
-/// the tables of `nova.public`; `reader` holds no DDL privilege.
+/// `janitor` may drop `nova.public.t`; `operator` holds `ALTER` and
+/// `OPERATE` on the tables of `nova.public`, `tuner` only `ALTER`; `reader`
+/// holds no DDL privilege.
 #[derive(Debug)]
 struct Grants;
 
@@ -52,7 +53,7 @@ impl PolicyProvider for Grants {
             ("builder", Privilege::Create) => object == &schema,
             ("builder", Privilege::Ownership) => object == &t,
             ("janitor", Privilege::Drop) => object == &t,
-            ("operator", Privilege::Operate) => {
+            ("operator", Privilege::Alter | Privilege::Operate) | ("tuner", Privilege::Alter) => {
                 matches!(object, Securable::Table(r) if r.schema() == Some("public"))
             }
             _ => false,
@@ -484,14 +485,53 @@ fn text(b: &RecordBatch, col: &str, row: usize) -> Option<String> {
     (!arrow::array::Array::is_null(a, row)).then(|| a.value(row).to_owned())
 }
 
+/// Destructive maintenance needs `OPERATE`; other actions and dry runs
+/// need `ALTER`; `OWNERSHIP` covers both (grammar/maintenance.md §1).
 #[test]
-fn maintenance_needs_operate_or_ownership() {
+fn maintenance_privileges_follow_the_spec() {
+    let alter = [
+        "alter table t optimize",
+        "alter table t rewrite manifests",
+        "alter table t expire snapshots retain last 3 dry run",
+        "alter table t remove orphan files dry run",
+    ];
+    let operate = [
+        "alter table t expire snapshots retain last 3",
+        "alter table t remove orphan files older than 7 days",
+    ];
+    for (sqls, needed) in [(&alter[..], "ALTER"), (&operate[..], "OPERATE")] {
+        for sql in sqls {
+            let (out, _, calls) = maintain("reader", sql, true);
+            let e = out.unwrap_err();
+            assert_eq!(e.code, ErrorCode::PermissionDenied, "{sql}");
+            assert!(e.message.contains(needed), "{sql}: {e}");
+            assert!(calls.is_empty(), "{sql}: {calls:?}");
+            for role in ["operator", "builder"] {
+                let (out, _, calls) = maintain(role, sql, true);
+                out.unwrap_or_else(|e| panic!("{role} {sql}: {e}"));
+                assert_eq!(calls.len(), 1, "{role} {sql}");
+            }
+            let (out, _, calls) = maintain("tuner", sql, true);
+            if needed == "ALTER" {
+                out.unwrap_or_else(|e| panic!("tuner {sql}: {e}"));
+                assert_eq!(calls.len(), 1, "{sql}");
+            } else {
+                let e = out.unwrap_err();
+                assert_eq!(e.code, ErrorCode::PermissionDenied, "{sql}");
+                assert!(e.message.contains("OPERATE"), "{sql}: {e}");
+                assert!(calls.is_empty(), "{sql}: {calls:?}");
+            }
+        }
+    }
+    // A refused role learns nothing from the option checks either.
+    let (out, _, _) = maintain(
+        "reader",
+        "alter table t optimize target_file_size = 0",
+        true,
+    );
+    assert_eq!(out.unwrap_err().code, ErrorCode::PermissionDenied);
+
     let sql = "alter table t optimize";
-    let (out, _, calls) = maintain("reader", sql, true);
-    let e = out.unwrap_err();
-    assert_eq!(e.code, ErrorCode::PermissionDenied);
-    assert!(e.message.contains("OPERATE"), "{e}");
-    assert!(calls.is_empty(), "{calls:?}");
     for role in ["operator", "builder"] {
         let (out, _, calls) = maintain(role, sql, true);
         let rows = out.unwrap_or_else(|e| panic!("{role}: {e}"));
