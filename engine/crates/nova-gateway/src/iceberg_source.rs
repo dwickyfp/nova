@@ -733,8 +733,12 @@ impl TimeTravel for IcebergHistory {
                 format!("table {table} has no history to travel in"),
             ));
         };
-        iceberg.at(point, before).await
+        iceberg.at(point, before, None).await
     }
+}
+
+pub(crate) fn recorded_table(provider: &dyn TableProvider) -> NovaResult<&IcebergTable> {
+    provider.downcast_ref::<IcebergTable>().ok_or_else(expired)
 }
 
 fn expired() -> NovaError {
@@ -781,8 +785,30 @@ fn snapshot_at(
 }
 
 impl IcebergTable {
+    pub(crate) fn table_uuid(&self) -> &str {
+        &self.probe.binding().table_uuid
+    }
+
+    pub(crate) async fn at_recorded(
+        &self,
+        snapshot: &crate::query_history::Snapshot,
+        before: bool,
+    ) -> NovaResult<Arc<dyn TableProvider>> {
+        self.at(
+            TravelPoint::Snapshot(snapshot.id),
+            before,
+            Some((self.table_uuid(), snapshot.transaction.as_deref())),
+        )
+        .await
+    }
+
     /// The table as of `point`, pinned to that snapshot.
-    async fn at(&self, point: TravelPoint, before: bool) -> NovaResult<Arc<dyn TableProvider>> {
+    async fn at(
+        &self,
+        point: TravelPoint,
+        before: bool,
+        proof: Option<(&str, Option<&str>)>,
+    ) -> NovaResult<Arc<dyn TableProvider>> {
         let ident = TableIdent::from_strs(self.ident.split('.'))
             .map_err(|_| NovaError::new(ErrorCode::ObjectNotFound, "no such table"))?;
         let loaded = self
@@ -797,14 +823,34 @@ impl IcebergTable {
                     "the table's history cannot be read from the catalog",
                 )
             })?;
-        if loaded
-            .metadata()
+        let md = loaded.metadata();
+        if md
             .properties()
             .contains_key(nova_iceberg_write::producer::DYNAMIC_OBJECT)
         {
             return Err(crate::dynamic_refresh::unverifiable());
         }
-        let snapshot = snapshot_at(loaded.metadata(), point, before)?;
+        if let Some((table_uuid, transaction)) = proof {
+            if md.uuid().to_string() != table_uuid {
+                return Err(expired());
+            }
+            if let Some(txn) = transaction {
+                let TravelPoint::Snapshot(id) = point else {
+                    return Err(expired());
+                };
+                let snapshot = md.snapshot_by_id(id).ok_or_else(expired)?;
+                if snapshot
+                    .summary()
+                    .additional_properties
+                    .get(nova_iceberg_write::producer::TXN_PROPERTY)
+                    .map(String::as_str)
+                    != Some(txn)
+                {
+                    return Err(expired());
+                }
+            }
+        }
+        let snapshot = snapshot_at(md, point, before)?;
         let location = loaded
             .metadata_location()
             .ok_or_else(|| NovaError::new(ErrorCode::StorageUnavailable, "no table metadata"))?;
@@ -2991,9 +3037,18 @@ const INSERT_BUFFER_BYTES: usize = 64 << 20;
 /// A failed write: a commit whose outcome is unknown says so; a conflict
 /// the coordinator could not resolve is retryable; anything else is the
 /// store being unavailable. Never quotes paths or store details.
-fn write_failed(e: &iceberg::Error) -> NovaError {
+pub fn write_failed(e: &iceberg::Error) -> NovaError {
     let text = e.to_string();
-    if text.contains(nova_iceberg_write::scheduler::RETRYABLE) || text.contains("conflict") {
+    if text.contains(nova_iceberg_write::txn::OUTCOME_UNKNOWN) {
+        return NovaError::new(
+            ErrorCode::CommitOutcomeUnknown,
+            "the original write target is unavailable for reconciliation",
+        );
+    }
+    if text.contains(nova_iceberg_write::producer::CONFLICT)
+        || text.contains(nova_iceberg_write::scheduler::RETRYABLE)
+        || text.contains("conflict")
+    {
         return NovaError::new(
             ErrorCode::CatalogConflict,
             "another commit changed the table while the statement wrote it",
@@ -3410,7 +3465,12 @@ fn committed(
 ) -> NovaResult<()> {
     use nova_iceberg_write::intent::TxnState;
     match report.state {
-        TxnState::Done | TxnState::Committed => Ok(()),
+        TxnState::Done | TxnState::Committed => {
+            if let (Some(uuid), Some(id)) = (report.table_uuid, report.snapshot_id) {
+                crate::query_history::wrote(uuid, id, report.txn_id);
+            }
+            Ok(())
+        }
         TxnState::Unknown | TxnState::Committing => Err(NovaError::new(
             ErrorCode::CommitOutcomeUnknown,
             format!("whether the write to {table} committed is not known yet"),

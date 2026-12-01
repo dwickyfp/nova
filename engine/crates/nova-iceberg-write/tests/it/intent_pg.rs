@@ -15,6 +15,7 @@ use nova_testkit::catalog_stack::CatalogStack;
 
 fn intent(txn_id: &str) -> Intent {
     Intent {
+        table_uuid: None,
         txn_id: txn_id.into(),
         table: "writes.pg_store".into(),
         operation: "append".into(),

@@ -138,9 +138,23 @@ changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
   ([ADR-002 §6](../ADR-002-nova-sql-dialect.md#6-implementation-design)).
   The planner reads each `AT`/`BEFORE` table from the table format's history
   and applies the role's policies to it as to the current table. A role
-  that cannot read the table is refused before its history is read. `QUERY =>`
-  and `CHANGES` are `NOVA_FEATURE_UNSUPPORTED` until the query log and
-  change reader exist.
+  that cannot read the table is refused before query history lookup.
+- A published dynamic table exposes its current authorized publication. Historical
+  reads, including `QUERY` points, return `NOVA_FEATURE_UNSUPPORTED` after
+  the gateway verifies the reader’s current publication access.
+- With gateway query records, `QUERY` accepts a successful statement's ID.
+  A user can reference their own queries. The active `accountadmin` role can
+  reference another user's queries, subject to its own table policies.
+  `AT` uses the recorded Iceberg read snapshot or committed INSERT target
+  snapshot. `BEFORE` uses that snapshot's retained parent. Receipts use the
+  Iceberg table UUID, including for tables read by a dynamic PIVOT value
+  query. Restoring a dropped table under another name keeps its receipts.
+  A replacement table gets its own UUID and query history.
+  A hidden, missing or unfinished query returns `NOVA_OBJECT_NOT_FOUND`.
+  A visible query without a retained snapshot for that table returns
+  `NOVA_SNAPSHOT_EXPIRED`. Multiple read snapshots for the same table
+  return `NOVA_AMBIGUOUS_NAME`. Query records predating migration 0023
+  contain no snapshots. SQL `CHANGES` remains held at admission.
 
 ### 2.2 Sampling `[v1]`
 

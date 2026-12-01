@@ -65,12 +65,10 @@ async fn owner(stack: &CatalogStack) -> tokio_postgres::Client {
     c
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-#[ignore = "needs the catalog stack (engine/catalog-stack)"]
-async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
-    let stack = CatalogStack::load();
-    let dr = Stack::load(&CatalogStack::dir(), None).await.unwrap();
-    let container = dr.database_container();
+pub(super) async fn seeded_orders(
+    stack: &CatalogStack,
+    name: &str,
+) -> (Coordinator, iceberg::TableIdent) {
     let writer = catalog::connect(&stack.catalog_config(WRITER))
         .await
         .unwrap();
@@ -81,9 +79,7 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
             .await
             .unwrap();
     }
-    let id = uuid::Uuid::now_v7().simple().to_string();
-    let name = format!("dr_{id}");
-    let ident = fresh_table(&writer, &name, FormatVersion::V2).await;
+    let ident = fresh_table(&writer, name, FormatVersion::V2).await;
     let table = format!("{WRITE_NS}.{name}");
     let c = Coordinator {
         port: Arc::new(
@@ -116,6 +112,22 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
             .unwrap();
         assert_eq!(r.state, TxnState::Done);
     }
+    (c, ident)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
+    let stack = CatalogStack::load();
+    let dr = Stack::load(&CatalogStack::dir(), None).await.unwrap();
+    let container = dr.database_container();
+    let id = uuid::Uuid::now_v7().simple().to_string();
+    let name = format!("dr_{id}");
+    let (c, ident) = seeded_orders(&stack, &name).await;
+    let table = ident.to_string();
+    let writer = catalog::connect(&stack.catalog_config(WRITER))
+        .await
+        .unwrap();
     let scope = Scope {
         namespaces: vec![],
         tables: vec![table.clone()],

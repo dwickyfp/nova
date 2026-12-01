@@ -167,7 +167,7 @@ async fn in_pool<T>(
         session.pool.admit().await
     }
     .map_err(tagged)?;
-    let open = coordinator
+    let mut open = coordinator
         .begin(&Begin {
             query_id: statement.id,
             session_id: &session.id,
@@ -186,7 +186,8 @@ async fn in_pool<T>(
         (coordinator.clone(), statement.id, open.merge.clone()),
         work,
     );
-    let out = match deadline {
+    let work = crate::query_history::capture(coordinator, work);
+    let (out, receipts) = match deadline {
         Some(at) => match tokio::time::timeout_at(at, work).await {
             Ok(out) => out,
             Err(_) => {
@@ -197,6 +198,7 @@ async fn in_pool<T>(
         },
         None => work.await,
     };
+    open.receipts = receipts;
     match out {
         Ok(out) => Ok((out, admission, deadline, open)),
         Err(e) => {
@@ -298,6 +300,7 @@ impl FlightSqlGateway {
     fn nova_session(&self, principal: &Principal) -> NovaSession {
         let mut session = (self.factory)(principal);
         session.set_query_inspector(self.inspector.clone());
+        session.set_query_history(self.coordinator.clone());
         session
     }
 

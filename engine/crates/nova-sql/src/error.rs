@@ -178,7 +178,11 @@ impl NovaError {
             position: None,
             statement_index: None,
             query_id: None,
-            commit_outcome: CommitOutcome::None,
+            commit_outcome: if code == ErrorCode::CommitOutcomeUnknown {
+                CommitOutcome::Unknown
+            } else {
+                CommitOutcome::None
+            },
             feature_id: None,
             hint: None,
         }

@@ -69,6 +69,9 @@ pub struct Attempt {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Intent {
     pub txn_id: String,
+    /// The identity loaded when the transaction began. Older intents lack this proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_uuid: Option<String>,
     pub table: String,
     pub operation: String,
     pub state: TxnState,
@@ -870,6 +873,7 @@ mod tests {
 
     fn intent(txn_id: &str) -> Intent {
         Intent {
+            table_uuid: None,
             txn_id: txn_id.into(),
             table: "ns.t".into(),
             operation: "append".into(),

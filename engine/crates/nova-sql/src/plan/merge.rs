@@ -404,7 +404,7 @@ impl NovaSession {
             .map_err(engine_error)?;
         let frame = self
             .ctx
-            .execute_logical_plan(plan)
+            .execute_logical_plan(self.pin_read_inputs(plan)?)
             .await
             .map_err(engine_error)?;
         let mut stream = frame.execute_stream().await.map_err(engine_error)?;

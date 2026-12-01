@@ -35,7 +35,7 @@ use crate::txn::{CommitReport, Coordinator, parse_ident};
 /// Marker: a target row matched more than one source row.
 pub const MERGE_CARDINALITY: &str = "NOVA_MERGE_CARDINALITY_VIOLATION";
 /// An interrupted MERGE can still commit. Its message carries the original transaction ID.
-pub const OUTCOME_UNKNOWN: &str = "NOVA_COMMIT_OUTCOME_UNKNOWN";
+pub use crate::txn::OUTCOME_UNKNOWN;
 
 /// Builds the new version of matched target rows from them and their source
 /// rows (aligned row by row). Returns the target rows' columns.

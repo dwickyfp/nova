@@ -41,6 +41,7 @@ pub mod pg_tls;
 pub mod policy_store;
 pub mod pools;
 pub mod queries;
+mod query_history;
 pub mod schema_version;
 pub mod sessions;
 pub mod static_policy;
@@ -61,6 +62,7 @@ pub const MIGRATIONS: &[&str] = &[
     "nova-gateway/0020_task_graphs.sql",
     "nova-gateway/0021_dynamic_refresh.sql",
     "nova-gateway/0022_dynamic_refresh_mode.sql",
+    "nova-gateway/0023_query_snapshots.sql",
     "nova-gateway/0024_merge_query_receipts.sql",
 ];
 

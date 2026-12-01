@@ -125,6 +125,7 @@ pub struct NovaSession {
     /// which aborts it (dml.md §5). Its rows streams set it too.
     transaction: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Reads tables at a point in their history (`AT`, `BEFORE`).
+    query_history: Option<Arc<dyn travel::QueryHistory>>,
     time_travel: Option<Arc<dyn travel::TimeTravel>>,
     /// The most rows `SHOW` returns.
     show_limit: usize,
@@ -209,6 +210,7 @@ impl NovaSession {
             query_id: std::sync::Mutex::new(None),
             next_query_id: std::sync::Mutex::new(None),
             transaction: None,
+            query_history: None,
             time_travel: None,
             show_limit: discovery::SERVER_LIMIT,
             table_ddl: None,
@@ -251,6 +253,11 @@ impl NovaSession {
         self.ctx
             .register_udf(context::current_user(Some(user.clone())));
         self.user = Some(user);
+    }
+
+    /// Uses the gateway's query records for query-ID time travel.
+    pub fn set_query_history(&mut self, history: Arc<dyn travel::QueryHistory>) {
+        self.query_history = Some(history);
     }
 
     /// Serves `AT` and `BEFORE`. Without it, time travel is
@@ -568,7 +575,7 @@ impl NovaSession {
             let provider = self.table_of(&reference).await?;
             // A role that cannot read the table learns nothing of its
             // history: the grant is checked before the history is read.
-            if let Some(provider) = &self.policy {
+            if let Some(policy) = &self.policy {
                 let role = self.role.as_deref().ok_or_else(|| {
                     NovaError::new(
                         ErrorCode::PermissionDenied,
@@ -576,18 +583,52 @@ impl NovaSession {
                     )
                     .with_hint("USE ROLE <role> first")
                 })?;
-                provider.table_policy(&reference, role)?;
-            }
-            let Some(time_travel) = &self.time_travel else {
+                if let Some(published) = provider.downcast_ref::<materialized::PublishedTable>() {
+                    policy.dynamic_table_policy(&reference, role)?;
+                    published.check_sources(
+                        policy.as_ref(),
+                        role,
+                        self.time_zone().as_deref().unwrap_or("UTC"),
+                    )?;
+                    return Err(NovaError::new(
+                        ErrorCode::FeatureUnsupported,
+                        "time travel on a published dynamic table is not supported",
+                    ));
+                }
+                policy.table_policy(&reference, role)?;
+            } else if matches!(t.point, crate::ast::Point::Query(_)) {
                 return Err(NovaError::new(
-                    ErrorCode::FeatureUnsupported,
-                    format!("table {reference} has no history to travel in"),
+                    ErrorCode::PermissionDenied,
+                    "query-ID time travel requires a table policy provider",
                 ));
+            }
+            let at = if let crate::ast::Point::Query(id) = &t.point {
+                let (user, admin) = self.inspector_caller()?;
+                let whose = if admin {
+                    queries::Whose::Everyone
+                } else {
+                    queries::Whose::User(user)
+                };
+                let id = uuid::Uuid::parse_str(id).map_err(|_| queries::not_found())?;
+                let history = self
+                    .query_history
+                    .as_ref()
+                    .ok_or_else(|| queries::unsupported("query-ID time travel"))?;
+                history
+                    .at_query(&reference, provider, id, whose, t.before)
+                    .await?
+            } else {
+                let Some(time_travel) = &self.time_travel else {
+                    return Err(NovaError::new(
+                        ErrorCode::FeatureUnsupported,
+                        format!("table {reference} has no history to travel in"),
+                    ));
+                };
+                let point = self.travel_point_at(&t.point, params, started).await?;
+                time_travel
+                    .at(&reference, provider, point, t.before)
+                    .await?
             };
-            let point = self.travel_point_at(&t.point, params, started).await?;
-            let at = time_travel
-                .at(&reference, provider, point, t.before)
-                .await?;
             schema
                 .register_table(format!("t{n}"), at)
                 .map_err(engine_error)?;
@@ -671,7 +712,7 @@ impl NovaSession {
         }
         let batches = self
             .ctx
-            .execute_logical_plan(plan)
+            .execute_logical_plan(self.pin_read_inputs(plan)?)
             .await
             .map_err(engine_error)?
             .collect()
@@ -762,7 +803,7 @@ impl NovaSession {
         let (plan, access) = self.guard_materialized_plan(plan)?;
         let batches = self
             .ctx
-            .execute_logical_plan(plan)
+            .execute_logical_plan(self.pin_read_inputs(plan)?)
             .await
             .map_err(engine_error)?
             .collect()
@@ -859,7 +900,7 @@ impl NovaSession {
             params::bind_values(plan, &params).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         let frame = self
             .ctx
-            .execute_logical_plan(plan)
+            .execute_logical_plan(self.pin_read_inputs(plan)?)
             .await
             .map_err(engine_error)?;
         match access {
@@ -1298,6 +1339,7 @@ impl NovaSession {
                 let (plan, access) = self.prepare_read(stmt, params).await?;
                 let plan = params::bind_values(plan, params)
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                let plan = self.pin_read_inputs(plan)?;
                 let candidate = if before.is_some() {
                     self.candidate(&plan, before.as_deref(), &query.to_string())?
                 } else {

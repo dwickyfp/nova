@@ -254,6 +254,7 @@ impl Runner {
                 role: run.role.clone(),
             };
             let mut session = (self.factory)(&principal);
+            session.set_query_history(self.coordinator.clone());
             if let Some(purpose) = &run.service_purpose {
                 session.set_service_purpose(purpose.clone());
             }

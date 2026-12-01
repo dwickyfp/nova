@@ -397,7 +397,7 @@ impl NovaSession {
 
         let df = self
             .ctx
-            .execute_logical_plan(plan)
+            .execute_logical_plan(self.pin_read_inputs(plan)?)
             .await
             .map_err(engine_error)?;
         let stream = df.execute_stream().await.map_err(engine_error)?;
