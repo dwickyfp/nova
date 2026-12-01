@@ -2889,7 +2889,7 @@ impl TableWrite for IcebergDdl {
         let receipt = crate::merge_receipt::Receipt::current(
             table.catalog().unwrap_or_default(),
             &base.table_uuid,
-        );
+        )?;
         let when_matched = request.matched.map(|action| match action {
             MatchedAction::Delete => WhenMatched::Delete,
             MatchedAction::Update(columns) => WhenMatched::Update(merge::set_from_source(

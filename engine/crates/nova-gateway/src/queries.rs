@@ -397,12 +397,31 @@ impl QueryLog {
         table: &str,
         txn: &str,
     ) -> Result<()> {
-        let n = self.client().await?.execute(&format!(
-            "INSERT INTO {s}.merge_query_receipts (query_id, catalog_name, table_uuid, txn_id)
-             SELECT q.query_id, $3, $4::text::uuid, $5::text::uuid FROM {q} q JOIN {i} i USING (instance_id)
-             WHERE q.query_id=$1::text::uuid AND i.instance_id=$2::text::uuid AND q.state='running'
-             AND i.state IN ('running','draining') FOR SHARE OF q,i",
-            s=self.schema, q=self.queries(), i=self.instances()), &[&id.to_string(), &self.instance.to_string(), &catalog, &table, &txn]).await.map_err(|_| unavailable())?;
+        let sql =
+            format!(
+            "INSERT INTO {schema}.merge_query_receipts (query_id, catalog_name, table_uuid, txn_id)
+             SELECT q.query_id, $3, $4::text::uuid, $5::text::uuid
+             FROM {queries} q JOIN {instances} i USING (instance_id)
+             WHERE q.query_id = $1::text::uuid AND i.instance_id = $2::text::uuid
+               AND q.state = 'running' AND i.state IN ('running', 'draining')
+             FOR SHARE OF q, i",
+            schema = self.schema, queries = self.queries(), instances = self.instances(),
+        );
+        let n = self
+            .client()
+            .await?
+            .execute(
+                &sql,
+                &[
+                    &id.to_string(),
+                    &self.instance.to_string(),
+                    &catalog,
+                    &table,
+                    &txn,
+                ],
+            )
+            .await
+            .map_err(|_| unavailable())?;
         if n == 1 { Ok(()) } else { Err(fenced()) }
     }
 
@@ -412,13 +431,26 @@ impl QueryLog {
         tables: &dyn nova_sql::plan::dml::TableWrite,
     ) -> Result<QueryRow> {
         let client = self.client().await?;
-        let Some(receipt) = client.query_opt(&format!(
-            "SELECT catalog_name, table_uuid::text, txn_id::text FROM {}.merge_query_receipts WHERE query_id=$1::text::uuid", self.schema
-        ), &[&row.query_id]).await.map_err(|_| unavailable())? else { return Ok(row); };
+        let sql = format!(
+            "SELECT catalog_name, table_uuid::text, txn_id::text FROM {}.merge_query_receipts
+             WHERE query_id = $1::text::uuid",
+            self.schema
+        );
+        let Some(receipt) = client
+            .query_opt(&sql, &[&row.query_id])
+            .await
+            .map_err(|_| unavailable())?
+        else {
+            return Ok(row);
+        };
         let catalog: String = receipt.try_get(0).map_err(|_| unavailable())?;
         let table: String = receipt.try_get(1).map_err(|_| unavailable())?;
         let txn: String = receipt.try_get(2).map_err(|_| unavailable())?;
-        let Some(committed) = tables.observed_merge(&catalog, &table, &txn).await? else {
+        let proof = tables.observed_merge(&catalog, &table, &txn).await;
+        if proof.is_err() {
+            log::warn!("could not verify an interrupted MERGE intent");
+        }
+        let Ok(Some(committed)) = proof else {
             row.error_code = Some(ErrorCode::CommitOutcomeUnknown.as_str().into());
             return Ok(row);
         };
@@ -427,8 +459,15 @@ impl QueryLog {
         } else {
             ("failed", "merge_abort_verified")
         };
-        client.execute(&format!("UPDATE {} SET state=$2, reason=$3, error_code=NULL WHERE query_id=$1::text::uuid AND state='interrupted'", self.queries()),
-            &[&row.query_id,&state,&reason]).await.map_err(|_| unavailable())?;
+        let sql = format!(
+            "UPDATE {} SET state = $2, reason = $3, error_code = NULL
+             WHERE query_id = $1::text::uuid AND state = 'interrupted'",
+            self.queries()
+        );
+        client
+            .execute(&sql, &[&row.query_id, &state, &reason])
+            .await
+            .map_err(|_| unavailable())?;
         row.state = state.into();
         row.reason = Some(reason.into());
         row.error_code = None;

@@ -268,10 +268,15 @@ impl Coordinator {
         table: &str,
         txn: &str,
     ) -> Result<()> {
-        if let Some(log) = &self.log {
-            log.record_merge(id, catalog, table, txn).await?;
-        }
-        Ok(())
+        self.log
+            .as_ref()
+            .ok_or_else(no_records)?
+            .record_merge(id, catalog, table, txn)
+            .await
+    }
+
+    pub(crate) fn has_records(&self) -> bool {
+        self.log.is_some()
     }
 
     pub(crate) async fn resolve_merge(
@@ -358,8 +363,8 @@ async fn writer(log: Arc<QueryLog>, mut rx: mpsc::UnboundedReceiver<Write>) {
     }
 }
 
-/// A recorded statement, closed once with its outcome; dropped without
-/// one, it is recorded cancelled (`disconnected`): its call was dropped.
+/// A recorded statement. Dropping its call closes it according to the writer
+/// phase already reached, even if the client disconnected before its response.
 #[derive(Debug)]
 pub struct Open {
     pub(crate) merge: crate::merge_receipt::Progress,
@@ -378,10 +383,7 @@ impl Open {
         self.done = true;
         let outcome = match outcome {
             Outcome::Failed(nova_sql::ErrorCode::CommitOutcomeUnknown)
-                if matches!(
-                    self.merge.stopped("commit_outcome_unknown"),
-                    Outcome::Interrupted(_)
-                ) =>
+                if self.merge.committing() =>
             {
                 Outcome::Interrupted("commit_outcome_unknown")
             }

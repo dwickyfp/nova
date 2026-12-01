@@ -68,8 +68,11 @@ identify the source revision, relevant PRs, example rows and error codes.
 
 The [MERGE writer acceptance tests](../../../engine/crates/nova-iceberg-write/tests/it/merge/recovery.rs)
 exercise an absent-key race, dropped requests, lost replies and recovery after
-another writer advances the table. The remaining gateway checks include
-resolving an uncertain outcome by query ID and mapping conflicts to SQLSTATE.
+another writer advances the table. The [Flight recovery test](../../../engine/crates/nova-gateway/tests/it/binary/merge_recovery.rs)
+holds a catalog response across the pool deadline or a dropped client connection.
+It checks cancellation before dispatch, SQLSTATE `40001` on a changed target,
+and SQLSTATE `08007` after the catalog accepts the commit. Query inspection
+after a restart verifies the original intent and snapshot count.
 
 W4/W5 below is the proposed integration and verification window. The
 [conformance registry](../../../engine/crates/nova-sql/conformance/registry.tsv)

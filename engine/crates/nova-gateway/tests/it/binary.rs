@@ -2646,6 +2646,7 @@ mod iceberg_stack {
         let north = |t: &str| serde_json::json!({"table": t, "row_filter": "region = 'north'", "masks": {"qty": "NULL"}});
         let text = serde_json::json!({
             "listen": "127.0.0.1:0",
+            "coordinator": {"db": stack.engine_db_config(), "name": base, "heartbeat_secs": 1},
             "databases": [{"name": "lake", "iceberg": {
                 "uri": read.uri, "warehouse": read.warehouse,
                 "credential": read.credential, "scope": read.scope,
@@ -2939,7 +2940,7 @@ mod iceberg_stack {
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
-        merge_recovery::verify(&path, &c, &src, &dst).await;
+        merge_recovery::verify(&path, &c, &dst).await;
         std::fs::remove_dir_all(&dir).ok();
     }
     async fn await_run(pg: &tokio_postgres::Client, id: &str) -> (String, Option<String>) {

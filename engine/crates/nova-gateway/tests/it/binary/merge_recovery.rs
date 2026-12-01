@@ -35,7 +35,11 @@ impl Relay {
 
     fn arm(&self, method: &str, table: &str) {
         let pending = self.directory.join("next-barrier");
-        std::fs::write(&pending, format!("{method} {table}")).unwrap();
+        std::fs::write(
+            &pending,
+            format!("{method} {table} {}", uuid::Uuid::new_v4().simple()),
+        )
+        .unwrap();
         std::fs::rename(pending, self.directory.join("barrier")).unwrap();
     }
 
@@ -50,7 +54,14 @@ impl Relay {
     }
 
     fn release(&self) {
-        std::fs::remove_file(self.directory.join("barrier")).unwrap();
+        let barrier = self.directory.join("barrier");
+        let gate = std::fs::read_to_string(&barrier).unwrap();
+        std::fs::remove_file(barrier).unwrap();
+        std::fs::write(
+            self.directory.join(gate.split_whitespace().last().unwrap()),
+            [],
+        )
+        .unwrap();
         std::fs::remove_file(self.directory.join("reached")).unwrap();
     }
 }
@@ -72,14 +83,20 @@ async fn refused_merge(
     state: &str,
     outcome: &str,
 ) -> String {
-    let Err(arrow_flight::error::FlightError::Tonic(e)) = c.execute(sql.into(), None).await else {
-        panic!("expected MERGE refusal {state}");
+    let e = match c.execute(sql.into(), None).await {
+        Err(arrow_flight::error::FlightError::Tonic(e)) => e,
+        Ok(_) => panic!("expected MERGE SQLSTATE {state}, received successful FlightInfo"),
+        Err(other) => panic!(
+            "expected MERGE SQLSTATE {state}, received FlightError variant {:?}",
+            std::mem::discriminant(&other)
+        ),
     };
     let metadata = e.metadata();
     assert_eq!(
         metadata.get("nova-sqlstate").unwrap().to_str().unwrap(),
         state,
-        "{e:?}"
+        "gRPC code {:?}",
+        e.code()
     );
     assert_eq!(
         metadata
@@ -88,7 +105,8 @@ async fn refused_merge(
             .to_str()
             .unwrap(),
         outcome,
-        "{e:?}"
+        "gRPC code {:?}",
+        e.code()
     );
     metadata
         .get("nova-query-id")
@@ -108,7 +126,24 @@ async fn receipt(pg: &tokio_postgres::Client, query_id: &str) -> Option<String> 
     .map(|row| row.get(0))
 }
 
-pub(super) async fn verify(path: &Path, writer: &Coordinator, src: &str, dst: &str) {
+async fn running_receipt(pg: &tokio_postgres::Client, gateway: &str) -> (String, String) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let sql = "SELECT q.query_id::text, r.txn_id::text FROM nova_engine.gateway_queries q
+                       JOIN nova_engine.merge_query_receipts r USING (query_id)
+                       JOIN nova_engine.gateway_instances i USING (instance_id)
+                       WHERE i.name=$1 AND q.state='running'";
+            if let Some(row) = pg.query_opt(sql, &[&gateway]).await.unwrap() {
+                return (row.get(0), row.get(1));
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("MERGE receipt was visible before dispatch")
+}
+
+pub(super) async fn verify(path: &Path, writer: &Coordinator, dst: &str) {
     let dir = path.parent().unwrap();
     let mut config: serde_json::Value =
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -121,9 +156,8 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, src: &str, dst: &s
     config["pools"] = serde_json::json!([{"name":"default","max_concurrent":4,"memory_bytes":268435456,"statement_timeout_ms":7000}]);
     std::fs::write(path, config.to_string()).unwrap();
     let (mut gateway, address) = start(path);
-    let pg = engine_db().await;
+    let mut pg = engine_db().await;
     let mut owner = client(&address, "cy").await;
-    let src_name = src.rsplit('.').next().unwrap();
     let dst_name = dst.rsplit('.').next().unwrap();
     let target = dst.split_once('.').unwrap().1;
     let ident = nova_iceberg_write::txn::parse_ident(target).unwrap();
@@ -137,16 +171,19 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, src: &str, dst: &s
             .count()
     };
     let before = count().await;
+    let current = format!("select qty from {dst} where id=4");
+    assert_eq!(query(&mut owner, &current).await.unwrap(), ["1004"]);
     let merge = format!(
-        "merge into {dst} d using (select id + 10000 as id, region, qty from {src} where id = 0) s on d.id=s.id when not matched then insert (id,region,qty) values (s.id,s.region,s.qty)"
+        "merge into {dst} d using (select id, qty + cast(1 as int) as qty from {dst} where id=4) s on d.id=s.id when matched then update set qty=s.qty"
     );
 
-    relay.arm("GET", src_name);
-    let (cancelled, ()) = tokio::join!(
-        refused_merge(&mut owner, &merge, "57014", "none"),
-        relay.reached()
-    );
-    relay.release();
+    // No receipt can exist before the target is bound.
+    let lock = pg.transaction().await.unwrap();
+    lock.batch_execute("LOCK TABLE nova_engine.engine_objects IN ACCESS EXCLUSIVE MODE")
+        .await
+        .unwrap();
+    let cancelled = refused_merge(&mut owner, &merge, "57014", "none").await;
+    lock.rollback().await.unwrap();
     assert!(receipt(&pg, &cancelled).await.is_none());
     assert_eq!(count().await, before);
     assert!(
@@ -156,15 +193,43 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, src: &str, dst: &s
             .contains("|cancelled|")
     );
 
-    relay.arm("GET", src_name);
-    let (conflict, ()) = tokio::join!(refused_merge(&mut owner, &merge, "40001", "none"), async {
-        relay.reached().await;
-        super::iceberg_stack::append(writer, target, 20000..20001).await;
-        relay.release();
-    });
-    assert!(receipt(&pg, &conflict).await.is_none());
-    assert_eq!(count().await, before + 1);
+    // The receipt is durable while the writer waits for its target gate.
+    let gate = writer.store.acquire_gate(target, "fixture").await.unwrap();
+    let (cancelled, (recorded_id, txn)) = tokio::join!(
+        refused_merge(&mut owner, &merge, "57014", "none"),
+        running_receipt(&pg, &name)
+    );
+    assert_eq!(cancelled, recorded_id);
+    let open = writer.store.get(&txn).await.unwrap();
+    assert_eq!(open.state, nova_iceberg_write::intent::TxnState::Open);
+    assert!(open.attempts.is_empty());
+    writer.store.release(target, gate).await.unwrap();
+    assert_eq!(
+        writer.recover(&txn).await.unwrap().state,
+        nova_iceberg_write::intent::TxnState::Aborted
+    );
+    assert_eq!(count().await, before);
 
+    let gate = writer.store.acquire_gate(target, "fixture").await.unwrap();
+    let external = Coordinator {
+        port: writer.port.clone(),
+        store: nova_iceberg_write::intent::IntentStore::open(dir.join("external-writer")).unwrap(),
+        profiles: writer.profiles.clone(),
+        profile: writer.profile.clone(),
+    };
+    let (conflict, (original, txn)) =
+        tokio::join!(refused_merge(&mut owner, &merge, "40001", "none"), async {
+            let original = running_receipt(&pg, &name).await;
+            super::iceberg_stack::append(&external, target, 20000..20001).await;
+            writer.store.release(target, gate).await.unwrap();
+            original
+        });
+    assert_eq!(conflict, original);
+    assert_eq!(
+        writer.store.get(&txn).await.unwrap().state,
+        nova_iceberg_write::intent::TxnState::Aborted
+    );
+    assert_eq!(count().await, before + 1);
     relay.arm("POST", dst_name);
     let (uncertain, ()) = tokio::join!(
         refused_merge(&mut owner, &merge, "08007", "unknown"),
@@ -190,22 +255,29 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, src: &str, dst: &s
     let mut bob = client(&address, "bob").await;
     let describe = format!("describe query '{uncertain}'");
     assert_eq!(query(&mut bob, &describe).await, Err(Code::NotFound));
+    let accepted = writer
+        .load(&ident)
+        .await
+        .unwrap()
+        .metadata()
+        .current_snapshot_id()
+        .unwrap();
     for _ in 0..2 {
         assert!(query(&mut owner, &describe).await.unwrap()[0].contains("|write|succeeded|"));
+        let retry = writer.recover(&txn).await.unwrap();
+        assert_eq!(retry.txn_id, txn);
+        assert_eq!(retry.snapshot_id, Some(accepted));
+        assert_eq!(retry.attempts.len(), 1);
+        assert_eq!(query(&mut owner, &current).await.unwrap(), ["1005"]);
+        assert_eq!(count().await, before + 2);
     }
-    assert_eq!(
-        writer.recover(&txn).await.unwrap().state,
-        nova_iceberg_write::intent::TxnState::Done
-    );
-    assert_eq!(owner.execute_update(merge.clone(), None).await.unwrap(), 0);
-    assert_eq!(count().await, before + 2);
 
     // Disconnect while the catalog's accepted response is still withheld.
     relay.arm("POST", dst_name);
-    let next = merge.replace("10000", "10001");
+    let next = merge.clone();
     let call = tokio::spawn(async move { owner.execute(next, None).await });
     relay.reached().await;
-    let interrupted: String = pg.query_one("SELECT q.query_id::text FROM nova_engine.gateway_queries q JOIN nova_engine.merge_query_receipts r USING(query_id) JOIN nova_engine.gateway_instances i USING(instance_id) WHERE i.name=$1 AND q.state='running'", &[&name]).await.unwrap().get(0);
+    let (interrupted, _) = running_receipt(&pg, &name).await;
     call.abort();
     let _ = call.await;
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -226,5 +298,14 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, src: &str, dst: &s
             .unwrap()[0]
             .contains("|write|succeeded|")
     );
+    assert_eq!(query(&mut owner, &current).await.unwrap(), ["1006"]);
+    assert_eq!(count().await, before + 3);
+
+    config.as_object_mut().unwrap().remove("coordinator");
+    std::fs::write(path, config.to_string()).unwrap();
+    let (_unrecorded, address) = start(path);
+    let mut owner = client(&address, "cy").await;
+    assert_eq!(query(&mut owner, &current).await.unwrap(), ["1006"]);
+    refused_merge(&mut owner, &merge, "0A000", "none").await;
     assert_eq!(count().await, before + 3);
 }

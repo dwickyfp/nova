@@ -24,11 +24,15 @@ class CatalogRelay(BaseHTTPRequestHandler):
             reply = connection.getresponse()
             body = reply.read()
             barrier = directory / "barrier"
-            if barrier.exists() and reply.status == 200:
-                method, table = barrier.read_text().split()
+            try:
+                gate = barrier.read_text()
+            except FileNotFoundError:
+                gate = ""
+            if gate and reply.status == 200:
+                method, table, token = gate.split()
                 if self.command == method and urlsplit(self.path).path.endswith("/tables/" + table):
                     (directory / "reached").touch()
-                    while barrier.exists():
+                    while not (directory / token).exists():
                         time.sleep(0.01)
             self.send_response(reply.status)
             for k, v in reply.getheaders():

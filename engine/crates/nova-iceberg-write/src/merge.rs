@@ -136,6 +136,9 @@ impl State {
 #[async_trait::async_trait]
 pub trait BeforeMergeCommit: Send + Sync {
     async fn record(&self, writer: &Coordinator, txn_id: &str) -> Result<()>;
+    /// The next durable write records a sendable attempt. Until then recovery
+    /// sees OPEN, which cannot publish files.
+    fn dispatching(&self, txn_id: &str);
 }
 
 /// Runs `m` against `table` as one transaction.
