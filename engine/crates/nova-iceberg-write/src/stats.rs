@@ -52,7 +52,7 @@ pub struct StatsOptions {
     pub columns: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct StatsReport {
     pub table: String,
     pub snapshot_id: Option<i64>,

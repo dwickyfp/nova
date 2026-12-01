@@ -69,7 +69,7 @@ impl Default for ManifestOptions {
 }
 
 /// One (content, spec) group of small manifests the rewrite merges.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ManifestGroup {
     pub content: &'static str,
     pub spec_id: i32,
@@ -77,7 +77,7 @@ pub struct ManifestGroup {
     pub bytes: u64,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct ManifestReport {
     pub table: String,
     pub dry_run: bool,

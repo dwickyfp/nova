@@ -39,7 +39,7 @@ pub struct RowTtl {
     pub seconds: u64,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct TtlReport {
     pub table: String,
     pub ttl: Option<(String, u64)>,
