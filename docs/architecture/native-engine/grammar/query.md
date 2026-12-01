@@ -70,7 +70,7 @@ from_item    ::= table_ref
                | from_item NATURAL join_type JOIN from_item          -- rejected, see below
                | from_item ASOF JOIN from_item
                    MATCH_CONDITION '(' expr asof_op expr ')'
-                   ( ON expr | USING '(' list(column_name) ')' )          -- [P2]
+                   [ ON expr | USING '(' list(column_name) ')' ]          -- [v1, single node]
                | from_item ',' LATERAL flatten_call [ alias ]            -- [v1]
                | from_item ',' LATERAL '(' query ')' alias              -- [v1]
                | from_item pivot_clause                                  -- [v1]
@@ -97,6 +97,19 @@ named_arg    ::= identifier '=>' expr
   join, because the keyword is optional, not a second spelling.
 - Table functions use named arguments only. Positional arguments to a table
   function are an error.
+
+An `ASOF JOIN` returns one row for every left row. `MATCH_CONDITION` compares
+a left expression with a right expression. For `>=` or `>`, the match is
+the greatest qualifying right value. For `<=` or `<`, it is the smallest.
+An optional `ON` groups rows by equality keys joined with `AND`. `USING`
+groups by same-named keys. A NULL key or match value cannot match.
+Unmatched left rows receive NULLs for right columns. When right rows tie
+on the keys and match value, any one of them can supply the result.
+
+Both inputs use the active role's filtered and masked rows. The single-node
+operator charges its retained right input to the session memory pool and
+releases it when the stream ends or is cancelled. Distributed sessions
+reject the query with `NOVA_FEATURE_UNSUPPORTED` before submission.
 
 ### 2.1 Time travel and change queries
 
