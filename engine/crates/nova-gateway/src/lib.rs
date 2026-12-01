@@ -27,6 +27,7 @@ pub mod audit;
 pub mod auth;
 pub mod cancel;
 pub mod config;
+pub mod connection;
 pub mod consume;
 pub mod coordinator;
 pub mod dynamic_refresh;

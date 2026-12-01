@@ -54,6 +54,19 @@ INSERT INTO orders (order_id, customer_id, order_date, amount) VALUES
 
 The result shows `Query completed. Affected rows: 5`.
 
+## Commit rows together in native Flight SQL
+
+On one Flight connection, use `BEGIN` before appending values to a single
+table. You can read your staged rows under your active role. Other sessions
+see them after `COMMIT`. Use `ROLLBACK` to discard them. Closing the connection
+before committing also discards them. If another writer changes the table,
+retry the whole transaction after the serialization conflict. If the commit
+outcome is unknown, use `DESCRIBE QUERY` with the original commit query ID
+to verify the result before attempting another write.
+
+The native gateway accepts up to 16 MiB of staged rows per transaction.
+Use autocommit for inserts from a query or stream and for overwrites.
+
 ## Insert from a query
 
 ```sql

@@ -43,6 +43,7 @@ pub mod schemas;
 mod semantics;
 pub mod streams;
 pub mod tasks;
+pub mod transactions;
 pub mod travel;
 pub mod types;
 mod variant;
@@ -123,7 +124,7 @@ pub struct NovaSession {
     next_query_id: std::sync::Mutex<Option<String>>,
     /// The open transaction, if any: whether a statement in it failed,
     /// which aborts it (dml.md §5). Its rows streams set it too.
-    transaction: Option<Arc<std::sync::atomic::AtomicBool>>,
+    transaction: Option<transactions::Transaction>,
     /// Reads tables at a point in their history (`AT`, `BEFORE`).
     query_history: Option<Arc<dyn travel::QueryHistory>>,
     time_travel: Option<Arc<dyn travel::TimeTravel>>,
@@ -757,7 +758,7 @@ impl NovaSession {
             lower::apply_expansion(&mut query, columns.schema())
                 .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         }
-        let plan = self.plan_query(query).await?;
+        let plan = self.own_writes(self.plan_query(query).await?)?;
         let plan = sample::apply(plan, &samples).map_err(engine_error)?;
         flatten::apply(plan, flattens).map_err(engine_error)
     }
@@ -1011,9 +1012,8 @@ impl NovaSession {
     /// aborted transaction only `ROLLBACK` runs, and `COMMIT` rolls back
     /// and says so; any failure inside a transaction aborts it.
     async fn run_in_transaction(&mut self, sql: &str, params: &Parameters) -> Result<Output> {
-        use std::sync::atomic::Ordering;
-        if let Some(aborted) = &self.transaction
-            && aborted.load(Ordering::SeqCst)
+        if let Some(txn) = &self.transaction
+            && txn.state.cannot_continue()
         {
             let stmt = NovaParser::new().parse_one(sql)?;
             return match stmt.statement {
@@ -1036,26 +1036,24 @@ impl NovaSession {
                 .with_hint("ROLLBACK, then run the transaction again")),
             };
         }
-        let out = self.run_statement(sql, params).await;
-        let Some(aborted) = self.transaction.clone() else {
-            return out;
+        let Some(mut active) = self.active_statement() else {
+            return self.run_statement(sql, params).await;
         };
-        match out {
-            Err(e) => {
-                aborted.store(true, Ordering::SeqCst);
-                Err(e)
-            }
-            Ok(Output::Rows { schema, stream }) => Ok(Output::Rows {
+        match self.run_statement(sql, params).await? {
+            Output::Rows { schema, stream } => Ok(Output::Rows {
                 schema,
-                stream: Box::pin(stream.map(move |r| {
-                    if r.is_err() {
-                        aborted.store(true, Ordering::SeqCst);
-                    }
-                    r
-                })),
+                stream: active.rows(stream),
             }),
-            Ok(Output::Done) => Ok(Output::Done),
+            Output::Done => {
+                active.finish();
+                Ok(Output::Done)
+            }
         }
+    }
+
+    /// Discards private writes when the owning transport closes.
+    pub fn rollback_on_disconnect(&mut self) {
+        self.transaction = None;
     }
 
     /// Whether a transaction is open on the session.
@@ -1383,13 +1381,15 @@ impl NovaSession {
                 };
                 Ok(Output::Rows { schema, stream })
             }
-            // Nothing is written yet, so ending a transaction only ends it;
-            // outside one, COMMIT and ROLLBACK do nothing (autocommit).
             Statement::Begin => {
-                self.transaction = Some(Arc::new(std::sync::atomic::AtomicBool::new(false)));
+                self.transaction = Some(transactions::Transaction::new());
                 Ok(Output::Done)
             }
-            Statement::Commit | Statement::Rollback => {
+            Statement::Commit => {
+                self.commit_staged().await?;
+                Ok(Output::Done)
+            }
+            Statement::Rollback => {
                 self.transaction = None;
                 Ok(Output::Done)
             }

@@ -1,0 +1,278 @@
+//! Private rows of a single-target append transaction.
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use arrow::array::RecordBatch;
+use async_trait::async_trait;
+use datafusion::catalog::TableProvider;
+use datafusion::common::TableReference;
+use datafusion::common::tree_node::Transformed;
+use datafusion::datasource::{MemTable, ViewTable, provider_as_source, source_as_provider};
+use datafusion::execution::SendableRecordBatchStream;
+use datafusion::logical_expr::{LogicalPlan, LogicalPlanBuilder};
+use futures::StreamExt;
+
+use super::merge::{MergeBase, MergeTarget};
+use super::{NovaSession, engine_error, policy};
+use crate::error::{ErrorCode, NovaError, Result};
+
+const MAX_STAGED_BYTES: usize = 16 << 20;
+
+#[async_trait]
+pub trait TransactionalAppend: Send + Sync {
+    /// Capture identity, schema and snapshot in the same catalog load.
+    async fn append_target(&self, table: &TableReference) -> Result<MergeTarget>;
+    fn pin_read(
+        &self,
+        table: Arc<dyn TableProvider>,
+        base: &MergeBase,
+        partitions: usize,
+    ) -> Result<Arc<dyn TableProvider>>;
+    async fn commit_append(
+        &self,
+        table: &TableReference,
+        base: MergeBase,
+        batches: Vec<RecordBatch>,
+        query_id: &str,
+    ) -> Result<()>;
+}
+
+pub(super) struct Transaction {
+    pub(super) state: Arc<StatementState>,
+    staged: Option<Staged>,
+}
+
+#[derive(Default)]
+pub(super) struct StatementState {
+    aborted: AtomicBool,
+    streaming: AtomicBool,
+}
+
+impl StatementState {
+    pub(super) fn cannot_continue(&self) -> bool {
+        if self.streaming.load(Ordering::SeqCst) {
+            self.aborted.store(true, Ordering::SeqCst);
+        }
+        self.aborted.load(Ordering::SeqCst)
+    }
+}
+
+/// Cancellation may drop the statement future while the session remains open.
+pub struct ActiveStatement {
+    state: Arc<StatementState>,
+    finished: bool,
+    owns_stream: bool,
+}
+
+impl ActiveStatement {
+    pub(super) fn new(txn: &Transaction) -> Self {
+        Self {
+            state: txn.state.clone(),
+            finished: false,
+            owns_stream: false,
+        }
+    }
+    pub fn finish(&mut self) {
+        self.finished = true;
+    }
+    pub(super) fn rows(mut self, stream: super::RowStream) -> super::RowStream {
+        self.owns_stream = true;
+        self.state.streaming.store(true, Ordering::SeqCst);
+        Box::pin(futures::stream::unfold(
+            (self, stream),
+            |(mut active, mut stream)| async move {
+                match stream.next().await {
+                    Some(row) => {
+                        if row.is_err() {
+                            active.state.aborted.store(true, Ordering::SeqCst);
+                        }
+                        Some((row, (active, stream)))
+                    }
+                    None => {
+                        active.finish();
+                        None
+                    }
+                }
+            },
+        ))
+    }
+}
+
+impl Drop for ActiveStatement {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.state.aborted.store(true, Ordering::SeqCst);
+        }
+        if self.owns_stream {
+            self.state.streaming.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+struct Staged {
+    table: TableReference,
+    base: MergeBase,
+    context: (String, String, String),
+    batches: Vec<RecordBatch>,
+    bytes: usize,
+}
+
+impl Transaction {
+    pub(super) fn new() -> Self {
+        Self {
+            state: Arc::default(),
+            staged: None,
+        }
+    }
+    pub(super) async fn stage(
+        &mut self,
+        table: TableReference,
+        base: MergeBase,
+        context: (String, String, String),
+        mut rows: SendableRecordBatchStream,
+    ) -> Result<u64> {
+        let staged = self.staged.get_or_insert_with(|| Staged {
+            table: table.clone(),
+            base,
+            context: context.clone(),
+            batches: vec![],
+            bytes: 0,
+        });
+        if staged.context != context {
+            return Err(NovaError::new(
+                ErrorCode::PermissionDenied,
+                "the transaction's security context changed",
+            ));
+        }
+        let mut count = 0;
+        while let Some(batch) = rows.next().await {
+            let batch = batch.map_err(engine_error)?;
+            if batch.num_rows() == 0 {
+                continue;
+            }
+            staged.bytes = staged.bytes.saturating_add(batch.get_array_memory_size());
+            if staged.bytes > MAX_STAGED_BYTES {
+                return Err(NovaError::new(
+                    ErrorCode::ResourceExhausted,
+                    "transaction rows exceed the 16 MiB session limit",
+                ));
+            }
+            count += batch.num_rows() as u64;
+            staged.batches.push(batch);
+        }
+        Ok(count)
+    }
+    pub(super) fn check_target(&self, table: &TableReference, base: &MergeBase) -> Result<()> {
+        if let Some(staged) = &self.staged {
+            if &staged.table != table {
+                return Err(NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    "an explicit transaction can write to one table",
+                ));
+            }
+            if &staged.base != base {
+                return Err(conflict());
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn conflict() -> NovaError {
+    NovaError::new(
+        ErrorCode::SerializationConflict,
+        "the transaction's write target changed",
+    )
+    .with_hint("retry the whole transaction")
+}
+
+impl NovaSession {
+    /// Abort the open transaction if statement submission or execution is interrupted.
+    pub fn active_statement(&self) -> Option<ActiveStatement> {
+        self.transaction.as_ref().map(ActiveStatement::new)
+    }
+    fn append_store(&self) -> Result<&dyn TransactionalAppend> {
+        self.table_write
+            .as_ref()
+            .and_then(|w| w.transactional_append())
+            .ok_or_else(|| {
+                NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    "this database does not support transactional append",
+                )
+            })
+    }
+    pub(super) async fn commit_staged(&mut self) -> Result<()> {
+        let Some(staged) = self.transaction.take().and_then(|t| t.staged) else {
+            return Ok(());
+        };
+        if self.refresh_context()? != staged.context {
+            return Err(NovaError::new(
+                ErrorCode::PermissionDenied,
+                "the transaction's security context changed",
+            ));
+        }
+        self.authorize(
+            policy::Privilege::Insert,
+            &policy::Securable::Table(staged.table.clone()),
+        )
+        .await?;
+        let query_id = self
+            .query_id()
+            .ok_or_else(|| NovaError::new(ErrorCode::Internal, "COMMIT has no query ID"))?;
+        self.append_store()?
+            .commit_append(&staged.table, staged.base, staged.batches, &query_id)
+            .await
+    }
+
+    /// Runs before policy injection and before historical scans recover their public names.
+    pub(super) fn own_writes(&self, plan: LogicalPlan) -> Result<LogicalPlan> {
+        let Some(staged) = self.transaction.as_ref().and_then(|t| t.staged.as_ref()) else {
+            return Ok(plan);
+        };
+        if self.refresh_context()? != staged.context {
+            return Err(NovaError::new(
+                ErrorCode::PermissionDenied,
+                "the transaction's security context changed",
+            ));
+        }
+        let (db, ns) = self.current();
+        let store = self.append_store()?;
+        let partitions = self.ctx.state().config().target_partitions();
+        plan.transform_up_with_subqueries(|node| {
+            let LogicalPlan::TableScan(mut scan) = node else {
+                return Ok(Transformed::no(node));
+            };
+            let n = scan.table_name.clone().resolve(&db, &ns);
+            if TableReference::full(n.catalog, n.schema, n.table) != staged.table {
+                return Ok(Transformed::no(LogicalPlan::TableScan(scan)));
+            }
+            let pinned = store
+                .pin_read(source_as_provider(&scan.source)?, &staged.base, partitions)
+                .map_err(super::semantics::nova)?;
+            let schema = pinned.schema();
+            let batches = staged
+                .batches
+                .iter()
+                .map(|b| RecordBatch::try_new(schema.clone(), b.columns().to_vec()))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let private = MemTable::try_new(schema, vec![batches])?;
+            let base = LogicalPlanBuilder::scan(
+                scan.table_name.clone(),
+                provider_as_source(pinned),
+                None,
+            )?;
+            let delta = LogicalPlanBuilder::scan(
+                scan.table_name.clone(),
+                provider_as_source(Arc::new(private)),
+                None,
+            )?
+            .build()?;
+            let view = ViewTable::new(base.union(delta)?.build()?, None);
+            scan.source = provider_as_source(Arc::new(view));
+            Ok(Transformed::yes(LogicalPlan::TableScan(scan)))
+        })
+        .map(|t| t.data)
+        .map_err(engine_error)
+    }
+}

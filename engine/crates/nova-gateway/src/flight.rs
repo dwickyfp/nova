@@ -150,7 +150,7 @@ fn statement_done(
 async fn in_pool<T>(
     session: &GatewaySession,
     coordinator: &Arc<Coordinator>,
-    statement: &Chosen,
+    statement: &mut Chosen,
     role: &str,
     work: impl std::future::Future<Output = Result<T, NovaError>>,
 ) -> Result<(T, Admission, Option<tokio::time::Instant>, Open), NovaError> {
@@ -200,7 +200,12 @@ async fn in_pool<T>(
     };
     open.receipts = receipts;
     match out {
-        Ok(out) => Ok((out, admission, deadline, open)),
+        Ok(out) => {
+            if let Some(guard) = &mut statement.transaction {
+                guard.finish();
+            }
+            Ok((out, admission, deadline, open))
+        }
         Err(e) => {
             open.finish(Outcome::Failed(e.code));
             Err(e)
@@ -211,6 +216,7 @@ async fn in_pool<T>(
 /// A statement's chosen query ID and kind, set on the Nova session before
 /// it runs so its record and its errors agree.
 struct Chosen {
+    transaction: Option<nova_sql::plan::transactions::ActiveStatement>,
     id: Uuid,
     kind: Kind,
     /// A query inspector statement: admitted beside the pool's places.
@@ -222,7 +228,12 @@ impl Chosen {
         let id = Uuid::now_v7();
         nova.set_next_query_id(id);
         let (kind, control) = classify(sql);
-        Chosen { id, kind, control }
+        Chosen {
+            id,
+            kind,
+            control,
+            transaction: nova.active_statement(),
+        }
     }
 }
 
@@ -499,15 +510,16 @@ async fn run(
     sql: &str,
     parameters: &Parameters,
     descriptor: FlightDescriptor,
+    connection: Option<crate::connection::Connection>,
 ) -> Result<FlightInfo, Status> {
     let started = Instant::now();
     let (output, query_id, notice, role) = {
-        let mut nova = session.nova.lock().await;
+        let mut nova = session.sql_session(connection.as_ref(), sql).await?;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
         let mut pending = Pending::new(metrics, session, &role);
-        let chosen = Chosen::new(&nova, sql);
+        let mut chosen = Chosen::new(&nova, sql);
         let work = nova.execute_stream_with(sql, parameters);
-        let output = in_pool(session, coordinator, &chosen, &role, work).await;
+        let output = in_pool(session, coordinator, &mut chosen, &role, work).await;
         pending.done();
         let query_id = chosen.id.to_string();
         statement_done(
@@ -724,6 +736,7 @@ impl FlightSqlService for FlightSqlGateway {
         request: Request<FlightDescriptor>,
     ) -> Result<Response<FlightInfo>, Status> {
         let session = self.session(request.metadata())?;
+        let connection = crate::connection::Connection::from_request(&request);
         let info = run(
             &self.metrics,
             &self.coordinator,
@@ -731,6 +744,7 @@ impl FlightSqlService for FlightSqlGateway {
             &query.query,
             &Parameters::default(),
             request.into_inner(),
+            connection,
         )
         .await?;
         Ok(Response::new(info))
@@ -743,6 +757,7 @@ impl FlightSqlService for FlightSqlGateway {
     ) -> Result<Response<FlightInfo>, Status> {
         let session = self.session(request.metadata())?;
         let prepared = prepared(&session, &query.prepared_statement_handle)?;
+        let connection = crate::connection::Connection::from_request(&request);
         let info = run(
             &self.metrics,
             &self.coordinator,
@@ -750,6 +765,7 @@ impl FlightSqlService for FlightSqlGateway {
             &prepared.sql,
             &prepared.parameters,
             request.into_inner(),
+            connection,
         )
         .await?;
         Ok(Response::new(info))
@@ -826,17 +842,20 @@ impl FlightSqlService for FlightSqlGateway {
     ) -> Result<i64, Status> {
         let session = self.session(request.metadata())?;
         let mut prepared = prepared(&session, &query.prepared_statement_handle)?;
+        let connection = crate::connection::Connection::from_request(&request);
         let values = bound_values(request.into_inner()).await?;
         if !values.values.is_empty() {
             prepared.parameters = values;
         }
         let started = Instant::now();
-        let mut nova = session.nova.lock().await;
+        let mut nova = session
+            .sql_session(connection.as_ref(), &prepared.sql)
+            .await?;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
         let mut pending = Pending::new(&self.metrics, &session, &role);
-        let chosen = Chosen::new(&nova, &prepared.sql);
+        let mut chosen = Chosen::new(&nova, &prepared.sql);
         let work = nova.execute_with(&prepared.sql, &prepared.parameters);
-        let result = in_pool(&session, &self.coordinator, &chosen, &role, work)
+        let result = in_pool(&session, &self.coordinator, &mut chosen, &role, work)
             .await
             .map(|(batches, _, _, open)| {
                 open.finish(Outcome::Succeeded);
@@ -892,12 +911,15 @@ impl FlightSqlService for FlightSqlGateway {
     ) -> Result<i64, Status> {
         let session = self.session(request.metadata())?;
         let started = Instant::now();
-        let mut nova = session.nova.lock().await;
+        let connection = crate::connection::Connection::from_request(&request);
+        let mut nova = session
+            .sql_session(connection.as_ref(), &update.query)
+            .await?;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
         let mut pending = Pending::new(&self.metrics, &session, &role);
-        let chosen = Chosen::new(&nova, &update.query);
+        let mut chosen = Chosen::new(&nova, &update.query);
         let work = nova.execute(&update.query);
-        let result = in_pool(&session, &self.coordinator, &chosen, &role, work)
+        let result = in_pool(&session, &self.coordinator, &mut chosen, &role, work)
             .await
             .map(|(batches, _, _, open)| {
                 open.finish(Outcome::Succeeded);

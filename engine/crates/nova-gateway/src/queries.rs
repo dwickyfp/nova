@@ -499,13 +499,26 @@ impl QueryLog {
         let catalog: String = receipt.try_get(0).map_err(|_| unavailable())?;
         let table: String = receipt.try_get(1).map_err(|_| unavailable())?;
         let txn: String = receipt.try_get(2).map_err(|_| unavailable())?;
-        let proof = tables.observed_merge(&catalog, &table, &txn).await;
+        use nova_sql::plan::dml::VerifiedWrite;
+        let (proof, committed, aborted) = match tables.observed_write(&catalog, &table, &txn).await
+        {
+            Ok(Some(VerifiedWrite::Append(proof))) => {
+                (proof, "append_commit_verified", "append_abort_verified")
+            }
+            Ok(Some(VerifiedWrite::Merge(proof))) => {
+                (proof, "merge_commit_verified", "merge_abort_verified")
+            }
+            _ => {
+                row.error_code = Some(ErrorCode::CommitOutcomeUnknown.as_str().into());
+                return Ok(row);
+            }
+        };
         let (state, reason, pins) = match proof {
-            Ok(Some(MergeOutcome::Committed {
+            MergeOutcome::Committed {
                 table_uuid,
                 snapshot_id,
                 txn_id,
-            })) if table_uuid == table && txn_id == txn => {
+            } if table_uuid == table && txn_id == txn => {
                 let sources: &str = receipt.try_get(3).map_err(|_| unavailable())?;
                 let mut pins: crate::query_history::Receipts =
                     serde_json::from_str(sources).map_err(|_| unavailable())?;
@@ -518,11 +531,11 @@ impl QueryLog {
                 );
                 (
                     "succeeded",
-                    "merge_commit_verified",
+                    committed,
                     serde_json::to_string(&pins).map_err(|_| unavailable())?,
                 )
             }
-            Ok(Some(MergeOutcome::Aborted)) => ("failed", "merge_abort_verified", "{}".into()),
+            MergeOutcome::Aborted => ("failed", aborted, "{}".into()),
             _ => {
                 row.error_code = Some(ErrorCode::CommitOutcomeUnknown.as_str().into());
                 return Ok(row);

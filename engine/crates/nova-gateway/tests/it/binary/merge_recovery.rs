@@ -2,14 +2,14 @@ use super::*;
 use nova_iceberg_write::txn::Coordinator;
 use std::time::Duration;
 
-struct Relay {
+pub(super) struct Relay {
     _process: Gateway,
     directory: PathBuf,
-    uri: String,
+    pub(super) uri: String,
 }
 
 impl Relay {
-    fn new(uri: &str, directory: &Path) -> Self {
+    pub(super) fn new(uri: &str, directory: &Path) -> Self {
         let script =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/binary/merge_catalog_fault.py");
         let mut child = Gateway {
@@ -34,7 +34,7 @@ impl Relay {
         }
     }
 
-    fn arm(&self, method: &str, table: &str) {
+    pub(super) fn arm(&self, method: &str, table: &str) {
         let pending = self.directory.join("next-barrier");
         std::fs::write(
             &pending,
@@ -44,7 +44,7 @@ impl Relay {
         std::fs::rename(pending, self.directory.join("barrier")).unwrap();
     }
 
-    async fn reached(&self) {
+    pub(super) async fn reached(&self) {
         tokio::time::timeout(Duration::from_secs(15), async {
             while !self.directory.join("reached").exists() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -54,7 +54,7 @@ impl Relay {
         .expect("catalog reached the specified barrier");
     }
 
-    fn release(&self) {
+    pub(super) fn release(&self) {
         let barrier = self.directory.join("barrier");
         let gate = std::fs::read_to_string(&barrier).unwrap();
         std::fs::remove_file(barrier).unwrap();

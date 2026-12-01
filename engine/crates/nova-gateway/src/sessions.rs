@@ -38,6 +38,7 @@ pub struct GatewaySession {
     pub asserted: Option<AssertedIdentity>,
     /// The Nova session; one statement at a time.
     pub nova: tokio::sync::Mutex<NovaSession>,
+    transaction_connection: Mutex<Option<uuid::Uuid>>,
     /// The workload pool the session's statements run in.
     pub pool: Arc<Pool>,
     results: Mutex<VecDeque<(String, SchemaRef, RowStream)>>,
@@ -56,6 +57,50 @@ pub struct Prepared {
 }
 
 impl GatewaySession {
+    pub(crate) async fn sql_session(
+        self: &Arc<Self>,
+        connection: Option<&crate::connection::Connection>,
+        sql: &str,
+    ) -> Result<tokio::sync::MutexGuard<'_, NovaSession>, tonic::Status> {
+        let nova = self.nova.lock().await;
+        let id = connection.map(|c| c.attach(self)).transpose()?;
+        let mut owner = self
+            .transaction_connection
+            .lock()
+            .expect("transaction owner");
+        if nova.in_transaction() && *owner != id {
+            return Err(tonic::Status::failed_precondition(
+                "the open transaction belongs to another Flight connection",
+            ));
+        }
+        if id.is_none()
+            && nova_sql::NovaParser::new()
+                .parse_one(sql)
+                .is_ok_and(|stmt| matches!(stmt.statement, nova_sql::ast::Statement::Begin))
+        {
+            return Err(tonic::Status::unimplemented(
+                "this transport cannot track transaction disconnects",
+            ));
+        }
+        *owner = id;
+        Ok(nova)
+    }
+
+    pub(crate) async fn disconnect(&self, id: uuid::Uuid) {
+        let mut nova = self.nova.lock().await;
+        let mut owner = self
+            .transaction_connection
+            .lock()
+            .expect("transaction owner");
+        if *owner == Some(id) {
+            if nova.in_transaction() {
+                self.cancel_all(cancel::DISCONNECTED);
+                nova.rollback_on_disconnect();
+            }
+            *owner = None;
+        }
+    }
+
     /// Keeps a query's rows until they are read; beyond
     /// [`MAX_KEPT_RESULTS`], the oldest unread result is dropped.
     pub fn keep(&self, handle: String, schema: SchemaRef, rows: RowStream) {
@@ -266,6 +311,7 @@ impl Sessions {
             principal,
             asserted,
             nova: tokio::sync::Mutex::new(nova),
+            transaction_connection: Mutex::default(),
             pool,
             results: Mutex::new(VecDeque::new()),
             running: Mutex::new(HashMap::new()),

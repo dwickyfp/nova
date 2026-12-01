@@ -1,4 +1,4 @@
-//! Tracks a Flight MERGE from its open query record to the writer commit boundary.
+//! Tracks Flight writes from admission to the catalog commit boundary.
 use std::sync::{Arc, Mutex};
 
 use nova_iceberg_write::merge::BeforeMergeCommit;
@@ -44,7 +44,7 @@ impl Progress {
         match &*self.stage() {
             Stage::Committing(id) => NovaError::new(
                 ErrorCode::CommitOutcomeUnknown,
-                "the MERGE stopped while its commit was pending",
+                "the statement stopped while its commit was pending",
             )
             .with_commit_outcome(CommitOutcome::Unknown)
             .with_hint(format!("verify writer transaction {id} or use DESCRIBE QUERY with the original query ID before submitting another statement")),
@@ -64,6 +64,7 @@ pub(crate) struct Receipt {
     progress: Progress,
     catalog: String,
     table_uuid: String,
+    operation: &'static str,
 }
 
 impl Receipt {
@@ -71,12 +72,20 @@ impl Receipt {
         catalog: &str,
         table_uuid: &str,
     ) -> nova_sql::error::Result<Option<Arc<Self>>> {
+        Self::for_operation(catalog, table_uuid, "merge")
+    }
+
+    pub(crate) fn for_operation(
+        catalog: &str,
+        table_uuid: &str,
+        operation: &'static str,
+    ) -> nova_sql::error::Result<Option<Arc<Self>>> {
         STATEMENT
             .try_with(|(journal, query_id, progress)| {
                 if !journal.has_records() {
                     return Err(NovaError::new(
                         ErrorCode::FeatureUnsupported,
-                        "Flight MERGE needs durable query records",
+                        "this Flight write needs durable query records",
                     ));
                 }
                 Ok(Some(Arc::new(Self {
@@ -85,6 +94,7 @@ impl Receipt {
                     progress: progress.clone(),
                     catalog: catalog.into(),
                     table_uuid: table_uuid.into(),
+                    operation,
                 })))
             })
             .unwrap_or(Ok(None))
@@ -98,7 +108,7 @@ impl Receipt {
 #[async_trait::async_trait]
 impl BeforeMergeCommit for Receipt {
     async fn record(&self, writer: &Writer, txn_id: &str) -> iceberg::Result<()> {
-        let key = format!("merge/query/{}", self.query_id);
+        let key = format!("{}/query/{}", self.operation, self.query_id);
         if writer
             .store
             .claim_idempotency(&key, txn_id)
@@ -107,7 +117,7 @@ impl BeforeMergeCommit for Receipt {
         {
             return Err(iceberg::Error::new(
                 iceberg::ErrorKind::DataInvalid,
-                "the MERGE query already has a writer intent",
+                "the query already has a writer intent",
             ));
         }
         self.journal
@@ -116,7 +126,7 @@ impl BeforeMergeCommit for Receipt {
             .map_err(|_| {
                 iceberg::Error::new(
                     iceberg::ErrorKind::Unexpected,
-                    "the MERGE receipt could not be recorded",
+                    "the write receipt could not be recorded",
                 )
             })?;
         Ok(())

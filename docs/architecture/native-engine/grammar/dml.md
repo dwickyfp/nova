@@ -46,7 +46,7 @@ What the engine serves today (`nova-sql` with `nova-gateway`):
 - An `INSERT` whose query reads a stream consumes it: the stream's offset
   moves once the write commits ([pipelines.md §4](pipelines.md)).
 - Not yet: columns with a `write-default` (refused with
-  `NOVA_FEATURE_UNSUPPORTED`), `INSERT` inside an explicit transaction,
+  `NOVA_FEATURE_UNSUPPORTED`), query-sourced and overwrite inserts inside an explicit transaction,
   `INSERT OVERWRITE` that reads a stream, and `UPDATE`, `DELETE` and
   `MERGE` statements.
 
@@ -108,6 +108,12 @@ transaction_stmt ::= BEGIN
                    | COMMIT
                    | ROLLBACK
 ```
+
+The native Flight SQL session stages up to 16 MiB of VALUES appends to one
+managed table. Each ordinary read applies current target policies to committed
+and private rows. COMMIT checks the original table UUID, schema and snapshot.
+Its query ID identifies the durable writer request. Closing the owning Flight
+connection discards private rows, including when its bearer is reused.
 
 Rules (decision Q4):
 
