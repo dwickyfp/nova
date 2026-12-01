@@ -129,7 +129,12 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     assert_eq!(query(&mut observer, &read).await.unwrap(), committed);
     query(&mut writer, "BEGIN").await.unwrap();
     query(&mut writer, &insert(3)).await.unwrap();
+    assert_eq!(
+        query(&mut writer, &read).await.unwrap(),
+        ["1|-9", "2|-9", "3|-9"]
+    );
     query(&mut writer, "ROLLBACK").await.unwrap();
+    assert_eq!(query(&mut writer, &read).await.unwrap(), committed);
     assert_eq!(snapshot().await, Some(after));
     query(&mut writer, "BEGIN").await.unwrap();
     query(&mut writer, &insert(3)).await.unwrap();
@@ -179,6 +184,10 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     assert_eq!(snapshot().await, Some(after));
     query(&mut writer, "BEGIN").await.unwrap();
     query(&mut writer, &insert(4)).await.unwrap();
+    assert_eq!(
+        query(&mut writer, &read).await.unwrap(),
+        ["1|-9", "2|-9", "4|-9"]
+    );
     let token = writer.token().unwrap().clone();
     let mut resumed = client(&address).await;
     resumed.set_token(token);
@@ -202,6 +211,9 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     })
     .await
     .expect("disconnect did not discard the open transaction");
+    let mut fresh = client(&address).await;
+    fresh.handshake("alice", "pw").await.unwrap();
+    assert_eq!(query(&mut fresh, &read).await.unwrap(), committed);
     assert_eq!(snapshot().await, Some(after));
     assert_eq!(query(&mut observer, &read).await.unwrap(), committed);
     query(&mut resumed, "BEGIN").await.unwrap();
