@@ -69,6 +69,7 @@ impl NovaSession {
                     recorded.insert((info.schema.clone(), info.name.clone()), info);
                 }
             }
+            let first = out.len();
             let mut schemas = catalog.schema_names();
             schemas.sort();
             for schema_name in schemas {
@@ -125,6 +126,38 @@ impl NovaSession {
                     });
                 }
             }
+            // Recorded views, which the catalog does not hold: listed when
+            // the role may read them, with the columns a read returns.
+            let mut views: Vec<_> = recorded.into_values().filter(|i| i.view).collect();
+            views.sort_by(|a, b| (&a.schema, &a.name).cmp(&(&b.schema, &b.name)));
+            for info in views {
+                let reference = TableReference::full(
+                    database.as_str(),
+                    info.schema.as_str(),
+                    info.name.as_str(),
+                );
+                let Some(hook) = &self.table_ddl else { break };
+                let Some(view) = hook.view(&reference).await? else {
+                    continue;
+                };
+                let columns = match self.view_columns(&reference, &view).await {
+                    Ok(c) => c,
+                    Err(e) if e.code == ErrorCode::PermissionDenied => continue,
+                    // An invalid view stays visible, without columns.
+                    Err(_) => std::sync::Arc::new(arrow::datatypes::Schema::empty()),
+                };
+                out.push(ListedTable {
+                    database: database.clone(),
+                    schema: info.schema,
+                    name: info.name,
+                    table_type: "VIEW",
+                    columns,
+                    owner_role: info.owner_role,
+                    created_at: info.created_at,
+                    comment: info.comment,
+                });
+            }
+            out[first..].sort_by(|a, b| (&a.schema, &a.name).cmp(&(&b.schema, &b.name)));
         }
         Ok(out)
     }

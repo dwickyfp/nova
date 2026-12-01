@@ -77,6 +77,7 @@ use nova_sql::plan::maintenance::{
     HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy, TableMaintenance,
 };
 use nova_sql::plan::travel::{TimeTravel, TravelPoint};
+use nova_sql::plan::views::{NewView, ViewColumn, ViewDefinition};
 use nova_sql::types::NovaType;
 
 use crate::config::DatabaseConfig;
@@ -1309,7 +1310,7 @@ impl TableDdl for IcebergDdl {
             })
     }
 
-    async fn drop_table(&self, table: &TableReference) -> NovaResult<()> {
+    async fn drop_table(&self, table: &TableReference, cascade: bool) -> NovaResult<()> {
         let (writer, ident) = self.writer(table)?;
         let current = record(writer, table, &ident).await?;
         let location = match writer.catalog.load_table(&ident).await {
@@ -1320,20 +1321,22 @@ impl TableDdl for IcebergDdl {
         // catalog forgets the table. The files stay for the retention window.
         let dropped = writer
             .objects
-            .drop_object(&current.id, current.revision, false, location.as_deref())
+            .drop_object(&current.id, current.revision, cascade, location.as_deref())
             .await?;
-        let tombstone = dropped.first().map(|o| o.revision);
+        // The table and, with CASCADE, the views dropped with it.
         let restore = || async {
-            if let Some(revision) = tombstone
-                && writer
+            for o in &dropped {
+                if writer
                     .objects
-                    .undrop(&current.id, revision, None)
+                    .undrop(&o.id, o.revision, None)
                     .await
                     .is_err()
-            {
-                log::warn!(
-                    "table {table}: the catalog refused the drop and its record could not be restored"
-                );
+                {
+                    log::warn!(
+                        "table {table}: the catalog refused the drop and the record of {} could not be restored",
+                        o.name
+                    );
+                }
             }
         };
         match writer.catalog.drop_table(&ident).await {
@@ -1444,6 +1447,138 @@ impl TableDdl for IcebergDdl {
         }
     }
 
+    async fn object_ids(&self, objects: &[TableReference]) -> NovaResult<Vec<String>> {
+        let mut ids = vec![];
+        for o in objects {
+            let (writer, ident) = self.writer(o)?;
+            match writer.objects.get(&object_name(o)).await? {
+                Some(v) if v.kind == Kind::View => ids.push(v.id),
+                _ => ids.push(record(writer, o, &ident).await?.id),
+            }
+        }
+        Ok(ids)
+    }
+
+    async fn create_view(&self, view: &TableReference, new: &NewView) -> NovaResult<()> {
+        let (writer, ident) = self.writer(view)?;
+        // A table of the same name, recorded or not, holds the name.
+        match writer.catalog.table_exists(&ident).await {
+            Ok(false) => {}
+            Ok(true) => {
+                return Err(NovaError::new(
+                    ErrorCode::ObjectExists,
+                    format!("{view} already exists"),
+                ));
+            }
+            Err(_) => return Err(unavailable("load the table")),
+        }
+        let columns = serde_json::Value::Array(
+            new.columns
+                .iter()
+                .map(|c| serde_json::json!({"name": c.name, "type": c.data_type}))
+                .collect(),
+        );
+        writer
+            .objects
+            .create(&NewObject {
+                name: object_name(view),
+                kind: NewKind::View {
+                    definition: new.definition.clone(),
+                    columns,
+                    sources: new.sources.clone(),
+                },
+                owner_role: new.owner_role.clone(),
+                comment: new.comment.clone(),
+                retention_days: None,
+                created_at: None,
+            })
+            .await
+            .map(|_| ())
+    }
+
+    async fn view(&self, name: &TableReference) -> NovaResult<Option<ViewDefinition>> {
+        let (Some(database), Some(_)) = (name.catalog(), name.schema()) else {
+            return Ok(None);
+        };
+        let Some(writer) = self.sources.get(database).and_then(|s| s.writer.as_ref()) else {
+            return Ok(None);
+        };
+        let Some(v) = writer.objects.get(&object_name(name)).await? else {
+            return Ok(None);
+        };
+        if v.kind != Kind::View {
+            return Ok(None);
+        }
+        let columns = v
+            .columns
+            .as_ref()
+            .and_then(|c| c.as_array())
+            .map(|cs| {
+                cs.iter()
+                    .filter_map(|c| {
+                        Some(ViewColumn {
+                            name: c.get("name")?.as_str()?.to_owned(),
+                            data_type: c.get("type")?.as_str()?.to_owned(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let sources = writer
+            .objects
+            .sources(&v.id)
+            .await?
+            .into_iter()
+            .filter(|s| s.dropped_at.is_none())
+            .map(|s| {
+                let n = s.name;
+                (s.id, TableReference::full(n.database, n.schema, n.name))
+            })
+            .collect();
+        Ok(Some(ViewDefinition {
+            id: v.id,
+            definition: v.definition.unwrap_or_default(),
+            columns,
+            sources,
+            invalid_reason: v.invalid_reason,
+        }))
+    }
+
+    async fn drop_view(&self, view: &TableReference, cascade: bool) -> NovaResult<()> {
+        let (writer, _) = self.writer(view)?;
+        match writer.objects.get(&object_name(view)).await? {
+            Some(v) if v.kind == Kind::View => writer
+                .objects
+                .drop_object(&v.id, v.revision, cascade, None)
+                .await
+                .map(|_| ()),
+            _ => Err(NovaError::new(
+                ErrorCode::ObjectNotFound,
+                format!("view {view} does not exist"),
+            )),
+        }
+    }
+
+    async fn invalidate_view(&self, id: &str, reason: &str) -> NovaResult<()> {
+        for source in self.sources.values() {
+            let Some(writer) = &source.writer else {
+                continue;
+            };
+            if let Some(v) = writer.objects.by_id(id).await?
+                && v.kind == Kind::View
+                && v.invalid_reason.is_none()
+            {
+                let change = Change {
+                    invalid_reason: Some(Some(reason.to_owned())),
+                    ..Change::default()
+                };
+                writer.objects.update(&v.id, v.revision, &change).await?;
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
     async fn objects(&self, database: &str) -> NovaResult<Vec<ObjectInfo>> {
         let Some(writer) = self.sources.get(database).and_then(|s| s.writer.as_ref()) else {
             return Ok(vec![]);
@@ -1453,8 +1588,8 @@ impl TableDdl for IcebergDdl {
             .list(database, None)
             .await?
             .into_iter()
-            .filter(|o| o.kind == Kind::Table)
             .map(|o| ObjectInfo {
+                view: o.kind == Kind::View,
                 schema: o.name.schema,
                 name: o.name.name,
                 owner_role: o.owner_role,

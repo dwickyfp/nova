@@ -864,10 +864,12 @@ mod iceberg_stack {
     /// Table DDL through the gateway as `cy` (role builder), on the table
     /// `m`, the partitioned table `p` and the table `q` made outside Nova
     /// (NSQL-DDL-001, NSQL-DDL-003, NSQL-DDL-005, NSQL-DDL-009,
-    /// NSQL-DDL-010, NSQL-DDL-011, NSQL-DDL-012, NSQL-DDL-014), and what
-    /// the object catalog records.
+    /// NSQL-DDL-010, NSQL-DDL-011, NSQL-DDL-012, NSQL-DDL-014), views of
+    /// `m` read with the reader's rights (NSQL-DDL-007, NSQL-DDL-008,
+    /// NSQL-DDL-019), and what the object catalog records.
     #[allow(clippy::too_many_arguments)]
     async fn ddl(
+        channel: &Channel,
         cy: &mut FlightSqlServiceClient<Channel>,
         bob: &mut FlightSqlServiceClient<Channel>,
         c: &Coordinator,
@@ -1099,6 +1101,133 @@ mod iceberg_stack {
             Ok(1)
         );
 
+        // Views of m, recorded in the object catalog only.
+        let (v, v2, w) = (format!("{m}_v"), format!("{m}_v2"), format!("{m}_w"));
+        let short = |full: &str| full.rsplit('.').next().unwrap().to_owned();
+        let create_v = format!(
+            "create view {v} comment = 'big orders' as select id, units from {m} where id > 0"
+        );
+        assert_eq!(nova_code(bob, &create_v).await, "NOVA_PERMISSION_DENIED");
+        query(cy, &create_v).await.unwrap();
+        assert!(!writer.table_exists(&ident(&v)).await.unwrap());
+        let rec = objects.get(&name(&v)).await.unwrap().unwrap();
+        assert_eq!(rec.owner_role.as_deref(), Some("builder"));
+        let stored = rec.definition.unwrap();
+        assert!(stored.contains(r#""nova$object""#), "{stored}");
+        assert!(!stored.contains(&short(m)), "{stored}");
+        assert_eq!(
+            nova_code(cy, &format!("create view {q} as select 1 as a")).await,
+            "NOVA_OBJECT_EXISTS"
+        );
+        let shown_views = query(cy, &format!("show views in schema lake.{WRITE_NS}"))
+            .await
+            .unwrap();
+        assert_eq!(shown_views.len(), 1, "{shown_views:?}");
+        assert!(
+            shown_views[0].starts_with(&format!("{}|lake|{WRITE_NS}|builder|", short(&v)))
+                && shown_views[0].ends_with("|big orders"),
+            "{shown_views:?}"
+        );
+        // Invoker rights: each reader's grants, row filters and masks on
+        // the objects a view reads apply to that reader.
+        let read_v = format!("select id, units from {v} order by id");
+        assert_eq!(
+            query(cy, &read_v).await,
+            Ok(vec!["1|5".into(), "2|7".into()])
+        );
+        assert_eq!(nova_code(bob, &read_v).await, "NOVA_PERMISSION_DENIED");
+        let (vt, r) = (format!("{m}_vt"), format!("{m}_r"));
+        query(cy, &format!("create table {r} (region VARCHAR, qty INT)"))
+            .await
+            .unwrap();
+        let batch = RecordBatch::try_new(
+            Arc::new(Schema::new(vec![
+                Field::new("region", DataType::Utf8, true),
+                Field::new("qty", DataType::Int32, true),
+            ])),
+            vec![
+                Arc::new(StringArray::from(vec!["north", "north", "south"])),
+                Arc::new(Int32Array::from(vec![5, 7, 9])),
+            ],
+        )
+        .unwrap();
+        let mut txn = c
+            .begin(r.split_once('.').unwrap().1, "append")
+            .await
+            .unwrap();
+        let files = c.write_local(&txn, "r", false, vec![batch]).await.unwrap();
+        c.commit(
+            &mut txn,
+            Change {
+                added_data: files,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        query(
+            cy,
+            &format!("create view {vt} as select region, qty from {r}"),
+        )
+        .await
+        .unwrap();
+        let totals =
+            |of: &str| format!("select count(*), count(qty), min(region), max(region) from {of}");
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let direct = query(&mut alice, &totals(&r)).await.unwrap();
+        assert_eq!(direct, ["2|0|north|north"]);
+        assert_eq!(query(&mut alice, &totals(&vt)).await, Ok(direct.clone()));
+        assert_eq!(
+            query(cy, &totals(&vt)).await,
+            Ok(vec!["3|3|north|south".into()])
+        );
+        let mut gus = FlightSqlServiceClient::new(channel.clone());
+        gus.handshake("gus", "gus-pw").await.unwrap();
+        assert_eq!(
+            nova_code(&mut gus, &totals(&vt)).await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        query(cy, &format!("drop table {r} cascade")).await.unwrap();
+        // A view of the view.
+        query(cy, &format!("create view {v2} as select id from {v}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            query(cy, &format!("select count(*) from {v2}")).await,
+            Ok(vec!["2".into()])
+        );
+        // DDL-007: DROP is RESTRICT by default while a view reads the object.
+        assert_eq!(
+            nova_code(cy, &format!("drop view {v}")).await,
+            "NOVA_DEPENDENT_OBJECTS"
+        );
+        assert_eq!(
+            nova_code(cy, &format!("drop table {m}")).await,
+            "NOVA_DEPENDENT_OBJECTS"
+        );
+        assert!(writer.table_exists(&ident(m)).await.unwrap());
+        assert!(objects.get(&name(m)).await.unwrap().is_some());
+        // DDL-019: a source column whose type changes invalidates the view;
+        // it is never retyped.
+        query(cy, &format!("create view {w} as select id, extra from {m}"))
+            .await
+            .unwrap();
+        query(cy, &format!("alter table {m} drop column extra"))
+            .await
+            .unwrap();
+        query(cy, &format!("alter table {m} add column extra VARCHAR"))
+            .await
+            .unwrap();
+        assert_eq!(
+            nova_code(cy, &format!("select * from {w}")).await,
+            "NOVA_TYPE_MISMATCH"
+        );
+        let invalid = objects.get(&name(&w)).await.unwrap().unwrap();
+        assert!(invalid.invalid_reason.is_some());
+        query(cy, &format!("drop view {w}")).await.unwrap();
+        assert!(objects.get(&name(&w)).await.unwrap().is_none());
+
         // DDL-011: each partition transform writes the matching spec field.
         query(
             cy,
@@ -1151,12 +1280,15 @@ mod iceberg_stack {
         query(cy, &format!("alter table {p} set retention = 0 days"))
             .await
             .unwrap();
+        // DDL-008: CASCADE drops m and the views that read it, directly or
+        // through another view, in one metadata commit.
         for t in [m, p, q] {
             assert_eq!(
                 nova_code(bob, &format!("drop table {t}")).await,
                 "NOVA_PERMISSION_DENIED"
             );
-            assert_eq!(warning(cy, &format!("drop table {t}")).await, None);
+            let cascade = if t == m { " cascade" } else { "" };
+            assert_eq!(warning(cy, &format!("drop table {t}{cascade}")).await, None);
             assert!(!writer.table_exists(&ident(t)).await.unwrap());
             assert!(
                 warning(cy, &format!("drop table if exists {t}"))
@@ -1176,6 +1308,15 @@ mod iceberg_stack {
         assert_eq!(gone.len(), 1);
         assert!(gone[0].dropped_at.is_some());
         assert_eq!(gone[0].metadata_location, last);
+        for view in [&v, &v2] {
+            assert!(objects.get(&name(view)).await.unwrap().is_none(), "{view}");
+            let dropped = objects.dropped(&name(view)).await.unwrap();
+            assert_eq!(dropped[0].dropped_at, gone[0].dropped_at, "{view}");
+        }
+        assert_eq!(
+            nova_code(cy, &format!("select * from {v}")).await,
+            "NOVA_OBJECT_NOT_FOUND"
+        );
 
         // DDL-009: UNDROP restores the table, its data and its grants within
         // its retention; a role without CREATE on the schema changes nothing.
@@ -1389,6 +1530,13 @@ mod iceberg_stack {
             format!("lake.{WRITE_NS}.{parted}"),
             format!("lake.{WRITE_NS}.{outside}"),
         );
+        let (v, v2, w, vt, r) = (
+            format!("{m}_v"),
+            format!("{m}_v2"),
+            format!("{m}_w"),
+            format!("{m}_vt"),
+            format!("{m}_r"),
+        );
         let write = stack.catalog_config(WRITER);
         let upkeep = stack.catalog_config(MAINTENANCE);
         let text = serde_json::json!({
@@ -1409,17 +1557,31 @@ mod iceberg_stack {
                 {"name": "cy", "salt": "0e0f", "password_sha256": password_hash("0e0f", "cy-pw"),
                  "default_role": "builder", "roles": ["builder"]},
                 {"name": "dee", "salt": "1a1b", "password_sha256": password_hash("1a1b", "dee-pw"),
-                 "default_role": "operator", "roles": ["operator"]}
+                 "default_role": "operator", "roles": ["operator"]},
+                {"name": "gus", "salt": "2a2b", "password_sha256": password_hash("2a2b", "gus-pw"),
+                 "default_role": "viewonly", "roles": ["viewonly"]}
             ],
             "roles": [
                 {"name": "analyst", "grants": [{"table": t,
-                  "row_filter": "region = 'north'", "masks": {"qty": "NULL"}}]},
+                  "row_filter": "region = 'north'", "masks": {"qty": "NULL"}},
+                  {"table": r, "row_filter": "region = 'north'", "masks": {"qty": "NULL"}},
+                  {"table": vt}]},
                 {"name": "reader", "grants": []},
-                {"name": "builder", "grants": [{"table": m}, {"table": q}],
+                {"name": "builder", "grants": [{"table": m}, {"table": q}, {"table": v},
+                                               {"table": v2}, {"table": w}, {"table": r},
+                                               {"table": vt}],
                  "privileges": [{"privilege": "create", "on": format!("lake.{WRITE_NS}")},
                                 {"privilege": "ownership", "on": m},
                                 {"privilege": "ownership", "on": p},
-                                {"privilege": "ownership", "on": q}]},
+                                {"privilege": "ownership", "on": q},
+                                {"privilege": "ownership", "on": v},
+                                {"privilege": "ownership", "on": v2},
+                                {"privilege": "ownership", "on": w},
+                                {"privilege": "ownership", "on": vt},
+                                {"privilege": "ownership", "on": r}]},
+                // Views read with the reader's rights: analyst reads vt through
+                // its filter and mask on r; viewonly holds vt but not r.
+                {"name": "viewonly", "grants": [{"table": vt}]},
                 {"name": "operator", "grants": [{"table": t}],
                  "privileges": [{"privilege": "alter", "on": t}]}
             ]
@@ -1597,6 +1759,7 @@ mod iceberg_stack {
         );
 
         ddl(
+            &channel,
             &mut FlightSqlServiceClient::new(channel.clone()),
             &mut bob,
             &c,

@@ -34,6 +34,7 @@ mod semantics;
 pub mod travel;
 pub mod types;
 mod variant;
+pub mod views;
 
 use std::collections::BTreeMap;
 use std::pin::Pin;
@@ -363,6 +364,9 @@ impl NovaSession {
         };
         let mut query = query.as_ref().clone();
         params::bind_text(&mut query, params).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        self.expand_views(&mut query)
+            .await
+            .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         let infos = discovery::lower(&mut query, &self.current().0)
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         if infos.is_empty() {
@@ -831,6 +835,12 @@ impl NovaSession {
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
             }
+            Statement::Create(c) if matches!(c.body, crate::ast::CreateBody::View { .. }) => {
+                self.create_view(c)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
             Statement::Create(c) => {
                 let planned = ddl::plan_create(c).map_err(|e| e.at(stmt.position))?;
                 self.run_table_ddl(&c.name, planned)
@@ -1287,10 +1297,23 @@ impl NovaSession {
                 if_exists.then_some(ErrorCode::ObjectNotFound),
                 format!("table {reference} does not exist; nothing was altered"),
             ),
-            ddl::Planned::Drop { if_exists } => (
-                hook.drop_table(&reference).await,
+            ddl::Planned::Drop {
+                if_exists,
+                cascade,
+                view: false,
+            } => (
+                hook.drop_table(&reference, *cascade).await,
                 if_exists.then_some(ErrorCode::ObjectNotFound),
                 format!("table {reference} does not exist; nothing was dropped"),
+            ),
+            ddl::Planned::Drop {
+                if_exists,
+                cascade,
+                view: true,
+            } => (
+                hook.drop_view(&reference, *cascade).await,
+                if_exists.then_some(ErrorCode::ObjectNotFound),
+                format!("view {reference} does not exist; nothing was dropped"),
             ),
         };
         match result {
@@ -1386,6 +1409,21 @@ impl NovaSession {
             ));
         }
         let reference = self.full_name(name)?;
+        // A recorded view: the columns a read of it returns, or why it is
+        // invalid.
+        if let Some(hook) = &self.table_ddl
+            && let Some(view) = hook.view(&reference).await?
+        {
+            if kind == ObjectKind::Table {
+                return Err(NovaError::new(
+                    ErrorCode::ObjectNotFound,
+                    format!("{reference} is a view"),
+                )
+                .with_hint("use DESCRIBE VIEW"));
+            }
+            let columns = self.view_columns(&reference, &view).await?;
+            return discovery::describe(&columns);
+        }
         let provider = self.table_of(&reference).await?;
         let is_view = provider.table_type() == TableType::View;
         let plan = datafusion::logical_expr::LogicalPlanBuilder::scan(
