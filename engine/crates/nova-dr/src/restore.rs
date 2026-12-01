@@ -67,7 +67,7 @@ async fn read_manifest(dir: &Path) -> Result<Value> {
         return Err(fail("the manifest does not match its digest"));
     }
     let manifest: Value = serde_json::from_slice(&text).map_err(|e| fail(e.to_string()))?;
-    if manifest["format"] != FORMAT {
+    if manifest["format"] != FORMAT && manifest["format"] != "nova-dr-checkpoint/1" {
         return Err(fail("the manifest's format is not one this tool reads"));
     }
     Ok(manifest)
@@ -103,9 +103,21 @@ fn count_diff(want: &BTreeMap<String, i64>, got: &BTreeMap<String, i64>) -> Vec<
 /// `VERIFIED`, or `SAFE_HOLD` with what failed. The scratch databases are
 /// kept for inspection; [`discard`] drops them.
 pub async fn restore(stack: &Stack, dir: &Path, name: &str) -> Result<Value> {
+    restore_at(stack, dir, name, checkpoint::now_ms()).await
+}
+
+/// Uses the incident time (Unix milliseconds) as the end of the RPO window.
+/// For an ordinary drill, `restore` uses the start of restore as the incident.
+pub async fn restore_at(stack: &Stack, dir: &Path, name: &str, incident_ms: u64) -> Result<Value> {
     let started = Instant::now();
     let manifest = read_manifest(dir).await?;
     let (engine_db, catalog_db) = targets(name)?;
+    let recovery_point = manifest["recovery_point_ms"].as_u64();
+    if recovery_point.is_some_and(|t| t > incident_ms) {
+        return Err(fail(
+            "the incident precedes this checkpoint's recovery point",
+        ));
+    }
     for t in [&engine_db, &catalog_db] {
         safe_target(stack, &manifest, t)?;
         if stack.db_exists(t).await? {
@@ -142,39 +154,122 @@ pub async fn restore(stack: &Stack, dir: &Path, name: &str) -> Result<Value> {
     }
     let loaded_ms = started.elapsed().as_millis() as u64;
 
-    let scope = Scope::from_json(&manifest["scope"]);
     let mut checks = Vec::new();
-    let engine = checkpoint::engine_state(&Reader::Container(stack, &engine_db), &scope).await?;
+    let ledger = checkpoint::migrations(&Reader::Container(stack, &engine_db)).await;
+    let compatible = match &ledger {
+        Ok(applied) => {
+            let unknown = nova_gateway::schema_version::unknown(applied);
+            check(
+                &mut checks,
+                "gateway schema compatibility",
+                unknown.is_empty(),
+                json!(unknown),
+            );
+            check(
+                &mut checks,
+                "engine migrations",
+                json!(applied) == manifest["engine_db"]["schema_migrations"],
+                applied.len(),
+            );
+            unknown.is_empty()
+        }
+        Err(_) => {
+            check(
+                &mut checks,
+                "gateway schema compatibility",
+                false,
+                "migration ledger unreadable",
+            );
+            false
+        }
+    };
+    // A newer migration can change any domain table. Only the migration
+    // ledger is safe to interpret until compatibility is established.
+    let blocked = if compatible {
+        verify(
+            stack,
+            &manifest,
+            &engine_db,
+            &catalog_db,
+            &inventory_text,
+            &mut checks,
+        )
+        .await?
+    } else {
+        BTreeSet::new()
+    };
+    let mut reasons: Vec<String> = checks
+        .iter()
+        .filter(|c| c["ok"] == false)
+        .filter_map(|c| c["check"].as_str().map(str::to_owned))
+        .collect();
+    if manifest["status"] != "VERIFIED" {
+        reasons.push(format!(
+            "the checkpoint is {}",
+            manifest["status"].as_str().unwrap_or("not verified")
+        ));
+    }
+    reasons.extend(
+        blocked
+            .iter()
+            .map(|t| format!("{t} is blocked by an unfinished write")),
+    );
+    let confirmed: BTreeMap<_, _> = manifest["catalog"]["tables"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|_| reasons.is_empty())
+        .filter_map(|t| Some((t["name"].as_str()?, &t["current_snapshot"])))
+        .collect();
+    let report = json!({
+        "format": "nova-dr-restore/2",
+        "recovery_point_ms": recovery_point,
+        "incident_at_ms": incident_ms,
+        "confirmed_snapshots": confirmed,
+        "rpo_ms": recovery_point.filter(|_| reasons.is_empty()).map(|at| incident_ms - at),
+        "drill": name,
+        "checkpoint_id": manifest["checkpoint_id"],
+        "databases": {"engine": engine_db, "catalog": catalog_db},
+        "status": if reasons.is_empty() { "VERIFIED" } else { "SAFE_HOLD" },
+        "reasons": reasons,
+        "blocked_tables": blocked,
+        "checks": checks,
+        "loaded_ms": loaded_ms,
+        "rto_ms": started.elapsed().as_millis() as u64,
+    });
+    let text = serde_json::to_string_pretty(&report).map_err(|e| fail(e.to_string()))?;
+    tokio::fs::write(dir.join(format!("restore-{name}.json")), text)
+        .await
+        .map_err(|e| fail(format!("the report cannot be written: {e}")))?;
+    Ok(report)
+}
+
+async fn verify(
+    stack: &Stack,
+    manifest: &Value,
+    engine_db: &str,
+    catalog_db: &str,
+    inventory_text: &str,
+    checks: &mut Vec<Value>,
+) -> Result<BTreeSet<String>> {
+    let scope = Scope::from_json(&manifest["scope"]);
+    let engine = checkpoint::engine_state(&Reader::Container(stack, engine_db), &scope).await?;
     let warehouse = manifest["catalog"]["warehouse"]
         .as_str()
         .unwrap_or_default();
     let catalog_state =
-        checkpoint::catalog_state(&Reader::Container(stack, &catalog_db), warehouse).await?;
+        checkpoint::catalog_state(&Reader::Container(stack, catalog_db), warehouse).await?;
 
-    let want: Vec<String> = manifest["engine_db"]["schema_migrations"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|s| s.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default();
-    check(
-        &mut checks,
-        "engine migrations",
-        engine.migrations == want,
-        engine.migrations.len(),
-    );
     let diff = count_diff(
         &counts_of(&manifest["engine_db"]["row_counts"]),
         &engine.counts,
     );
-    check(&mut checks, "engine row counts", diff.is_empty(), diff);
+    check(checks, "engine row counts", diff.is_empty(), diff);
     let diff = count_diff(
         &counts_of(&manifest["catalog_db"]["row_counts"]),
         &catalog_state.counts,
     );
-    check(&mut checks, "catalog row counts", diff.is_empty(), diff);
+    check(checks, "catalog row counts", diff.is_empty(), diff);
 
     // The restored catalog names the checkpoint's metadata for each table.
     let recorded: BTreeMap<String, String> = manifest["catalog"]["tables"]
@@ -201,7 +296,7 @@ pub async fn restore(stack: &Stack, dir: &Path, name: &str) -> Result<Value> {
         .filter(|n| recorded.get(*n) != restored.get(*n))
         .collect();
     check(
-        &mut checks,
+        checks,
         "catalog table metadata",
         differ.is_empty(),
         json!({"tables": recorded.len(), "differ": differ}),
@@ -225,7 +320,7 @@ pub async fn restore(stack: &Stack, dir: &Path, name: &str) -> Result<Value> {
         .map(|(t, _, _)| t.clone())
         .collect();
     check(
-        &mut checks,
+        checks,
         "unfinished writes as recorded",
         recorded_unresolved == restored_unresolved,
         restored_unresolved.len(),
@@ -250,7 +345,7 @@ pub async fn restore(stack: &Stack, dir: &Path, name: &str) -> Result<Value> {
     let streams = checkpoint::stream_findings(&engine.streams, &by_uuid);
     let ahead: Vec<&Value> = streams.iter().filter(|s| s["status"] == "ahead").collect();
     check(
-        &mut checks,
+        checks,
         "stream offsets",
         ahead.is_empty(),
         json!({"streams": streams.len(), "ahead": ahead}),
@@ -258,85 +353,94 @@ pub async fn restore(stack: &Stack, dir: &Path, name: &str) -> Result<Value> {
 
     // INTEG-003: every file the checkpoint's tables need is still in
     // storage with its recorded size.
-    let mut by_table: BTreeMap<&str, BTreeMap<String, Option<u64>>> = BTreeMap::new();
+    let legacy = manifest["format"] != FORMAT;
+    check(
+        checks,
+        "checkpoint content digests",
+        !legacy,
+        if legacy {
+            "take a version 2 checkpoint to verify file contents"
+        } else {
+            "sha256"
+        },
+    );
+    let mut by_table = BTreeMap::<&str, BTreeMap<String, Option<u64>>>::new();
+    let mut expected = BTreeMap::new();
     for line in inventory_text.lines() {
-        let mut f = line.splitn(3, '\t');
-        let (Some(t), Some(p), Some(s)) = (f.next(), f.next(), f.next()) else {
-            return Err(fail(format!("{INVENTORY} has a malformed line")));
+        let mut fields = line.split('\t');
+        let malformed = || fail(format!("{INVENTORY} has a malformed line"));
+        let table = fields.next().ok_or_else(malformed)?;
+        let path = fields.next().ok_or_else(malformed)?;
+        let size = match fields.next().ok_or_else(malformed)? {
+            "-" => None,
+            n => Some(n.parse().map_err(|_| malformed())?),
         };
-        by_table
-            .entry(t)
-            .or_default()
-            .insert(p.to_owned(), s.parse().ok());
+        if !legacy {
+            let digest = fields.next().ok_or_else(malformed)?;
+            if digest != "-"
+                && !(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                return Err(malformed());
+            }
+            expected.insert((table, path), digest);
+        }
+        if fields.next().is_some()
+            || by_table
+                .entry(table)
+                .or_default()
+                .insert(path.to_owned(), size)
+                .is_some()
+        {
+            return Err(malformed());
+        }
     }
-    let catalog = nova_iceberg::catalog::connect_vending(&stack.catalog()?)
-        .await
-        .map_err(|e| fail(format!("the catalog cannot be reached: {e}")))?;
+    let catalog = match stack.catalog() {
+        Ok(config) => nova_iceberg::catalog::connect_vending(&config).await.ok(),
+        Err(_) => None,
+    };
+    check(
+        checks,
+        "catalog reader access",
+        catalog.is_some(),
+        "nova_planner",
+    );
     let mut unreachable = Vec::new();
     let mut files = 0usize;
     for (table, paths) in &by_table {
         files += paths.len();
-        let io = match TableIdent::from_strs(table.split('.')) {
-            Ok(ident) => (catalog.as_ref() as &dyn Catalog)
+        let io = match (catalog.as_deref(), TableIdent::from_strs(table.split('.'))) {
+            (Some(catalog), Ok(ident)) => catalog
                 .load_table(&ident)
                 .await
                 .map(|t| t.file_io().clone())
                 .ok(),
-            Err(_) => None,
+            _ => None,
         };
         let Some(io) = io else {
-            unreachable.push(format!("{table}: no storage access (not in the catalog)"));
+            unreachable.push(format!("{table}: cannot obtain table storage access"));
             continue;
         };
         let got = inventory::check(&io, paths, &[]).await;
+        for (path, digest) in &got.digests {
+            if !legacy && expected.get(&(*table, path.as_str())).copied() != Some(digest.as_str()) {
+                unreachable.push(format!("{table}: content digest mismatch {path}"));
+            }
+        }
         for p in got.missing {
-            unreachable.push(format!("{table}: missing {p}"));
+            unreachable.push(format!("{table}: missing or unreadable {p}"));
         }
         for p in got.wrong_size {
             unreachable.push(format!("{table}: wrong size {p}"));
         }
     }
     check(
-        &mut checks,
+        checks,
         "storage reachability",
         unreachable.is_empty(),
         json!({"files": files, "unreachable": unreachable}),
     );
 
-    let failed: Vec<String> = checks
-        .iter()
-        .filter(|c| c["ok"] == false)
-        .filter_map(|c| c["check"].as_str().map(str::to_owned))
-        .collect();
-    let mut reasons = failed.clone();
-    if manifest["status"] != "VERIFIED" {
-        reasons.push(format!(
-            "the checkpoint is {}",
-            manifest["status"].as_str().unwrap_or("not verified")
-        ));
-    }
-    reasons.extend(
-        blocked
-            .iter()
-            .map(|t| format!("{t} is blocked by an unfinished write")),
-    );
-    let report = json!({
-        "format": "nova-dr-restore/1",
-        "drill": name,
-        "checkpoint_id": manifest["checkpoint_id"],
-        "databases": {"engine": engine_db, "catalog": catalog_db},
-        "status": if reasons.is_empty() { "VERIFIED" } else { "SAFE_HOLD" },
-        "reasons": reasons,
-        "blocked_tables": blocked,
-        "checks": checks,
-        "loaded_ms": loaded_ms,
-        "rto_ms": started.elapsed().as_millis() as u64,
-    });
-    let text = serde_json::to_string_pretty(&report).map_err(|e| fail(e.to_string()))?;
-    tokio::fs::write(dir.join(format!("restore-{name}.json")), text)
-        .await
-        .map_err(|e| fail(format!("the report cannot be written: {e}")))?;
-    Ok(report)
+    Ok(blocked)
 }
 
 /// Drops drill `name`'s scratch databases, and nothing else.

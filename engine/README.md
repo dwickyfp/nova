@@ -262,6 +262,13 @@ in one JSON file, kept outside Git with the deployment's other files:
   apply exits with status 2, and the message never echoes values from the
   file.
 
+Before starting, the gateway reads `nova_engine.schema_migrations` through
+each configured engine database login. A missing or unreadable ledger or a
+migration absent from the binary stops startup before it claims an instance
+or opens a listener. For an existing installation, the schema owner grants
+`SELECT` on that ledger to `nova_engine_app` before deploying the binary.
+The catalog bootstrap includes this grant.
+
 ## Run a recovery drill
 
 `nova-dr` works against a running catalog stack (`catalog-stack/`); it never
@@ -280,7 +287,9 @@ nova-dr discard --stack-dir catalog-stack --name d1
 - `checkpoint` refuses while a gateway instance is `running` or `draining`, or
   a maintenance job in scope is `LEASED`. It dumps both databases whole under
   exported snapshots and walks the scoped tables (every table when no scope
-  is given) as of the dumped catalog. The output directory holds
+  is given) as of the dumped catalog. It records the SHA-256 of every reachable
+  file in `inventory.tsv`. The key inventory lists credential references and
+  storage access mode. The local catalog stack uses no KMS key versions. The output directory holds
   `engine.dump`, `polaris.dump`, `inventory.tsv`, `manifest.json` and
   `manifest.sha256`. Status: `VERIFIED`, `UNRESOLVED` (an unfinished write in
   scope) or `BROKEN` (a missing or wrong-size file, or a stream offset that
@@ -289,14 +298,26 @@ nova-dr discard --stack-dir catalog-stack --name d1
   `nova_dr_<name>_polaris` (names are 1 to 32 of `a-z0-9_`). It refuses a
   live database name or an existing target and checks every digest first. It
   reports `VERIFIED` or `SAFE_HOLD` with the failed checks, the tables an
-  unfinished write blocks and the RTO, and writes `restore-<name>.json` next
+  unfinished write blocks and the elapsed restore time (`rto_ms`), and writes `restore-<name>.json` next
   to the manifest. The scratch databases are kept for inspection.
+- The restore report lists the confirmed current snapshot and commit time for
+  each verified table. `rpo_ms` measures the window from the start of the
+  checkpoint snapshots to the incident. A drill uses restore start as the
+  incident by default. Pass `--incident-at-ms <Unix milliseconds>` for a
+  recorded incident. A held restore reports a null RPO.
+- A changed file digest, lost storage access, a retired reader credential or a
+  newer database migration leaves the restore in `SAFE_HOLD`. Version 1
+  checkpoints can be inspected in scratch databases and stay held because
+  they lack file content digests. For rollback, select an earlier compatible
+  checkpoint, restore it under a fresh drill name, and check for `VERIFIED`
+  before admitting writes. Preserve migration history.
 - `discard` drops a drill's scratch databases and nothing else.
 
 Exit status: 0 for `VERIFIED`, 2 for any other result, 1 for a refusal or
 error. The manifest and report hold no credentials. The drill verifies
-objects in place; copying them to an independent failure domain, key
-rotation and upgrade rollback (DR-005, DR-007) are not covered yet.
+objects in place. Full site-loss recovery still requires independent object
+copies, retained encryption keys where applicable, and a tested restore from
+that failure domain.
 
 ## Build and check
 
