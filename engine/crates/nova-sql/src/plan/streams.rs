@@ -360,9 +360,7 @@ impl NovaSession {
             }
             // A CTE of the same name is not a stream.
             let ctes = ctes.get_or_insert_with(|| super::views::cte_names(query));
-            if let [ObjectNamePart::Identifier(i)] = written.0.as_slice()
-                && ctes.contains(&i.value.to_lowercase())
-            {
+            if super::views::is_cte(&written, ctes) {
                 continue;
             }
             let Ok(reference) = self.full_name(&written) else {

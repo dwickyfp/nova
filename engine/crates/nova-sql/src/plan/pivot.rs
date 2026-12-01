@@ -36,7 +36,8 @@ use sqlparser::ast::{
 };
 use sqlparser::parser::Parser;
 
-use super::lower::{folded, relation_names, scoped_with};
+use super::lower::{relation_names, scoped_with};
+use crate::ast::folded;
 use crate::dialect::NovaDialect;
 use crate::error::{ErrorCode, NovaError, Result};
 

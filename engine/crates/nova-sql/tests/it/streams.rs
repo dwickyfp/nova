@@ -755,6 +755,14 @@ fn reading_a_stream_applies_the_sources_policy() {
             "bo|NULL|INSERT|true|3",
         ]
     );
+    assert_eq!(
+        ok(
+            &store,
+            "analyst",
+            r#"with "S" as (select count(*) as n from s) select n from "S""#
+        ),
+        ["3"]
+    );
     // Through joins, aliases and subqueries too.
     assert_eq!(
         ok(

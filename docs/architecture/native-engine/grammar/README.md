@@ -83,7 +83,8 @@ statement_list    ::= statement ( ';' statement )* [ ';' ]
 Rules:
 
 - Unquoted identifiers are stored and compared in lowercase. `Orders`,
-  `ORDERS` and `orders` name the same object; `"Orders"` is a different name.
+  `ORDERS`, `orders` and `"orders"` name the same object. `"Orders"` names a
+  distinct object. These rules also apply to CTE declarations and references.
 - Identifiers are Unicode NFC-normalized before comparison. Two names that
   differ only after normalization are rejected as duplicates.
 - A `$` may not start an identifier. Names that start with `nova$` are reserved

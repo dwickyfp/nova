@@ -11,6 +11,15 @@ use sqlparser::ast::{Expr, Ident, ObjectName, Query};
 use crate::error::Position;
 use crate::types::NovaType;
 
+/// The name an identifier written in SQL resolves to.
+pub(crate) fn folded(id: &Ident) -> String {
+    if id.quote_style.is_some() {
+        id.value.clone()
+    } else {
+        id.value.to_lowercase()
+    }
+}
+
 /// One parsed statement of a script.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedStatement {

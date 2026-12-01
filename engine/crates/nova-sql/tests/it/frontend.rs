@@ -363,6 +363,12 @@ fn nsql_qry_007_self_reference_needs_recursive() {
         "add RECURSIVE",
     );
     at(&e, 1, 26);
+    for sql in [
+        r#"with "Orders" as (select * from "Orders") select * from "Orders""#,
+        r#"with "orders" as (select * from ORDERS) select * from orders"#,
+    ] {
+        rejects_with_hint(sql, ErrorCode::SyntaxError, "add RECURSIVE");
+    }
     ok(
         "with recursive x as (select 1 as n union all select n + 1 from x where n < 3) select n from x",
     );
