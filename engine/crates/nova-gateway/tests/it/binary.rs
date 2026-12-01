@@ -3026,7 +3026,35 @@ mod iceberg_stack {
                 .is_empty()
         );
         drop(child);
+        nested_snapshot_policies(&path, settings, &source, &dynamic).await;
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    async fn visible(client: &mut FlightSqlServiceClient<Channel>, sql: &str, total: &str) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let rows = query(client, sql).await;
+            if rows.as_ref().is_ok_and(|rows| rows == &[total]) {
+                return;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                let target = sql.split_whitespace().last().unwrap();
+                let stack = CatalogStack::load();
+                let (db, connection) =
+                    tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+                        .await
+                        .unwrap();
+                tokio::spawn(connection);
+                let last=db.query_opt("SELECT d.lifecycle,d.visible_snapshot,r.state,r.error_code,r.target_uuid IS NOT NULL AS prepared FROM nova_engine.engine_objects o
+                    JOIN nova_engine.engine_dynamic_tables d USING(object_id) LEFT JOIN nova_engine.engine_dynamic_refreshes r USING(object_id)
+                    WHERE o.database_name||'.'||o.schema_name||'.'||o.object_name=$1 AND o.dropped_at IS NULL ORDER BY r.created_at DESC LIMIT 1",&[&target]).await.unwrap()
+                    .map(|r|(r.get::<_,String>(0),r.get::<_,Option<i64>>(1),r.get::<_,Option<String>>(2),r.get::<_,Option<String>>(3),r.get::<_,bool>(4)));
+                panic!(
+                    "expected {total}, read {rows:?}, lifecycle / snapshot / run / error / prepared: {last:?}"
+                );
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
     }
 
     async fn dynamic_lifecycle(
@@ -3041,20 +3069,8 @@ mod iceberg_stack {
         query(owner, &format!("INSERT INTO {source} VALUES (10),(20)"))
             .await
             .unwrap();
-        query(owner,&format!("CREATE DYNAMIC TABLE {target} TARGET_LAG = 1 DAY AS SELECT SUM(amount) AS total FROM {source}")).await.unwrap();
+        query(owner,&format!("CREATE DYNAMIC TABLE {target} TARGET_LAG = 20 SECONDS AS SELECT SUM(amount) AS total FROM {source}")).await.unwrap();
         let read = format!("SELECT total FROM {target}");
-        async fn visible(client: &mut FlightSqlServiceClient<Channel>, sql: &str, total: &str) {
-            tokio::time::timeout(std::time::Duration::from_secs(30), async {
-                loop {
-                    if query(client, sql).await.is_ok_and(|rows| rows == [total]) {
-                        break;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-                }
-            })
-            .await
-            .expect("refresh did not publish its expected total");
-        }
         visible(owner, &read, "30").await;
         assert!(query(other, &read).await.is_err());
         assert!(
@@ -3081,11 +3097,107 @@ mod iceberg_stack {
         query(owner, &format!("ALTER DYNAMIC TABLE {target} RESUME"))
             .await
             .unwrap();
+        for total in ["43", "44"] {
+            query(owner, &format!("INSERT INTO {source} VALUES (1)"))
+                .await
+                .unwrap();
+            tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                visible(owner, &read, total),
+            )
+            .await
+            .expect("scheduled refresh exceeded TARGET_LAG");
+        }
         query(owner, &format!("DROP DYNAMIC TABLE {target}"))
             .await
             .unwrap();
         assert!(query(owner, &read).await.is_err());
         query(owner, &format!("DROP TABLE {source}")).await.unwrap();
+    }
+
+    async fn nested_snapshot_policies(
+        path: &std::path::Path,
+        mut settings: serde_json::Value,
+        source: &str,
+        parent: &str,
+    ) {
+        let nested = format!("{parent}_nested");
+        let read = format!("SELECT total FROM {nested}");
+        let parent_read = format!("SELECT total FROM {parent}");
+        let refresh = format!("ALTER DYNAMIC TABLE {nested} REFRESH");
+        let grants = settings["roles"][0]["privileges"].as_array_mut().unwrap();
+        grants
+            .push(serde_json::json!({"kind":"dynamic_table","privilege":"ownership","on":nested}));
+        grants.push(serde_json::json!({"kind":"dynamic_table","privilege":"select","on":nested}));
+        settings["roles"][1]["privileges"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"kind":"dynamic_table","privilege":"select","on":nested}));
+        settings["roles"][1]["grants"] = serde_json::json!([{"table":source}]);
+
+        async fn clients(
+            path: &std::path::Path,
+            settings: &serde_json::Value,
+        ) -> (
+            Gateway,
+            FlightSqlServiceClient<Channel>,
+            FlightSqlServiceClient<Channel>,
+        ) {
+            std::fs::write(path, settings.to_string()).unwrap();
+            let (gateway, address) = start(path);
+            let channel = Channel::from_shared(format!("http://{address}"))
+                .unwrap()
+                .connect()
+                .await
+                .unwrap();
+            let mut owner = FlightSqlServiceClient::new(channel.clone());
+            let mut reader = FlightSqlServiceClient::new(channel);
+            owner.handshake("owner", "owner-pw").await.unwrap();
+            reader.handshake("operator", "operator-pw").await.unwrap();
+            (gateway, owner, reader)
+        }
+        let (gateway, mut owner, mut reader) = clients(path, &settings).await;
+        query(
+            &mut owner,
+            &format!("CREATE TABLE {source} (amount BIGINT)"),
+        )
+        .await
+        .unwrap();
+        query(&mut owner, &format!("INSERT INTO {source} VALUES (5),(20)"))
+            .await
+            .unwrap();
+        query(&mut owner,&format!("CREATE DYNAMIC TABLE {parent} TARGET_LAG = DOWNSTREAM AS SELECT SUM(amount) AS total FROM {source}")).await.unwrap();
+        visible(&mut reader, &parent_read, "25").await;
+        query(&mut owner,&format!("CREATE DYNAMIC TABLE {nested} TARGET_LAG = DOWNSTREAM AS SELECT total FROM {parent}")).await.unwrap();
+        visible(&mut reader, &read, "25").await;
+        drop(gateway);
+
+        let mut revoked = settings.clone();
+        revoked["roles"][1]["grants"] = serde_json::json!([]);
+        let (gateway, _owner, mut reader) = clients(path, &revoked).await;
+        assert!(query(&mut reader, &read).await.is_err());
+        drop(gateway);
+
+        // Both roles now see the same source policy, but the old aggregate was
+        // built while both could see every row.
+        for role in [0, 1] {
+            settings["roles"][role]["grants"][0]["row_filter"] = serde_json::json!("amount > 10");
+        }
+        let (gateway, mut owner, mut reader) = clients(path, &settings).await;
+        assert!(query(&mut reader, &parent_read).await.is_err());
+        assert!(query(&mut reader, &read).await.is_err());
+        query(&mut owner, &refresh).await.unwrap();
+        visible(&mut reader, &read, "20").await;
+        query(&mut owner, &format!("DROP DYNAMIC TABLE {nested}"))
+            .await
+            .unwrap();
+        query(&mut owner, &format!("DROP DYNAMIC TABLE {parent}"))
+            .await
+            .unwrap();
+        query(&mut owner, &format!("DROP TABLE {source}"))
+            .await
+            .unwrap();
+        drop(gateway);
     }
 
     async fn task_graph(

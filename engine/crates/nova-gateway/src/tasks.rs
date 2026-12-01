@@ -118,33 +118,73 @@ impl Runner {
             && let Some(claim) = store.claim_refresh(database, LEASE_SECONDS).await?
         {
             let (runner, store, ddl) = (self.clone(), store.clone(), ddl.clone());
-            active.spawn(async move{
-                let heartbeat=async {
-                    loop {
-                        tokio::time::sleep(Duration::from_secs(LEASE_SECONDS as u64/3)).await;
-                        if !matches!(tokio::time::timeout(Duration::from_secs(5),store.renew_refresh(&claim,LEASE_SECONDS)).await,Ok(Ok(true))){break;}
-                    }
-                };
-                let work=async {
-                    runner.check_principal(&claim.owner,&claim.role,&claim.purpose)?;
-                    let principal=Principal{user:claim.owner.clone(),role:claim.role.clone()};
-                    let mut nova=(runner.factory)(&principal);
-                    if let Some(purpose)=&claim.purpose{nova.set_service_purpose(purpose.clone());}
-                    let guard=SessionGuard(&runner.sessions,runner.sessions.open_fixed_role(principal,nova));
-                    let session=runner.sessions.find(&guard.1).ok_or_else(||NovaError::new(ErrorCode::Internal,"the refresh session could not be opened"))?;
-                    let admission=session.pool.admit().await?;
-                    let nova=session.nova.lock().await;
-                    let run=ddl.write_refresh(&nova,&claim);
-                    match session.pool.statement_timeout(){
-                        Some(limit)=>tokio::time::timeout(limit,run).await.map_err(|_|admission.timed_out())?,
-                        None=>run.await,
-                    }
-                };
-                let result=tokio::select!{ biased; _=runner.coordinator.fenced()=>return,_=heartbeat=>return,result=work=>result };
-                if let Err(e)=result && let Err(store_error)=store.fail_refresh(&claim,e.code).await {log::warn!("dynamic refresh completion: {}",store_error.code);}
+            active.spawn(async move {
+                runner.run_refresh(&store, &ddl, &claim).await;
             });
         }
         Ok(())
+    }
+
+    async fn run_refresh(
+        &self,
+        store: &ObjectCatalog,
+        ddl: &crate::iceberg_source::IcebergDdl,
+        claim: &crate::objects::dynamic::RefreshClaim,
+    ) {
+        let heartbeat = async {
+            loop {
+                tokio::time::sleep(Duration::from_secs(LEASE_SECONDS as u64 / 3)).await;
+                let renewal = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    store.renew_refresh(claim, LEASE_SECONDS),
+                )
+                .await;
+                if !matches!(renewal, Ok(Ok(true))) {
+                    return;
+                }
+            }
+        };
+        let work = async {
+            self.check_principal(&claim.owner, &claim.role, &claim.purpose)?;
+            let principal = Principal {
+                user: claim.owner.clone(),
+                role: claim.role.clone(),
+            };
+            let mut nova = (self.factory)(&principal);
+            if let Some(purpose) = &claim.purpose {
+                nova.set_service_purpose(purpose.clone());
+            }
+            let guard = SessionGuard(
+                &self.sessions,
+                self.sessions.open_fixed_role(principal, nova),
+            );
+            let session = self.sessions.find(&guard.1).ok_or_else(|| {
+                NovaError::new(
+                    ErrorCode::Internal,
+                    "the refresh session could not be opened",
+                )
+            })?;
+            let admission = session.pool.admit().await?;
+            let nova = session.nova.lock().await;
+            let run = ddl.write_refresh(&nova, claim);
+            match session.pool.statement_timeout() {
+                Some(limit) => tokio::time::timeout(limit, run)
+                    .await
+                    .map_err(|_| admission.timed_out())?,
+                None => run.await,
+            }
+        };
+        let result = tokio::select! {
+            biased;
+            _=self.coordinator.fenced()=>return,
+            _=heartbeat=>return,
+            result=work=>result,
+        };
+        if let Err(error) = result
+            && let Err(store_error) = store.fail_refresh(claim, error.code).await
+        {
+            log::warn!("dynamic refresh completion: {}", store_error.code);
+        }
     }
 
     fn check_identity(&self, run: &TaskRun) -> Result<()> {

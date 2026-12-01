@@ -415,6 +415,13 @@ impl NovaSession {
         params: &Parameters,
     ) -> Result<(LogicalPlan, Option<result_cache::Access>)> {
         let plan = self.plan_ungoverned(stmt, params).await?;
+        self.guard_materialized_plan(plan)
+    }
+
+    fn guard_materialized_plan(
+        &self,
+        plan: LogicalPlan,
+    ) -> Result<(LogicalPlan, Option<result_cache::Access>)> {
         let access = materialized::contains_published(&plan)?
             .then(|| self.materialized_access())
             .transpose()?;
@@ -437,17 +444,20 @@ impl NovaSession {
 
     /// Plans a validated query like [`Self::plan_with`], and returns the
     /// range it reads of each stream: the source of a consuming `INSERT`.
-    pub(crate) async fn plan_consuming(
+    async fn plan_consuming(
         &self,
         stmt: &ParsedStatement,
         params: &Parameters,
-    ) -> Result<(LogicalPlan, Vec<streams::ConsumedStream>)> {
+    ) -> Result<(
+        LogicalPlan,
+        Vec<streams::ConsumedStream>,
+        Option<result_cache::Access>,
+    )> {
         let (plan, read) = self.plan_reading(stmt, params).await?;
-        let (plan, _) = self.govern(plan)?;
-        let plan = self.in_session_zone(plan)?;
+        let (plan, access) = self.guard_materialized_plan(plan)?;
         let plan =
             params::bind_values(plan, params).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
-        Ok((plan, read))
+        Ok((plan, read, access))
     }
 
     /// [`Self::plan_ungoverned`], with the range read of each stream.

@@ -151,19 +151,28 @@ impl ObjectCatalog {
     }
 
     pub async fn suspend_dynamic(&self, object: &Object, suspend: bool) -> Result<()> {
-        let sql=format!("UPDATE {definitions} d SET suspended=$2,next_check_at=CASE WHEN NOT $2 AND target_lag_seconds IS NOT NULL THEN clock_timestamp() END
-            FROM {objects} o WHERE o.object_id=$1::text::uuid AND d.object_id=o.object_id AND o.dropped_at IS NULL AND o.revision=$3 AND d.lifecycle IN ('provisioning','active')",
-            definitions=self.dynamic_tables(),objects=self.objects());
-        let client = self.client.lock().await;
-        if client
-            .execute(&sql, &[&object.id, &suspend, &object.revision])
+        let definitions = self.dynamic_tables();
+        let objects = self.objects();
+        let runs = self.refreshes();
+        let change=format!("UPDATE {definitions} d SET suspended=$2,next_check_at=CASE WHEN NOT $2 AND target_lag_seconds IS NOT NULL THEN clock_timestamp() END
+            FROM {objects} o WHERE o.object_id=$1::text::uuid AND d.object_id=o.object_id AND o.dropped_at IS NULL AND o.revision=$3 AND d.lifecycle IN ('provisioning','active')");
+        let mut client = self.client.lock().await;
+        let tx = client.transaction().await.map_err(pg)?;
+        if tx
+            .execute(&change, &[&object.id, &suspend, &object.revision])
             .await
             .map_err(pg)?
             != 1
         {
             return Err(conflict());
         }
-        Ok(())
+        if suspend {
+            let cancel = format!(
+                "UPDATE {runs} SET state='cancelled',finished_at=clock_timestamp() WHERE object_id=$1::text::uuid AND state='pending' AND reason IN ('lag','downstream')"
+            );
+            tx.execute(&cancel, &[&object.id]).await.map_err(pg)?;
+        }
+        tx.commit().await.map_err(pg)
     }
 
     pub async fn reserve_dynamic_drop(&self, object: &Object) -> Result<Option<String>> {
@@ -269,7 +278,7 @@ impl ObjectCatalog {
         if row.get::<_, Option<String>>(0).is_none() {
             let uuid = verify(row.get(1)).await?;
             let attach=format!("UPDATE {definitions} SET target_uuid=$2::text::uuid,
-                next_check_at=CASE WHEN target_lag_seconds IS NOT NULL THEN clock_timestamp()+LEAST(target_lag_seconds,60)*interval '1 second' END
+                next_check_at=CASE WHEN target_lag_seconds IS NOT NULL THEN clock_timestamp()+GREATEST(1,LEAST(target_lag_seconds/2,60))*interval '1 second' END
                 WHERE object_id=$1::text::uuid");
             tx.execute(&attach, &[&object.id, &uuid])
                 .await
@@ -375,7 +384,7 @@ impl ObjectCatalog {
                    WHERE dep.object_id=child.object_id AND p.target_lag_seconds IS NULL AND (p.suspended OR po.dropped_at IS NOT NULL OR p.lifecycle='dropping')))");
         tx.execute(&sql, &[&database]).await.map_err(pg)?;
         let sql=format!("WITH candidate AS (SELECT r.run_id,o.schema_name,o.object_name,d.service_purpose FROM {runs} r JOIN {objects} o ON o.object_id=r.object_id JOIN {definitions} d ON d.object_id=o.object_id
-            WHERE o.database_name=$1 AND r.state='pending' AND o.dropped_at IS NULL AND o.revision=r.definition_revision AND d.lifecycle IN ('provisioning','active')
+            WHERE o.database_name=$1 AND r.state='pending' AND (NOT d.suspended OR r.reason IN ('manual','create')) AND o.dropped_at IS NULL AND o.revision=r.definition_revision AND d.lifecycle IN ('provisioning','active')
             AND NOT EXISTS(SELECT 1 FROM {sources} dep JOIN {definitions} p ON p.object_id=dep.source_id WHERE dep.object_id=r.object_id AND p.target_lag_seconds IS NULL
               AND NOT EXISTS(SELECT 1 FROM {waits} w JOIN {runs} up ON up.run_id=w.source_run_id WHERE w.run_id=r.run_id AND w.source_object_id=p.object_id AND up.state IN ('succeeded','up_to_date')))
             ORDER BY r.created_at,r.run_id LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
@@ -432,7 +441,7 @@ impl ObjectCatalog {
              WHERE o.database_name=$1 AND o.dropped_at IS NULL AND NOT d.suspended AND d.target_uuid IS NOT NULL AND d.next_check_at<=clock_timestamp()
              AND NOT EXISTS(SELECT 1 FROM {runs} r WHERE r.object_id=d.object_id AND r.state IN ('pending','running','reconciling'))
              ORDER BY d.next_check_at LIMIT 32 FOR UPDATE OF d SKIP LOCKED),
-             moved AS (UPDATE {definitions} d SET next_check_at=clock_timestamp()+LEAST(target_lag_seconds,60)*interval '1 second' FROM due WHERE d.object_id=due.object_id)
+             moved AS (UPDATE {definitions} d SET next_check_at=clock_timestamp()+GREATEST(1,LEAST(target_lag_seconds/2,60))*interval '1 second' FROM due WHERE d.object_id=due.object_id)
              INSERT INTO {runs}(run_id,object_id,definition_revision,reason,owner_principal,run_role,policy_revision,state)
              SELECT gen_random_uuid(),object_id,revision,'lag',creator,run_role,'awaiting admission','pending' FROM due ON CONFLICT DO NOTHING",definitions=self.dynamic_tables(),objects=self.objects(),runs=self.refreshes());
         let client = self.client.lock().await;
@@ -456,8 +465,8 @@ impl ObjectCatalog {
     }
 
     pub async fn observe_change(&self, claim: &RefreshClaim, source_ms: i64) -> Result<()> {
-        let sql=format!("{held} UPDATE {definitions} d SET source_changed_at=least(d.source_changed_at,to_timestamp($3::bigint / 1000.0))
-            FROM held,{runs} r WHERE r.run_id=held.run_id AND r.lease_until>clock_timestamp() AND d.object_id=r.object_id",held=self.lock_refresh(),runs=self.refreshes(),definitions=self.dynamic_tables());
+        let sql=format!("{held} UPDATE {definitions} d SET source_changed_at=least(d.source_changed_at,greatest(o.created_at,to_timestamp($3::bigint / 1000.0)))
+            FROM held,{runs} r,{objects} o WHERE r.run_id=held.run_id AND r.lease_until>clock_timestamp() AND d.object_id=r.object_id AND o.object_id=d.object_id",held=self.lock_refresh(),runs=self.refreshes(),definitions=self.dynamic_tables(),objects=self.objects());
         let client = self.client.lock().await;
         if client
             .execute(&sql, &[&claim.id, &claim.fence, &source_ms])
