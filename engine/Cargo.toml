@@ -10,6 +10,7 @@ members = [
   "crates/nova-testkit",
   "crates/nova-gateway",
   "crates/nova-policy",
+  "crates/nova-dr",
 ]
 
 [workspace.package]
