@@ -356,7 +356,16 @@ impl Coordinator {
     }
 
     /// Commits `change`. Added files must sit under the transaction prefix.
-    pub async fn commit(&self, txn: &mut Txn, mut change: Change) -> Result<CommitReport> {
+    pub async fn commit(&self, txn: &mut Txn, change: Change) -> Result<CommitReport> {
+        self.commit_recorded(txn, change, None).await
+    }
+
+    pub(crate) async fn commit_recorded(
+        &self,
+        txn: &mut Txn,
+        mut change: Change,
+        observer: Option<std::sync::Arc<dyn crate::merge::BeforeMergeCommit>>,
+    ) -> Result<CommitReport> {
         let prefix = format!("{}/", txn.intent.write_prefix);
         for f in change.added_data.iter().chain(&change.added_deletes) {
             if !f.file.file_path().starts_with(&prefix) {
@@ -390,9 +399,22 @@ impl Coordinator {
             serde_json::to_string(&StoredChange::from_change(&change, txn.base.metadata())?)
                 .map_err(err)?,
         );
+        if let Some(observer) = &observer
+            && let Err(e) = observer.record(self, &intent.txn_id).await
+        {
+            self.abort_intent(intent, "MERGE receipt unavailable")
+                .await?;
+            return Err(e);
+        }
         intent.transition(TxnState::Committing, "file set fixed");
-        self.store.put(intent).await?;
-        self.gated(&txn.ident, intent, &change).await
+        // For a recorded MERGE keep the durable intent OPEN through staging and
+        // gate acquisition. Its first attempt persists COMMITTING and SENT in
+        // one CAS. Recovery cannot send a MERGE cancelled before that boundary.
+        if observer.is_none() {
+            self.store.put(intent).await?;
+        }
+        self.gated(&txn.ident, intent, &change, observer.as_deref())
+            .await
     }
 
     /// Longest wait for another transaction's commit gate on the same table.
@@ -405,6 +427,7 @@ impl Coordinator {
         ident: &TableIdent,
         intent: &mut Intent,
         change: &Change,
+        observer: Option<&dyn crate::merge::BeforeMergeCommit>,
     ) -> Result<CommitReport> {
         let started = std::time::Instant::now();
         let mut delay = Duration::from_millis(50);
@@ -420,7 +443,9 @@ impl Coordinator {
                 Err(e) => return Err(e),
             }
         };
-        let result = self.run_attempts(ident, intent, change, lease).await;
+        let result = self
+            .run_attempts(ident, intent, change, lease, observer)
+            .await;
         // An unresolved dispatch keeps the gate frozen for recovery. A failed
         // release only lets the lease run out.
         if let Err(e) = self.store.release(&intent.table, lease).await {
@@ -519,6 +544,38 @@ impl Coordinator {
         Ok(out)
     }
 
+    /// Observes an interrupted MERGE without resending its change. A snapshot
+    /// carrying this intent's unique marker is sufficient to finish cleanup.
+    pub async fn observe_merge(&self, table_uuid: &str, txn_id: &str) -> Result<Option<bool>> {
+        let mut intent = self.store.get(txn_id).await?;
+        match intent.state {
+            TxnState::Open => {
+                // The receipt exists, but the writer never fixed its change.
+                // The intent CAS prevents a concurrent COMMITTING transition.
+                self.abort_intent(&mut intent, "the original MERGE stopped before commit")
+                    .await?;
+            }
+            TxnState::Committing | TxnState::Unknown => {
+                let table = self.load(&parse_ident(&intent.table)?).await?;
+                if table.metadata().uuid().to_string() != table_uuid {
+                    return Ok(None);
+                }
+                if let Some(snapshot) = find_txn_snapshot(&table, txn_id) {
+                    self.mark_committed(&mut intent, snapshot, "verified for the original query")
+                        .await?;
+                } else {
+                    return Ok(None);
+                }
+            }
+            TxnState::Committed => {
+                self.finish(&mut intent).await?;
+            }
+            TxnState::Done | TxnState::Aborted => {}
+        }
+        self.store.release_terminal(&intent.table, txn_id).await?;
+        Ok(Some(intent.state == TxnState::Done))
+    }
+
     /// Resumes a transaction from its intent alone (after a coordinator crash).
     pub async fn recover(&self, txn_id: &str) -> Result<CommitReport> {
         let mut intent = self.store.get(txn_id).await?;
@@ -547,7 +604,7 @@ impl Coordinator {
                 }
                 let change = stored.to_change(table.metadata())?;
                 intent.history.push("recovering".into());
-                self.gated(&ident, &mut intent, &change).await
+                self.gated(&ident, &mut intent, &change, None).await
             }
             TxnState::Committed => {
                 let legacy = intent.table_uuid.is_none();
@@ -591,6 +648,7 @@ impl Coordinator {
         intent: &mut Intent,
         change: &Change,
         lease: Lease,
+        observer: Option<&dyn crate::merge::BeforeMergeCommit>,
     ) -> Result<CommitReport> {
         let commit_uuid = Uuid::new_v4();
         let mut props = change.summary.clone();
@@ -661,6 +719,9 @@ impl Coordinator {
                 metadata_files: produced.written.clone(),
                 outcome: "SENT".into(),
             });
+            if let Some(observer) = observer {
+                observer.dispatching(&intent.txn_id);
+            }
             self.store.put(intent).await?;
             let outcome = self
                 .port

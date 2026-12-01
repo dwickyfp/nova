@@ -182,13 +182,18 @@ async fn in_pool<T>(
         .pool
         .statement_timeout()
         .map(|t| tokio::time::Instant::now() + t);
+    let work = crate::merge_receipt::STATEMENT.scope(
+        (coordinator.clone(), statement.id, open.merge.clone()),
+        work,
+    );
     let work = crate::query_history::capture(coordinator, work);
     let (out, receipts) = match deadline {
         Some(at) => match tokio::time::timeout_at(at, work).await {
             Ok(out) => out,
             Err(_) => {
+                let error = open.merge.stop_error(admission.timed_out());
                 open.finish(Outcome::Cancelled(cancel::TIMEOUT));
-                return Err(tagged(admission.timed_out()));
+                return Err(tagged(error));
             }
         },
         None => work.await,
@@ -527,6 +532,7 @@ async fn run(
         Output::Rows { schema, stream } => {
             let cancel = Arc::new(Cancel::default());
             session.track(query_id.clone(), &cancel);
+            let merge = open.merge.clone();
             let ended = {
                 let (metrics, session) = (metrics.clone(), session.clone());
                 let query_id = query_id.clone();
@@ -543,7 +549,8 @@ async fn run(
                 }
             };
             let rows = admission.hold_with(stream, deadline, cancel, ended);
-            (schema, rows)
+            let rows = rows.map_err(move |error| merge.stop_error(error));
+            (schema, Box::pin(rows))
         }
         // A statement without rows carries its notice, if any, as a
         // warning in the result metadata.
@@ -846,7 +853,7 @@ impl FlightSqlService for FlightSqlGateway {
             result.as_ref().err(),
         );
         let batches = result.map_err(|e| status(&e))?;
-        Ok(batches.iter().map(|b| b.num_rows() as i64).sum())
+        Ok(update_count(&batches))
     }
 
     async fn do_action_close_prepared_statement(

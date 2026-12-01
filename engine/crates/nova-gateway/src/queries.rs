@@ -45,6 +45,8 @@ impl Kind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Succeeded,
+    /// A write may have committed before its result was observed.
+    Interrupted(&'static str),
     /// Failed with this Nova error code.
     Failed(ErrorCode),
     /// Stopped before its rows were read (see [`crate::cancel`]).
@@ -379,6 +381,11 @@ impl QueryLog {
         };
         let (state, code, reason) = match outcome {
             Outcome::Succeeded => ("succeeded", None, None),
+            Outcome::Interrupted(reason) => (
+                "interrupted",
+                Some(ErrorCode::CommitOutcomeUnknown.as_str()),
+                Some(reason),
+            ),
             Outcome::Failed(code) => ("failed", Some(code.as_str()), None),
             Outcome::Cancelled(reason) => ("cancelled", None, Some(reason)),
         };
@@ -419,6 +426,91 @@ impl QueryLog {
             )),
             Some(json) => serde_json::from_str(json).map_err(|_| unavailable()),
         }
+    }
+
+    /// Only an admitted query on this still-live instance may acquire an intent.
+    pub(crate) async fn record_merge(
+        &self,
+        id: Uuid,
+        catalog: &str,
+        table: &str,
+        txn: &str,
+    ) -> Result<()> {
+        let sql =
+            format!(
+            "INSERT INTO {schema}.merge_query_receipts (query_id, catalog_name, table_uuid, txn_id)
+             SELECT q.query_id, $3, $4::text::uuid, $5::text::uuid
+             FROM {queries} q JOIN {instances} i USING (instance_id)
+             WHERE q.query_id = $1::text::uuid AND i.instance_id = $2::text::uuid
+               AND q.state = 'running' AND i.state IN ('running', 'draining')
+             FOR SHARE OF q, i",
+            schema = self.schema, queries = self.queries(), instances = self.instances(),
+        );
+        let n = self
+            .client()
+            .await?
+            .execute(
+                &sql,
+                &[
+                    &id.to_string(),
+                    &self.instance.to_string(),
+                    &catalog,
+                    &table,
+                    &txn,
+                ],
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        if n == 1 { Ok(()) } else { Err(fenced()) }
+    }
+
+    pub(crate) async fn resolve_merge(
+        &self,
+        mut row: QueryRow,
+        tables: &dyn nova_sql::plan::dml::TableWrite,
+    ) -> Result<QueryRow> {
+        let client = self.client().await?;
+        let sql = format!(
+            "SELECT catalog_name, table_uuid::text, txn_id::text FROM {}.merge_query_receipts
+             WHERE query_id = $1::text::uuid",
+            self.schema
+        );
+        let Some(receipt) = client
+            .query_opt(&sql, &[&row.query_id])
+            .await
+            .map_err(|_| unavailable())?
+        else {
+            return Ok(row);
+        };
+        let catalog: String = receipt.try_get(0).map_err(|_| unavailable())?;
+        let table: String = receipt.try_get(1).map_err(|_| unavailable())?;
+        let txn: String = receipt.try_get(2).map_err(|_| unavailable())?;
+        let proof = tables.observed_merge(&catalog, &table, &txn).await;
+        if proof.is_err() {
+            log::warn!("could not verify an interrupted MERGE intent");
+        }
+        let Ok(Some(committed)) = proof else {
+            row.error_code = Some(ErrorCode::CommitOutcomeUnknown.as_str().into());
+            return Ok(row);
+        };
+        let (state, reason) = if committed {
+            ("succeeded", "merge_commit_verified")
+        } else {
+            ("failed", "merge_abort_verified")
+        };
+        let sql = format!(
+            "UPDATE {} SET state = $2, reason = $3, error_code = NULL
+             WHERE query_id = $1::text::uuid AND state = 'interrupted'",
+            self.queries()
+        );
+        client
+            .execute(&sql, &[&row.query_id, &state, &reason])
+            .await
+            .map_err(|_| unavailable())?;
+        row.state = state.into();
+        row.reason = Some(reason.into());
+        row.error_code = None;
+        Ok(row)
     }
 
     /// Renews this instance's heartbeat; [`Liveness::Fenced`] once a
@@ -535,8 +627,11 @@ impl QueryLog {
             .await?
             .execute(
                 &format!(
-                    "DELETE FROM {} WHERE finished_at < now() - make_interval(secs => $1)",
-                    self.queries()
+                    "DELETE FROM {} q WHERE finished_at < now() - make_interval(secs => $1)
+                     AND (state <> 'interrupted' OR NOT EXISTS
+                       (SELECT 1 FROM {}.merge_query_receipts r WHERE r.query_id=q.query_id))",
+                    self.queries(),
+                    self.schema
                 ),
                 &[&seconds],
             )

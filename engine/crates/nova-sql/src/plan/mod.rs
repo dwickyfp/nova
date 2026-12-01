@@ -30,6 +30,7 @@ mod listing;
 mod lower;
 pub mod maintenance;
 pub mod materialized;
+pub mod merge;
 mod object;
 mod params;
 mod pivot;
@@ -1378,7 +1379,7 @@ impl NovaSession {
             }
             Statement::InsertByName { .. } | Statement::Dml(_) => {
                 let batch = self
-                    .run_insert(stmt, params)
+                    .run_dml(stmt, params)
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Rows {
@@ -1931,7 +1932,15 @@ impl NovaSession {
         let id = queries::query_id(id)?;
         let (me, admin) = self.inspector_caller()?;
         match hook.query(&id).await? {
-            Some(row) if admin || row.user == me => queries::batch(vec![row]),
+            Some(row) if admin || row.user == me => {
+                let row = match &self.table_write {
+                    Some(tables) if row.state == "interrupted" => {
+                        hook.resolve_interrupted(row, tables.as_ref()).await?
+                    }
+                    _ => row,
+                };
+                queries::batch(vec![row])
+            }
             _ => Err(queries::not_found()),
         }
     }

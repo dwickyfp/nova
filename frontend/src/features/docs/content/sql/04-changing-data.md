@@ -167,6 +167,21 @@ order_id  customer_id  order_date  amount  status
 | `MERGE cannot combine WHEN MATCHED ... THEN DELETE with WHEN NOT MATCHED ... THEN INSERT` | Run the delete and the upsert as two `MERGE` statements, as shown above. |
 | `more than one source row matches the same key` | Each target row may match at most one source row. Remove duplicates from the source first. |
 
+### MERGE through native Flight SQL
+
+In a native Flight SQL session, match source and target columns by equality.
+Your active role needs unfiltered, unmasked access to the target and permission
+for every action in the statement. Your source rows and values follow the
+role's filters and masks. One matched update or delete can share a statement
+with one unmatched insert. Flight returns the total number of rows changed.
+
+The gateway needs query records to run a mutating MERGE. If another writer
+changes the target first, SQLSTATE `40001` means you can retry the statement
+against the new version. SQLSTATE `08007` means the commit outcome is uncertain.
+Keep the original query ID and use `DESCRIBE QUERY` with that ID after reconnecting.
+A `succeeded` record confirms the commit. If the record says `interrupted`,
+check the same ID again before submitting another MERGE.
+
 ## Limits and errors
 
 | Message | What it means |

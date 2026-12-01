@@ -200,6 +200,27 @@ impl IntentStore {
         }
     }
 
+    /// Releases a dead dispatch only after its exact intent has a terminal record.
+    pub(crate) async fn release_terminal(&self, table: &str, txn_id: &str) -> Result<()> {
+        if let Self::Postgres(s) = self {
+            let sql = format!(
+                "UPDATE {schema}.mutation_gates g
+                 SET dispatching_txn = NULL, lease_until = now(), updated_at = now()
+                 WHERE table_name = $1 AND holder_txn = $2
+                   AND (dispatching_txn = $2 OR dispatching_txn IS NULL)
+                   AND EXISTS (SELECT 1 FROM {schema}.write_intents w
+                               WHERE w.txn_id = $2 AND w.table_name = $1
+                                 AND w.state IN ('DONE', 'ABORTED'))",
+                schema = s.schema,
+            );
+            s.client
+                .execute(&sql, &[&table, &txn_id])
+                .await
+                .map_err(pg)?;
+        }
+        Ok(())
+    }
+
     /// The transaction a request's idempotency key maps to, if any.
     pub async fn idempotent_txn(&self, key: &str) -> Result<Option<String>> {
         match self {
