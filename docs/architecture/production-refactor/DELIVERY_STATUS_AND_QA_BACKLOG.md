@@ -58,6 +58,26 @@ The native gateway remains pre-cutover. The [M6 acceptance contract](../native-e
 | M6-006 and M6-007 | The benchmark protocol and cutover ADR define the required evidence. | Signed capacity and benchmark results, an approved migration window, a canary and rehearsed production rollback. |
 | M6-008 | Engine CI runs dependency, license and SBOM checks. The native operator guide covers draining and scratch restore. | Operational and security signoff against the production topology. |
 
+## Native SQL dialect delivery order
+
+Item 45 covers the Rust engine under ADR-002. Of the five candidates reviewed
+on December 2, governed SQL `MERGE` needs the most implementation work.
+The four read features already have native implementations.
+The [dialect research and acceptance cases](../native-engine/analytical-sql.md)
+identify the source revision, relevant PRs, example rows and error codes.
+
+W4/W5 below is the proposed integration and verification window. The
+[conformance registry](../../../engine/crates/nova-sql/conformance/registry.tsv)
+assigns closure of NSQL-DML-008/009/010 to B-W2 and NSQL-TT-004/008 to A-W3.
+
+| Priority and integration window | Work and prerequisite | Delivery owner and exit |
+|---|---|---|
+| P0, v1, W4/W5 | Close session `MERGE` (NSQL-DML-008/009/010 and TT-008). Start with authorization, source and target snapshots, duplicate matches and one atomic commit. General predicates, ordered actions, by-name defaults and explicit transactions need separate coverage. | A owns binding and session dispatch, B owns write actions, intent and reconciliation, C owns policy and client evidence. Close each registry case only when SQL through the gateway produces its specified rows or error and durable state. |
+| P1, v1, W4/W5 | Complete the remaining time-travel evidence for query IDs and pinned `MERGE` sources. Reuse snapshot reads and authorize historical data under the current role. | A owns query-ID resolution, B owns retained history, C verifies role isolation. Expired history must fail without a newer result. |
+| P1, v1, W5 conformance | Retain `QUALIFY`, `TRY_CAST`, star projection and both `FLATTEN` forms. Focus remaining work on role-aware window results, set-quantifier admission, distributed policy parity and the scope of `FLATTEN.SEQ`. | A owns session and Ballista parity, C owns role and client checks. Reuse the existing registry and PR evidence before adding tests. |
+| Existing M5 work, v1.x | Deliver `CHANGES` against the change reader and full refresh at a recorded source snapshot vector. Consider incremental refresh per proven operator only after full-refresh equivalence. | A owns SQL and refresh planning, B owns change ranges and sink commits, C owns caller and recovery checks. Track under M5-001 through M5-008 in the [implementation handoff](../native-engine/source/IMPLEMENTATION_HANDOFF.md). |
+| Deferred, outside W5 | Strict `UNION ALL BY NAME` would change the accepted missing-column result. Keep the existing null-filling operator. | A can revisit strict schema checking after a concrete workload and a separate ADR decision. No syntax or registry reservation. |
+
 ## Implementation order from this checkpoint
 
 1. Complete domain DDL, provenance and transaction ports against the reviewed

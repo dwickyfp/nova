@@ -19,6 +19,8 @@ product behavior unless it says so.
   [critique](analysis/CRITIQUE.md) and [gap against the codebase](analysis/GAP-VS-CURRENT.md).
 - [Spec source](source/README.md): the v2.0 draft spec, status proposal.
 - [Workload inventory](WORKLOAD_INVENTORY.md) and the [redacted corpus](corpus/README.md).
+- [Analytical SQL research and acceptance cases](analytical-sql.md) and
+  [prioritized dialect backlog](../production-refactor/DELIVERY_STATUS_AND_QA_BACKLOG.md#native-sql-dialect-delivery-order).
 - [Benchmark harness](BASELINE.md): tooling only; no StarRocks baseline is run.
 - [C1 exit report](C1_EXIT_REPORT.md): exit gate state and Engine Port coverage.
 - [M1 exit record](M1_EXIT.md): distributed Iceberg reads, handoff items and
