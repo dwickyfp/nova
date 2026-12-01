@@ -635,6 +635,8 @@ pub struct StoredChange {
     pub validate_deletes_after: Option<i64>,
     #[serde(default)]
     pub rewrite_manifests: Option<crate::producer::ManifestRewrite>,
+    #[serde(default)]
+    pub summary: std::collections::BTreeMap<String, String>,
 }
 
 impl StoredChange {
@@ -655,6 +657,7 @@ impl StoredChange {
             removed_deletes: change.removed_deletes.iter().cloned().collect(),
             validate_deletes_after: change.validate_deletes_after,
             rewrite_manifests: change.rewrite_manifests.clone(),
+            summary: change.summary.clone(),
         })
     }
 
@@ -680,6 +683,7 @@ impl StoredChange {
             removed_deletes: self.removed_deletes.iter().cloned().collect(),
             validate_deletes_after: self.validate_deletes_after,
             rewrite_manifests: self.rewrite_manifests.clone(),
+            summary: self.summary.clone(),
         })
     }
 }

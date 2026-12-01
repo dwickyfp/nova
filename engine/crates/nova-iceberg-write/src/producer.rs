@@ -116,6 +116,9 @@ pub struct Change {
     /// parent the attempt is produced on, so concurrent commits never
     /// conflict with it.
     pub rewrite_manifests: Option<ManifestRewrite>,
+    /// Extra snapshot summary properties every attempt carries (the change
+    /// marker of a tracked table, [`crate::changes`]).
+    pub summary: BTreeMap<String, String>,
 }
 
 /// A manifest rewrite: per (content, spec), manifests smaller than

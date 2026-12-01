@@ -39,6 +39,7 @@ use iceberg::spec::{FormatVersion, Operation, PartitionKey};
 use iceberg::{Error, ErrorKind, Result};
 use roaring::RoaringTreemap;
 
+use crate::changes::ChangeSet;
 use crate::dv::{self, DvInput};
 use crate::files::{self, err};
 use crate::producer::{Change, LiveEntry, SpecFile, delete_key, live_files};
@@ -189,13 +190,68 @@ pub async fn insert_overwrite(
     let (mut txn, data, deletes) =
         begin(c, table, "insert-overwrite", RowLevelMode::CopyOnWrite).await?;
     let mut change = base_change(&txn, Operation::Overwrite);
+    let events = overwrite_events(&txn, &data, &batches).await;
+    let events = or_abort(c, &mut txn, events).await?;
     change.added_data = c.write_local(&txn, "overwrite", false, batches).await?;
     change.removed_data = data
         .iter()
         .map(|e| e.file.file_path().to_string())
         .collect();
     change.removed_deletes = deletes.iter().map(|e| delete_key(&e.file)).collect();
+    publish(c, &mut txn, events, &mut change).await?;
     c.commit(&mut txn, change).await
+}
+
+/// A tracked table's INSERT OVERWRITE: every live row is deleted, every new
+/// row inserted.
+async fn overwrite_events(
+    txn: &Txn,
+    data: &[LiveEntry],
+    batches: &[RecordBatch],
+) -> Result<Option<ChangeSet>> {
+    let Some(mut events) = ChangeSet::for_table(txn.base.metadata())? else {
+        return Ok(None);
+    };
+    for entry in data {
+        for b in files::read_live_rows(&txn.base, entry.file.file_path()).await? {
+            events.deleted(&b, false)?;
+        }
+    }
+    for b in batches {
+        events.inserted(b, false)?;
+    }
+    Ok(Some(events))
+}
+
+/// Writes a tracked table's change record into `change`; aborts on failure.
+async fn publish(
+    c: &Coordinator,
+    txn: &mut Txn,
+    events: Option<ChangeSet>,
+    change: &mut Change,
+) -> Result<()> {
+    if let Some(events) = events {
+        let r = events.publish(c, txn, change).await;
+        or_abort(c, txn, r).await?;
+    }
+    Ok(())
+}
+
+/// Records the matched rows of one file (and their new versions).
+fn record_matched(
+    events: &mut Option<ChangeSet>,
+    matched: &[RecordBatch],
+    updated: &[RecordBatch],
+) -> Result<()> {
+    let Some(events) = events else { return Ok(()) };
+    let is_update = !updated.is_empty();
+    for m in matched {
+        events.deleted(m, is_update)?;
+    }
+    for u in updated {
+        events.inserted(u, true)?;
+    }
+    Ok(())
 }
 
 /// Copy-on-write DELETE (`update` = None) or UPDATE.
@@ -203,6 +259,8 @@ async fn rewrite_cow(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRep
     let (mut txn, data, deletes) = begin(c, table, dml.op, RowLevelMode::CopyOnWrite).await?;
     let lineage = is_v3(&txn);
     let mut change = base_change(&txn, Operation::Overwrite);
+    let events = ChangeSet::for_table(txn.base.metadata());
+    let mut events = or_abort(c, &mut txn, events).await?;
     let Dml {
         pred,
         update,
@@ -216,12 +274,16 @@ async fn rewrite_cow(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRep
             continue;
         }
         let mut out = s.kept;
+        let mut new_versions = Vec::new();
         if let Some(u) = &update {
             for m in &s.matched {
                 let updated = u(m).and_then(|b| mark_updated(&b));
-                out.push(or_abort(c, &mut txn, updated).await?);
+                new_versions.push(or_abort(c, &mut txn, updated).await?);
             }
         }
+        let recorded = record_matched(&mut events, &s.matched, &new_versions);
+        or_abort(c, &mut txn, recorded).await?;
+        out.extend(new_versions);
         if out.iter().any(|b| b.num_rows() > 0) {
             change.added_data.extend(
                 c.write_local(&txn, &format!("cow{i}"), lineage, out)
@@ -236,6 +298,12 @@ async fn rewrite_cow(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRep
     }
     if let Some(after) = after {
         let rows = or_abort(c, &mut txn, after()).await?;
+        if let Some(events) = &mut events {
+            for b in &rows {
+                let r = events.inserted(b, false);
+                or_abort(c, &mut txn, r).await?;
+            }
+        }
         if rows.iter().any(|b| b.num_rows() > 0) {
             change
                 .added_data
@@ -246,6 +314,7 @@ async fn rewrite_cow(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRep
         c.abort(&mut txn, NO_ROWS_MATCHED).await?;
         return Err(Error::new(ErrorKind::DataInvalid, NO_ROWS_MATCHED));
     }
+    publish(c, &mut txn, events, &mut change).await?;
     c.commit(&mut txn, change).await
 }
 
@@ -320,6 +389,8 @@ async fn row_delta(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRepor
             Operation::Delete
         },
     );
+    let events = ChangeSet::for_table(txn.base.metadata());
+    let mut events = or_abort(c, &mut txn, events).await?;
     let mut dvs = Vec::new();
     let mut updated = Vec::new();
     for entry in &data {
@@ -329,12 +400,16 @@ async fn row_delta(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRepor
             continue;
         }
         let path = entry.file.file_path();
+        let mut new_versions = Vec::new();
         if let Some(u) = &update {
             for m in &s.matched {
                 let b = u(m).and_then(|b| mark_updated(&b));
-                updated.push(or_abort(c, &mut txn, b).await?);
+                new_versions.push(or_abort(c, &mut txn, b).await?);
             }
         }
+        let recorded = record_matched(&mut events, &s.matched, &new_versions);
+        or_abort(c, &mut txn, recorded).await?;
+        updated.extend(new_versions);
         if !v3 {
             // v2: the reader already applied older deletes, so these positions
             // are all new; older position-delete files stay.
@@ -390,6 +465,12 @@ async fn row_delta(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRepor
         None => vec![],
     };
     let inserted: Vec<RecordBatch> = inserted.into_iter().filter(|b| b.num_rows() > 0).collect();
+    if let Some(events) = &mut events {
+        for b in &inserted {
+            let r = events.inserted(b, false);
+            or_abort(c, &mut txn, r).await?;
+        }
+    }
     if dvs.is_empty() && change.added_deletes.is_empty() && inserted.is_empty() {
         c.abort(&mut txn, NO_ROWS_MATCHED).await?;
         return Err(Error::new(ErrorKind::DataInvalid, NO_ROWS_MATCHED));
@@ -418,6 +499,7 @@ async fn row_delta(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRepor
             .added_data
             .extend(c.write_local(&txn, "insert", false, inserted).await?);
     }
+    publish(c, &mut txn, events, &mut change).await?;
     c.commit(&mut txn, change).await
 }
 

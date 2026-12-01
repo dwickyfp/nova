@@ -28,6 +28,7 @@ use nova_iceberg::StorageProfiles;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::changes;
 use crate::files::{self, StoredChange, StoredFile, err};
 use crate::intent::{Attempt, GATE_BUSY, Intent, IntentStore, Lease, TxnState};
 use crate::producer::{self, CONFLICT, Change, SpecFile, TXN_PROPERTY, find_txn_snapshot};
@@ -284,7 +285,7 @@ impl Coordinator {
     }
 
     /// Commits `change`. Added files must sit under the transaction prefix.
-    pub async fn commit(&self, txn: &mut Txn, change: Change) -> Result<CommitReport> {
+    pub async fn commit(&self, txn: &mut Txn, mut change: Change) -> Result<CommitReport> {
         let prefix = format!("{}/", txn.intent.write_prefix);
         for f in change.added_data.iter().chain(&change.added_deletes) {
             if !f.file.file_path().starts_with(&prefix) {
@@ -292,6 +293,15 @@ impl Coordinator {
                     "{} is outside the transaction prefix",
                     f.file.file_path()
                 )));
+            }
+        }
+        if changes::tracked(txn.base.metadata())
+            && !change.summary.contains_key(changes::CHANGES_PROPERTY)
+        {
+            let recorded = changes::record_implicit(self, txn, &mut change).await;
+            if let Err(e) = recorded {
+                self.abort(txn, &format!("change record: {e}")).await?;
+                return Err(e);
             }
         }
         let intent = &mut txn.intent;
@@ -471,7 +481,8 @@ impl Coordinator {
         lease: Lease,
     ) -> Result<CommitReport> {
         let commit_uuid = Uuid::new_v4();
-        let props = BTreeMap::from([(TXN_PROPERTY.to_string(), intent.txn_id.clone())]);
+        let mut props = change.summary.clone();
+        props.insert(TXN_PROPERTY.to_string(), intent.txn_id.clone());
         loop {
             let table = self.reload(ident).await?;
             if let Some(id) = find_txn_snapshot(&table, &intent.txn_id) {
@@ -602,7 +613,7 @@ impl Coordinator {
             .await
             .map_err(err)?
         {
-            if !keep.contains(path.as_str()) {
+            if !keep.contains(path.as_str()) && !changes::is_artifact(&intent.write_prefix, &path) {
                 io.delete(&path).await?;
                 removed += 1;
             }
