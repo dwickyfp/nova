@@ -21,6 +21,8 @@ use sha2::{Digest, Sha256};
 use tonic::Code;
 use tonic::transport::Channel;
 
+mod merge_authorization;
+
 fn dir() -> PathBuf {
     let d = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/test-evidence/nova-gateway-binary")
@@ -2653,7 +2655,7 @@ mod iceberg_stack {
                 "engine_db": stack.engine_db_config()}}],
             "users": [
                 {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
-                 "default_role": "analyst", "roles": ["analyst"]},
+                 "default_role": "analyst", "roles": ["analyst", "masked_merger"]},
                 {"name": "bob", "salt": "0c0d", "password_sha256": password_hash("0c0d", "bob-pw"),
                  "default_role": "reader", "roles": ["reader"]},
                 {"name": "cy", "salt": "0e0f", "password_sha256": password_hash("0e0f", "cy-pw"),
@@ -2663,6 +2665,8 @@ mod iceberg_stack {
                 {"name": "analyst", "grants": [north(&src), north(&dst)],
                  "privileges": [{"privilege": "insert", "on": dst},
                                 {"privilege": "delete", "on": dst}]},
+                {"name": "masked_merger", "grants": [{"table": src, "masks": {"id": "9"}}, {"table": dst}],
+                 "privileges": [{"privilege": "update", "on": dst}]},
                 {"name": "reader", "grants": [{"table": dst}]},
                 {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}],
                  "privileges": [{"privilege": "insert", "on": dst},
@@ -2918,6 +2922,11 @@ mod iceberg_stack {
             Ok(vec!["10".into(), "11".into()])
         );
         assert_eq!(snapshots().await, 10);
+        merge_authorization::masked_source_key_updates_its_visible_match(
+            &mut alice, &mut cy, &src, &dst,
+        )
+        .await;
+        assert_eq!(snapshots().await, 11);
         query(&mut cy, &format!("drop stream {feed}"))
             .await
             .unwrap();
