@@ -41,6 +41,7 @@
 //!   it. A record whose table UUID differs from the catalog's table is from
 //!   an earlier table of that name and is marked dropped first.
 
+mod dynamic;
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -369,11 +370,49 @@ impl IcebergSource {
         Ok(object.is_some_and(|o| o.kind == nova_objects::Kind::Table))
     }
 
+    /// Governance binds policies to field IDs even when the table has no readable snapshot yet.
+    pub(crate) async fn policy_schema(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> Result<Option<SchemaRef>> {
+        let Some(table) = self.load(namespace, name).await? else {
+            return Ok(None);
+        };
+        iceberg::arrow::schema_to_arrow_schema(table.metadata().current_schema())
+            .map(|schema| Some(Arc::new(schema)))
+            .map_err(|_| nova(unavailable("read the policy binding schema")))
+    }
+
     /// The table `namespace.name` as it is now; `None` if it does not exist.
-    async fn open(self: &Arc<Self>, namespace: &str, name: &str) -> Result<Option<IcebergTable>> {
+    async fn open(
+        self: &Arc<Self>,
+        namespace: &str,
+        name: &str,
+    ) -> Result<Option<Arc<dyn TableProvider>>> {
         let Some(loaded) = self.load(namespace, name).await? else {
             return Ok(None);
         };
+        if let Some(id) = loaded
+            .metadata()
+            .properties()
+            .get(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+        {
+            return self
+                .published(namespace, name, &loaded, id)
+                .await
+                .map(Some)
+                .map_err(nova);
+        }
+        if let Some(w) = &self.writer
+            && w.objects
+                .get(&ObjectName::new(&self.database, namespace, name))
+                .await
+                .map_err(nova)?
+                .is_some_and(|o| o.kind == Kind::DynamicTable)
+        {
+            return Err(nova(crate::dynamic_refresh::unverifiable()));
+        }
         let location = loaded
             .metadata_location()
             .ok_or_else(|| nova(unavailable("give the table's metadata")))?
@@ -385,13 +424,13 @@ impl IcebergSource {
             .await?;
         let schema = probe.schema();
         self.readable.see(&full, &schema);
-        Ok(Some(IcebergTable {
+        Ok(Some(Arc::new(IcebergTable {
             source: self.clone(),
             ident,
             full,
             schema,
             probe,
-        }))
+        })))
     }
 
     /// Loads the table `namespace.name` from the catalog; `None` if it does
@@ -445,6 +484,13 @@ impl IcebergSource {
             }
             tries += 1;
             match self.load(namespace, name).await? {
+                Some(t)
+                    if t.metadata()
+                        .properties()
+                        .contains_key(nova_iceberg_write::producer::DYNAMIC_OBJECT) =>
+                {
+                    return Err(nova(crate::dynamic_refresh::unverifiable()));
+                }
                 Some(t) if t.metadata_location().is_some_and(|l| l != location) => {
                     location = t.metadata_location().unwrap_or_default().to_owned();
                 }
@@ -469,6 +515,13 @@ impl IcebergSource {
                 format!("table {}.{ident} no longer exists", self.database),
             ))
         })?;
+        if loaded
+            .metadata()
+            .properties()
+            .contains_key(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+        {
+            return Err(nova(crate::dynamic_refresh::unverifiable()));
+        }
         let location = loaded
             .metadata_location()
             .ok_or_else(|| nova(unavailable("give the table's metadata")))?
@@ -551,11 +604,7 @@ impl SchemaProvider for IcebergSchema {
     }
 
     async fn table(&self, name: &str) -> Result<Option<Arc<dyn TableProvider>>> {
-        Ok(self
-            .source
-            .open(&self.namespace, name)
-            .await?
-            .map(|t| Arc::new(t) as Arc<dyn TableProvider>))
+        self.source.open(&self.namespace, name).await
     }
 
     fn table_exist(&self, name: &str) -> bool {
@@ -586,6 +635,14 @@ pub(crate) fn pin_for_result(
     provider: Arc<dyn TableProvider>,
     partitions: usize,
 ) -> Option<Arc<dyn TableProvider>> {
+    pin_iceberg_provider(provider, partitions)
+        .map(|table| Arc::new(table) as Arc<dyn TableProvider>)
+}
+
+pub(crate) fn pin_iceberg_provider(
+    provider: Arc<dyn TableProvider>,
+    partitions: usize,
+) -> Option<NovaIcebergTableProvider> {
     let pinned = if let Some(t) = provider.downcast_ref::<IcebergTable>() {
         &t.probe
     } else {
@@ -593,10 +650,10 @@ pub(crate) fn pin_for_result(
     };
     let mut binding = pinned.binding().clone();
     binding.target_partitions = u32::try_from(partitions).ok()?;
-    Some(Arc::new(NovaIcebergTableProvider::from_binding(
+    Some(NovaIcebergTableProvider::from_binding(
         binding,
         pinned.schema(),
-    )))
+    ))
 }
 
 impl fmt::Debug for IcebergTable {
@@ -740,6 +797,13 @@ impl IcebergTable {
                     "the table's history cannot be read from the catalog",
                 )
             })?;
+        if loaded
+            .metadata()
+            .properties()
+            .contains_key(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+        {
+            return Err(crate::dynamic_refresh::unverifiable());
+        }
         let snapshot = snapshot_at(loaded.metadata(), point, before)?;
         let location = loaded
             .metadata_location()
@@ -1190,6 +1254,15 @@ async fn record(
         Err(_) => return Err(unavailable("load the table")),
     };
     let metadata = loaded.metadata();
+    if metadata
+        .properties()
+        .contains_key(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+    {
+        return Err(NovaError::new(
+            ErrorCode::FeatureUnsupported,
+            "dynamic tables are read-only for table DML and DDL",
+        ));
+    }
     let uuid = metadata.uuid().to_string();
     let name = object_name(table);
     for _ in 0..2 {
@@ -1463,12 +1536,111 @@ fn creation(
 
 #[async_trait]
 impl TableDdl for IcebergDdl {
+    async fn dynamic_status(
+        &self,
+        database: &str,
+        name: Option<&TableReference>,
+    ) -> NovaResult<Vec<nova_sql::plan::dynamic::DynamicStatus>> {
+        match self.sources.get(database).and_then(|s| s.writer.as_ref()) {
+            Some(w) => {
+                w.objects
+                    .dynamic_status(database, name.map(object_name).as_ref())
+                    .await
+            }
+            None => Ok(vec![]),
+        }
+    }
+
+    async fn change_dynamic(
+        &self,
+        name: &TableReference,
+        id: &str,
+        change: nova_sql::plan::dynamic::DynamicChange,
+        actor: &str,
+        revision: &str,
+    ) -> NovaResult<()> {
+        use nova_sql::plan::dynamic::DynamicChange;
+        let (writer, ident) = self.writer(name)?;
+        let o = writer
+            .objects
+            .get(&object_name(name))
+            .await?
+            .filter(|o| o.id == id && o.kind == Kind::DynamicTable)
+            .ok_or_else(|| not_found(name))?;
+        match change {
+            DynamicChange::Refresh => {
+                writer
+                    .objects
+                    .request_refresh(&o, Some(actor), "manual", revision)
+                    .await?;
+            }
+            DynamicChange::Suspend(pause) => writer.objects.suspend_dynamic(&o, pause).await?,
+            DynamicChange::Drop => {
+                let uuid = writer.objects.reserve_dynamic_drop(&o).await?;
+                match writer.catalog.load_table(&ident).await {
+                    Ok(t)
+                        if t.metadata()
+                            .properties()
+                            .get(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+                            == Some(&o.id)
+                            && uuid
+                                .as_ref()
+                                .is_none_or(|u| *u == t.metadata().uuid().to_string()) =>
+                    {
+                        writer
+                            .catalog
+                            .drop_table(&ident)
+                            .await
+                            .map_err(|_| unavailable("drop the verified dynamic table"))?;
+                    }
+                    // A conflicting external table may already own a name the
+                    // reservation never attached. Only retire the reservation.
+                    Ok(_) if uuid.is_none() => {}
+                    Ok(_) => return Err(crate::dynamic_refresh::unverifiable()),
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound
+                        ) => {}
+                    Err(_) => {
+                        return Err(unavailable("verify the dynamic table before dropping it"));
+                    }
+                }
+                writer
+                    .objects
+                    .drop_object(&o.id, o.revision, false, None)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+    async fn create_dynamic(
+        &self,
+        target: &TableReference,
+        session: &nova_sql::plan::NovaSession,
+        new: nova_sql::plan::dynamic::DynamicDefinition,
+        if_absent: bool,
+    ) -> NovaResult<()> {
+        self.reserve_dynamic(target, session, new, if_absent).await
+    }
+
     async fn create_table(
         &self,
         table: &TableReference,
         definition: &NewTable,
     ) -> NovaResult<Created> {
         let (writer, ident) = self.writer(table)?;
+        if writer
+            .objects
+            .get(&object_name(table))
+            .await?
+            .is_some_and(|o| o.kind != Kind::Table)
+        {
+            return Err(NovaError::new(
+                ErrorCode::ObjectExists,
+                format!("{table} is reserved by another object"),
+            ));
+        }
         let creation = creation(writer, &ident, ident.name(), definition)?;
         match writer
             .catalog
@@ -1491,7 +1663,7 @@ impl TableDdl for IcebergDdl {
                     // the catalog no longer has: retire it and record again.
                     Err(e) if e.code == ErrorCode::ObjectExists => {
                         match writer.objects.get(&new.name).await {
-                            Ok(Some(stale)) => match writer
+                            Ok(Some(stale)) if stale.kind == Kind::Table => match writer
                                 .objects
                                 .drop_object(&stale.id, stale.revision, false, None)
                                 .await
@@ -1499,6 +1671,7 @@ impl TableDdl for IcebergDdl {
                                 Ok(_) => writer.objects.create(&new).await,
                                 Err(e) => Err(e),
                             },
+                            Ok(Some(_)) => Err(e),
                             Ok(None) => writer.objects.create(&new).await,
                             Err(e) => Err(e),
                         }
@@ -2201,6 +2374,7 @@ impl TableDdl for IcebergDdl {
                     Kind::Schema => RecordKind::Schema,
                     Kind::Stream => RecordKind::Stream,
                     Kind::Task => RecordKind::Task,
+                    Kind::DynamicTable => RecordKind::DynamicTable,
                 },
                 schema: o.name.schema,
                 name: o.name.name,

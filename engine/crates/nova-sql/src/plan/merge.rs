@@ -334,7 +334,7 @@ impl NovaSession {
                 format!("table {reference} does not exist"),
             )
         })?;
-        let (plan, consumes) = self
+        let (plan, consumes, access) = self
             .plan_consuming(&source_query(stmt, &merge.source)?, params)
             .await?;
         if !consumes.is_empty() {
@@ -412,6 +412,9 @@ impl NovaSession {
         let mut bytes = 0usize;
         let mut source = vec![];
         while let Some(batch) = stream.next().await {
+            if let Some(access) = &access {
+                access.check()?;
+            }
             let batch = batch.map_err(engine_error)?;
             if batch.num_rows() > 0 {
                 bytes = bytes.saturating_add(batch.get_array_memory_size());
@@ -433,6 +436,9 @@ impl NovaSession {
                 ErrorCode::PermissionDenied,
                 "the access policy changed while reading the MERGE source",
             ));
+        }
+        if let Some(access) = &access {
+            access.check()?;
         }
         let rows = hook
             .merge(

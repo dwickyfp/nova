@@ -319,10 +319,11 @@ pub struct PrivilegeConfig {
     pub on: String,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PrivilegeKind {
     Task,
+    DynamicTable,
 }
 
 /// Read access to one table, with its policies as SQL expressions over the
@@ -543,12 +544,13 @@ impl GatewayConfig {
                         .next()
                         .is_some_and(|d| databases.contains(d));
                 let fits = if p.kind.is_some() {
-                    matches!(p.privilege.as_str(), "operate" | "monitor" | "ownership")
+                    (matches!(p.privilege.as_str(), "operate" | "monitor" | "ownership")
+                        || (p.kind == Some(PrivilegeKind::DynamicTable) && p.privilege == "select"))
                         && parts == 3
                         && in_database
                 } else {
                     match p.privilege.as_str() {
-                        "create task" => parts == 2 && in_database,
+                        "create task" | "create dynamic table" => parts == 2 && in_database,
                         "create" => (parts == 1 || parts == 2) && in_database,
                         "drop" | "ownership" => {
                             (parts == 2 && in_database) || (parts == 3 && known_table(&p.on))

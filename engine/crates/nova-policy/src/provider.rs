@@ -28,7 +28,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
+use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::common::tree_node::{Transformed, TreeNode};
 use datafusion::common::{Column, TableReference};
 use datafusion::logical_expr::{Expr, LogicalPlan};
@@ -176,19 +178,43 @@ impl NovaPolicy {
     /// Compiles every policy against the tables `session` can read. The
     /// session plans only; it needs the tables, not a policy provider.
     pub async fn compile(governance: Governance, session: &NovaSession) -> Result<NovaPolicy> {
+        let mut schemas = BTreeMap::new();
+        for table in governance.governed_tables() {
+            let reference =
+                TableReference::full(table.0.as_str(), table.1.as_str(), table.2.as_str());
+            let provider = session
+                .context()
+                .table_provider(reference)
+                .await
+                .map_err(|_| {
+                    invalid(format!(
+                        "policy does not compile on table {}.{}.{}: the table cannot be read",
+                        table.0, table.1, table.2
+                    ))
+                })?;
+            schemas.insert(table, provider.schema());
+        }
+        Self::compile_schemas(governance, &schemas).await
+    }
+
+    /// Compiles against metadata supplied by the catalog, including a target with no published rows.
+    pub async fn compile_schemas(
+        governance: Governance,
+        schemas: &BTreeMap<TableName, SchemaRef>,
+    ) -> Result<Self> {
         let mut rows = BTreeMap::new();
         for (table, binding) in &governance.row_access {
             let policy = &governance.row_policies[&binding.policy];
             rows.insert(
                 table.clone(),
-                compile_policy(session, table, binding, policy, false).await?,
+                compile_policy(schemas, table, binding, policy, false).await?,
             );
         }
         let mut masks: BTreeMap<TableName, Vec<(String, Compiled)>> = BTreeMap::new();
         for (table, columns) in &governance.masks {
             for (column, binding) in columns {
                 let policy = &governance.masking_policies[&binding.policy];
-                let compiled = compile_policy(session, table, binding, policy, true).await?;
+                let compiled = compile_policy(schemas, table, binding, policy, true).await?;
                 masks
                     .entry(table.clone())
                     .or_default()
@@ -208,7 +234,7 @@ impl NovaPolicy {
 }
 
 async fn compile_policy(
-    session: &NovaSession,
+    schemas: &BTreeMap<TableName, SchemaRef>,
     table: &TableName,
     binding: &Binding,
     policy: &Policy,
@@ -234,15 +260,25 @@ async fn compile_policy(
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let from = format!(
-        "{}.{}.{}",
-        quoted(&table.0),
-        quoted(&table.1),
-        quoted(&table.2)
-    );
+    let schema = schemas.get(table).ok_or_else(|| {
+        invalid(format!(
+            "policy {} does not compile on table {}.{}.{}: no schema",
+            binding.policy, table.0, table.1, table.2
+        ))
+    })?;
+    // Compile over field IDs and types only. Startup has no reader identity or data grant.
+    let compiler = NovaSession::new();
+    compiler
+        .context()
+        .register_table(
+            "policy_source",
+            Arc::new(datafusion::catalog::empty::EmptyTable::new(schema.clone())),
+        )
+        .map_err(nova_sql::plan::engine_error)?;
+    let session = &compiler;
     let compile = |result: sqlparser::ast::Expr| {
         let sql = format!(
-            "SELECT {result} FROM (SELECT {source} FROM {from}) AS {}",
+            "SELECT {result} FROM (SELECT {source} FROM policy_source) AS {}",
             quoted(PARAMS)
         );
         let name = policy.name.clone();
@@ -268,7 +304,7 @@ async fn compile_policy(
     let mut compiled = Compiled {
         branches: vec![],
         otherwise: compile(body.otherwise.clone()).await?,
-        bound: bound_columns(session, table, binding).await?,
+        bound: bound_columns(schema, table, binding)?,
     };
     for branch in &body.branches {
         let expr = compile(branch.result.clone()).await?;
@@ -290,23 +326,11 @@ async fn compile_policy(
 }
 
 /// The columns `binding` reads, with the field IDs the table has now.
-async fn bound_columns(
-    session: &NovaSession,
+fn bound_columns(
+    schema: &datafusion::arrow::datatypes::Schema,
     table: &TableName,
     binding: &Binding,
 ) -> Result<Vec<BoundColumn>> {
-    let reference = TableReference::full(table.0.as_str(), table.1.as_str(), table.2.as_str());
-    let provider = session
-        .context()
-        .table_provider(reference)
-        .await
-        .map_err(|_| {
-            invalid(format!(
-                "policy {} does not compile on table {}.{}.{}: the table cannot be read",
-                binding.policy, table.0, table.1, table.2
-            ))
-        })?;
-    let schema = provider.schema();
     binding
         .columns
         .iter()
@@ -392,19 +416,8 @@ fn full_name(table: &TableReference) -> Option<TableName> {
     }
 }
 
-impl PolicyProvider for NovaPolicy {
-    fn table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
-        let denied = || {
-            NovaError::new(
-                ErrorCode::PermissionDenied,
-                format!("role {role} cannot read table {table}"),
-            )
-            .with_hint("use a role that is granted the table")
-        };
-        let name = full_name(table).ok_or_else(denied)?;
-        if !self.governance.may_read(role, &name) {
-            return Err(denied());
-        }
+impl NovaPolicy {
+    fn effective_policy(&self, name: TableName, role: &str) -> Result<TablePolicy> {
         // The role and every role it inherits: the set its grants come from.
         let roles = self.governance.closure([role.to_owned()]);
         let mut bound: Vec<BoundColumn> = vec![];
@@ -439,6 +452,42 @@ impl PolicyProvider for NovaPolicy {
             bound,
         })
     }
+}
+
+impl PolicyProvider for NovaPolicy {
+    fn table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        let denied = || {
+            NovaError::new(
+                ErrorCode::PermissionDenied,
+                format!("role {role} cannot read table {table}"),
+            )
+            .with_hint("use a role that is granted the table")
+        };
+        let name = full_name(table).ok_or_else(denied)?;
+        if !self.governance.may_read(role, &name) {
+            return Err(denied());
+        }
+        self.effective_policy(name, role)
+    }
+
+    fn dynamic_table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        let name = full_name(table).ok_or_else(|| {
+            NovaError::new(
+                ErrorCode::PermissionDenied,
+                "a dynamic table requires a full name",
+            )
+        })?;
+        if !self
+            .governance
+            .may_ddl(role, "SELECT", &Object::DynamicTable(name.clone()))
+        {
+            return Err(NovaError::new(
+                ErrorCode::PermissionDenied,
+                "the active role cannot read the dynamic table",
+            ));
+        }
+        self.effective_policy(name, role)
+    }
 
     fn may_activate(&self, user: &str, role: &str) -> Result<bool> {
         Ok(self.governance.may_activate(user, role))
@@ -470,6 +519,10 @@ impl PolicyProvider for NovaPolicy {
             Securable::Schema { database, schema } => {
                 Object::Schema(database.clone(), schema.clone())
             }
+            Securable::DynamicTable(table) => match full_name(table) {
+                Some(name) => Object::DynamicTable(name),
+                None => return Ok(false),
+            },
             Securable::Task(task) => match full_name(task) {
                 Some(name) => Object::Task(name),
                 None => return Ok(false),

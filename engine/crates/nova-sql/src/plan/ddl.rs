@@ -111,6 +111,7 @@ pub enum RecordKind {
     Schema,
     Stream,
     Task,
+    DynamicTable,
 }
 
 /// A schema `CREATE SCHEMA` defines.
@@ -318,6 +319,34 @@ pub trait TableDdl: Debug + Send + Sync {
         Err(unsupported("ALTER STREAM"))
     }
 
+    async fn dynamic_status(
+        &self,
+        _database: &str,
+        _name: Option<&TableReference>,
+    ) -> Result<Vec<super::dynamic::DynamicStatus>> {
+        Ok(vec![])
+    }
+    async fn change_dynamic(
+        &self,
+        _name: &TableReference,
+        _id: &str,
+        _change: super::dynamic::DynamicChange,
+        _actor: &str,
+        _revision: &str,
+    ) -> Result<()> {
+        Err(unsupported("changing a dynamic table"))
+    }
+
+    async fn create_dynamic(
+        &self,
+        _name: &TableReference,
+        _session: &super::NovaSession,
+        _definition: super::dynamic::DynamicDefinition,
+        _if_absent: bool,
+    ) -> Result<()> {
+        Err(unsupported("CREATE DYNAMIC TABLE"))
+    }
+
     /// Records the task `task`, suspended. With `replace`, the live task of
     /// the name is replaced in place: suspended, its pending runs
     /// cancelled. A live object of the name otherwise is
@@ -436,7 +465,7 @@ fn table_properties(properties: &[Property]) -> Result<PropertyChanges> {
     Ok(out)
 }
 
-fn unsupported(what: &str) -> NovaError {
+pub(super) fn unsupported(what: &str) -> NovaError {
     NovaError::new(
         ErrorCode::FeatureUnsupported,
         format!("{what} is not served yet"),
@@ -483,7 +512,7 @@ fn column(c: &ColumnDef) -> Result<NewColumn> {
     })
 }
 
-fn partition(p: &PartitionTransform) -> Result<Partition> {
+pub(super) fn partition(p: &PartitionTransform) -> Result<Partition> {
     let n = |c| u32::try_from(c).map_err(|_| unsupported("a transform width above 2^32"));
     Ok(match p {
         PartitionTransform::Identity(c) => Partition::Identity(column_name(c)),

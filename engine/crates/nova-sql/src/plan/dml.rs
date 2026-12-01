@@ -330,7 +330,7 @@ impl NovaSession {
             statement: Statement::Query(Box::new(source)),
             ..stmt.clone()
         };
-        let (plan, consumes) = self.plan_consuming(&parsed, params).await?;
+        let (plan, consumes, access) = self.plan_consuming(&parsed, params).await?;
         if insert.overwrite && !consumes.is_empty() {
             return Err(unsupported("INSERT OVERWRITE that reads a stream"));
         }
@@ -411,6 +411,9 @@ impl NovaSession {
         let shaped = {
             let schema = schema.clone();
             stream.map(move |b| {
+                if let Some(access) = &access {
+                    access.check().map_err(super::semantics::nova)?;
+                }
                 let b = b?;
                 for (i, c) in b.columns().iter().enumerate() {
                     if !schema.field(i).is_nullable() && c.null_count() > 0 {
