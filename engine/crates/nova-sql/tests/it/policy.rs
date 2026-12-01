@@ -516,7 +516,7 @@ fn nsql_sess_006_explain_redacts_policy_expressions() {
     }
 }
 
-fn run_cache_test<F: Future<Output = ()>>(f: impl FnOnce() -> F + Send + 'static) {
+fn run_policy_test<F: Future<Output = ()>>(f: impl FnOnce() -> F + Send + 'static) {
     std::thread::Builder::new()
         .stack_size(16 << 20)
         .spawn(move || {
@@ -535,7 +535,7 @@ fn run_cache_test<F: Future<Output = ()>>(f: impl FnOnce() -> F + Send + 'static
 /// and the same active session context at lookup and fetch.
 #[test]
 fn result_cache_binds_inputs_and_checks_access_at_fetch() {
-    run_cache_test(|| async {
+    run_policy_test(|| async {
         use datafusion_proto::logical_plan::DefaultLogicalExtensionCodec;
         use futures::StreamExt;
         use nova_sql::plan::{Output, Parameters, result_cache::ResultCache};
@@ -608,7 +608,7 @@ fn result_cache_binds_inputs_and_checks_access_at_fetch() {
 
 #[test]
 fn changed_policy_blocks_cache_fetch_and_stale_lookup() {
-    run_cache_test(|| async {
+    run_policy_test(|| async {
         use datafusion_proto::logical_plan::DefaultLogicalExtensionCodec;
         use futures::StreamExt;
         use nova_sql::plan::{Output, result_cache::ResultCache};
@@ -672,8 +672,12 @@ fn changed_policy_blocks_cache_fetch_and_stale_lookup() {
     });
 }
 
-#[tokio::test]
-async fn materialized_aggregates_use_the_producing_source_policy() {
+#[test]
+fn materialized_aggregates_use_the_producing_source_policy() {
+    run_policy_test(check_materialized_aggregate_access);
+}
+
+async fn check_materialized_aggregate_access() {
     use nova_sql::plan::materialized::{PublishedTable, SourceAccess};
     use nova_sql::plan::policy::BoundColumn;
     use std::sync::atomic::{AtomicUsize, Ordering};
