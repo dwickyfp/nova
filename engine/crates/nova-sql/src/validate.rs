@@ -994,7 +994,13 @@ impl Validator<'_> {
             | JoinOperator::RightOuter(c)
             | JoinOperator::FullOuter(c)
             | JoinOperator::CrossJoin(c) => c,
-            JoinOperator::AsOf { .. } => return Err(reserved_at("query.asof_join", span)),
+            JoinOperator::AsOf {
+                match_condition,
+                constraint,
+            } => {
+                self.asof_match(match_condition, span)?;
+                constraint
+            }
             JoinOperator::Semi(_)
             | JoinOperator::LeftSemi(_)
             | JoinOperator::RightSemi(_)
@@ -1029,6 +1035,35 @@ impl Validator<'_> {
             JoinConstraint::Natural => Err(syntax(span, "NATURAL JOIN is not Nova SQL")
                 .with_hint("name the join columns with USING (...)")),
         }
+    }
+
+    /// `MATCH_CONDITION (left op right)` of an `ASOF JOIN` (query.md §2):
+    /// one ordered comparison.
+    #[inline(never)]
+    fn asof_match(&mut self, e: &Expr, span: Span) -> Result<()> {
+        gate("query.asof_join", self.release, pos(span))?;
+        let mut comparison = e;
+        while let Expr::Nested(inner) = comparison {
+            comparison = inner;
+        }
+        if !matches!(
+            comparison,
+            Expr::BinaryOp {
+                op: BinaryOperator::Gt
+                    | BinaryOperator::GtEq
+                    | BinaryOperator::Lt
+                    | BinaryOperator::LtEq,
+                left: _,
+                right: _,
+            }
+        ) {
+            return Err(syntax(
+                e.span(),
+                "MATCH_CONDITION takes one comparison with >=, >, <= or <",
+            )
+            .with_hint("for example MATCH_CONDITION (t.at >= q.at)"));
+        }
+        self.expr(e)
     }
 
     fn table_alias(&mut self, a: &TableAlias) -> Result<()> {

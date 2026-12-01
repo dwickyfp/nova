@@ -55,7 +55,7 @@ q.group_by_all	OK:Query	SELECT a, SUM(b) FROM t GROUP BY ALL	b1d1c5f87f44f4f5	OK
 q.rollup	OK:Query	SELECT a, b, SUM(c) FROM t GROUP BY ROLLUP (a, b)	e375ea7da1f9edb3	OK:query
 q.cube	OK:Query	SELECT a, b, SUM(c) FROM t GROUP BY CUBE (a, b)	a4f6237eb93aba92	OK:query
 q.grouping_sets	OK:Query	SELECT a, b, SUM(c) FROM t GROUP BY GROUPING SETS ((a), (b), ())	f8c5b02ec912ce11	OK:query
-q.asof_join	OK:Query	SELECT * FROM trades t ASOF JOIN quotes q MATCH_CONDITION (t.ts >= q.ts) ON t.sym = q.sym	172afd20a8301102	ERR:NOVA_FEATURE_UNSUPPORTED
+q.asof_join	OK:Query	SELECT * FROM trades t ASOF JOIN quotes q MATCH_CONDITION (t.ts >= q.ts) ON t.sym = q.sym	172afd20a8301102	OK:query
 q.cast_colon	OK:Query	SELECT '1'::NUMBER(10, 2), v:a.b[0]::VARCHAR FROM t	3a2eb2d87cdc3694	ERR:NOVA_SYNONYM_NOT_ALLOWED
 q.try_cast	OK:Query	SELECT TRY_CAST('x' AS INT)	35d85d06df12fcda	OK:query
 q.at_offset	OK:Query	SELECT * FROM t AT(OFFSET => -60 * 5)	792818b75d288181	ERR:NOVA_SYNTAX_ERROR

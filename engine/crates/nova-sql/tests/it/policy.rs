@@ -219,6 +219,20 @@ fn the_hook_fails_closed() {
 }
 
 #[test]
+fn asof_matches_only_rows_and_values_visible_to_the_role() {
+    let sql = "select a.name, b.name from emp a asof join emp b \
+               match_condition (a.salary >= b.salary) on a.dept = b.dept order by a.name";
+    assert_eq!(rows("admin", sql), ["ana|ana", "bo|bo", "cy|cy"]);
+    // The probe drops ops. The masked salaries on either side cannot match.
+    assert_eq!(rows("analyst", sql), ["ana|NULL", "bo|NULL"]);
+    assert_eq!(rows("auditor", sql), ["***|***", "***|***", "***|***"]);
+    // A public probe sees neither the filtered ops row nor the masked salary.
+    let right = "select p.d, e.salary, e.dept from (values ('eng'), ('ops')) p(d) \
+                 asof join emp e match_condition (p.d >= e.dept) on p.d = e.dept order by p.d";
+    assert_eq!(rows("analyst", right), ["eng|NULL|eng", "ops|NULL|NULL"]);
+}
+
+#[test]
 fn current_role_is_the_active_role() {
     assert_eq!(rows("analyst", "select current_role()"), ["analyst"]);
     let mut s = NovaSession::new();

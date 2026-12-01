@@ -34,6 +34,8 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA nova_engine
 CREATE TABLE IF NOT EXISTS nova_engine.schema_migrations (
   name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
 REVOKE ALL ON nova_engine.schema_migrations FROM nova_engine_app;
+-- Read-only: the gateway refuses a schema with migrations it does not know.
+GRANT SELECT ON nova_engine.schema_migrations TO nova_engine_app;
 SQL
 applied=0
 for f in ../crates/*/migrations/*.sql; do

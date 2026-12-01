@@ -63,9 +63,9 @@ NSQL-QRY-012	v1	pass	tests/it/planner.rs	-
 NSQL-QRY-013	v1	pass	tests/it/frontend.rs	-
 NSQL-QRY-014	v1	pass	tests/it/planner.rs	-
 NSQL-QRY-015	v1	pass	tests/it/frontend.rs	-
-NSQL-QRY-016	P2	pending	-	A-P2
+NSQL-QRY-016	v1	pass	tests/it/asof.rs	-
 NSQL-QRY-017	v1	pass	tests/it/planner.rs	-
-NSQL-QRY-018	v1	pass	tests/it/frontend.rs	-
+NSQL-QRY-018	v1	pass	tests/it/distributed.rs	-
 NSQL-QRY-019	P2	pending	-	A-P2
 NSQL-TT-001	v1	pass	tests/it/travel.rs	-
 NSQL-TT-002	v1	pass	tests/it/travel.rs	-

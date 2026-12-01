@@ -422,16 +422,6 @@ fn nsql_qry_015_positional_table_function_arguments() {
     ok("select f.value from t, lateral flatten(input => t.v, outer => true) f");
 }
 
-/// NSQL-QRY-018: phase 2 query forms are rejected before P2.
-#[test]
-fn nsql_qry_018_phase_2_query_forms() {
-    let e = rejects(
-        "select * from t asof join s match_condition (t.a >= s.a)",
-        ErrorCode::FeatureUnsupported,
-    );
-    assert_eq!(e.feature_id.as_deref(), Some("query.asof_join"));
-}
-
 /// NSQL-QRY-017 (frontend): the PIVOT and UNPIVOT forms of query.md §2.4
 /// validate; the forms outside it are syntax errors.
 #[test]

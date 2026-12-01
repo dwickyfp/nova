@@ -69,7 +69,7 @@ Fase: v1 (gate M0–M3) mencakup statement umum, query, DML, transaksi satu
 tabel, time travel `AT/BEFORE`, tipe tanpa geo, `GRANT/REVOKE` dan maintenance
 (dipindah ke v1 bersama M4-009). Root SQL task dan stream dilayani di v1. v1.x (M5) menambah task graph, dynamic
 table, pipe, `COPY INTO`, `UNDROP` dan policy. `PIVOT/UNPIVOT` dipindah ke v1
-pada 2026-12-01. Fase 2: `ASOF JOIN`, tag, secure view, `CLONE`,
+pada 2026-12-01. `ASOF JOIN` tersedia di v1 untuk eksekusi satu node. Fase 2: tag, secure view, `CLONE`,
 `CREATE OR ALTER`.
 
 Dokumen ini ditulis sendiri. Tidak ada teks dokumentasi Snowflake yang
@@ -173,7 +173,7 @@ rejected, never ignored.
 | Database, schema, table, view | [ddl.md](grammar/ddl.md) §2–4 | All except below | Linked database | `CLONE`, `SWAP WITH`, `SECURE VIEW` |
 | Connection, model, semantic view | [ddl.md](grammar/ddl.md) §5–6 | — | Connection, model | Semantic view |
 | `SHOW`, `DESCRIBE`, `USE`, session, `EXPLAIN` | [ddl.md](grammar/ddl.md) §7–9 | All | — | — |
-| Query: `QUALIFY`, `GROUP BY ALL`, `* EXCLUDE/REPLACE/RENAME/ILIKE`, `UNION BY NAME`, `::`, `TRY_CAST`, variant paths, `LATERAL FLATTEN`, `SAMPLE`, `AT/BEFORE`, `PIVOT/UNPIVOT` | [query.md](grammar/query.md) | All | `CHANGES` | `ASOF JOIN`, `SEMANTIC_VIEW`; `MATCH_RECOGNIZE` (P3) |
+| Query: `QUALIFY`, `GROUP BY ALL`, `* EXCLUDE/REPLACE/RENAME/ILIKE`, `UNION BY NAME`, `::`, `TRY_CAST`, variant paths, `LATERAL FLATTEN`, `SAMPLE`, `AT/BEFORE`, `PIVOT/UNPIVOT`, single-node `ASOF JOIN` | [query.md](grammar/query.md) | All | `CHANGES` | `SEMANTIC_VIEW`; `MATCH_RECOGNIZE` (P3) |
 | DML: `INSERT [OVERWRITE]`, `UPDATE ... FROM`, `DELETE ... USING`, `MERGE` | [dml.md](grammar/dml.md) §1–4 | All | — | `INSERT ALL/FIRST`, `NOT MATCHED BY SOURCE` |
 | Transactions | [dml.md](grammar/dml.md) §5 | All | Stream offsets in a transaction | Multi-table |
 | Stage, `COPY INTO`, pipe | [pipelines.md](grammar/pipelines.md) §1–3 | Stage, file reads | `COPY INTO`, pipe | Named file format |
@@ -745,9 +745,9 @@ Nova uses them as follows:
 |---|---|
 | `ExprPlanner` | Variant paths (`v:a.b[0]`, `v['a']`) to a `variant_get` function; `::` on Nova types; `ARRAY_CONSTRUCT` and `STRUCT_CONSTRUCT`; `LIKE ANY/ALL`; `EQUAL_NULL`. |
 | `TypePlanner` | Nova types to Arrow: `VARIANT` to the variant extension type, `TIMESTAMP(9)` and `TIMESTAMPTZ(9)` to nanosecond timestamps, `VARCHAR(n)` with its length kept in Nova metadata, `ARRAY(T)`, `MAP(K, V)`, `STRUCT(...)`. Synonyms never reach it; the validator already rejected them. |
-| `RelationPlanner` | `AT/BEFORE` to an Iceberg snapshot scan; `CHANGES` to a change scan over row lineage; `SAMPLE` to a sample operator; `FLATTEN` and `TABLE(fn(...))` named-argument table functions; `PIVOT/UNPIVOT`, lowered to an aggregate with `FILTER` and to `UNNEST` (`plan/pivot.rs`); `ASOF JOIN` (P2, or a custom logical node); `SEMANTIC_VIEW(...)` (P2). |
+| `RelationPlanner` | `AT/BEFORE` to an Iceberg snapshot scan; `CHANGES` to a change scan over row lineage; `SAMPLE` to a sample operator; `FLATTEN` and `TABLE(fn(...))` named-argument table functions; `PIVOT/UNPIVOT`, lowered to an aggregate with `FILTER` and to `UNNEST` (`plan/pivot.rs`); `SEMANTIC_VIEW(...)` (P2). |
 | UDF, UDAF, UDTF registry | The canonical function list in §4, each with its volatility and signature, registered identically on scheduler and executors. |
-| Custom logical and physical nodes, Ballista codecs | Operators the hooks cannot express (for example `ASOF JOIN` if it needs its own physical operator), each with a versioned codec. |
+| Custom logical and physical nodes, Ballista codecs | The single-node `ASOF JOIN` operator uses the DataFusion 56 sorted merge kernel and the session memory pool. Distributed execution requires a versioned Ballista codec and currently fails admission. |
 
 **Implementation note (M0, 2026-11-30).** The pinned DataFusion is 56.0.0
 (`engine/crates/nova-sql/src/plan/`). `NovaSession` plans a validated query in
@@ -1020,9 +1020,9 @@ engine is ADR-001 Q7 and is not assumed here.
 
 | Phase | Gate | Content |
 |---|---|---|
-| v1 | M0–M3 | Lexical rules and names; common forms for database, schema, table, view, stage, role and user; `SHOW`/`DESCRIBE`/`USE`/session/`EXPLAIN`; full v1 query grammar including `AT/BEFORE` and `SAMPLE`; `INSERT [OVERWRITE]`, `UPDATE ... FROM`, `DELETE ... USING`, `MERGE`; one-table transactions; all types except geo; `GRANT`/`REVOKE`; table maintenance and `SHOW TABLE HEALTH` (moved from v1.x on 2026-12-01); `PIVOT`/`UNPIVOT` (moved from Phase 2 on 2026-12-01). |
+| v1 | M0–M3 | Lexical rules and names; common forms for database, schema, table, view, stage, role and user; `SHOW`/`DESCRIBE`/`USE`/session/`EXPLAIN`; full v1 query grammar including `AT/BEFORE` and `SAMPLE`; `INSERT [OVERWRITE]`, `UPDATE ... FROM`, `DELETE ... USING`, `MERGE`; one-table transactions; all types except geo; `GRANT`/`REVOKE`; table maintenance and `SHOW TABLE HEALTH` (moved from v1.x on 2026-12-01); `PIVOT`/`UNPIVOT` (moved from Phase 2 on 2026-12-01); single-node `ASOF JOIN`; streams and root SQL tasks. |
 | v1.x | M5 | Task graphs, dynamic table, pipe, `COPY INTO`, `UNDROP`, `CHANGES`, connection and linked database, model, row access and masking policies. |
-| Phase 2 | — | `ASOF JOIN`, `CREATE OR ALTER`, `CLONE` (after OBJ-004), `SWAP WITH`, secure view, tags (Q6), semantic view SQL, named file format, `INSERT ALL/FIRST`, `MERGE ... NOT MATCHED BY SOURCE`. |
+| Phase 2 | — | `CREATE OR ALTER`, `CLONE` (after OBJ-004), `SWAP WITH`, secure view, tags (Q6), semantic view SQL, named file format, `INSERT ALL/FIRST`, `MERGE ... NOT MATCHED BY SOURCE`. |
 | Phase 3 | — | `MATCH_RECOGNIZE`, `GEOMETRY`/`GEOGRAPHY`. |
 
 ## Legal boundary

@@ -15,6 +15,7 @@
 //! natively; its default null order (`ASC NULLS LAST`, `DESC NULLS FIRST`) is
 //! Nova's. The conformance tests in `tests/it/planner.rs` check the results.
 
+mod asof;
 mod context;
 mod datetime;
 pub mod ddl;
@@ -157,6 +158,7 @@ impl NovaSession {
         let state = SessionStateBuilder::new()
             .with_config(config)
             .with_default_features()
+            .with_query_planner(Arc::new(asof::LocalPlanner))
             .with_expr_planners(expr_planners)
             .with_type_planner(Arc::new(types::NovaTypePlanner))
             .with_analyzer_rules(analyzer_rules)
@@ -773,11 +775,12 @@ impl NovaSession {
     async fn plan_query(&self, query: Query) -> Result<LogicalPlan> {
         let statement =
             DfStatement::Statement(Box::new(sqlparser::ast::Statement::Query(Box::new(query))));
-        self.ctx
-            .state()
+        let state = self.ctx.state();
+        let plan = state
             .statement_to_plan(statement)
             .await
-            .map_err(engine_error)
+            .map_err(engine_error)?;
+        asof::bind(plan, &state).map_err(engine_error)
     }
 
     /// Parses, validates for the v1 release outside a transaction, and plans

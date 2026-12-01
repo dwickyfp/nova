@@ -39,10 +39,24 @@ pub mod pg_tls;
 pub mod policy_store;
 pub mod pools;
 pub mod queries;
+pub mod schema_version;
 pub mod sessions;
 pub mod static_policy;
 pub mod status;
 pub mod tasks;
+
+/// The engine database migrations of this crate, by the name
+/// `catalog-stack/bootstrap.sh` records in `nova_engine.schema_migrations`
+/// (`<crate>/<file>`). A drift test keeps it equal to `migrations/`.
+pub const MIGRATIONS: &[&str] = &[
+    "nova-gateway/0013_object_catalog.sql",
+    "nova-gateway/0014_object_clock.sql",
+    "nova-gateway/0015_object_schemas.sql",
+    "nova-gateway/0016_streams.sql",
+    "nova-gateway/0017_stream_batches.sql",
+    "nova-gateway/0018_gateway_queries.sql",
+    "nova-gateway/0019_tasks.sql",
+];
 
 pub use auth::{Authenticator, Principal};
 pub use flight::FlightSqlGateway;

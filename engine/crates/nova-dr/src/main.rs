@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! nova-dr checkpoint --stack-dir DIR --out DIR [--namespace NS]... [--table NS.NAME]... [--container ID]
-//! nova-dr restore    --stack-dir DIR --checkpoint DIR --name NAME [--container ID]
+//! nova-dr restore    --stack-dir DIR --checkpoint DIR --name NAME [--incident-at-ms EPOCH_MS] [--container ID]
 //! nova-dr discard    --stack-dir DIR --name NAME [--container ID]
 //! ```
 //!
@@ -17,7 +17,7 @@ use nova_dr::{Scope, Stack};
 
 const USAGE: &str = "usage:
   nova-dr checkpoint --stack-dir DIR --out DIR [--namespace NS]... [--table NS.NAME]... [--container ID]
-  nova-dr restore    --stack-dir DIR --checkpoint DIR --name NAME [--container ID]
+  nova-dr restore    --stack-dir DIR --checkpoint DIR --name NAME [--incident-at-ms EPOCH_MS] [--container ID]
   nova-dr discard    --stack-dir DIR --name NAME [--container ID]";
 
 #[derive(Default)]
@@ -26,6 +26,7 @@ struct Args {
     out: Option<PathBuf>,
     checkpoint: Option<PathBuf>,
     name: Option<String>,
+    incident_ms: Option<u64>,
     container: Option<String>,
     scope: Scope,
 }
@@ -38,6 +39,9 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--stack-dir" => a.stack_dir = Some(value()?.into()),
             "--out" => a.out = Some(value()?.into()),
             "--checkpoint" => a.checkpoint = Some(value()?.into()),
+            "--incident-at-ms" => {
+                a.incident_ms = Some(value()?.parse().map_err(|_| "invalid incident timestamp")?)
+            }
             "--name" => a.name = Some(value()?),
             "--container" => a.container = Some(value()?),
             "--namespace" => a.scope.namespaces.push(value()?),
@@ -63,13 +67,15 @@ async fn run() -> Result<serde_json::Value, String> {
         "checkpoint" => nova_dr::checkpoint(&stack, &a.scope, &need(a.out, "--out")?)
             .await
             .map_err(|e| e.0),
-        "restore" => nova_dr::restore(
-            &stack,
-            &need(a.checkpoint, "--checkpoint")?,
-            &need(a.name, "--name")?,
-        )
-        .await
-        .map_err(|e| e.0),
+        "restore" => {
+            let dir = need(a.checkpoint, "--checkpoint")?;
+            let name = need(a.name, "--name")?;
+            match a.incident_ms {
+                Some(ms) => nova_dr::restore::restore_at(&stack, &dir, &name, ms).await,
+                None => nova_dr::restore(&stack, &dir, &name).await,
+            }
+            .map_err(|e| e.0)
+        }
         "discard" => {
             let name = need(a.name, "--name")?;
             nova_dr::discard(&stack, &name).await.map_err(|e| e.0)?;

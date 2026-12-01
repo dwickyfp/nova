@@ -1,5 +1,5 @@
 //! Recovery drills for the Nova engine on the single-host catalog stack
-//! (M6-005 PR-E1; NOVA_RECOVERY_PROTOCOL §3–§4, DR-002, DR-003, DR-004,
+//! (M6-005; NOVA_RECOVERY_PROTOCOL §3–§5, DR-002 through DR-005, DR-007,
 //! INTEG-003).
 //!
 //! - [`checkpoint`] takes a quiesced checkpoint: it refuses while a gateway
@@ -8,7 +8,7 @@
 //!   PostgreSQL snapshots (so the gates, row counts and table locations it
 //!   records are exactly what the dumps hold), walks every scoped table's
 //!   files as of that snapshot and checks each is in storage with its
-//!   recorded size. Open write intents and stream offsets ahead of their
+//!   recorded size and hashes the contents. Open write intents and stream offsets ahead of their
 //!   tables are recorded, and the checkpoint is then not `VERIFIED`.
 //! - [`restore`] loads the dumps into new scratch databases
 //!   (`nova_dr_<name>_engine`, `nova_dr_<name>_polaris`), never over a live
