@@ -296,6 +296,7 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
         .status()
         .unwrap();
     assert!(rotation.success(), "Polaris rotation drill failed");
+    stream_cursor_drill(&stack, &dr, &c, &name, drill).await;
     // A name that is not a scratch name is refused before anything runs.
     for bad in ["../x", "Nova_Engine", ""] {
         assert!(nova_dr::restore(&dr, &dir, bad).await.is_err(), "{bad}");
@@ -431,4 +432,230 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
 async fn dr_exists(dr: &Stack, drill: &str) -> bool {
     let (e, p) = nova_dr::restore::targets(drill).unwrap();
     dr.db_exists(&e).await.unwrap() || dr.db_exists(&p).await.unwrap()
+}
+
+/// Pair actual backups from either side of a consuming commit. Each dump
+/// has a valid digest and the source snapshot remains readable in every case.
+async fn stream_cursor_drill(
+    stack: &CatalogStack,
+    dr: &Stack,
+    c: &Coordinator,
+    name: &str,
+    drill: &str,
+) {
+    use nova_gateway::consume;
+    use nova_gateway::objects::{
+        BatchClaim, NewKind, NewObject, NewStream, ObjectCatalog, ObjectName, StreamMode,
+    };
+
+    let writer = catalog::connect(&stack.catalog_config(WRITER))
+        .await
+        .unwrap();
+    let source_ident = iceberg::TableIdent::from_strs([WRITE_NS, name]).unwrap();
+    let source = writer.load_table(&source_ident).await.unwrap();
+    let head = source.metadata().current_snapshot().unwrap();
+    let start = head.parent_snapshot_id();
+    let end = Some(head.snapshot_id());
+    assert!(start.is_some());
+    let sink_name = format!("{name}_sink");
+    let sink_ident = fresh_table(&writer, &sink_name, FormatVersion::V2).await;
+    let sink = writer.load_table(&sink_ident).await.unwrap();
+    let sink_uuid = sink.metadata().uuid().to_string();
+    let sink_name = sink_ident.to_string();
+    let scope = Scope {
+        namespaces: vec![],
+        tables: vec![source_ident.to_string(), sink_name.clone()],
+    };
+    let objects = ObjectCatalog::connect(&stack.engine_db_config())
+        .await
+        .unwrap();
+    let new = |name: &str, kind| NewObject {
+        name: ObjectName::new("lake", WRITE_NS, name),
+        kind,
+        owner_role: Some("drill".into()),
+        comment: None,
+        created_at: None,
+        retention_days: None,
+    };
+    let uuid = source.metadata().uuid().to_string();
+    let table = objects
+        .create(&new(
+            name,
+            NewKind::Table {
+                table_uuid: uuid.clone(),
+            },
+        ))
+        .await
+        .unwrap();
+    let stream = objects
+        .create(&new(
+            &format!("{name}_stream"),
+            NewKind::Stream(NewStream {
+                source_id: table.id.clone(),
+                source_table_uuid: uuid,
+                mode: StreamMode::AppendOnly,
+                initial_rows: false,
+                offset_snapshot_id: start,
+            }),
+        ))
+        .await
+        .unwrap();
+    let before = scratch("cursor-before");
+    let m0 = nova_dr::checkpoint(dr, &scope, &before).await.unwrap();
+    assert_eq!(m0["status"], "VERIFIED", "{m0:#}");
+    assert_eq!(
+        m0["streams"][0]["offset_snapshot_id"],
+        serde_json::json!(start)
+    );
+    let batches = consume::claim(
+        &objects,
+        c,
+        &[BatchClaim {
+            stream_id: stream.id.clone(),
+            revision: 1,
+            start,
+            end,
+        }],
+        &sink_uuid,
+        consume::BATCH_LEASE,
+    )
+    .await
+    .unwrap();
+    let ids = vec![batches[0].batch_id.clone()];
+    let mut txn = c.begin(&sink_name, "append").await.unwrap();
+    assert!(
+        objects
+            .record_sink_txn(&ids, &txn.intent.txn_id)
+            .await
+            .unwrap()
+    );
+    let files = c
+        .write_local(&txn, "batch", false, vec![orders(40..80)])
+        .await
+        .unwrap();
+    let commit = c
+        .commit(
+            &mut txn,
+            Change {
+                added_data: files,
+                summary: [consume::marker(&batches)].into_iter().collect(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(commit.state, TxnState::Done);
+    // The sink has committed, but this statement has not recorded its cursor.
+    let claimed = scratch("cursor-claimed");
+    let interrupted = nova_dr::checkpoint(dr, &scope, &claimed).await.unwrap();
+    assert_eq!(interrupted["status"], "BROKEN", "{interrupted:#}");
+    assert_eq!(interrupted["stream_batches"][0]["state"], "CLAIMED");
+    let r = nova_dr::restore(dr, &claimed, drill).await.unwrap();
+    assert_eq!(r["status"], "SAFE_HOLD");
+    assert_eq!(check(&r, "stream offsets")["ok"], false);
+    nova_dr::discard(dr, drill).await.unwrap();
+
+    let held = objects.stream_batch(&ids[0]).await.unwrap().unwrap();
+    consume::resolve(&objects, c, &held).await.unwrap();
+    assert_eq!(
+        objects
+            .stream(&stream.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .offset_snapshot_id,
+        end
+    );
+    assert_eq!(
+        writer
+            .load_table(&sink_ident)
+            .await
+            .unwrap()
+            .metadata()
+            .current_snapshot_id(),
+        commit.snapshot_id
+    );
+    // The ordinary zero-row INSERT records its sink transaction, aborts it
+    // before dispatch, and completes the range without a sink snapshot.
+    let empty = consume::claim(
+        &objects,
+        c,
+        &[BatchClaim {
+            stream_id: stream.id.clone(),
+            revision: 2,
+            start: end,
+            end,
+        }],
+        &sink_uuid,
+        consume::BATCH_LEASE,
+    )
+    .await
+    .unwrap();
+    let mut empty_txn = c.begin(&sink_name, "append").await.unwrap();
+    assert!(
+        objects
+            .record_sink_txn(
+                std::slice::from_ref(&empty[0].batch_id),
+                &empty_txn.intent.txn_id
+            )
+            .await
+            .unwrap()
+    );
+    c.abort(&mut empty_txn, "the INSERT added no rows")
+        .await
+        .unwrap();
+    consume::complete_empty(&objects, &empty).await.unwrap();
+    let after = scratch("cursor-after");
+    let m1 = nova_dr::checkpoint(dr, &scope, &after).await.unwrap();
+    assert_eq!(m1["status"], "VERIFIED", "{m1:#}");
+    assert_eq!(m1["stream_batches"][0]["state"], "DONE");
+    let r = nova_dr::restore(dr, &after, drill).await.unwrap();
+    assert_eq!(r["status"], "VERIFIED", "{r:#}");
+    assert_eq!(check(&r, "stream offsets")["detail"]["batches"], 2);
+    nova_dr::discard(dr, drill).await.unwrap();
+
+    for (engine, me, catalog, mc, issue) in [
+        (&before, &m0, &after, &m1, "no restored receipt"),
+        (&after, &m1, &before, &m0, "receipt and sink commit"),
+    ] {
+        let mixed = scratch("cursor-mismatch");
+        std::fs::create_dir(&mixed).unwrap();
+        for file in ["inventory.tsv", "polaris.dump"] {
+            std::fs::copy(catalog.join(file), mixed.join(file)).unwrap();
+        }
+        std::fs::copy(engine.join("engine.dump"), mixed.join("engine.dump")).unwrap();
+        let mut manifest = mc.clone();
+        for field in ["engine_db", "streams", "stream_batches"] {
+            manifest[field] = me[field].clone();
+        }
+        let text = serde_json::to_vec(&manifest).unwrap();
+        use sha2::{Digest, Sha256};
+        std::fs::write(
+            mixed.join("manifest.sha256"),
+            format!("{:x}", Sha256::digest(&text)),
+        )
+        .unwrap();
+        std::fs::write(mixed.join("manifest.json"), &text).unwrap();
+        let r = nova_dr::restore(dr, &mixed, drill).await.unwrap();
+        assert_eq!(r["status"], "SAFE_HOLD", "{r:#}");
+        assert_eq!(check(&r, "engine row counts")["ok"], true);
+        assert_eq!(check(&r, "catalog table metadata")["ok"], true);
+        assert_eq!(check(&r, "storage reachability")["ok"], true);
+        let detail = &check(&r, "stream offsets")["detail"];
+        assert!(
+            detail["issues"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_str().unwrap().contains(issue)),
+            "{r:#}"
+        );
+        nova_dr::discard(dr, drill).await.unwrap();
+        std::fs::remove_dir_all(mixed).unwrap();
+    }
+    owner(stack).await.execute("DELETE FROM nova_engine.engine_objects WHERE object_id IN ($1::text::uuid, $2::text::uuid)", &[&stream.id, &table.id]).await.unwrap();
+    writer.drop_table(&sink_ident).await.unwrap();
+    for dir in [before, claimed, after] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

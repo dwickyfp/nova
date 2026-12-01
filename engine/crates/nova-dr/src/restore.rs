@@ -326,31 +326,6 @@ async fn verify(
         restored_unresolved.len(),
     );
 
-    // DR-004: no stream offset ahead of its source's retained snapshots.
-    let by_uuid: BTreeMap<String, Vec<i64>> = manifest["catalog"]["tables"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|t| {
-            Some((
-                t["uuid"].as_str()?.to_owned(),
-                t["snapshot_ids"]
-                    .as_array()?
-                    .iter()
-                    .filter_map(Value::as_i64)
-                    .collect(),
-            ))
-        })
-        .collect();
-    let streams = checkpoint::stream_findings(&engine.streams, &by_uuid);
-    let ahead: Vec<&Value> = streams.iter().filter(|s| s["status"] == "ahead").collect();
-    check(
-        checks,
-        "stream offsets",
-        ahead.is_empty(),
-        json!({"streams": streams.len(), "ahead": ahead}),
-    );
-
     // INTEG-003: every file the checkpoint's tables need is still in
     // storage with its recorded size.
     let legacy = manifest["format"] != FORMAT;
@@ -406,6 +381,7 @@ async fn verify(
     );
     let mut unreachable = Vec::new();
     let mut files = 0usize;
+    let mut histories = BTreeMap::new();
     for (table, paths) in &by_table {
         files += paths.len();
         let io = match (catalog.as_deref(), TableIdent::from_strs(table.split('.'))) {
@@ -420,6 +396,24 @@ async fn verify(
             unreachable.push(format!("{table}: cannot obtain table storage access"));
             continue;
         };
+        // Read the pinned metadata file from the restored catalog, even if the
+        // live table advanced after the checkpoint.
+        let metadata = match restored.get(*table) {
+            Some(path) => iceberg::spec::TableMetadata::read_from(&io, path)
+                .await
+                .ok(),
+            None => None,
+        };
+        match metadata.and_then(|m| {
+            crate::streams::History::from_metadata(&m)
+                .ok()
+                .map(|h| (m.uuid().to_string(), h))
+        }) {
+            Some((uuid, history)) => {
+                histories.insert(uuid, history);
+            }
+            None => unreachable.push(format!("{table}: cannot verify snapshot history")),
+        }
         let got = inventory::check(&io, paths, &[]).await;
         for (path, digest) in &got.digests {
             if !legacy && expected.get(&(*table, path.as_str())).copied() != Some(digest.as_str()) {
@@ -438,6 +432,24 @@ async fn verify(
         "storage reachability",
         unreachable.is_empty(),
         json!({"files": files, "unreachable": unreachable}),
+    );
+
+    let streams = engine.streams.verify(&scope, &histories);
+    let recorded = manifest.get("stream_batches");
+    let inventory_matches = if let Some(batches) = recorded {
+        json!(streams.cursors) == manifest["streams"] && json!(streams.batches) == *batches
+    } else {
+        // Earlier v2 manifests had no receipts or cursor revisions.
+        streams.cursors.is_empty()
+            && streams.batches.is_empty()
+            && manifest["streams"].as_array().is_some_and(Vec::is_empty)
+    };
+    check(
+        checks,
+        "stream offsets",
+        inventory_matches && streams.issues.is_empty(),
+        json!({"streams": streams.cursors.len(), "batches": streams.batches.len(),
+               "inventory_matches": inventory_matches, "issues": streams.issues}),
     );
 
     Ok(blocked)
