@@ -610,10 +610,22 @@ jobs:
         run: uv sync --locked
 
       - name: End-to-end tests
+        id: gateway-e2e
         working-directory: backend
         env:
           NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          # Each test's gateway log: timestamped audit records, no secrets.
+          NOVA_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
         run: uv run pytest tests/integration/test_nova_gateway_e2e.py -m gateway -v -rs
+
+      - name: Upload the gateway logs
+        if: failure() && steps.gateway-e2e.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gateway-e2e-logs
+          path: ${{ runner.temp }}/gateway-logs
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Policy equivalence (Ranger's policy engine against nova-policy)
         working-directory: backend

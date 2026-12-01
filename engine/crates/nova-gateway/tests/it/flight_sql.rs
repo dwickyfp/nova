@@ -198,6 +198,39 @@ fn failed_sign_in_says_nothing_about_why() {
     });
 }
 
+/// The sign-in handshake answers only after the client's message and ends
+/// only after the client closes its side. A server that ended the call first
+/// left pyarrow's client waiting out its deadline (apache/arrow#54685).
+#[test]
+fn the_handshake_waits_for_the_client() {
+    use arrow_flight::HandshakeRequest;
+    use base64::Engine;
+    use base64::prelude::BASE64_STANDARD;
+
+    with_gateway(|channel| async move {
+        let (send, requests) = tokio::sync::mpsc::channel(1);
+        let mut request = Request::new(tokio_stream::wrappers::ReceiverStream::new(requests));
+        let basic = format!("Basic {}", BASE64_STANDARD.encode("alice:alice-pw"));
+        request
+            .metadata_mut()
+            .insert("authorization", basic.parse().unwrap());
+        let mut client = FlightServiceClient::new(channel.clone());
+        let call = tokio::spawn(async move { client.handshake(request).await });
+
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!call.is_finished(), "answered before the client wrote");
+        send.send(HandshakeRequest::default()).await.unwrap();
+        let mut replies = call.await.unwrap().unwrap().into_inner();
+        let token = replies.message().await.unwrap().unwrap().payload;
+        assert!(!token.is_empty());
+
+        let open = tokio::time::timeout(Duration::from_millis(300), replies.message()).await;
+        assert!(open.is_err(), "ended before the client closed its side");
+        drop(send);
+        assert!(replies.message().await.unwrap().is_none());
+    });
+}
+
 #[test]
 fn every_call_needs_a_live_session() {
     with_gateway(|channel| async move {
