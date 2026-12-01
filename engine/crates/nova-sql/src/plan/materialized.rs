@@ -119,7 +119,8 @@ pub(super) fn contains_published(plan: &datafusion::logical_expr::LogicalPlan) -
 struct GuardedPartition {
     plan: Arc<dyn ExecutionPlan>,
     schema: SchemaRef,
-    access: super::result_cache::Access,
+    access: Option<super::result_cache::Access>,
+    transaction: Option<super::transactions::TransactionRead>,
 }
 
 impl PartitionStream for GuardedPartition {
@@ -130,11 +131,25 @@ impl PartitionStream for GuardedPartition {
     fn execute(&self, ctx: Arc<datafusion::execution::TaskContext>) -> SendableRecordBatchStream {
         let access = self.access.clone();
         let plan = self.plan.clone();
+        let transaction = self.transaction.clone();
         let rows = futures::stream::once(async move {
-            access.check().map_err(super::semantics::nova)?;
+            if let Some(access) = &access {
+                access.check().map_err(super::semantics::nova)?;
+            }
+            if transaction.as_ref().is_some_and(|t| t.ended()) {
+                return Err(super::semantics::nova(
+                    super::transactions::TransactionRead::error(),
+                ));
+            }
             let input = datafusion::physical_plan::execute_stream(plan, ctx)?;
-            let guarded = access.guard(Box::pin(input.map_err(super::engine_error)));
-            Ok::<_, datafusion::common::DataFusionError>(guarded.map_err(super::semantics::nova))
+            let mut rows: super::RowStream = Box::pin(input.map_err(super::engine_error));
+            if let Some(access) = access {
+                rows = access.guard(rows);
+            }
+            if let Some(t) = transaction {
+                rows = Box::pin(t.guard(rows, super::transactions::TransactionRead::error));
+            }
+            Ok::<_, datafusion::common::DataFusionError>(rows.map_err(super::semantics::nova))
         })
         .try_flatten();
         Box::pin(RecordBatchStreamAdapter::new(self.schema.clone(), rows))
@@ -144,7 +159,8 @@ impl PartitionStream for GuardedPartition {
 pub(super) async fn guarded_frame(
     session: &NovaSession,
     frame: datafusion::prelude::DataFrame,
-    access: super::result_cache::Access,
+    access: Option<super::result_cache::Access>,
+    transaction: Option<super::transactions::TransactionRead>,
 ) -> Result<datafusion::prelude::DataFrame> {
     let plan = frame
         .create_physical_plan()
@@ -155,6 +171,7 @@ pub(super) async fn guarded_frame(
         plan,
         schema: schema.clone(),
         access,
+        transaction,
     });
     let table = datafusion::catalog::streaming::StreamingTable::try_new(schema, vec![partition])
         .map_err(super::engine_error)?;

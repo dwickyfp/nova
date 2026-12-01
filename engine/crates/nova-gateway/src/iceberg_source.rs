@@ -42,6 +42,7 @@
 //!   an earlier table of that name and is marked dropped first.
 
 mod dynamic;
+mod transactions;
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -3128,8 +3129,35 @@ impl IcebergDdl {
     }
 }
 
+fn verified_write(
+    report: Option<nova_iceberg_write::txn::CommitReport>,
+    table_uuid: &str,
+    txn_id: &str,
+) -> Option<MergeOutcome> {
+    use nova_iceberg_write::intent::TxnState;
+    let report = report?;
+    if report.table_uuid.as_deref() != Some(table_uuid) || report.txn_id != txn_id {
+        return None;
+    }
+    match (report.state, report.snapshot_id) {
+        (TxnState::Done, Some(snapshot_id)) => Some(MergeOutcome::Committed {
+            table_uuid: table_uuid.into(),
+            snapshot_id,
+            txn_id: report.txn_id,
+        }),
+        (TxnState::Aborted, _) => Some(MergeOutcome::Aborted),
+        _ => None,
+    }
+}
+
 #[async_trait]
 impl TableWrite for IcebergDdl {
+    fn transactional_append(
+        &self,
+    ) -> Option<&dyn nova_sql::plan::transactions::TransactionalAppend> {
+        Some(self)
+    }
+
     async fn insert_target(&self, table: &TableReference) -> NovaResult<Option<Vec<InsertColumn>>> {
         Ok(self.write_target(table).await?.map(|t| t.columns))
     }
@@ -3140,28 +3168,34 @@ impl TableWrite for IcebergDdl {
         table_uuid: &str,
         txn_id: &str,
     ) -> NovaResult<Option<MergeOutcome>> {
-        use nova_iceberg_write::intent::TxnState;
         let report = self
             .database_writer(catalog)?
             .coordinator
             .observe_merge(table_uuid, txn_id)
             .await
             .map_err(|_| unavailable("verify the original MERGE intent"))?;
-        let Some(report) = report else {
-            return Ok(None);
-        };
-        if report.table_uuid.as_deref() != Some(table_uuid) || report.txn_id != txn_id {
-            return Ok(None);
+        Ok(verified_write(report, table_uuid, txn_id))
+    }
+
+    async fn observed_write(
+        &self,
+        catalog: &str,
+        table_uuid: &str,
+        txn_id: &str,
+    ) -> NovaResult<Option<nova_sql::plan::dml::VerifiedWrite>> {
+        use nova_sql::plan::dml::VerifiedWrite;
+        let writer = &self.database_writer(catalog)?.coordinator;
+        let report = writer
+            .observe_append(table_uuid, txn_id)
+            .await
+            .map_err(|_| unavailable("verify the original append intent"))?;
+        if let Some(proof) = verified_write(report, table_uuid, txn_id) {
+            return Ok(Some(VerifiedWrite::Append(proof)));
         }
-        Ok(match (report.state, report.snapshot_id) {
-            (TxnState::Done, Some(snapshot_id)) => Some(MergeOutcome::Committed {
-                table_uuid: table_uuid.into(),
-                snapshot_id,
-                txn_id: report.txn_id,
-            }),
-            (TxnState::Aborted, _) => Some(MergeOutcome::Aborted),
-            _ => None,
-        })
+        Ok(self
+            .observed_merge(catalog, table_uuid, txn_id)
+            .await?
+            .map(VerifiedWrite::Merge))
     }
 
     async fn merge_target(&self, table: &TableReference) -> NovaResult<Option<MergeTarget>> {

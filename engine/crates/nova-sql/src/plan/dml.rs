@@ -17,7 +17,7 @@
 //!   not name, and a column default (not served yet), fail at planning. A
 //!   `NULL` in a `NOT NULL` column fails while the rows stream, before the
 //!   commit; nothing is committed.
-//! - **Autocommit only.** DML inside `BEGIN ... COMMIT` is not served yet.
+//! - Explicit transactions stage bounded VALUES appends until COMMIT.
 //! - **Consuming a stream.** An `INSERT` whose query reads a stream
 //!   consumes the range it read: the hook moves each stream's offset to the
 //!   end of that range once the write commits (or writes nothing), never
@@ -54,7 +54,7 @@ pub const ROWS_INSERTED: &str = "rows_inserted";
 pub const ROWS_AFFECTED: &str = "nova.rows_affected";
 
 /// One column of an `INSERT` target, in table order.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct InsertColumn {
     pub name: String,
     pub data_type: DataType,
@@ -73,10 +73,20 @@ pub enum MergeOutcome {
     },
 }
 
+/// Reconciliation preserves the statement kind in query history.
+pub enum VerifiedWrite {
+    Merge(MergeOutcome),
+    Append(MergeOutcome),
+}
+
 /// Writes rows into the tables of a store. The session has authorized the
 /// statement and shaped the rows to the target's columns.
 #[async_trait]
 pub trait TableWrite: Debug + Send + Sync {
+    fn transactional_append(&self) -> Option<&dyn super::transactions::TransactionalAppend> {
+        None
+    }
+
     /// Observes a MERGE intent without submitting or replaying its change.
     /// A missing proof leaves the original outcome unresolved.
     async fn observed_merge(
@@ -86,6 +96,18 @@ pub trait TableWrite: Debug + Send + Sync {
         _txn_id: &str,
     ) -> Result<Option<MergeOutcome>> {
         Ok(None)
+    }
+
+    async fn observed_write(
+        &self,
+        catalog: &str,
+        table_uuid: &str,
+        txn_id: &str,
+    ) -> Result<Option<VerifiedWrite>> {
+        Ok(self
+            .observed_merge(catalog, table_uuid, txn_id)
+            .await?
+            .map(VerifiedWrite::Merge))
     }
 
     /// Reads target columns and the writer fence from the same table version.
@@ -262,17 +284,16 @@ fn values_defaults(source: &mut Query, target: &[InsertColumn], slots: &[usize])
 impl NovaSession {
     /// Runs a supported DML statement and returns its affected-row count.
     pub(crate) async fn run_dml(
-        &self,
+        &mut self,
         stmt: &ParsedStatement,
         params: &Parameters,
     ) -> Result<RecordBatch> {
-        if self.transaction.is_some() {
-            return Err(unsupported("DML inside a transaction")
-                .with_hint("run it outside BEGIN ... COMMIT; each statement commits on its own"));
-        }
         if let Statement::Dml(dml) = &stmt.statement
             && let sqlparser::ast::Statement::Merge(merge) = dml.as_ref()
         {
+            if self.in_transaction() {
+                return Err(unsupported("MERGE inside an explicit transaction"));
+            }
             return self.run_merge(stmt, merge, params).await;
         }
         let insert = insert_of(stmt)?;
@@ -304,7 +325,28 @@ impl NovaSession {
                 format!("the database of {reference} does not take writes"),
             )
         })?;
-        let target = hook.insert_target(&reference).await?.ok_or_else(|| {
+        let binding = if let Some(txn) = &self.transaction {
+            if insert.overwrite
+                || !matches!(insert.source.body.as_ref(), SetExpr::Values(_))
+                || insert.source.with.is_some()
+            {
+                return Err(unsupported("this write inside an explicit transaction"));
+            }
+            let store = hook
+                .transactional_append()
+                .ok_or_else(|| unsupported("transactional append for this database"))?;
+            let target = store.append_target(&reference).await?;
+            txn.check_target(&reference, &target.base)?;
+            Some(target)
+        } else {
+            None
+        };
+        let target = if let Some(b) = &binding {
+            Some(b.columns.clone())
+        } else {
+            hook.insert_target(&reference).await?
+        }
+        .ok_or_else(|| {
             NovaError::new(
                 ErrorCode::ObjectNotFound,
                 format!("table {reference} does not exist"),
@@ -341,6 +383,18 @@ impl NovaSession {
             ..stmt.clone()
         };
         let (plan, consumes, access) = self.plan_consuming(&parsed, params).await?;
+        if binding.is_some() {
+            use datafusion::common::tree_node::TreeNodeRecursion;
+            plan.apply_with_subqueries(|p| {
+                if matches!(p, datafusion::logical_expr::LogicalPlan::TableScan(_)) {
+                    return Err(super::semantics::nova(unsupported(
+                        "transactional INSERT from a query",
+                    )));
+                }
+                Ok(TreeNodeRecursion::Continue)
+            })
+            .map_err(engine_error)?;
+        }
         if insert.overwrite && !consumes.is_empty() {
             return Err(unsupported("INSERT OVERWRITE that reads a stream"));
         }
@@ -438,6 +492,17 @@ impl NovaSession {
                 RecordBatch::try_new(schema.clone(), b.columns().to_vec()).map_err(Into::into)
             })
         };
+        if let Some(target) = binding {
+            let context = self.refresh_context()?;
+            let rows = Box::pin(RecordBatchStreamAdapter::new(schema, shaped));
+            let count = self
+                .transaction
+                .as_mut()
+                .expect("bound transaction")
+                .stage(reference, target.base, context, rows)
+                .await?;
+            return rows_result(ROWS_INSERTED, count);
+        }
         let rows = hook
             .insert(
                 &reference,

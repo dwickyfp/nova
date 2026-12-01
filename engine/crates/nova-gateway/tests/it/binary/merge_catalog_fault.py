@@ -20,6 +20,10 @@ class CatalogRelay(BaseHTTPRequestHandler):
         try:
             data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             headers = {k: v for k, v in self.headers.items() if k.lower() not in hop_headers}
+            path = urlsplit(self.path).path
+            if self.command == "POST" and "/tables/" in path:
+                with (directory / "table-posts").open("a") as posts:
+                    print(path.rsplit("/tables/", 1)[1], file=posts)
             connection.request(self.command, self.path, data or None, headers)
             reply = connection.getresponse()
             body = reply.read()

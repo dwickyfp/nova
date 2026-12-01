@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arrow_flight::flight_service_server::FlightServiceServer;
+use futures::TryStreamExt;
 use nova_gateway::assertion::AssertionVerifier;
 use nova_gateway::config::GatewayConfig;
 use nova_gateway::coordinator::{Coordinator, audit_closed};
@@ -181,7 +182,8 @@ async fn run() -> Result<(), String> {
     let serve = server
         .add_service(FlightServiceServer::new(service))
         .serve_with_incoming_shutdown(
-            tokio_stream::wrappers::TcpListenerStream::new(listener),
+            tokio_stream::wrappers::TcpListenerStream::new(listener)
+                .map_ok(nova_gateway::connection::FlightSocket::new),
             shutdown,
         );
     tokio::pin!(serve);

@@ -24,6 +24,7 @@ use tonic::transport::Channel;
 mod dynamic_incremental_policy;
 mod merge_authorization;
 mod merge_recovery;
+mod transactions;
 
 fn dir() -> PathBuf {
     let d = Path::new(env!("CARGO_MANIFEST_DIR"))
