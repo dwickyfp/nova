@@ -228,12 +228,9 @@ async fn append_fences_replacement_and_reconciles_only_on_the_original_table() {
     let mut stale = c.begin(&name, "append").await.unwrap();
     let stale_change = append_change(&c, &stale, 3..4).await;
     append(&c, &other_name, 20..22).await;
-    let replacement_snapshot = c
-        .load(&replacement)
-        .await
-        .unwrap()
-        .metadata()
-        .current_snapshot_id();
+    let before = c.load(&replacement).await.unwrap();
+    let replacement_uuid = before.metadata().uuid();
+    let replacement_snapshot = before.metadata().current_snapshot_id();
 
     // The catalog accepts this append, but the caller crashes before the
     // response. Recovery must keep its outcome unresolved on the replacement.
@@ -304,9 +301,9 @@ async fn append_fences_replacement_and_reconciles_only_on_the_original_table() {
     let e = c.recover(&query_txn).await.unwrap_err();
     assert!(e.to_string().contains(OUTCOME_UNKNOWN), "{e}");
     let t = c.load(&original).await.unwrap();
+    assert_eq!(t.metadata().uuid(), replacement_uuid);
     assert_eq!(t.metadata().current_snapshot_id(), replacement_snapshot);
     assert_eq!(t.metadata().snapshots().count(), 1);
-    assert_eq!(rows(&c, &original).await, base(20..22));
     assert!(find_txn_snapshot(&t, &query_txn).is_none());
 
     env.writer
@@ -314,6 +311,7 @@ async fn append_fences_replacement_and_reconciles_only_on_the_original_table() {
         .await
         .unwrap();
     env.writer.rename_table(&parked, &original).await.unwrap();
+    assert_eq!(rows(&c, &replacement).await, base(20..22));
     let recovered = c.recover(&query_txn).await.unwrap();
     assert_eq!(recovered.state, TxnState::Done);
     assert_eq!(
@@ -371,12 +369,9 @@ async fn restart_verifies_legacy_committed_records_without_dispatch() {
 
     let (replacement, other_name) = env.table(FormatVersion::V3, "legacy_replacement").await;
     append(&c, &other_name, 9..10).await;
-    let replacement_snapshot = c
-        .load(&replacement)
-        .await
-        .unwrap()
-        .metadata()
-        .current_snapshot_id();
+    let before = c.load(&replacement).await.unwrap();
+    let replacement_uuid = before.metadata().uuid();
+    let replacement_snapshot = before.metadata().current_snapshot_id();
     let parked = TableIdent::new(
         ident.namespace().clone(),
         format!("{}_parked", ident.name()),
@@ -395,14 +390,15 @@ async fn restart_verifies_legacy_committed_records_without_dispatch() {
     assert!(e.to_string().contains(OUTCOME_UNKNOWN), "{e}");
     assert_eq!(reopened.store.get(&id).await.unwrap(), legacy);
     let replacement_table = reopened.load(&ident).await.unwrap();
+    assert_eq!(replacement_table.metadata().uuid(), replacement_uuid);
     assert_eq!(
         replacement_table.metadata().current_snapshot_id(),
         replacement_snapshot
     );
     assert_eq!(replacement_table.metadata().snapshots().count(), 1);
-    assert_eq!(rows(&reopened, &ident).await, base(9..10));
     env.writer.rename_table(&ident, &replacement).await.unwrap();
     env.writer.rename_table(&parked, &ident).await.unwrap();
+    assert_eq!(rows(&reopened, &replacement).await, base(9..10));
     let recovered = reopened.recover(&id).await.unwrap();
     assert_eq!(recovered.table_uuid, report.table_uuid);
     assert_eq!(recovered.snapshot_id, Some(snapshot));
