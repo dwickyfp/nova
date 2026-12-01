@@ -228,6 +228,9 @@ fn classify(e: Error) -> Failure {
         // A commit whose gate lease ran out was fenced off; recovery owns
         // that transaction and a new attempt starts afresh.
         && !msg.contains(crate::intent::FENCED)
+        // Recovery took the transaction over mid-run (its intent moved on):
+        // recovery resolves that one, and a new attempt starts afresh.
+        && !msg.contains(crate::intent::STALE_INTENT)
     {
         Failure::Fail(e)
     } else {
@@ -532,13 +535,14 @@ mod tests {
     #[test]
     fn commit_gate_contention_is_retried_and_bad_input_is_not() {
         use super::{Failure, classify};
-        use crate::intent::{FENCED, GATE_BUSY, GATE_FROZEN};
+        use crate::intent::{FENCED, GATE_BUSY, GATE_FROZEN, STALE_INTENT};
         use crate::orphan::ORPHAN_ABORTED;
         let e = |kind, msg: &str| Error::new(kind, msg.to_string());
         for msg in [
             format!("{FENCED}: transaction t no longer owns the dispatch on s.t"),
             format!("{GATE_BUSY}: transaction t is committing to s.t"),
             format!("{GATE_FROZEN}: s.t has an unresolved commit of transaction t"),
+            format!("{STALE_INTENT}: transaction t is no longer at version 2; reload it"),
             "commit conflict on s.t".to_owned(),
         ] {
             assert!(
