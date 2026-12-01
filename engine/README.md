@@ -45,8 +45,13 @@ in one JSON file, kept outside Git with the deployment's other files:
   "assertion_keys": {"app-2026-12": "<standard base64 Ed25519 public key>"},
   "policy_store": {"db": "host=meta dbname=nova_control user=nova_meta_maintenance password=<secret> sslmode=verify-full sslrootcert=/run/nova/meta-ca.crt",
                    "epoch": "<metadata epoch>", "reconcile_secs": 60},
+  "pools": [{"name": "default", "max_concurrent": 16, "queue_len": 64, "queue_timeout_ms": 30000,
+             "memory_bytes": 2147483648, "spill_bytes": 17179869184},
+            {"name": "etl", "max_concurrent": 2, "memory_bytes": 8589934592,
+             "spill_bytes": 68719476736, "statement_timeout_ms": 3600000}],
   "users": [{"name": "alice", "roles": ["analyst"]},
-            {"name": "refresher", "kind": "service", "purposes": ["refresh"], "roles": ["analyst"]}],
+            {"name": "refresher", "kind": "service", "purposes": ["refresh"], "roles": ["analyst"],
+             "pool": "etl"}],
   "roles": [{"name": "analyst", "grants": [{"table": "nova.public.emp",
              "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}]},
             {"name": "builder", "grants": [{"table": "lake.sales.orders"}],
@@ -84,7 +89,8 @@ in one JSON file, kept outside Git with the deployment's other files:
   apply `principal`, `role`, `session` (a random session ID, not the
   token), `nova_session`, `scv` and `purpose` (from the assertion),
   `method` (`basic` or `assertion`), `query_id`, `code` and `sqlstate` of a
-  failed statement, `duration_ms`, and `reason`, `kid` and `jti` of a
+  failed statement, `duration_ms`, `pool` (the session's workload pool),
+  and `reason`, `kid` and `jti` of a
   refused assertion. A record never holds a password, a token, an
   assertion, a statement's text or a value it reads.
 - `metrics_listen` serves Prometheus metrics at `GET /metrics` (text format
@@ -92,8 +98,13 @@ in one JSON file, kept outside Git with the deployment's other files:
   `nova_gateway_statement_errors_total{role,code}`, the latency histogram
   `nova_gateway_statement_seconds{role}` (until the result is ready to
   read), `nova_gateway_sign_ins_total{method,outcome}` and
-  `nova_gateway_sessions_active`. Labels are roles, error codes, methods and
-  outcomes only. The endpoint has no authentication, so only a loopback
+  `nova_gateway_sessions_active`, and per workload pool
+  `nova_gateway_pool_running{pool}`, `nova_gateway_pool_queued{pool}`,
+  `nova_gateway_pool_rejected_total{pool,reason}` (`queue_full`,
+  `queue_timeout`), `nova_gateway_pool_timeouts_total{pool}`,
+  `nova_gateway_pool_memory_bytes{pool}` and
+  `nova_gateway_pool_spill_bytes{pool}`. Labels are roles, error codes,
+  methods, outcomes and pools only. The endpoint has no authentication, so only a loopback
   address is accepted; scrape it through the host. Without the setting, no
   metrics endpoint listens.
 - `users` are the principals: `kind` is `user` (default) or `service`,
@@ -159,6 +170,31 @@ in one JSON file, kept outside Git with the deployment's other files:
   `ownership` on it (`alter`, `drop` and maintenance) alongside the
   configured `privileges`; DDL fails with `NOVA_STORAGE_UNAVAILABLE` when
   the store cannot answer.
+- `pools` (optional) are workload pools; a user's `pool` names one, and a
+  user without one, or a principal signed in by assertion and not listed,
+  is in `default`. Without `pools`, everyone shares a built-in `default`
+  (16 at once, 64 queued for up to 30 s, 2 GiB memory, 16 GiB spill, no
+  statement timeout); with them, one must be named `default`. A pool runs
+  at most `max_concurrent` statements (1 to 1024). A statement holds its
+  place from planning until its rows are read to the end, the client stops
+  reading or the session drops them; a session keeps at most 8 unread
+  results and drops the oldest first. Beyond that, a statement waits in a
+  queue of `queue_len` (default 0) for up to `queue_timeout_ms` (default
+  30000, at most an hour); a full queue or a wait that runs out is refused
+  with `NOVA_RESOURCE_EXHAUSTED`, which is retryable (gRPC `UNAVAILABLE`).
+  The pool's statements share `memory_bytes` (at least 16 MiB) and spill to
+  temporary files up to `spill_bytes` in total (0: no spilling); a
+  statement past either fails with `NOVA_RESOURCE_EXHAUSTED` and the
+  process keeps serving. A sort keeps a quarter of the pool's memory,
+  split over its partitions, to merge what it spilled. DataFusion's final
+  merge of a sort's partitions does not spill, so a pool needs headroom
+  for it: in tests a 16 MiB pool sorted 25 MiB by spilling with two
+  partitions, while with eight partitions 64 MiB was not enough. With
+  `statement_timeout_ms`, a statement still planning or with rows unread
+  that long after admission is stopped with `NOVA_QUERY_CANCELLED`. A
+  statement of one session waits for that session's previous one, so a
+  session whose unread result holds the pool's only place cannot run
+  another until it reads or drops it.
 - This static policy and principal list stand in for the Nova policy store
   and user store (W3).
 - The process prints `nova-gateway listening on <address>` once it accepts

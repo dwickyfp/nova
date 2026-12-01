@@ -65,6 +65,40 @@ pub struct GatewayConfig {
     /// ownership reconciler over the object catalog.
     #[serde(default)]
     pub policy_store: Option<PolicyStoreConfig>,
+    /// Workload pools (M6-003). Without them every user is in a built-in
+    /// `default` pool; with them, one must be named `default`.
+    #[serde(default)]
+    pub pools: Vec<PoolConfig>,
+}
+
+/// A workload pool: how many statements of its users run at once, how many
+/// wait and for how long, and the memory, spill space and time they get.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct PoolConfig {
+    pub name: String,
+    /// Statements running at once (1 to 1024).
+    pub max_concurrent: u32,
+    /// Statements waiting for a place, beyond which a statement is refused.
+    #[serde(default)]
+    pub queue_len: u32,
+    /// How long a statement waits for a place before it is refused.
+    #[serde(default = "default_queue_timeout_ms")]
+    pub queue_timeout_ms: u64,
+    /// Memory the pool's running statements share (at least 16 MiB); a
+    /// statement spills or fails past it.
+    pub memory_bytes: u64,
+    /// Spill file space the pool's statements share; 0 disables spilling.
+    #[serde(default)]
+    pub spill_bytes: u64,
+    /// Stops a statement still planning or producing rows after this long;
+    /// 0 for no limit.
+    #[serde(default)]
+    pub statement_timeout_ms: u64,
+}
+
+fn default_queue_timeout_ms() -> u64 {
+    30_000
 }
 
 /// The policy store in the Nova metadata database, reached as the
@@ -199,6 +233,9 @@ pub struct UserConfig {
     /// script, which grants them.
     #[serde(default)]
     pub roles: Vec<String>,
+    /// The user's workload pool; `default` when unset.
+    #[serde(default)]
+    pub pool: Option<String>,
 }
 
 fn default_kind() -> String {
@@ -316,6 +353,39 @@ impl GatewayConfig {
                 return Err(format!(
                     "database {}: ddl_credential (or maintenance_credential) and engine_db go together",
                     d.name
+                ));
+            }
+        }
+        let mut pools = BTreeSet::new();
+        for p in &self.pools {
+            if p.name.is_empty() || !pools.insert(p.name.as_str()) {
+                return Err(format!(
+                    "workload pool {:?} is empty or listed twice",
+                    p.name
+                ));
+            }
+            if !(1..=1024).contains(&p.max_concurrent)
+                || p.memory_bytes < 16 << 20
+                || p.queue_timeout_ms > 3_600_000
+            {
+                return Err(format!(
+                    "workload pool {}: max_concurrent must be 1 to 1024, memory_bytes at least \
+                     16 MiB and queue_timeout_ms at most an hour",
+                    p.name
+                ));
+            }
+        }
+        if !self.pools.is_empty() && !pools.contains(crate::pools::DEFAULT_POOL) {
+            return Err("the workload pools need one named default".into());
+        }
+        for u in &self.users {
+            if let Some(pool) = &u.pool
+                && pool != crate::pools::DEFAULT_POOL
+                && !pools.contains(pool.as_str())
+            {
+                return Err(format!(
+                    "user {}: workload pool {pool} is not configured",
+                    u.name
                 ));
             }
         }
@@ -537,6 +607,81 @@ mod tests {
                 GatewayConfig::parse(&c.replacen(from, to, 1)).is_err(),
                 "{to}"
             );
+        }
+    }
+
+    /// Pools need a `default`, unique names and sane limits; a user's pool
+    /// must exist.
+    #[test]
+    fn workload_pools_are_checked() {
+        let pool = |name: &str, extra: &str| {
+            format!(r#"{{"name": "{name}", "max_concurrent": 4, "memory_bytes": 33554432{extra}}}"#)
+        };
+        let file = |pools: &[String], user_pool: &str| {
+            config(
+                "127.0.0.1:0",
+                &format!(r#", "pools": [{}]"#, pools.join(", ")),
+            )
+            .replacen(
+                "\"roles\": [\"analyst\"]",
+                &format!("\"roles\": [\"analyst\"]{user_pool}"),
+                1,
+            )
+        };
+        let good = [
+            pool("default", ""),
+            pool(
+                "etl",
+                r#", "queue_len": 2, "spill_bytes": 0, "statement_timeout_ms": 1000"#,
+            ),
+        ];
+        let c = GatewayConfig::parse(&file(&good, r#", "pool": "etl""#)).unwrap();
+        assert_eq!(c.pools[0].queue_timeout_ms, 30_000);
+        assert_eq!(c.users[0].pool.as_deref(), Some("etl"));
+        // Without pools, only `default` may be named.
+        GatewayConfig::parse(&config("127.0.0.1:0", "")).unwrap();
+        for (pools, user_pool, why) in [
+            (vec![pool("etl", "")], "", "named default"),
+            (
+                vec![pool("default", ""), pool("default", "")],
+                "",
+                "listed twice",
+            ),
+            (
+                vec![pool("default", "").replace(": 4,", ": 0,")],
+                "",
+                "1 to 1024",
+            ),
+            (
+                vec![pool("default", "").replace(": 4,", ": 1025,")],
+                "",
+                "1 to 1024",
+            ),
+            (
+                vec![pool("default", "").replace("33554432", "1024")],
+                "",
+                "16 MiB",
+            ),
+            (
+                vec![pool("default", r#", "queue_timeout_ms": 3600001"#)],
+                "",
+                "an hour",
+            ),
+            (
+                vec![pool("default", "")],
+                r#", "pool": "etl""#,
+                "not configured",
+            ),
+            (
+                vec![pool("default", r#", "priority": 1"#)],
+                "",
+                "unknown field",
+            ),
+        ] {
+            let e = GatewayConfig::parse(&file(&pools, user_pool))
+                .err()
+                .unwrap_or_else(|| panic!("{why}"));
+            assert!(e.contains(why), "{why}: {e}");
         }
     }
 

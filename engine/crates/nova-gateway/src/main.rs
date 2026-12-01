@@ -52,7 +52,11 @@ async fn run() -> Result<(), String> {
         .map_err(|_| "the configuration file cannot be read".to_owned())?;
     let config = GatewayConfig::parse(&text)?;
     let built = build(&config, &text).await?;
-    let sessions = Arc::new(Sessions::new(Duration::from_secs(config.session_ttl_secs)));
+    let pools = Arc::new(nova_gateway::pools::Pools::from_config(&config)?);
+    let sessions = Arc::new(Sessions::with_pools(
+        Duration::from_secs(config.session_ttl_secs),
+        pools,
+    ));
     let mut service = FlightSqlGateway::new(built.auth, built.factory, sessions.clone());
     if !config.assertion_keys.is_empty() {
         // Assertions issued before this start are refused, so the replay
