@@ -7,6 +7,7 @@
 //! ```
 
 mod alter;
+mod changes;
 mod chaos;
 mod clustering;
 mod commit_gate;

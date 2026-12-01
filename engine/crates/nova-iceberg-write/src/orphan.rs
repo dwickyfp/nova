@@ -9,6 +9,8 @@
 //!      manifests and their live data and delete files (DV Puffin files
 //!      included);
 //!    - statistics and partition-statistics files;
+//!    - the change records (manifests and event files) the snapshots of a
+//!      change-tracked table carry ([`crate::changes`]);
 //!    - everything under the write prefix of an unfinished Nova
 //!      transaction, which may not be committed yet.
 //!
@@ -166,6 +168,10 @@ async fn closure(table: &Table, pinned_metadata: &[String]) -> Result<BTreeSet<S
                 }
             }
         }
+    }
+    // Change records of retained snapshots (change-tracked tables).
+    for path in crate::changes::referenced_artifacts(table).await? {
+        refs.insert(normalize(&path));
     }
     Ok(refs)
 }

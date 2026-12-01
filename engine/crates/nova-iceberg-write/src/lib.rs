@@ -8,6 +8,9 @@
 //! - [`txn`] and [`intent`] run transactions with durable intents, the
 //!   per-table commit gate and recovery on the PostgreSQL engine store;
 //!   [`pins`] holds reader snapshot pins.
+//! - [`changes`] publishes the logical changes of every commit to a
+//!   change-tracked table (event files and a digest-checked change record in
+//!   the snapshot summary) and reads them back for streams (M5).
 //! - [`actions`] and [`merge`] run DELETE, UPDATE and MERGE (copy-on-write
 //!   and merge-on-read); [`alter`] runs ALTER TABLE schema and partition
 //!   evolution. [`row_level`] fixes which row-level changes a table
@@ -30,6 +33,7 @@
 
 pub mod actions;
 pub mod alter;
+pub mod changes;
 pub mod compaction;
 pub mod deletes;
 pub mod dv;
