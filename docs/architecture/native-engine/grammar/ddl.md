@@ -156,15 +156,22 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
 - There is no `TRANSIENT`, `TEMPORARY` or `ICEBERG` table kind in v1.
 - Implemented now (ADR-002 "Table DDL"): the column, `NOT NULL`, `COMMENT`
   and `PARTITION BY` forms of `CREATE TABLE` with the `COMMENT` and
-  `RETENTION` properties, the column actions of `ALTER TABLE` without
-  defaults, `ALTER TABLE ... SET | UNSET` of `COMMENT` and `RETENTION`, and
+  `RETENTION` properties, the column actions of `ALTER TABLE`,
+  `ALTER TABLE ... SET | UNSET` of `COMMENT` and `RETENTION`, and
   `DROP TABLE`, `UNDROP TABLE [RENAME TO]` in the table's own schema, and
   `CREATE OR REPLACE TABLE`.
   `RETENTION` takes whole days; another duration is
   `NOVA_INVALID_PROPERTY`. A table without `RETENTION` can be restored for
   1 day after `DROP`. Each table is created at a location of its own, so a
   new table never shares a dropped table's files. `ADD COLUMN` takes a nullable
-  column only. `DATE` to `TIMESTAMP` is `NOVA_FEATURE_UNSUPPORTED` until the
+  column only. `ADD COLUMN ... DEFAULT expr` (NSQL-DDL-013) takes a constant:
+  a literal or an expression of literals and immutable functions, cast to the
+  column type. It sets both the `initial-default`, which existing rows read,
+  and the `write-default`. It needs table format version 3. A non-constant
+  default such as `random()`, `current_timestamp`, a subquery or a column is
+  `NOVA_FEATURE_UNSUPPORTED`. A value that does not cast is
+  `NOVA_INVALID_CAST`. `NOT NULL DEFAULT` is `NOVA_FEATURE_UNSUPPORTED`.
+  `DEFAULT` in `CREATE TABLE` remains unsupported. `DATE` to `TIMESTAMP` is `NOVA_FEATURE_UNSUPPORTED` until the
   Iceberg library promotes it. The other forms above are
   `NOVA_FEATURE_UNSUPPORTED`.
 - `CREATE OR REPLACE TABLE` on an existing table makes a new, empty table

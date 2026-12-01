@@ -92,27 +92,41 @@ fn config(dir: &Path, listen: &str, row_filter: &str) -> PathBuf {
 
 /// A started gateway. Dropping it kills and reaps the process, so a test
 /// that fails part-way never leaves a gateway holding the stack's locks.
-struct Gateway(Child);
+struct Gateway {
+    child: Child,
+    stderr: Option<std::thread::JoinHandle<std::io::Result<String>>>,
+}
+
+impl Gateway {
+    /// Read after the child exits. The reader drains audit output during
+    /// execution so a full OS pipe cannot block a query or shutdown.
+    fn take_stderr(&mut self) -> String {
+        self.stderr.take().unwrap().join().unwrap().unwrap()
+    }
+}
 
 impl std::ops::Deref for Gateway {
     type Target = Child;
     fn deref(&self) -> &Child {
-        &self.0
+        &self.child
     }
 }
 
 impl std::ops::DerefMut for Gateway {
     fn deref_mut(&mut self) -> &mut Child {
-        &mut self.0
+        &mut self.child
     }
 }
 
 impl Drop for Gateway {
     fn drop(&mut self) {
-        if matches!(self.0.try_wait(), Ok(None)) {
-            self.0.kill().ok();
+        if matches!(self.child.try_wait(), Ok(None)) {
+            self.child.kill().ok();
         }
-        self.0.wait().ok();
+        self.child.wait().ok();
+        if let Some(reader) = self.stderr.take() {
+            let _ = reader.join();
+        }
     }
 }
 
@@ -125,15 +139,18 @@ fn start(config: &Path) -> (Gateway, String) {
 /// Starts the binary; returns it, the address it listens on and the lines
 /// it printed before that one.
 fn start_lines(config: &Path) -> (Gateway, String, Vec<String>) {
-    let mut child = Gateway(
-        Command::new(env!("CARGO_BIN_EXE_nova-gateway"))
-            .arg("--config")
-            .arg(config)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
+    let mut process = Command::new(env!("CARGO_BIN_EXE_nova-gateway"))
+        .arg("--config")
+        .arg(config)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stderr = process.stderr.take().unwrap();
+    let mut child = Gateway {
+        child: process,
+        stderr: Some(std::thread::spawn(move || std::io::read_to_string(stderr))),
+    };
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let mut before = vec![];
     loop {
@@ -802,8 +819,7 @@ mod asserted {
                 .success()
         );
         assert!(exited(&mut child).success());
-        let mut audit = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut audit).unwrap();
+        let audit = child.take_stderr();
         let refusals: Vec<serde_json::Value> = audit
             .lines()
             .filter_map(|l| l.strip_prefix("nova-gateway audit: "))
@@ -904,14 +920,6 @@ mod iceberg_stack {
 
     // These long-lived gateway fixtures emit an audit event per statement.
     // Drain while they run so a full stderr pipe cannot block a query.
-    fn audit_output(child: &mut Child) -> std::thread::JoinHandle<String> {
-        let mut stderr = child.stderr.take().unwrap();
-        std::thread::spawn(move || {
-            let mut logs = String::new();
-            std::io::Read::read_to_string(&mut stderr, &mut logs).unwrap();
-            logs
-        })
-    }
 
     async fn recorded(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> (String, Vec<String>) {
         let info = c.execute(sql.into(), None).await.unwrap();
@@ -1173,6 +1181,64 @@ mod iceberg_stack {
             query(cy, &format!("select count(extra) from {m}")).await,
             Ok(vec!["0".into()])
         );
+        // DDL-013: ADD COLUMN ... DEFAULT records the constant as the
+        // column's initial-default and write-default; rows written before
+        // the column read it.
+        query(
+            cy,
+            &format!("alter table {m} add column region VARCHAR DEFAULT 'nor' || 'th'"),
+        )
+        .await
+        .unwrap();
+        query(
+            cy,
+            &format!("alter table {m} add column since DATE DEFAULT DATE '2026-01-02'"),
+        )
+        .await
+        .unwrap();
+        let defaulted = writer.load_table(&ident(m)).await.unwrap();
+        let schema = defaulted.metadata().current_schema();
+        let region = schema.field_by_name("region").unwrap();
+        assert_eq!(
+            (region.initial_default.clone(), region.write_default.clone()),
+            (
+                Some(::iceberg::spec::Literal::string("north")),
+                Some(::iceberg::spec::Literal::string("north"))
+            )
+        );
+        assert_eq!(
+            query(
+                cy,
+                &format!("select id, region, since from {m} order by id")
+            )
+            .await,
+            Ok(vec![
+                "1|north|2026-01-02".into(),
+                "2|north|2026-01-02".into()
+            ])
+        );
+        assert_eq!(
+            query(
+                cy,
+                &format!("select count(*) from {m} where region = 'north'")
+            )
+            .await,
+            Ok(vec!["2".into()])
+        );
+        // A default that is not a constant changes nothing.
+        assert_eq!(
+            nova_code(
+                cy,
+                &format!("alter table {m} add column r DOUBLE DEFAULT random()")
+            )
+            .await,
+            "NOVA_FEATURE_UNSUPPORTED"
+        );
+        for column in ["region", "since"] {
+            query(cy, &format!("alter table {m} drop column {column}"))
+                .await
+                .unwrap();
+        }
         query(cy, &format!("alter table {m} drop column note"))
             .await
             .unwrap();
@@ -1929,7 +1995,6 @@ mod iceberg_stack {
         let path = dir.join("gateway.json");
         std::fs::write(&path, text.to_string()).unwrap();
         let (mut child, address, startup) = start_lines(&path);
-        let audit = audit_output(&mut child);
         let metrics = startup
             .iter()
             .find_map(|line| line.strip_prefix("nova-gateway metrics on http://"))
@@ -2134,6 +2199,7 @@ mod iceberg_stack {
                 name: "note".into(),
                 ty: ::iceberg::spec::PrimitiveType::String,
                 doc: None,
+                default: None,
             }],
         )
         .await
@@ -2263,7 +2329,7 @@ mod iceberg_stack {
 
         child.kill().ok();
         child.wait().ok();
-        let logs = audit.join().unwrap();
+        let logs = child.take_stderr();
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
@@ -2672,8 +2738,7 @@ mod iceberg_stack {
 
         child.kill().ok();
         child.wait().ok();
-        let mut logs = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut logs).unwrap();
+        let logs = child.take_stderr();
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
@@ -2767,7 +2832,6 @@ mod iceberg_stack {
         let path = dir.join("gateway.json");
         std::fs::write(&path, text.to_string()).unwrap();
         let (mut child, address) = start(&path);
-        let audit = audit_output(&mut child);
         let channel = Channel::from_shared(format!("http://{address}"))
             .unwrap()
             .connect()
@@ -2950,7 +3014,7 @@ mod iceberg_stack {
 
         child.kill().ok();
         child.wait().ok();
-        let logs = audit.join().unwrap();
+        let logs = child.take_stderr();
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
@@ -3542,8 +3606,7 @@ mod iceberg_stack {
             .unwrap();
         child.kill().ok();
         child.wait().ok();
-        let mut logs = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut logs).unwrap();
+        let logs = child.take_stderr();
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
@@ -3654,8 +3717,7 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
     drop(rt);
     child.kill().unwrap();
     child.wait().unwrap();
-    let mut stderr = String::new();
-    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+    let stderr = child.take_stderr();
     let records: Vec<serde_json::Value> = stderr
         .lines()
         .filter_map(|l| l.strip_prefix("nova-gateway audit: "))
@@ -3730,9 +3792,8 @@ fn terminate(child: &Child) {
 }
 
 /// The audit records a stopped gateway printed.
-fn audit(child: &mut Child) -> Vec<serde_json::Value> {
-    let mut stderr = String::new();
-    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+fn audit(child: &mut Gateway) -> Vec<serde_json::Value> {
+    let stderr = child.take_stderr();
     stderr
         .lines()
         .filter_map(|l| l.strip_prefix("nova-gateway audit: "))
