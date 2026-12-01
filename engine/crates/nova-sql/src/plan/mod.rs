@@ -22,12 +22,14 @@ pub mod ddl;
 pub mod discovery;
 pub mod distributed;
 pub mod dml;
+pub mod dynamic;
 mod explain;
 mod flatten;
 mod functions;
 mod listing;
 mod lower;
 pub mod maintenance;
+pub mod materialized;
 mod object;
 mod params;
 mod pivot;
@@ -352,6 +354,24 @@ impl NovaSession {
         &self.ctx
     }
 
+    /// A durable refresh records this context at planning and validates it again
+    /// before publication. An anonymous or revoked role cannot publish data.
+    pub fn refresh_context(&self) -> Result<(String, String, String)> {
+        let denied = || {
+            NovaError::new(
+                ErrorCode::PermissionDenied,
+                "a refresh requires a current principal and role",
+            )
+        };
+        let actor = self.user.as_deref().ok_or_else(denied)?;
+        let role = self.role.as_deref().ok_or_else(denied)?;
+        let provider = self.policy.as_ref().ok_or_else(denied)?;
+        if !provider.may_activate(actor, role)? {
+            return Err(denied());
+        }
+        Ok((actor.to_owned(), role.to_owned(), provider.revision()?))
+    }
+
     /// Plans a validated query.
     pub async fn plan(&self, stmt: &ParsedStatement) -> Result<LogicalPlan> {
         self.plan_with(stmt, &Parameters::default()).await
@@ -393,9 +413,30 @@ impl NovaSession {
         stmt: &ParsedStatement,
         params: &Parameters,
     ) -> Result<LogicalPlan> {
+        Ok(self.prepare_read(stmt, params).await?.0)
+    }
+
+    async fn prepare_read(
+        &self,
+        stmt: &ParsedStatement,
+        params: &Parameters,
+    ) -> Result<(LogicalPlan, Option<result_cache::Access>)> {
         let plan = self.plan_ungoverned(stmt, params).await?;
+        self.guard_materialized_plan(plan)
+    }
+
+    fn guard_materialized_plan(
+        &self,
+        plan: LogicalPlan,
+    ) -> Result<(LogicalPlan, Option<result_cache::Access>)> {
+        let access = materialized::contains_published(&plan)?
+            .then(|| self.materialized_access())
+            .transpose()?;
         let (plan, _) = self.govern(plan)?;
-        self.in_session_zone(plan)
+        if let Some(check) = &access {
+            check.check()?;
+        }
+        Ok((self.in_session_zone(plan)?, access))
     }
 
     /// The query's plan before the role's policies apply. Never run: only
@@ -410,17 +451,20 @@ impl NovaSession {
 
     /// Plans a validated query like [`Self::plan_with`], and returns the
     /// range it reads of each stream: the source of a consuming `INSERT`.
-    pub(crate) async fn plan_consuming(
+    async fn plan_consuming(
         &self,
         stmt: &ParsedStatement,
         params: &Parameters,
-    ) -> Result<(LogicalPlan, Vec<streams::ConsumedStream>)> {
+    ) -> Result<(
+        LogicalPlan,
+        Vec<streams::ConsumedStream>,
+        Option<result_cache::Access>,
+    )> {
         let (plan, read) = self.plan_reading(stmt, params).await?;
-        let (plan, _) = self.govern(plan)?;
-        let plan = self.in_session_zone(plan)?;
+        let (plan, access) = self.guard_materialized_plan(plan)?;
         let plan =
             params::bind_values(plan, params).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
-        Ok((plan, read))
+        Ok((plan, read, access))
     }
 
     /// [`Self::plan_ungoverned`], with the range read of each stream.
@@ -743,8 +787,7 @@ impl NovaSession {
                 "a PIVOT values subquery returns one column",
             ));
         }
-        let (plan, _) = self.govern(plan)?;
-        let plan = self.in_session_zone(plan)?;
+        let (plan, access) = self.guard_materialized_plan(plan)?;
         let batches = self
             .ctx
             .execute_logical_plan(self.pin_read_inputs(plan)?)
@@ -753,6 +796,9 @@ impl NovaSession {
             .collect()
             .await
             .map_err(engine_error)?;
+        if let Some(access) = access {
+            access.check()?;
+        }
         let mut seen = std::collections::HashSet::new();
         let mut values: Vec<ScalarValue> = vec![];
         for batch in &batches {
@@ -800,6 +846,7 @@ impl NovaSession {
             provider.as_ref(),
             role,
             (&database, &schema),
+            self.time_zone().as_deref().unwrap_or("UTC"),
             &mut governed,
         )?;
         Ok((plan, governed))
@@ -834,11 +881,19 @@ impl NovaSession {
                 in_transaction: false,
             },
         )?;
-        let plan = self.plan(&stmt).await?;
-        self.ctx
+        let params = Parameters::default();
+        let (plan, access) = self.prepare_read(&stmt, &params).await?;
+        let plan =
+            params::bind_values(plan, &params).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        let frame = self
+            .ctx
             .execute_logical_plan(self.pin_read_inputs(plan)?)
             .await
-            .map_err(engine_error)
+            .map_err(engine_error)?;
+        match access {
+            Some(access) => materialized::guarded_frame(self, frame, access).await,
+            None => Ok(frame),
+        }
     }
 
     /// Runs one query and collects its batches.
@@ -1064,6 +1119,30 @@ impl NovaSession {
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
             }
+            Statement::Show(show) if show.kind == ["DYNAMIC", "TABLES"] => {
+                Ok(rows_of(self.dynamic_rows(Some(show), None).await?))
+            }
+            Statement::Describe(Describe::Object(crate::ast::ObjectKind::DynamicTable, name)) => {
+                Ok(rows_of(self.dynamic_rows(None, Some(name)).await?))
+            }
+            Statement::Alter(a) if a.kind == crate::ast::ObjectKind::DynamicTable => {
+                let change = match &a.action {
+                    crate::ast::AlterAction::Refresh(None) => dynamic::DynamicChange::Refresh,
+                    crate::ast::AlterAction::Suspend => dynamic::DynamicChange::Suspend(true),
+                    crate::ast::AlterAction::Resume => dynamic::DynamicChange::Suspend(false),
+                    _ => return Err(ddl::unsupported("this ALTER DYNAMIC TABLE action")),
+                };
+                self.change_dynamic(&a.name, change, a.if_exists).await?;
+                Ok(Output::Done)
+            }
+            Statement::Drop(d) if d.kind == crate::ast::ObjectKind::DynamicTable => {
+                if matches!(d.behavior, Some(crate::ast::DropBehavior::Cascade)) {
+                    return Err(ddl::unsupported("DROP DYNAMIC TABLE CASCADE"));
+                }
+                self.change_dynamic(&d.name, dynamic::DynamicChange::Drop, d.if_exists)
+                    .await?;
+                Ok(Output::Done)
+            }
             Statement::Show(show) if show.kind == ["TASKS"] => {
                 let batch = self
                     .show_tasks(show)
@@ -1160,6 +1239,12 @@ impl NovaSession {
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)
             }
+            Statement::Create(c) if matches!(c.body, crate::ast::CreateBody::DynamicTable(_)) => {
+                self.create_dynamic(c)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
             Statement::Create(c) if matches!(c.body, crate::ast::CreateBody::Task(_)) => {
                 self.create_task(c)
                     .await
@@ -1238,7 +1323,9 @@ impl NovaSession {
                 } else {
                     None
                 };
-                let plan = self.plan_with(stmt, params).await?;
+                let (plan, access) = self.prepare_read(stmt, params).await?;
+                let plan = params::bind_values(plan, params)
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 let plan = self.pin_read_inputs(plan)?;
                 let candidate = if before.is_some() {
                     self.candidate(&plan, before.as_deref(), &query.to_string())?
@@ -1249,6 +1336,10 @@ impl NovaSession {
                 if let (Some(candidate), Some((schema, stream))) = (&candidate, hit) {
                     // Keep the access guard with the rows until Flight fetches them.
                     let stream = candidate.rows(stream, schema.clone(), true);
+                    let stream = match access {
+                        Some(a) => a.guard(stream),
+                        None => stream,
+                    };
                     return Ok(Output::Rows { schema, stream });
                 }
                 let plan = candidate.as_ref().map_or(plan, |q| q.plan.clone());
@@ -1267,6 +1358,10 @@ impl NovaSession {
                 );
                 let stream = match candidate {
                     Some(c) => c.rows(stream, schema.clone(), false),
+                    None => stream,
+                };
+                let stream = match access {
+                    Some(a) => a.guard(stream),
                     None => stream,
                 };
                 Ok(Output::Rows { schema, stream })
@@ -1518,7 +1613,9 @@ impl NovaSession {
         })?;
         let creating = matches!(
             privilege,
-            policy::Privilege::Create | policy::Privilege::CreateTask
+            policy::Privilege::Create
+                | policy::Privilege::CreateTask
+                | policy::Privilege::CreateDynamicTable
         );
         if provider.may(role, privilege, object)?
             || (!creating && provider.may(role, policy::Privilege::Ownership, object)?)

@@ -109,7 +109,7 @@ impl LiveObjects for ObjectCatalog {
         let live = match object {
             Securable::Database(_) => return Ok(None),
             Securable::Schema { database, schema } => self.schema(database, schema).await?,
-            Securable::Table(t) | Securable::Task(t) => {
+            Securable::Table(t) | Securable::Task(t) | Securable::DynamicTable(t) => {
                 let (Some(database), Some(schema)) = (t.catalog(), t.schema()) else {
                     return Ok(None);
                 };
@@ -122,8 +122,10 @@ impl LiveObjects for ObjectCatalog {
             }
         };
         Ok(live
-            .filter(|o| {
-                matches!(object, Securable::Task(_)) == (o.kind == crate::objects::Kind::Task)
+            .filter(|o| match o.kind {
+                crate::objects::Kind::Task => matches!(object, Securable::Task(_)),
+                crate::objects::Kind::DynamicTable => matches!(object, Securable::DynamicTable(_)),
+                _ => !matches!(object, Securable::Task(_) | Securable::DynamicTable(_)),
             })
             .map(|o| o.id))
     }
@@ -172,6 +174,14 @@ impl PolicyProvider for WithOwners {
         role: &str,
     ) -> Result<TablePolicy> {
         self.inner.table_policy(table, role)
+    }
+
+    fn dynamic_table_policy(
+        &self,
+        table: &datafusion::common::TableReference,
+        role: &str,
+    ) -> Result<TablePolicy> {
+        self.inner.dynamic_table_policy(table, role)
     }
 
     fn may_activate(&self, user: &str, role: &str) -> Result<bool> {

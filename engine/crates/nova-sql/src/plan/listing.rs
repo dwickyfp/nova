@@ -112,6 +112,7 @@ impl NovaSession {
                                 provider.as_ref(),
                                 role,
                                 (&database, &schema_name),
+                                self.time_zone().as_deref().unwrap_or("UTC"),
                             ) {
                                 Ok(plan) => plan,
                                 Err(e) if e.code == ErrorCode::PermissionDenied => continue,
