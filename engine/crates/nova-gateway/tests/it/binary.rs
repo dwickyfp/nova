@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 use tonic::Code;
 use tonic::transport::Channel;
 
+mod dynamic_incremental_policy;
 mod merge_authorization;
 mod merge_recovery;
 
@@ -3159,7 +3160,13 @@ mod iceberg_stack {
         owner.handshake("owner", "owner-pw").await.unwrap();
         let mut operator = FlightSqlServiceClient::new(channel);
         operator.handshake("operator", "operator-pw").await.unwrap();
+        let (pg, connection) =
+            tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+                .await
+                .unwrap();
+        tokio::spawn(connection);
         dynamic_lifecycle(&mut owner, &mut operator, &source, &dynamic).await;
+        incremental_lifecycle(&mut owner, &pg, &stack, &source, &dynamic).await;
         query(&mut owner, &format!("CREATE TASK {name} SCHEDULE = EVERY 10 SECONDS AS BEGIN SELECT CAST(CASE WHEN CURRENT_USER() = 'owner' AND CURRENT_ROLE() = 'builder' THEN '1' ELSE 'wrong identity' END AS INT); SELECT 2; END")).await.unwrap();
         let listed = query(
             &mut operator,
@@ -3173,11 +3180,6 @@ mod iceberg_stack {
             .await
             .unwrap();
         let id = run[0].split('|').next_back().unwrap();
-        let (pg, connection) =
-            tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
-                .await
-                .unwrap();
-        tokio::spawn(connection);
         assert_eq!(await_run(&pg, id).await, ("succeeded".into(), None));
         assert_eq!(
             nova_code(&mut operator, &format!("ALTER TASK {name} SET RETRIES = 2")).await,
@@ -3518,6 +3520,151 @@ mod iceberg_stack {
             .await
             .unwrap();
         drop(gateway);
+    }
+
+    /// NSQL-DT-003 and NSQL-DT-005: strict incremental eligibility and full-result parity.
+    async fn incremental_lifecycle(
+        owner: &mut FlightSqlServiceClient<Channel>,
+        pg: &tokio_postgres::Client,
+        stack: &CatalogStack,
+        source: &str,
+        target: &str,
+    ) {
+        use arrow::array::AsArray;
+        use arrow::datatypes::Int64Type;
+        use nova_iceberg_write::actions::{RowPredicate, delete_cow, delete_mor};
+
+        let writer = Coordinator {
+            port: Arc::new(
+                RestCommitPort::connect(&stack.catalog_config(WRITER))
+                    .await
+                    .unwrap(),
+            ),
+            store: IntentStore::postgres(&stack.engine_db_config())
+                .await
+                .unwrap(),
+            profiles: StorageProfiles::new()
+                .with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None)),
+            profile: LAKE_WRITE.into(),
+        };
+        let (_, physical_source) = source.split_once('.').unwrap();
+        query(owner, &format!("CREATE TABLE {source} (amount BIGINT)"))
+            .await
+            .unwrap();
+        query(owner, &format!("INSERT INTO {source} VALUES (2),(12)"))
+            .await
+            .unwrap();
+        let invalid = format!(
+            "CREATE DYNAMIC TABLE {target} TARGET_LAG = DOWNSTREAM REFRESH_MODE = INCREMENTAL AS SELECT SUM(amount) AS value FROM {source}"
+        );
+        assert_eq!(nova_code(owner, &invalid).await, "NOVA_FEATURE_UNSUPPORTED");
+        let query_body = format!("SELECT amount * 2 AS value FROM {source} WHERE amount > 10");
+        let make = |mode: &str| {
+            format!(
+                "CREATE DYNAMIC TABLE {target} TARGET_LAG = DOWNSTREAM REFRESH_MODE = {mode} AS {query_body}"
+            )
+        };
+        let refresh = format!("ALTER DYNAMIC TABLE {target} REFRESH");
+        let read = format!("SELECT value FROM {target} ORDER BY value");
+        let receipt="SELECT r.run_id::text,r.state,r.refresh_mode,r.published_snapshot,r.source_snapshots,r.error_code,d.visible_snapshot
+            FROM nova_engine.engine_dynamic_refreshes r JOIN nova_engine.engine_objects o ON r.object_id=o.object_id
+            JOIN nova_engine.engine_dynamic_tables d ON d.object_id=o.object_id
+            WHERE o.database_name||'.'||o.schema_name||'.'||o.object_name=$1 AND o.dropped_at IS NULL
+            ORDER BY r.created_at DESC,r.run_id DESC LIMIT 1";
+
+        async fn finished(
+            pg: &tokio_postgres::Client,
+            receipt: &str,
+            target: &str,
+            previous: &str,
+        ) -> tokio_postgres::Row {
+            tokio::time::timeout(std::time::Duration::from_secs(40), async {
+                loop {
+                    if let Some(row) = pg.query_opt(receipt, &[&target]).await.unwrap()
+                        && row.get::<_, &str>(0) != previous
+                        && matches!(row.get::<_, &str>(1), "failed" | "succeeded")
+                    {
+                        break row;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                }
+            })
+            .await
+            .expect("refresh occurrence did not finish")
+        }
+
+        for mode in ["INCREMENTAL", "AUTO"] {
+            query(owner, &make(mode)).await.unwrap();
+            let first = finished(pg, receipt, target, "").await;
+            assert_eq!(
+                (first.get::<_, &str>(1), first.get::<_, &str>(2)),
+                ("succeeded", "full")
+            );
+            query(owner, &format!("INSERT INTO {source} VALUES (2),(11),(11)"))
+                .await
+                .unwrap();
+            query(owner, &refresh).await.unwrap();
+            let delta = finished(pg, receipt, target, first.get(0)).await;
+            assert_eq!(
+                (delta.get::<_, &str>(1), delta.get::<_, &str>(2)),
+                ("succeeded", "incremental")
+            );
+            let stamps: serde_json::Value = delta.get(4);
+            let id = stamps.as_object().unwrap().values().next().unwrap()["snapshot_id"]
+                .as_i64()
+                .unwrap();
+            let reference = format!(
+                "SELECT amount * 2 AS value FROM {source} AT (SNAPSHOT => {id}) WHERE amount > 10 ORDER BY value"
+            );
+            let expected = query(owner, &reference).await.unwrap();
+            assert_eq!(expected, ["22", "22", "24"]);
+            assert_eq!(query(owner, &read).await.unwrap(), expected);
+            let elevens: RowPredicate = Arc::new(|batch| {
+                let amounts = batch
+                    .column_by_name("amount")
+                    .unwrap()
+                    .as_primitive::<Int64Type>();
+                Ok(amounts
+                    .iter()
+                    .map(|amount| amount.map(|n| n == 11))
+                    .collect())
+            });
+            if mode == "INCREMENTAL" {
+                delete_cow(&writer, physical_source, elevens).await.unwrap();
+            } else {
+                delete_mor(&writer, physical_source, elevens).await.unwrap();
+            }
+            assert_eq!(
+                query(owner, &format!("{query_body} ORDER BY value"))
+                    .await
+                    .unwrap(),
+                ["24"]
+            );
+            query(owner, &refresh).await.unwrap();
+            let changed = finished(pg, receipt, target, delta.get(0)).await;
+            if mode == "INCREMENTAL" {
+                assert_eq!(changed.get::<_, &str>(1), "failed");
+                assert_eq!(changed.get::<_, &str>(5), "NOVA_FEATURE_UNSUPPORTED");
+                assert_eq!(changed.get::<_, Option<i64>>(3), None);
+                assert_eq!(changed.get::<_, i64>(6), delta.get::<_, i64>(3));
+                assert_eq!(query(owner, &read).await.unwrap(), expected);
+            } else {
+                assert_eq!(
+                    (changed.get::<_, &str>(1), changed.get::<_, &str>(2)),
+                    ("succeeded", "full")
+                );
+                assert_eq!(
+                    query(owner, &read).await.unwrap(),
+                    query(owner, &format!("{query_body} ORDER BY value"))
+                        .await
+                        .unwrap()
+                );
+            }
+            query(owner, &format!("DROP DYNAMIC TABLE {target}"))
+                .await
+                .unwrap();
+        }
+        query(owner, &format!("DROP TABLE {source}")).await.unwrap();
     }
 
     async fn task_graph(

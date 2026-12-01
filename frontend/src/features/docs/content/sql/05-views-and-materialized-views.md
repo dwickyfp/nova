@@ -143,3 +143,10 @@ Use `DESCRIBE DYNAMIC TABLE` to see the chosen refresh mode, the last refresh
 state and the published snapshot. An operator can request a refresh with
 `ALTER DYNAMIC TABLE … REFRESH`. Suspending the schedule keeps the published
 snapshot available to authorized readers.
+
+For a projection or filter over a single source table, incremental refresh can
+process newly appended rows. The first refresh reads the full source. If an
+upstream delete or policy change requires the query to run again in full,
+`AUTO` permits that full refresh. With an explicit `INCREMENTAL` request,
+the refresh fails and the previous snapshot remains available to readers whose
+access still matches.

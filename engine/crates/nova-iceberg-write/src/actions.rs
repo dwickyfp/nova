@@ -43,7 +43,7 @@ use roaring::RoaringTreemap;
 use crate::changes::ChangeSet;
 use crate::dv::{self, DvInput};
 use crate::files::{self, err};
-use crate::producer::{Change, LiveEntry, SpecFile, delete_key, live_files};
+use crate::producer::{Change, LiveEntry, LiveFiles, SpecFile, delete_key, live_files};
 use crate::row_level::{self, RowLevelMode, RowLevelOp};
 use crate::txn::{Begun, CommitReport, Coordinator, Txn};
 
@@ -205,11 +205,10 @@ pub async fn insert_overwrite(
         None,
     )
     .await?;
-    overwrite(
+    write_refresh_batches(
         c,
         &mut txn,
-        data,
-        deletes,
+        Some(LiveFiles { data, deletes }),
         stream::iter(batches.into_iter().map(Ok)),
         None,
     )
@@ -251,6 +250,23 @@ pub async fn refresh_overwrite(
     occurrence: uuid::Uuid,
     batches: impl Stream<Item = Result<RecordBatch>> + Send,
 ) -> Result<CommitReport> {
+    refresh_write(c, table, base, occurrence, batches, RefreshWrite::Overwrite).await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RefreshWrite {
+    Overwrite,
+    Append,
+}
+
+pub async fn refresh_write(
+    c: &Coordinator,
+    table: &str,
+    base: crate::producer::RefreshBase,
+    occurrence: uuid::Uuid,
+    batches: impl Stream<Item = Result<RecordBatch>> + Send,
+    mode: RefreshWrite,
+) -> Result<CommitReport> {
     let key = refresh_key(&base.table_uuid, occurrence);
     let mut txn = match c.begin_idempotent(table, "dynamic-refresh", &key).await? {
         Begun::New(txn) => txn,
@@ -264,27 +280,37 @@ pub async fn refresh_overwrite(
             .await?;
         return Err(err("the refresh target changed before publication"));
     }
-    let live = live_files(&txn.base).await;
-    let live = or_abort(c, &mut txn, live).await?;
-    let supported = row_level::check(
-        txn.base.metadata(),
-        RowLevelMode::CopyOnWrite,
-        &live.deletes,
-    );
-    or_abort(c, &mut txn, supported).await?;
-    overwrite(c, &mut txn, live.data, live.deletes, batches, Some(base)).await
+    let removed = if mode == RefreshWrite::Overwrite {
+        let live = live_files(&txn.base).await;
+        let live = or_abort(c, &mut txn, live).await?;
+        let supported = row_level::check(
+            txn.base.metadata(),
+            RowLevelMode::CopyOnWrite,
+            &live.deletes,
+        );
+        or_abort(c, &mut txn, supported).await?;
+        Some(live)
+    } else {
+        None
+    };
+    write_refresh_batches(c, &mut txn, removed, batches, Some(base)).await
 }
 
-async fn overwrite(
+async fn write_refresh_batches(
     c: &Coordinator,
     txn: &mut Txn,
-    data: Vec<LiveEntry>,
-    deletes: Vec<LiveEntry>,
+    removed: Option<LiveFiles>,
     batches: impl Stream<Item = Result<RecordBatch>> + Send,
     write_base: Option<crate::producer::WriteBase>,
 ) -> Result<CommitReport> {
-    let mut change = base_change(txn, Operation::Overwrite);
+    let operation = if removed.is_some() {
+        Operation::Overwrite
+    } else {
+        Operation::Append
+    };
+    let mut change = base_change(txn, operation);
     change.write_base = write_base;
+    let LiveFiles { data, deletes } = removed.unwrap_or_default();
     let written = async {
         let mut events = ChangeSet::for_table(txn.base.metadata())?;
         if let Some(events) = &mut events {

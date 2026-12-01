@@ -522,6 +522,43 @@ fn range(md: &TableMetadata, from: Option<i64>, to: i64) -> Result<Vec<Arc<Snaps
     Ok(chain)
 }
 
+/// Returns the source files that can be scanned as an append-only delta.
+/// None means the retained history or manifests do not establish this proof.
+pub async fn appended_data_files(
+    table: &Table,
+    from: Option<i64>,
+    to: i64,
+) -> Result<Option<Vec<String>>> {
+    let md = table.metadata();
+    let Ok(history) = range(md, from, to) else {
+        return Ok(None);
+    };
+    if history
+        .iter()
+        .any(|s| s.summary().operation != Operation::Append)
+    {
+        return Ok(None);
+    }
+    let before =
+        crate::producer::live_files_at(table, from.and_then(|id| md.snapshot_by_id(id))).await?;
+    let after = crate::producer::live_files_at(table, md.snapshot_by_id(to)).await?;
+    if !before.deletes.is_empty() || !after.deletes.is_empty() {
+        return Ok(None);
+    }
+    let mut files = BTreeMap::new();
+    for entry in &after.data {
+        if files.insert(entry.file.file_path(), entry).is_some() {
+            return Ok(None);
+        }
+    }
+    for entry in &before.data {
+        if files.remove(entry.file.file_path()) != Some(entry) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(files.into_keys().map(str::to_owned).collect()))
+}
+
 /// How many snapshots of `main` follow `from` (exclusive; `None` for the
 /// table's start). Fails with [`STREAM_STALE`] when the history after
 /// `from` is no longer retained, and with [`BROKEN_SOURCE`] when `from` is
