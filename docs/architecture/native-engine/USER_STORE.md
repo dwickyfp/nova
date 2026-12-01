@@ -1,0 +1,140 @@
+# Nova user store (ADR-003 D3.1, D3.2)
+
+Status: prepared for the Nova engine. Product sign-in still authenticates
+against StarRocks until the W5 cutover; nothing in the product path calls the
+store yet.
+
+## What it holds
+
+Migration `backend/metadata_migrations/0065_nova_users.sql`, in
+`nova_control.nova_meta`:
+
+| Table | Holds |
+|---|---|
+| `nova_users` | User name, Argon2id password hash, `must_change_password`, `locked`, `failed_sign_ins`, the default role, a revision, and who changed the row and when |
+| `nova_user_roles` | One row per user and role, with who granted it and when |
+
+Role names are stored folded to lowercase, as Nova names roles (ADR-002 Q1,
+`fold_role`). `all`, `none`, `default`, empty names, names with a comma and
+the user `root` are refused. At commit, a user's default role must be one of
+their roles (a deferred constraint trigger).
+
+A user without a password cannot sign in until an administrator sets one.
+That is the state for users carried over from StarRocks, whose password hashes
+cannot be reused (D3.6).
+
+## Password hashing
+
+`backend/app/modules/auth/passwords.py`, using argon2-cffi 25.1:
+
+- Argon2id with RFC 9106's second recommended parameter set: 64 MiB, three
+  passes, four lanes, a 16-byte salt and a 32-byte hash.
+- The stored value is the PHC string (`$argon2id$v=19$m=65536,t=3,p=4$…`), so
+  each row records its own parameters. When the parameters are raised, a
+  successful sign-in replaces an older hash with a new one of the same
+  password.
+- New passwords have 8 to 1,024 characters (NIST SP 800-63B's minimum). The
+  upper bound limits the work one unauthenticated request can cause.
+- Measured cost: about 70 ms to hash or verify on an Apple M-series core.
+  `test_the_parameters_cost_what_the_store_relies_on` measures it on each run
+  and requires 5 ms to 2 s.
+- An unknown user, or one without a password, is verified against a
+  placeholder hash, so it costs the same time as a wrong password.
+
+## Who can do what
+
+Only the web login (`nova_meta_web`) has grants. Forced row security and the
+0065 triggers decide what each actor may do.
+
+| Actor | May |
+|---|---|
+| Administrator (active role `ACCOUNTADMIN`, `SECURITYADMIN`, `user_admin` or `security_admin`, compared folded) | Create and remove users, set passwords, lock and unlock, set the default role, grant and revoke roles, read every user's state |
+| The user themself | Read their own state and roles; replace their own password after confirming the current one, which ends a forced change |
+| Sign-in (SERVICE actor `nova-sign-in`) | Call `user_sign_in_credential` and `user_sign_in_recorded`; nothing else |
+
+No login can select `password_hash`: the column can be written, never read.
+Sign-in reads it only through `nova_meta.user_sign_in_credential`, a fixed
+SECURITY DEFINER function. It answers the sign-in actor, or a user asking
+about their own row. Every change names the revision it read, so a
+concurrent change is a conflict (409), never a silent overwrite.
+
+ACCOUNTADMIN protections:
+
+- Only an `ACCOUNTADMIN` actor may grant or revoke `accountadmin`, or change,
+  lock, reset or remove a user who holds it.
+- The last usable holder (unlocked, with a password) can never be locked,
+  removed or demoted. Removals take one advisory lock and recheck, so two
+  concurrent demotions leave one holder.
+- Failed sign-ins never lock the last usable holder out.
+
+## Sign-in
+
+`backend/app/modules/auth/user_store.py`:
+
+1. `NovaSignIn.authenticate` reads the credential in a short read-only
+   transaction as the sign-in actor.
+2. It verifies the password outside any transaction, in a worker thread.
+3. It records the outcome with `user_sign_in_recorded`, against the revision
+   it verified:
+   - A success clears the failure count and stores any rehash.
+   - A failure counts. The tenth in a row locks the user until an
+     administrator unlocks them.
+   - A row that changed in between makes the attempt `stale`, and it is
+     refused.
+4. Every attempt writes one `authentication` audit event: `SIGN_IN` with
+   `SUCCESS` or `REFUSED`, and as the reason `refused`, `locked`, `stale` or
+   `unknown`. Every failure raises the same `SignInRefused`.
+5. The result is a `StoredUser`: the name, the stored roles, the default role
+   and whether a password change is required.
+
+`StoredUser.identity` opens the session identity with exactly one active role:
+the default role, or another assigned role the user asks for, folded. A role
+the user does not hold is refused. `open_user_session` opens the gateway
+session for that identity through `open_nova_session`, the one place that
+signs identity assertions (see `IDENTITY_ASSERTION.md`). It refuses a
+different principal, a role outside the stored roles and a user who must
+change their password, before anything is signed.
+
+## Audit
+
+Row changes write `metadata` audit events in the same transaction:
+
+- `CREATE_USER`, `ALTER_USER`, `DROP_USER`, `GRANT_ROLE` and `REVOKE_ROLE`;
+- `SIGN_IN_STATE` for the sign-in bookkeeping.
+
+An `ALTER_USER` event lists which facts changed (`password`, `locked`,
+`unlocked`, `default_role`, …). No event records a password or a hash.
+
+## Reversal
+
+`backend/metadata_migrations/rollback/0065_nova_users.sql` drops everything
+0065 creates. The migrator applies it with `--revert 65` in maintenance (see
+`docs/architecture/production-refactor/PG_MIGRATIONS.md`). The audit history
+stays.
+
+## Tests
+
+- `backend/tests/integration/test_metadata_nova_users.py`, on PG17 in CI's
+  metadata job, covers:
+  - grants and row security;
+  - sign-in, the stored roles and role folding;
+  - the assertion claims;
+  - lockout and unlock, rehash and stale attempts;
+  - ACCOUNTADMIN protections, including concurrent demotion;
+  - audit with no hash in it;
+  - other workloads refused;
+  - revert and reapply.
+- `backend/tests/unit/test_nova_user_store.py` covers the hashing policy and
+  its measured cost, identity and assertion refusals, and the sign-in flow's
+  transactions and audit.
+
+## Open until cutover
+
+- Product sign-in, the Redis session and the MySQL proxy keep authenticating
+  against StarRocks until W5.
+- The proxy login gets its own grants to the sign-in functions when it moves
+  (D3.4).
+- Importing StarRocks users with their role assignments and default roles,
+  each marked for a forced reset (D3.6), is a cutover task.
+- A role revoked after sign-in stays on open sessions until the session's
+  security context version changes, as it does today.

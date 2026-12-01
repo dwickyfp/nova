@@ -201,6 +201,11 @@ selects `NovaEngine`: the W2 end-to-end test
 (`backend/tests/integration/test_nova_gateway_e2e.py`) sets it inside the
 test and runs Studio's and Dataviz's query path against the `nova-gateway`
 binary.
+A password sign-in against the Nova user store reaches the same signer:
+`open_user_session` (`backend/app/modules/auth/user_store.py`) checks the
+signed-in user, the active role folded and among their stored roles, and no
+forced password change, then calls `open_nova_session`
+([USER_STORE.md](USER_STORE.md)).
 
 ## Tests both sides run
 
