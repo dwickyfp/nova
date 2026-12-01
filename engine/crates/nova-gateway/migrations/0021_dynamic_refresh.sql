@@ -10,6 +10,7 @@ CREATE TABLE nova_engine.engine_dynamic_tables (
     service_purpose text CHECK (service_purpose <> ''),
     definition text NOT NULL CHECK (definition <> ''),
     output_columns jsonb NOT NULL CHECK (jsonb_typeof(output_columns)='array'),
+    target_template jsonb NOT NULL CHECK (jsonb_typeof(target_template)='object'),
     lifecycle text NOT NULL CHECK (lifecycle IN ('provisioning','active','reconciling','dropping')),
     target_uuid uuid UNIQUE,
     target_lag_seconds bigint CHECK (target_lag_seconds>0),

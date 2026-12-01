@@ -1350,6 +1350,7 @@ async fn check_refresh_publication(stack: CatalogStack, schema: String) {
         service_purpose: None,
         query: "SELECT id FROM lake.sales.events".into(),
         columns: serde_json::json!([{"name":"id","type":"BIGINT"}]),
+        target_template: serde_json::json!({}),
         sources: [(source_name, source.id.clone())].into(),
         lag_seconds: Some(60),
         requested_mode: "auto".into(),
@@ -1367,9 +1368,50 @@ async fn check_refresh_publication(stack: CatalogStack, schema: String) {
             .await
             .is_err()
     );
-    app.attach_dynamic_target(&dt, &base.table_uuid)
+    assert_eq!(
+        app.next_provision("lake").await.unwrap().as_deref(),
+        Some(dt.id.as_str())
+    );
+    assert!(
+        app.provision_target(&dt, |_| async {
+            Err(nova_sql::error::NovaError::new(
+                ErrorCode::StorageUnavailable,
+                "catalog unavailable",
+            ))
+        })
         .await
-        .unwrap();
+        .is_err()
+    );
+    assert_eq!(
+        app.drop_object(&source.id, source.revision, true, None)
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::DependentObjects
+    );
+    let target_uuid = base.table_uuid.clone();
+    app.provision_target(&dt, |template| async move {
+        assert!(template.is_object());
+        Ok(target_uuid)
+    })
+    .await
+    .unwrap();
+    app.provision_target(&dt, |_| async {
+        panic!("a verified target must not be created again")
+    })
+    .await
+    .unwrap();
+    let queued = format!(
+        "SELECT count(*) FROM {schema}.engine_dynamic_refreshes WHERE object_id=$1::text::uuid AND reason='create'"
+    );
+    assert_eq!(
+        admin
+            .query_one(&queued, &[&dt.id])
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+        1
+    );
     let run_id = app
         .request_refresh(&dt, None, "create", "v1")
         .await
@@ -1463,6 +1505,7 @@ async fn check_downstream_refresh(stack: CatalogStack, schema: String) {
             service_purpose: None,
             query: format!("SELECT id FROM {}", source.name),
             columns: serde_json::json!([{"name":"id","type":"BIGINT"}]),
+            target_template: serde_json::json!({}),
             sources: [(source.name.to_string(), source.id.clone())].into(),
             lag_seconds: lag,
             requested_mode: "full".into(),
@@ -1481,7 +1524,7 @@ async fn check_downstream_refresh(stack: CatalogStack, schema: String) {
         .unwrap();
     for object in [&parent, &child] {
         catalog
-            .attach_dynamic_target(object, &uuid::Uuid::new_v4().to_string())
+            .provision_target(object, |_| async { Ok(uuid::Uuid::new_v4().to_string()) })
             .await
             .unwrap();
     }

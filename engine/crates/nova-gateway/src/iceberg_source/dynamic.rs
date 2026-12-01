@@ -3,6 +3,13 @@ use crate::dynamic_refresh::unverifiable;
 use nova_iceberg_write::producer::DYNAMIC_OBJECT;
 use nova_sql::plan::materialized::{PublishedTable, SourceAccess};
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct TargetTemplate {
+    schema: iceberg::spec::Schema,
+    partition_spec: Option<iceberg::spec::UnboundPartitionSpec>,
+    properties: HashMap<String, String>,
+}
+
 impl IcebergSource {
     pub(super) async fn published(
         &self,
@@ -19,7 +26,7 @@ impl IcebergSource {
             .filter(|o| o.kind == Kind::DynamicTable && o.id == id)
             .ok_or_else(unverifiable)?;
         let uuid = loaded.metadata().uuid().to_string();
-        let (snapshot, mut pending) = catalog.publication(&target.id, &uuid, None).await?;
+        let (snapshot, direct) = catalog.publication(&target.id, &uuid, None).await?;
         let location = loaded.metadata_location().ok_or_else(unverifiable)?;
         let pinned = self
             .bind_at(
@@ -37,9 +44,27 @@ impl IcebergSource {
         }
         let mut sources = vec![];
         let mut seen = BTreeSet::new();
-        while let Some(stamp) = pending.pop() {
+        enum Visit {
+            Source(crate::dynamic_refresh::SourceSnapshot),
+            Leave(String),
+        }
+        let mut pending: Vec<_> = direct.into_iter().map(Visit::Source).collect();
+        let mut ancestors = BTreeSet::from([target.id.clone()]);
+        while let Some(visit) = pending.pop() {
+            let stamp = match visit {
+                Visit::Leave(id) => {
+                    ancestors.remove(&id);
+                    continue;
+                }
+                Visit::Source(stamp) => stamp,
+            };
+            if ancestors.contains(&stamp.object_id) {
+                return Err(unverifiable());
+            }
             if !seen.insert((
                 stamp.object_id.clone(),
+                stamp.table_uuid.clone(),
+                stamp.schema_id,
                 stamp.snapshot_id,
                 stamp.policy_digest.clone(),
             )) {
@@ -69,7 +94,9 @@ impl IcebergSource {
                     let (_, dependencies) = catalog
                         .publication(&object.id, &stamp.table_uuid, Some(nested))
                         .await?;
-                    pending.extend(dependencies);
+                    ancestors.insert(object.id.clone());
+                    pending.push(Visit::Leave(object.id.clone()));
+                    pending.extend(dependencies.into_iter().map(Visit::Source));
                 }
                 Kind::Table
                     if object.table_uuid.as_deref() == Some(stamp.table_uuid.as_str())
@@ -173,9 +200,14 @@ impl IcebergDdl {
         }
         let (sources, expected) = self.refresh_bindings(&new.sources).await?;
         crate::dynamic_refresh::prepare(session, &new.query, &expected).await?;
-        let mut physical = creation(writer, &ident, ident.name(), &new.table)?;
+        let physical = creation(writer, &ident, ident.name(), &new.table)?;
         let columns=serde_json::Value::Array(new.table.columns.iter().map(|c|serde_json::json!({"name":c.name,"type":c.data_type.to_string(),"nullable":c.nullable})).collect());
-        let initialize = new.initialize.clone();
+        let target_template = serde_json::to_value(TargetTemplate {
+            schema: physical.schema,
+            partition_spec: physical.partition_spec,
+            properties: physical.properties,
+        })
+        .map_err(|_| unverifiable())?;
         let object = writer
             .objects
             .create(&NewObject {
@@ -186,6 +218,7 @@ impl IcebergDdl {
                     service_purpose: new.purpose,
                     query: new.query,
                     columns,
+                    target_template,
                     sources,
                     lag_seconds: new.lag,
                     requested_mode: new.mode,
@@ -198,41 +231,62 @@ impl IcebergDdl {
                 created_at: None,
             })
             .await?;
-        physical.location = Some(format!(
-            "{}/{}/dynamic-{}",
-            writer.lake_root.trim_end_matches('/'),
-            ident.namespace().join("/"),
-            object.id
-        ));
-        physical
-            .properties
-            .insert(DYNAMIC_OBJECT.into(), object.id.clone());
-        let loaded = match writer
-            .catalog
-            .create_table(ident.namespace(), physical)
-            .await
-        {
-            Ok(t) => t,
-            Err(_) => writer
-                .catalog
-                .load_table(&ident)
-                .await
-                .map_err(|_| unavailable("verify the reserved dynamic table"))?,
-        };
-        if loaded.metadata().properties().get(DYNAMIC_OBJECT) != Some(&object.id) {
-            return Err(unverifiable());
-        }
+        self.provision_dynamic(&object).await
+    }
+
+    pub(crate) async fn provision_dynamic(&self, object: &nova_objects::Object) -> NovaResult<()> {
+        let name = &object.name;
+        let (writer, ident) = self.writer(&TableReference::full(
+            name.database.clone(),
+            name.schema.clone(),
+            name.name.clone(),
+        ))?;
         writer
             .objects
-            .attach_dynamic_target(&object, &loaded.metadata().uuid().to_string())
+            .provision_target(object, |template| async {
+                let template: TargetTemplate =
+                    serde_json::from_value(template).map_err(|_| unverifiable())?;
+                let catalog = &writer.catalog;
+                let lookup = async {
+                    let loaded = match catalog.load_table(&ident).await {
+                        Ok(loaded) => loaded,
+                        Err(e) if e.kind() == ErrorKind::TableNotFound => {
+                            let mut properties = template.properties;
+                            properties.insert(DYNAMIC_OBJECT.into(), object.id.clone());
+                            let physical = TableCreation::builder()
+                                .name(ident.name().to_owned())
+                                .location(format!(
+                                    "{}/{}/dynamic-{}",
+                                    writer.lake_root.trim_end_matches('/'),
+                                    ident.namespace().join("/"),
+                                    object.id
+                                ))
+                                .schema(template.schema)
+                                .partition_spec_opt(template.partition_spec)
+                                .properties(properties)
+                                .build();
+                            match catalog.create_table(ident.namespace(), physical).await {
+                                Ok(loaded) => loaded,
+                                Err(_) => catalog.load_table(&ident).await.map_err(|_| {
+                                    unavailable("verify the reserved dynamic table")
+                                })?,
+                            }
+                        }
+                        Err(_) => return Err(unavailable("load the reserved dynamic table")),
+                    };
+                    if loaded.metadata().properties().get(DYNAMIC_OBJECT) != Some(&object.id) {
+                        return Err(unverifiable());
+                    }
+                    Ok(loaded.metadata().uuid().to_string())
+                };
+                tokio::time::timeout(std::time::Duration::from_secs(10), lookup)
+                    .await
+                    .map_err(|_| unavailable("verify the reserved dynamic table"))?
+            })
             .await?;
-        writer.grant_on_create(&object.id, Some(&new.role)).await;
-        if initialize == "on_create" {
-            writer
-                .objects
-                .request_refresh(&object, None, "create", &session.refresh_context()?.2)
-                .await?;
-        }
+        writer
+            .grant_on_create(&object.id, object.owner_role.as_deref())
+            .await;
         Ok(())
     }
 

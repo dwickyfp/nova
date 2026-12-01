@@ -1575,6 +1575,17 @@ impl TableDdl for IcebergDdl {
         definition: &NewTable,
     ) -> NovaResult<Created> {
         let (writer, ident) = self.writer(table)?;
+        if writer
+            .objects
+            .get(&object_name(table))
+            .await?
+            .is_some_and(|o| o.kind != Kind::Table)
+        {
+            return Err(NovaError::new(
+                ErrorCode::ObjectExists,
+                format!("{table} is reserved by another object"),
+            ));
+        }
         let creation = creation(writer, &ident, ident.name(), definition)?;
         match writer
             .catalog
@@ -1597,7 +1608,7 @@ impl TableDdl for IcebergDdl {
                     // the catalog no longer has: retire it and record again.
                     Err(e) if e.code == ErrorCode::ObjectExists => {
                         match writer.objects.get(&new.name).await {
-                            Ok(Some(stale)) => match writer
+                            Ok(Some(stale)) if stale.kind == Kind::Table => match writer
                                 .objects
                                 .drop_object(&stale.id, stale.revision, false, None)
                                 .await
@@ -1605,6 +1616,7 @@ impl TableDdl for IcebergDdl {
                                 Ok(_) => writer.objects.create(&new).await,
                                 Err(e) => Err(e),
                             },
+                            Ok(Some(_)) => Err(e),
                             Ok(None) => writer.objects.create(&new).await,
                             Err(e) => Err(e),
                         }

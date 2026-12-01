@@ -240,29 +240,32 @@ pub(crate) fn apply_noting(
             return Ok(Transformed::yes(node.recompute_schema()?));
         };
         // An information_schema view holds only the role's own rows.
-        if let Ok(p) = datafusion::datasource::source_as_provider(&scan.source)
-            && super::discovery::Information::is(p.as_ref())
+        let source = datafusion::datasource::source_as_provider(&scan.source).ok();
+        if source
+            .as_ref()
+            .is_some_and(|p| super::discovery::Information::is(p.as_ref()))
         {
             return Ok(Transformed::no(node));
         }
         let resolved = scan.table_name.clone().resolve(current.0, current.1);
         let table = TableReference::full(resolved.catalog, resolved.schema, resolved.table);
-        let source = datafusion::datasource::source_as_provider(&scan.source)?;
-        let authorized: Result<_> =
-            if let Some(published) = source.downcast_ref::<super::materialized::PublishedTable>() {
-                provider
-                    .dynamic_table_policy(&table, role)
-                    .and_then(|policy| {
-                        let inner = published.authorize(provider, role, zone)?;
-                        let mut scan = scan.clone();
-                        scan.source = datafusion::datasource::provider_as_source(inner);
-                        Ok((LogicalPlan::TableScan(scan), policy, true))
-                    })
-            } else {
-                provider
-                    .table_policy(&table, role)
-                    .map(|policy| (node, policy, false))
-            };
+        let authorized: Result<_> = if let Some(published) = source
+            .as_ref()
+            .and_then(|p| p.downcast_ref::<super::materialized::PublishedTable>())
+        {
+            provider
+                .dynamic_table_policy(&table, role)
+                .and_then(|policy| {
+                    let inner = published.authorize(provider, role, zone)?;
+                    let mut scan = scan.clone();
+                    scan.source = datafusion::datasource::provider_as_source(inner);
+                    Ok((LogicalPlan::TableScan(scan), policy, true))
+                })
+        } else {
+            provider
+                .table_policy(&table, role)
+                .map(|policy| (node, policy, false))
+        };
         let (node, policy, changed) = match authorized {
             Ok(p) => p,
             Err(e) => {

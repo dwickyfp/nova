@@ -1211,6 +1211,7 @@ impl ObjectCatalog {
         metadata_location: Option<&str>,
         new: &NewObject,
     ) -> Result<(Object, Object)> {
+        let namespace = self.schema.clone();
         let objects = self.objects();
         let dependencies = self.dependencies();
         self.serializable(|tx| {
@@ -1218,6 +1219,7 @@ impl ObjectCatalog {
             let id = id.to_string();
             let location = metadata_location.map(str::to_string);
             let new = new.clone();
+            let namespace = namespace.clone();
             Box::pin(async move {
                 let NewKind::Table { table_uuid } = &new.kind else {
                     return Err(NovaError::new(ErrorCode::Internal, "not a table"));
@@ -1229,6 +1231,7 @@ impl ObjectCatalog {
                 {
                     return Err(conflict());
                 }
+                dynamic::reject_live_readers(tx, &namespace, &id).await?;
                 let readers: Vec<String> = tx
                     .query(
                         &format!(
@@ -1421,16 +1424,23 @@ impl ObjectCatalog {
         cascade: bool,
         metadata_location: Option<&str>,
     ) -> Result<Vec<Object>> {
+        let namespace = self.schema.clone();
         let objects = self.objects();
         let dependencies = self.dependencies();
         self.serializable(|tx| {
             let (objects, dependencies) = (objects.clone(), dependencies.clone());
             let id = id.to_string();
             let metadata_location = metadata_location.map(str::to_string);
+            let namespace = namespace.clone();
             Box::pin(async move {
                 let current = locked_live(tx, &objects, &id).await?;
                 if current.revision != revision {
                     return Err(conflict());
+                }
+                dynamic::reject_live_readers(tx, &namespace, &id).await?;
+                if current.kind == Kind::DynamicTable {
+                    let dropping=format!("SELECT 1 FROM {namespace}.engine_dynamic_tables WHERE object_id=$1::text::uuid AND lifecycle='dropping'");
+                    if tx.query_opt(&dropping,&[&id]).await.map_err(pg)?.is_none(){return Err(conflict());}
                 }
                 // Every live view that reads the object, directly or not,
                 // locked so a concurrent change to one of them conflicts.
@@ -1512,6 +1522,7 @@ impl ObjectCatalog {
         cascade: bool,
         locations: &std::collections::HashMap<String, Option<String>>,
     ) -> Result<Vec<Object>> {
+        let namespace = self.schema.clone();
         let objects = self.objects();
         let dependencies = self.dependencies();
         self.serializable(|tx| {
@@ -1519,6 +1530,7 @@ impl ObjectCatalog {
             let (database, schema) = (database.to_string(), schema.to_string());
             let record = record.map(|(id, r)| (id.to_string(), r));
             let locations = locations.clone();
+            let namespace = namespace.clone();
             Box::pin(async move {
                 if let Some((id, revision)) = &record {
                     let current = locked_live(tx, &objects, id).await?;
@@ -1560,6 +1572,10 @@ impl ObjectCatalog {
                 }
                 let mut dropped = Vec::with_capacity(held.len() + 1);
                 for o in &held {
+                    if o.kind==Kind::DynamicTable {
+                        return Err(NovaError::new(ErrorCode::DependentObjects,format!("drop dynamic table {} before dropping its schema",o.name)));
+                    }
+                    dynamic::reject_live_readers(tx, &namespace, &o.id).await?;
                     let location = match o.kind {
                         Kind::Table => match locations.get(&o.id) {
                             Some(l) => l.clone(),

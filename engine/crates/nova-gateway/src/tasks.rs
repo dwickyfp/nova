@@ -102,6 +102,12 @@ impl Runner {
         ddl: &Arc<crate::iceberg_source::IcebergDdl>,
         active: &mut JoinSet<()>,
     ) -> Result<()> {
+        if let Some(id) = store.next_provision(database).await?
+            && let Some(object) = store.by_id(&id).await?
+            && let Err(error) = ddl.provision_dynamic(&object).await
+        {
+            log::warn!("dynamic table provisioning: {}", error.code);
+        }
         store.schedule_refreshes(database).await?;
         for run in store.uncertain_refreshes(database, 4).await? {
             if let Err(e) = ddl.reconcile_dynamic(store, &run).await {

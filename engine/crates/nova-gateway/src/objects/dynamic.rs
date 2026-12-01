@@ -10,11 +10,30 @@ pub struct Definition {
     pub service_purpose: Option<String>,
     pub query: String,
     pub columns: serde_json::Value,
+    pub target_template: serde_json::Value,
     pub sources: std::collections::BTreeMap<String, String>,
     pub lag_seconds: Option<i64>,
     pub requested_mode: String,
     pub chosen_mode: String,
     pub initialize: String,
+}
+
+pub(super) async fn reject_live_readers(
+    tx: &Transaction<'_>,
+    schema: &str,
+    source: &str,
+) -> Result<()> {
+    let sql=format!("SELECT o.database_name,o.schema_name,o.object_name FROM {schema}.engine_dynamic_sources dep
+        JOIN {schema}.engine_objects o ON o.object_id=dep.object_id WHERE dep.source_id=$1::text::uuid AND o.dropped_at IS NULL
+        ORDER BY o.database_name,o.schema_name,o.object_name LIMIT 1");
+    if let Some(row) = tx.query_opt(&sql, &[&source]).await.map_err(pg)? {
+        let name = ObjectName::new(row.get(0), row.get(1), row.get(2));
+        return Err(NovaError::new(
+            ErrorCode::DependentObjects,
+            format!("dynamic table {name} still reads this source"),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) async fn reserve_definition(
@@ -25,8 +44,8 @@ pub(super) async fn reserve_definition(
 ) -> Result<()> {
     let insert=format!("INSERT INTO {schema}.engine_dynamic_tables
         (object_id,creator,run_role,service_purpose,definition,output_columns,lifecycle,target_lag_seconds,
-         requested_mode,chosen_mode,initialize)
-        VALUES ($1::text::uuid,$2,$3,$4,$5,$6,'provisioning',$7,$8,$9,$10)");
+         requested_mode,chosen_mode,initialize,target_template)
+        VALUES ($1::text::uuid,$2,$3,$4,$5,$6,'provisioning',$7,$8,$9,$10,$11)");
     tx.execute(
         &insert,
         &[
@@ -40,12 +59,14 @@ pub(super) async fn reserve_definition(
             &definition.requested_mode,
             &definition.chosen_mode,
             &definition.initialize,
+            &definition.target_template,
         ],
     )
     .await
     .map_err(pg)?;
     for (written, source) in &definition.sources {
-        let sql=format!("WITH bound AS (SELECT object_id FROM {schema}.engine_objects WHERE object_id=$3::text::uuid AND kind IN ('table','dynamic_table') AND dropped_at IS NULL FOR SHARE)
+        let sql=format!("WITH bound AS (SELECT object_id FROM {schema}.engine_objects WHERE object_id=$3::text::uuid AND dropped_at IS NULL AND (kind='table' OR (kind='dynamic_table' AND NOT EXISTS
+            (SELECT 1 FROM {schema}.engine_dynamic_tables d WHERE d.object_id=$3::text::uuid AND d.lifecycle='dropping'))) FOR SHARE)
             INSERT INTO {schema}.engine_dynamic_sources(object_id,written_name,source_id) SELECT $1::text::uuid,$2,bound.object_id FROM bound");
         if tx
             .execute(&sql, &[&id, &written, &source])
@@ -202,23 +223,66 @@ impl ObjectCatalog {
         Ok((row.get(0), records.into_values().collect()))
     }
 
-    /// Called after the catalog returns the target with this reservation's
-    /// marker. Reconciliation may attach the same verified UUID again.
-    pub async fn attach_dynamic_target(&self, object: &Object, target: &str) -> Result<()> {
-        let sql=format!("UPDATE {definitions} d SET target_uuid=$2::text::uuid,next_check_at=CASE WHEN target_lag_seconds IS NOT NULL THEN clock_timestamp()+least(target_lag_seconds,60)*interval '1 second' END FROM {objects} o
-            WHERE d.object_id=$1::text::uuid AND o.object_id=d.object_id AND o.revision=$3 AND o.dropped_at IS NULL
-              AND d.lifecycle='provisioning' AND (d.target_uuid IS NULL OR d.target_uuid=$2::text::uuid)",
-            definitions=self.dynamic_tables(),objects=self.objects());
+    /// Claim one abandoned reservation for another provisioning attempt. An
+    /// unavailable catalog delays only this object's next turn.
+    pub async fn next_provision(&self, database: &str) -> Result<Option<String>> {
+        let definitions = self.dynamic_tables();
+        let objects = self.objects();
+        let sql = format!("WITH due AS (
+            SELECT d.object_id FROM {definitions} d JOIN {objects} o USING(object_id)
+            WHERE o.database_name=$1 AND o.dropped_at IS NULL AND d.lifecycle='provisioning'
+              AND d.target_uuid IS NULL AND COALESCE(d.next_check_at,o.created_at)<=clock_timestamp()
+            ORDER BY COALESCE(d.next_check_at,o.created_at),d.object_id LIMIT 1 FOR UPDATE OF d SKIP LOCKED)
+            UPDATE {definitions} d SET next_check_at=clock_timestamp()+interval '30 seconds'
+            FROM due WHERE d.object_id=due.object_id RETURNING d.object_id::text");
         let client = self.client.lock().await;
-        if client
-            .execute(&sql, &[&object.id, &target, &object.revision])
+        Ok(client
+            .query_opt(&sql, &[&database])
             .await
             .map_err(pg)?
-            != 1
-        {
+            .map(|r| r.get(0)))
+    }
+
+    /// Serialize creation against competing gateways and DROP. A lost catalog
+    /// response leaves the reservation for verification under the same marker.
+    pub async fn provision_target<F, Fut>(&self, object: &Object, verify: F) -> Result<()>
+    where
+        F: FnOnce(serde_json::Value) -> Fut,
+        Fut: std::future::Future<Output = Result<String>>,
+    {
+        let definitions = self.dynamic_tables();
+        let runs = self.refreshes();
+        let mut client = self.client.lock().await;
+        let tx = client.transaction().await.map_err(pg)?;
+        let live = locked_live(&tx, &self.objects(), &object.id).await?;
+        if live.revision != object.revision || live.kind != Kind::DynamicTable {
             return Err(conflict());
         }
-        Ok(())
+        let sql = format!(
+            "SELECT target_uuid::text, target_template, initialize FROM {definitions} WHERE object_id=$1::text::uuid AND lifecycle IN ('provisioning','active') FOR UPDATE"
+        );
+        let row = tx
+            .query_opt(&sql, &[&object.id])
+            .await
+            .map_err(pg)?
+            .ok_or_else(conflict)?;
+        if row.get::<_, Option<String>>(0).is_none() {
+            let uuid = verify(row.get(1)).await?;
+            let attach=format!("UPDATE {definitions} SET target_uuid=$2::text::uuid,
+                next_check_at=CASE WHEN target_lag_seconds IS NOT NULL THEN clock_timestamp()+LEAST(target_lag_seconds,60)*interval '1 second' END
+                WHERE object_id=$1::text::uuid");
+            tx.execute(&attach, &[&object.id, &uuid])
+                .await
+                .map_err(pg)?;
+            if row.get::<_, &str>(2) == "on_create" {
+                let enqueue=format!("INSERT INTO {runs}(run_id,object_id,definition_revision,reason,owner_principal,run_role,policy_revision,state)
+                    SELECT gen_random_uuid(),object_id,$2,'create',creator,run_role,'awaiting admission','pending' FROM {definitions} WHERE object_id=$1::text::uuid");
+                tx.execute(&enqueue, &[&object.id, &object.revision])
+                    .await
+                    .map_err(pg)?;
+            }
+        }
+        tx.commit().await.map_err(pg)
     }
 
     /// A retry of a request joins the outstanding occurrence. No replacement
