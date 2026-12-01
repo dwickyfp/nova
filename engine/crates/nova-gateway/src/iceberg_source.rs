@@ -1458,6 +1458,43 @@ fn primitive(t: &NovaType) -> NovaResult<PrimitiveType> {
     }
 }
 
+/// The column `column`'s default `value` (already of the column's type) as
+/// an Iceberg literal of `ty`.
+fn literal(
+    column: &str,
+    value: &datafusion::common::ScalarValue,
+    ty: &PrimitiveType,
+) -> NovaResult<iceberg::spec::Literal> {
+    use datafusion::common::ScalarValue as V;
+    use iceberg::spec::{Literal, PrimitiveLiteral};
+    let literal = match (value, ty) {
+        (V::Boolean(Some(b)), _) => Literal::bool(*b),
+        (V::Int32(Some(n)), _) => Literal::int(*n),
+        (V::Int64(Some(n)), _) => Literal::long(*n),
+        (V::Float32(Some(n)), _) => Literal::float(*n),
+        (V::Float64(Some(n)), _) => Literal::double(*n),
+        (V::Decimal128(Some(n), _, _), _) => Literal::decimal(*n),
+        (V::Utf8(Some(t)) | V::LargeUtf8(Some(t)) | V::Utf8View(Some(t)), _) => Literal::string(t),
+        (V::Binary(Some(b)) | V::LargeBinary(Some(b)) | V::BinaryView(Some(b)), _) => {
+            Literal::binary(b.iter().copied())
+        }
+        (V::Date32(Some(d)), _) => Literal::date(*d),
+        (V::Time64Microsecond(Some(t)), _) => Literal::time(*t),
+        (V::TimestampMicrosecond(Some(t), _), PrimitiveType::Timestamptz) => {
+            Literal::timestamptz(*t)
+        }
+        (V::TimestampMicrosecond(Some(t), _), _) => Literal::timestamp(*t),
+        (V::TimestampNanosecond(Some(t), _), _) => Literal::Primitive(PrimitiveLiteral::Long(*t)),
+        _ => {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("a DEFAULT for column {column} of type {ty} is not served yet"),
+            ));
+        }
+    };
+    Ok(literal)
+}
+
 /// A new table `definition` named `name` in `ident`'s namespace, at a
 /// location of its own under the lake root named after `ident`: a table
 /// created under the name of a dropped one never shares its files, so the
@@ -1808,11 +1845,20 @@ impl TableDdl for IcebergDdl {
             Err(_) => return Err(unavailable("load the table")),
         }
         let change = match change {
-            TableChange::AddColumn(c) => SchemaChange::AddColumn {
-                name: c.name.clone(),
-                ty: primitive(&c.data_type)?,
-                doc: c.comment.clone(),
-            },
+            TableChange::AddColumn(c) => {
+                let ty = primitive(&c.data_type)?;
+                let default = c
+                    .default
+                    .as_ref()
+                    .map(|v| literal(&c.name, v, &ty))
+                    .transpose()?;
+                SchemaChange::AddColumn {
+                    name: c.name.clone(),
+                    ty,
+                    doc: c.comment.clone(),
+                    default,
+                }
+            }
             TableChange::DropColumn(name) => SchemaChange::DropColumn { name: name.clone() },
             TableChange::RenameColumn { from, to } => SchemaChange::RenameColumn {
                 from: from.clone(),

@@ -50,6 +50,11 @@ pub struct NewColumn {
     pub data_type: NovaType,
     pub nullable: bool,
     pub comment: Option<String>,
+    /// `ADD COLUMN ... DEFAULT`: the constant, of the column's type, that
+    /// rows written before the column existed read (Iceberg
+    /// `initial-default`) and that writes omitting the column take
+    /// (`write-default`). Always `None` for a new table.
+    pub default: Option<datafusion::common::ScalarValue>,
 }
 
 /// A partition transform of a new table, on a column by name.
@@ -503,6 +508,7 @@ fn column(c: &ColumnDef) -> Result<NewColumn> {
         data_type: c.data_type.clone(),
         nullable: !c.not_null,
         comment: c.comment.clone(),
+        default: None,
     })
 }
 
@@ -593,7 +599,11 @@ pub(crate) fn plan_alter(a: &Alter, current: Option<&NovaType>) -> Result<Planne
             if_not_exists: false,
             column: c,
         }) => {
-            let c = column(c)?;
+            // The session evaluates the DEFAULT into `NewColumn::default`.
+            let c = column(&ColumnDef {
+                default: None,
+                ..c.clone()
+            })?;
             if !c.nullable {
                 return Err(unsupported("adding a NOT NULL column")
                     .with_hint("add the column without NOT NULL"));
