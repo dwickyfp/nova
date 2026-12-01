@@ -1,0 +1,13 @@
+# resolved engine crates (cargo tree -e normal --prefix none)
+arrow-array v60.2.0
+arrow-array v60.2.0 (*)
+arrow-flight v60.2.0
+ballista-core v56.0.0
+datafusion v56.0.0
+datafusion v56.0.0 (*)
+datafusion-proto v56.0.0
+iceberg v0.10.1 (https://github.com/apache/iceberg-rust?rev=90e454aa51863afd0ad70dd92cf0a2aed1995e07#90e454aa)
+object_store v0.14.2
+object_store v0.14.2 (*)
+parquet v60.2.0
+parquet v60.2.0 (*)

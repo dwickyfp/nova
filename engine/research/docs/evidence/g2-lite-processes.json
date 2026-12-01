@@ -1,0 +1,222 @@
+{
+  "cases": [
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "proc-exec-0",
+          "proc-exec-1",
+          "proc-exec-2"
+        ],
+        "partitions": 6,
+        "partitions_by_executor": {
+          "proc-exec-0": [
+            0,
+            1
+          ],
+          "proc-exec-1": [
+            2,
+            3
+          ],
+          "proc-exec-2": [
+            4,
+            5
+          ]
+        },
+        "pids": [
+          56476,
+          56477,
+          56478
+        ],
+        "ranges": 144,
+        "row_groups": 144,
+        "rows": 299497,
+        "rows_by_executor": {
+          "proc-exec-0": 100020,
+          "proc-exec-1": 100123,
+          "proc-exec-2": 99354
+        }
+      },
+      "label": "current",
+      "matches_reference": true,
+      "rows": 299497,
+      "table": "ice001_large"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "proc-exec-1",
+          "proc-exec-2"
+        ],
+        "partitions": 4,
+        "partitions_by_executor": {
+          "proc-exec-1": [
+            0,
+            1
+          ],
+          "proc-exec-2": [
+            2,
+            3
+          ]
+        },
+        "pids": [
+          56477,
+          56478
+        ],
+        "ranges": 4,
+        "row_groups": 27,
+        "rows": 19051,
+        "rows_by_executor": {
+          "proc-exec-1": 11053,
+          "proc-exec-2": 7998
+        }
+      },
+      "label": "s3_pos_and_eq",
+      "matches_reference": true,
+      "rows": 19051,
+      "table": "ice002_v2_compat"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "proc-exec-1",
+          "proc-exec-2"
+        ],
+        "partitions": 4,
+        "partitions_by_executor": {
+          "proc-exec-1": [
+            2,
+            3
+          ],
+          "proc-exec-2": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          56477,
+          56478
+        ],
+        "ranges": 4,
+        "row_groups": 27,
+        "rows": 19291,
+        "rows_by_executor": {
+          "proc-exec-1": 7998,
+          "proc-exec-2": 11293
+        }
+      },
+      "label": "s4_dv_merged",
+      "matches_reference": true,
+      "rows": 19291,
+      "table": "ice003_dv"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "proc-exec-0"
+        ],
+        "partitions": 3,
+        "partitions_by_executor": {
+          "proc-exec-0": [
+            0,
+            1,
+            2
+          ]
+        },
+        "pids": [
+          56476
+        ],
+        "ranges": 3,
+        "row_groups": 3,
+        "rows": 598,
+        "rows_by_executor": {
+          "proc-exec-0": 598
+        }
+      },
+      "label": "s4_eq_kv_and_dv_p2",
+      "matches_reference": true,
+      "rows": 598,
+      "table": "ice004_eqdel"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "proc-exec-0",
+          "proc-exec-1",
+          "proc-exec-2"
+        ],
+        "partitions": 6,
+        "partitions_by_executor": {
+          "proc-exec-0": [
+            2,
+            3
+          ],
+          "proc-exec-1": [
+            4,
+            5
+          ],
+          "proc-exec-2": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          56476,
+          56477,
+          56478
+        ],
+        "ranges": 12,
+        "row_groups": 12,
+        "rows": 1294,
+        "rows_by_executor": {
+          "proc-exec-0": 493,
+          "proc-exec-1": 223,
+          "proc-exec-2": 578
+        }
+      },
+      "label": "s4_deletes_on_old_spec",
+      "matches_reference": true,
+      "rows": 1294,
+      "table": "ice005_evolve"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "proc-exec-2"
+        ],
+        "partitions": 2,
+        "partitions_by_executor": {
+          "proc-exec-2": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          56478
+        ],
+        "ranges": 2,
+        "row_groups": 2,
+        "rows": 595,
+        "rows_by_executor": {
+          "proc-exec-2": 595
+        }
+      },
+      "label": "s2_default_and_dv",
+      "matches_reference": true,
+      "rows": 595,
+      "table": "ice006_v3_types"
+    }
+  ],
+  "client_pid": 56452,
+  "executor_pids": [
+    56476,
+    56477,
+    56478
+  ],
+  "gate": "G2-lite (separate processes: 1 scheduler + 3 executors x 2 vcores)"
+}

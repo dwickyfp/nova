@@ -1,0 +1,4 @@
+src/main.rs:8:5: error[E0308]: mismatched types: expected `datafusion::arrow::datatypes::Schema`, found `arrow_schema::schema::Schema`
+src/main.rs:11:5: error[E0277]: the trait bound `IcebergStaticTableProvider: TableProvider` is not satisfied: the trait `TableProvider` is not implemented for `IcebergStaticTableProvider`
+error: could not compile `probe-m04-b56-df56-ice011-dfi011` (bin "probe-m04-b56-df56-ice011-dfi011") due to 2 previous errors
+exit=101

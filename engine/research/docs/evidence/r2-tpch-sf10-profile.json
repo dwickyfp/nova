@@ -1,0 +1,2247 @@
+{
+  "engine": "DataFusion 56 single process over the Nova Iceberg scan",
+  "profiles": [
+    {
+      "ballista_stages": 3,
+      "bytes_scanned": 417356418,
+      "cpu_ms": {
+        "aggregate": 4131.421803,
+        "exchange": 0.013584,
+        "filter_project": 1425.954243,
+        "scan": 3626.190109,
+        "sort": 0.101673
+      },
+      "cpu_share": {
+        "aggregate": 0.44986554058828887,
+        "exchange": 1.4791453874096998e-6,
+        "filter_project": 0.1552704388391299,
+        "scan": 0.39485147037676877,
+        "sort": 0.000011071050425066727
+      },
+      "query": 1,
+      "rows_repartitioned": 32,
+      "rows_scanned": 59142609,
+      "scan_wall_ms_summed": 12628.873458,
+      "variant": "v2",
+      "wall_ms": 1681.508667
+    },
+    {
+      "ballista_stages": 19,
+      "bytes_scanned": 108244202,
+      "cpu_ms": {
+        "aggregate": 77.276045,
+        "exchange": 1.830248,
+        "filter_project": 0.553231,
+        "join": 633.802409,
+        "scan": 305.620741,
+        "sort": 0.516837
+      },
+      "cpu_share": {
+        "aggregate": 0.07579058656492431,
+        "exchange": 0.00179506559218034,
+        "filter_project": 0.0005425963763531071,
+        "join": 0.6216189809451567,
+        "scan": 0.2997458685521084,
+        "sort": 0.0005069019692772293
+      },
+      "query": 2,
+      "rows_repartitioned": 35132425,
+      "rows_scanned": 16239627,
+      "scan_wall_ms_summed": 4306.676083,
+      "variant": "v2",
+      "wall_ms": 409.57349999999997
+    },
+    {
+      "ballista_stages": 6,
+      "bytes_scanned": 498718911,
+      "cpu_ms": {
+        "aggregate": 15.246703,
+        "exchange": 3.583664,
+        "filter_project": 150.576362,
+        "join": 626.484737,
+        "scan": 2218.425083,
+        "sort": 0.497874
+      },
+      "cpu_share": {
+        "aggregate": 0.005057260866102736,
+        "exchange": 0.0011886847736498308,
+        "filter_project": 0.04994548283013837,
+        "join": 0.20780208964789074,
+        "scan": 0.7358413393791834,
+        "sort": 0.00016514250303492064
+      },
+      "query": 3,
+      "rows_repartitioned": 41686167,
+      "rows_scanned": 39923968,
+      "scan_wall_ms_summed": 12305.001539,
+      "variant": "v2",
+      "wall_ms": 1361.5883330000001
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 297861856,
+      "cpu_ms": {
+        "aggregate": 9.625048,
+        "exchange": 1.471827,
+        "filter_project": 176.419025,
+        "join": 330.88977,
+        "scan": 1042.902153,
+        "sort": 0.051167
+      },
+      "cpu_share": {
+        "aggregate": 0.0061645323475544855,
+        "exchange": 0.0009426576523570662,
+        "filter_project": 0.11299068704244628,
+        "join": 0.21192420969119985,
+        "scan": 0.6679451424556757,
+        "sort": 0.000032770810766587384
+      },
+      "query": 4,
+      "rows_repartitioned": 38503059,
+      "rows_scanned": 60559723,
+      "scan_wall_ms_summed": 7020.760625,
+      "variant": "v2",
+      "wall_ms": 755.1258330000001
+    },
+    {
+      "ballista_stages": 13,
+      "bytes_scanned": 614325341,
+      "cpu_ms": {
+        "aggregate": 0.933668,
+        "exchange": 4.800119,
+        "filter_project": 11.519204,
+        "join": 2366.878061,
+        "scan": 2342.402659,
+        "sort": 0.048502
+      },
+      "cpu_share": {
+        "aggregate": 0.00019753554638953234,
+        "exchange": 0.001015558131369797,
+        "filter_project": 0.0024371106818617395,
+        "join": 0.5007588896878032,
+        "scan": 0.495580644415208,
+        "sort": 0.000010261537367656488
+      },
+      "query": 5,
+      "rows_repartitioned": 75970049,
+      "rows_scanned": 63861997,
+      "scan_wall_ms_summed": 22918.463414,
+      "variant": "v2",
+      "wall_ms": 1655.537875
+    },
+    {
+      "ballista_stages": 2,
+      "bytes_scanned": 417356418,
+      "cpu_ms": {
+        "aggregate": 2.739495,
+        "exchange": 0.004834,
+        "filter_project": 11.400179,
+        "scan": 1809.304916
+      },
+      "cpu_share": {
+        "aggregate": 0.0015023696100057008,
+        "exchange": 2.651019510810408e-6,
+        "filter_project": 0.006251985303212884,
+        "scan": 0.9922429940672706
+      },
+      "query": 6,
+      "rows_repartitioned": 0,
+      "rows_scanned": 1139264,
+      "scan_wall_ms_summed": 8043.165375,
+      "variant": "v2",
+      "wall_ms": 1053.3935000000001
+    },
+    {
+      "ballista_stages": 13,
+      "bytes_scanned": 682238929,
+      "cpu_ms": {
+        "aggregate": 2.744584,
+        "exchange": 33.962335,
+        "filter_project": 201.209825,
+        "join": 9098.560134,
+        "scan": 4066.868043,
+        "sort": 0.056923
+      },
+      "cpu_share": {
+        "aggregate": 0.00020476771732607616,
+        "exchange": 0.002533859343716025,
+        "filter_project": 0.015011847540038582,
+        "join": 0.6788246924099308,
+        "scan": 0.3034205860820717,
+        "sort": 4.246906916804963e-6
+      },
+      "query": 7,
+      "rows_repartitioned": 90981569,
+      "rows_scanned": 34830329,
+      "scan_wall_ms_summed": 54563.725003,
+      "variant": "v2",
+      "wall_ms": 3258.226625
+    },
+    {
+      "ballista_stages": 17,
+      "bytes_scanned": 850501809,
+      "cpu_ms": {
+        "aggregate": 0.388998,
+        "exchange": 5.928414,
+        "filter_project": 29.982268,
+        "join": 1361.938973,
+        "scan": 4950.211527,
+        "sort": 0.034757
+      },
+      "cpu_share": {
+        "aggregate": 0.00006127414711703205,
+        "exchange": 0.0009338313091755548,
+        "filter_project": 0.004722743819593629,
+        "join": 0.21452976363894302,
+        "scan": 0.7797469122356051,
+        "sort": 5.474849565670475e-6
+      },
+      "query": 8,
+      "rows_repartitioned": 67467113,
+      "rows_scanned": 66157068,
+      "scan_wall_ms_summed": 63502.697876,
+      "variant": "v2",
+      "wall_ms": 2524.375833
+    },
+    {
+      "ballista_stages": 13,
+      "bytes_scanned": 853653034,
+      "cpu_ms": {
+        "aggregate": 66.448799,
+        "exchange": 7.812292,
+        "filter_project": 116.466855,
+        "join": 4335.379725,
+        "scan": 3881.460705,
+        "sort": 0.177038
+      },
+      "cpu_share": {
+        "aggregate": 0.007903283904071837,
+        "exchange": 0.0009291779918777641,
+        "filter_project": 0.01385232892590532,
+        "join": 0.5156411750742386,
+        "scan": 0.4616529775671916,
+        "sort": 0.000021056536714968614
+      },
+      "query": 9,
+      "rows_repartitioned": 98241486,
+      "rows_scanned": 85086077,
+      "scan_wall_ms_summed": 52997.849958,
+      "variant": "v2",
+      "wall_ms": 2556.5005410000003
+    },
+    {
+      "ballista_stages": 9,
+      "bytes_scanned": 501194353,
+      "cpu_ms": {
+        "aggregate": 278.937339,
+        "exchange": 9.57577,
+        "filter_project": 281.105628,
+        "join": 1369.856858,
+        "scan": 6267.097278,
+        "sort": 1.665498
+      },
+      "cpu_share": {
+        "aggregate": 0.033982607033623144,
+        "exchange": 0.0011666047655038306,
+        "filter_project": 0.03424676712522826,
+        "join": 0.16688804541054184,
+        "scan": 0.7635130700080396,
+        "sort": 0.00020290565706330654
+      },
+      "query": 10,
+      "rows_repartitioned": 18982711,
+      "rows_scanned": 16881365,
+      "scan_wall_ms_summed": 16458.098088,
+      "variant": "v2",
+      "wall_ms": 1558.9171660000002
+    },
+    {
+      "ballista_stages": 12,
+      "bytes_scanned": 116387715,
+      "cpu_ms": {
+        "aggregate": 16.13492,
+        "exchange": 2.059291,
+        "filter_project": 3.333855,
+        "join": 1088.086147,
+        "scan": 297.671421,
+        "sort": 0.000716
+      },
+      "cpu_share": {
+        "aggregate": 0.011465271442446663,
+        "exchange": 0.0014633063128907632,
+        "filter_project": 0.0023689954784255527,
+        "join": 0.773180345989997,
+        "scan": 0.21152157199563543,
+        "sort": 5.087806046011887e-7
+      },
+      "query": 11,
+      "rows_repartitioned": 32521001,
+      "rows_scanned": 16200002,
+      "scan_wall_ms_summed": 2642.623915,
+      "variant": "v2",
+      "wall_ms": 506.71049999999997
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 403570950,
+      "cpu_ms": {
+        "aggregate": 11.112172,
+        "exchange": 0.756391,
+        "filter_project": 65.256789,
+        "join": 172.472817,
+        "scan": 3136.917212,
+        "sort": 0.036175
+      },
+      "cpu_share": {
+        "aggregate": 0.003281264677725757,
+        "exchange": 0.00022335139078567744,
+        "filter_project": 0.019269391863940076,
+        "join": 0.050928743929625854,
+        "scan": 0.9262865661803614,
+        "sort": 0.000010681957561197689
+      },
+      "query": 12,
+      "rows_repartitioned": 15310819,
+      "rows_scanned": 17600101,
+      "scan_wall_ms_summed": 19126.210584,
+      "variant": "v2",
+      "wall_ms": 1350.899792
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 294744543,
+      "cpu_ms": {
+        "aggregate": 2210.853918,
+        "exchange": 3.589071,
+        "filter_project": 3596.410055,
+        "join": 1960.120221,
+        "scan": 3479.480689,
+        "sort": 0.087334
+      },
+      "cpu_share": {
+        "aggregate": 0.19651089324547708,
+        "exchange": 0.00031901318417702784,
+        "filter_project": 0.3196655132349931,
+        "join": 0.1742245258093221,
+        "scan": 0.3092722918773044,
+        "sort": 7.76264872634633e-6
+      },
+      "query": 13,
+      "rows_repartitioned": 16337920,
+      "rows_scanned": 16500000,
+      "scan_wall_ms_summed": 11526.357874,
+      "variant": "v2",
+      "wall_ms": 1488.9821670000001
+    },
+    {
+      "ballista_stages": 4,
+      "bytes_scanned": 566687314,
+      "cpu_ms": {
+        "aggregate": 20.591328,
+        "exchange": 0.276943,
+        "filter_project": 25.061885,
+        "join": 176.646379,
+        "scan": 2294.176275
+      },
+      "cpu_share": {
+        "aggregate": 0.008181704583057564,
+        "exchange": 0.00011003980959099436,
+        "filter_project": 0.009958024046072288,
+        "join": 0.07018821169012622,
+        "scan": 0.9115620198711529
+      },
+      "query": 14,
+      "rows_repartitioned": 2749223,
+      "rows_scanned": 2749223,
+      "scan_wall_ms_summed": 16997.28729,
+      "variant": "v2",
+      "wall_ms": 1513.5730839999999
+    },
+    {
+      "ballista_stages": 6,
+      "bytes_scanned": 1070206477,
+      "cpu_ms": {
+        "aggregate": 471.362643,
+        "exchange": 0.159509,
+        "filter_project": 55.577732,
+        "join": 3.92308,
+        "scan": 4059.941886,
+        "sort": 0.033716
+      },
+      "cpu_share": {
+        "aggregate": 0.10267104993036062,
+        "exchange": 0.00003474385750875445,
+        "filter_project": 0.012105804696084499,
+        "join": 0.0008545156230397306,
+        "scan": 0.8843265419569291,
+        "sort": 7.343936077369709e-6
+      },
+      "query": 15,
+      "rows_repartitioned": 1605004,
+      "rows_scanned": 4631428,
+      "scan_wall_ms_summed": 20343.007125,
+      "variant": "v2",
+      "wall_ms": 2605.674666
+    },
+    {
+      "ballista_stages": 7,
+      "bytes_scanned": 40092999,
+      "cpu_ms": {
+        "aggregate": 213.368257,
+        "exchange": 0.623086,
+        "filter_project": 9.366999,
+        "join": 203.495742,
+        "scan": 256.997207,
+        "sort": 7.698997
+      },
+      "cpu_share": {
+        "aggregate": 0.30853614075857344,
+        "exchange": 0.0009009988294589504,
+        "filter_project": 0.013544928203399142,
+        "join": 0.2942602230540897,
+        "scan": 0.3716247559425498,
+        "sort": 0.011132953211928963
+      },
+      "query": 16,
+      "rows_repartitioned": 10101136,
+      "rows_scanned": 8396824,
+      "scan_wall_ms_summed": 1715.416083,
+      "variant": "v2",
+      "wall_ms": 234.377958
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 779636380,
+      "cpu_ms": {
+        "aggregate": 14082.855295,
+        "exchange": 29.298553,
+        "filter_project": 60.611416,
+        "join": 25191.807941,
+        "scan": 7190.122631
+      },
+      "cpu_share": {
+        "aggregate": 0.3025012846096173,
+        "exchange": 0.000629336149101073,
+        "filter_project": 0.001301939899113897,
+        "join": 0.541122812395642,
+        "scan": 0.15444462694652583
+      },
+      "query": 17,
+      "rows_repartitioned": 119956563,
+      "rows_scanned": 119974148,
+      "scan_wall_ms_summed": 96181.753207,
+      "variant": "v2",
+      "wall_ms": 7863.518375
+    },
+    {
+      "ballista_stages": 7,
+      "bytes_scanned": 396646985,
+      "cpu_ms": {
+        "aggregate": 7319.822369,
+        "exchange": 19.078592,
+        "filter_project": 275.131607,
+        "join": 58771.90986,
+        "scan": 4816.576503,
+        "sort": 0.510457
+      },
+      "cpu_share": {
+        "aggregate": 0.10280211996476692,
+        "exchange": 0.0002679463523389829,
+        "filter_project": 0.0038640435577642503,
+        "join": 0.8254130528595874,
+        "scan": 0.06764566823067991,
+        "sort": 7.169034862525504e-6
+      },
+      "query": 18,
+      "rows_repartitioned": 106486064,
+      "rows_scanned": 136472104,
+      "scan_wall_ms_summed": 106058.359375,
+      "variant": "v2",
+      "wall_ms": 9450.554083
+    },
+    {
+      "ballista_stages": 4,
+      "bytes_scanned": 563374807,
+      "cpu_ms": {
+        "aggregate": 0.115834,
+        "exchange": 0.216571,
+        "filter_project": 66.700562,
+        "join": 49.905498,
+        "scan": 8233.261985
+      },
+      "cpu_share": {
+        "aggregate": 0.000013872002318219798,
+        "exchange": 0.000025936024086703213,
+        "filter_project": 0.007987899500065294,
+        "join": 0.0059765628740086115,
+        "scan": 0.9859957295995212
+      },
+      "query": 19,
+      "rows_repartitioned": 1293852,
+      "rows_scanned": 1289098,
+      "scan_wall_ms_summed": 24499.452044,
+      "variant": "v2",
+      "wall_ms": 2169.4662080000003
+    },
+    {
+      "ballista_stages": 10,
+      "bytes_scanned": 595850004,
+      "cpu_ms": {
+        "aggregate": 1289.24124,
+        "exchange": 4.179858,
+        "filter_project": 110.843399,
+        "join": 187.63722,
+        "scan": 2705.229809,
+        "sort": 0.483753
+      },
+      "cpu_share": {
+        "aggregate": 0.2999899144764745,
+        "exchange": 0.0009725993902768792,
+        "filter_project": 0.025791838450879633,
+        "join": 0.04366077645825495,
+        "scan": 0.6294723081004757,
+        "sort": 0.00011256312363831766
+      },
+      "query": 20,
+      "rows_repartitioned": 17385606,
+      "rows_scanned": 17220717,
+      "scan_wall_ms_summed": 13125.714209,
+      "variant": "v2",
+      "wall_ms": 1578.512542
+    },
+    {
+      "ballista_stages": 12,
+      "bytes_scanned": 1038276955,
+      "cpu_ms": {
+        "aggregate": 20.737541,
+        "exchange": 265.017882,
+        "filter_project": 2524.206342,
+        "join": 77680.891736,
+        "scan": 14994.181657,
+        "sort": 11.322416
+      },
+      "cpu_share": {
+        "aggregate": 0.00021715530860881796,
+        "exchange": 0.0027751622023346597,
+        "filter_project": 0.02643248817154095,
+        "join": 0.8134435041232351,
+        "scan": 0.15701312634234274,
+        "sort": 0.0001185638519377692
+      },
+      "query": 21,
+      "rows_repartitioned": 200261874,
+      "rows_scanned": 187367341,
+      "scan_wall_ms_summed": 411737.434622,
+      "variant": "v2",
+      "wall_ms": 19057.488500000003
+    },
+    {
+      "ballista_stages": 6,
+      "bytes_scanned": 96196169,
+      "cpu_ms": {
+        "aggregate": 1.980797,
+        "exchange": 3.560476,
+        "filter_project": 185.918934,
+        "join": 552.634538,
+        "scan": 911.478559,
+        "sort": 0.13496
+      },
+      "cpu_share": {
+        "aggregate": 0.001196344212968185,
+        "exchange": 0.002150424732071036,
+        "filter_project": 0.11228966964919371,
+        "join": 0.3337753093439896,
+        "scan": 0.550506740117352,
+        "sort": 0.00008151194442549451
+      },
+      "query": 22,
+      "rows_repartitioned": 18054361,
+      "rows_scanned": 17863614,
+      "scan_wall_ms_summed": 4078.344625,
+      "variant": "v2",
+      "wall_ms": 552.321625
+    },
+    {
+      "ballista_stages": 3,
+      "bytes_scanned": 417356418,
+      "cpu_ms": {
+        "aggregate": 9689.744374,
+        "exchange": 0.038039,
+        "filter_project": 3294.738918,
+        "scan": 8733.223906,
+        "sort": 0.19888
+      },
+      "cpu_share": {
+        "aggregate": 0.44616305861176003,
+        "exchange": 1.7515009613743541e-6,
+        "filter_project": 0.1517058382805673,
+        "scan": 0.4021201942021739,
+        "sort": 9.157404537399288e-6
+      },
+      "query": 1,
+      "rows_repartitioned": 32,
+      "rows_scanned": 59142609,
+      "scan_wall_ms_summed": 25888.800167,
+      "variant": "v3",
+      "wall_ms": 3386.083083
+    },
+    {
+      "ballista_stages": 19,
+      "bytes_scanned": 108244202,
+      "cpu_ms": {
+        "aggregate": 131.829216,
+        "exchange": 2.360867,
+        "filter_project": 1.343852,
+        "join": 856.245414,
+        "scan": 553.764337,
+        "sort": 1.424917
+      },
+      "cpu_share": {
+        "aggregate": 0.08521777090003423,
+        "exchange": 0.0015261247031268933,
+        "filter_project": 0.000868700242134132,
+        "join": 0.5534988960600127,
+        "scan": 0.3579674053669207,
+        "sort": 0.0009211027277713922
+      },
+      "query": 2,
+      "rows_repartitioned": 35132772,
+      "rows_scanned": 16239627,
+      "scan_wall_ms_summed": 7090.394915,
+      "variant": "v3",
+      "wall_ms": 658.693
+    },
+    {
+      "ballista_stages": 6,
+      "bytes_scanned": 498718911,
+      "cpu_ms": {
+        "aggregate": 23.09054,
+        "exchange": 4.412868,
+        "filter_project": 212.749924,
+        "join": 830.889012,
+        "scan": 3538.561029,
+        "sort": 1.452662
+      },
+      "cpu_share": {
+        "aggregate": 0.005007538201860046,
+        "exchange": 0.0009569981944885541,
+        "filter_project": 0.04613808823322545,
+        "join": 0.1801910422664758,
+        "scan": 0.7673913010406294,
+        "sort": 0.00031503206332075465
+      },
+      "query": 3,
+      "rows_repartitioned": 41686167,
+      "rows_scanned": 39923968,
+      "scan_wall_ms_summed": 18931.034918,
+      "variant": "v3",
+      "wall_ms": 1981.104959
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 297861856,
+      "cpu_ms": {
+        "aggregate": 18.136878,
+        "exchange": 5.753383,
+        "filter_project": 230.374305,
+        "join": 423.76993,
+        "scan": 1429.22659,
+        "sort": 0.09188
+      },
+      "cpu_share": {
+        "aggregate": 0.00860647375765717,
+        "exchange": 0.0027301468205967352,
+        "filter_project": 0.10931927812609252,
+        "join": 0.20109110188805457,
+        "scan": 0.6782093996872472,
+        "sort": 0.00004359972035173533
+      },
+      "query": 4,
+      "rows_repartitioned": 38503059,
+      "rows_scanned": 60559723,
+      "scan_wall_ms_summed": 10029.339375,
+      "variant": "v3",
+      "wall_ms": 1104.035042
+    },
+    {
+      "ballista_stages": 13,
+      "bytes_scanned": 614325341,
+      "cpu_ms": {
+        "aggregate": 2.258508,
+        "exchange": 6.997377,
+        "filter_project": 19.837542,
+        "join": 3187.979452,
+        "scan": 4396.092798,
+        "sort": 0.143209
+      },
+      "cpu_share": {
+        "aggregate": 0.0002966526163352096,
+        "exchange": 0.0009190980038741594,
+        "filter_project": 0.0026056399782332434,
+        "join": 0.41873769995886123,
+        "scan": 0.5774220990933271,
+        "sort": 0.000018810349369029923
+      },
+      "query": 5,
+      "rows_repartitioned": 75970049,
+      "rows_scanned": 63861997,
+      "scan_wall_ms_summed": 35183.503122,
+      "variant": "v3",
+      "wall_ms": 2487.164917
+    },
+    {
+      "ballista_stages": 2,
+      "bytes_scanned": 417356418,
+      "cpu_ms": {
+        "aggregate": 5.194885,
+        "exchange": 0.011125,
+        "filter_project": 20.86532,
+        "scan": 3003.215648
+      },
+      "cpu_share": {
+        "aggregate": 0.0017148870469280444,
+        "exchange": 3.6724813729417484e-6,
+        "filter_project": 0.006887865082289341,
+        "scan": 0.9913935753894096
+      },
+      "query": 6,
+      "rows_repartitioned": 0,
+      "rows_scanned": 1139264,
+      "scan_wall_ms_summed": 11345.704209,
+      "variant": "v3",
+      "wall_ms": 1469.4713749999999
+    },
+    {
+      "ballista_stages": 13,
+      "bytes_scanned": 682238929,
+      "cpu_ms": {
+        "aggregate": 4.050205,
+        "exchange": 9.844541,
+        "filter_project": 248.646839,
+        "join": 9000.578877,
+        "scan": 4952.767137,
+        "sort": 0.077548
+      },
+      "cpu_share": {
+        "aggregate": 0.00028490538335729644,
+        "exchange": 0.0006924989543940671,
+        "filter_project": 0.01749067590057169,
+        "join": 0.6331317489828958,
+        "scan": 0.34839471578510334,
+        "sort": 5.454993677750046e-6
+      },
+      "query": 7,
+      "rows_repartitioned": 90981569,
+      "rows_scanned": 34830329,
+      "scan_wall_ms_summed": 69413.627542,
+      "variant": "v3",
+      "wall_ms": 4028.5780420000006
+    },
+    {
+      "ballista_stages": 17,
+      "bytes_scanned": 850501809,
+      "cpu_ms": {
+        "aggregate": 0.644167,
+        "exchange": 5.393668,
+        "filter_project": 36.584194,
+        "join": 1728.142641,
+        "scan": 5486.565221,
+        "sort": 0.042797
+      },
+      "cpu_share": {
+        "aggregate": 0.0000887603582857367,
+        "exchange": 0.0007431984317022028,
+        "filter_project": 0.005040969448970374,
+        "join": 0.23812235023529496,
+        "scan": 0.7559988244880942,
+        "sort": 5.89703765258803e-6
+      },
+      "query": 8,
+      "rows_repartitioned": 67467113,
+      "rows_scanned": 66157068,
+      "scan_wall_ms_summed": 62345.913622,
+      "variant": "v3",
+      "wall_ms": 2541.875792
+    },
+    {
+      "ballista_stages": 13,
+      "bytes_scanned": 853653034,
+      "cpu_ms": {
+        "aggregate": 104.279507,
+        "exchange": 8.379416,
+        "filter_project": 172.823326,
+        "join": 5733.154407,
+        "scan": 6068.513735,
+        "sort": 0.231749
+      },
+      "cpu_share": {
+        "aggregate": 0.008627137439041867,
+        "exchange": 0.0006932366250149844,
+        "filter_project": 0.014297829256848497,
+        "join": 0.4743090224662989,
+        "scan": 0.5020536014095108,
+        "sort": 0.00001917280328493031
+      },
+      "query": 9,
+      "rows_repartitioned": 98241486,
+      "rows_scanned": 85086077,
+      "scan_wall_ms_summed": 72585.204958,
+      "variant": "v3",
+      "wall_ms": 3468.5216250000003
+    },
+    {
+      "ballista_stages": 9,
+      "bytes_scanned": 501194353,
+      "cpu_ms": {
+        "aggregate": 350.471542,
+        "exchange": 2.605334,
+        "filter_project": 218.819369,
+        "join": 1161.219696,
+        "scan": 5424.849505,
+        "sort": 1.395753
+      },
+      "cpu_share": {
+        "aggregate": 0.048952906866740135,
+        "exchange": 0.0003639059306525708,
+        "filter_project": 0.030564091253080523,
+        "join": 0.16219599259249498,
+        "scan": 0.7577281483937042,
+        "sort": 0.0001949549633275878
+      },
+      "query": 10,
+      "rows_repartitioned": 18982711,
+      "rows_scanned": 16881365,
+      "scan_wall_ms_summed": 23414.297374,
+      "variant": "v3",
+      "wall_ms": 2195.3092500000002
+    },
+    {
+      "ballista_stages": 12,
+      "bytes_scanned": 116387715,
+      "cpu_ms": {
+        "aggregate": 20.380546,
+        "exchange": 2.350132,
+        "filter_project": 3.673107,
+        "join": 1171.436493,
+        "scan": 316.542543,
+        "sort": 0.001717
+      },
+      "cpu_share": {
+        "aggregate": 0.013457972852070945,
+        "exchange": 0.0015518726855886587,
+        "filter_project": 0.0024254784091040423,
+        "join": 0.7735396549591554,
+        "scan": 0.20902388730014887,
+        "sort": 1.1337939320666783e-6
+      },
+      "query": 11,
+      "rows_repartitioned": 32522958,
+      "rows_scanned": 16200002,
+      "scan_wall_ms_summed": 2906.519001,
+      "variant": "v3",
+      "wall_ms": 519.496584
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 403570950,
+      "cpu_ms": {
+        "aggregate": 15.2835,
+        "exchange": 0.874673,
+        "filter_project": 90.264043,
+        "join": 192.698698,
+        "scan": 4731.79516,
+        "sort": 0.039675
+      },
+      "cpu_share": {
+        "aggregate": 0.003037891955825271,
+        "exchange": 0.0001738582177300721,
+        "filter_project": 0.017941728670132256,
+        "join": 0.038302602450499115,
+        "scan": 0.9405360325303072,
+        "sort": 7.88617550609269e-6
+      },
+      "query": 12,
+      "rows_repartitioned": 15310819,
+      "rows_scanned": 17600101,
+      "scan_wall_ms_summed": 23031.128209,
+      "variant": "v3",
+      "wall_ms": 1609.769834
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 294744543,
+      "cpu_ms": {
+        "aggregate": 1558.391483,
+        "exchange": 2.234026,
+        "filter_project": 3656.857853,
+        "join": 1758.688669,
+        "scan": 3241.874676,
+        "sort": 0.107582
+      },
+      "cpu_share": {
+        "aggregate": 0.15251203289009174,
+        "exchange": 0.00021863302674974904,
+        "filter_project": 0.35787851206520377,
+        "join": 0.17211412347661018,
+        "scan": 0.31726617002543483,
+        "sort": 0.000010528515909748366
+      },
+      "query": 13,
+      "rows_repartitioned": 16337920,
+      "rows_scanned": 16500000,
+      "scan_wall_ms_summed": 10973.37396,
+      "variant": "v3",
+      "wall_ms": 1420.2319160000002
+    },
+    {
+      "ballista_stages": 4,
+      "bytes_scanned": 566687314,
+      "cpu_ms": {
+        "aggregate": 24.372253,
+        "exchange": 0.305188,
+        "filter_project": 29.5952,
+        "join": 193.15249,
+        "scan": 4983.754714
+      },
+      "cpu_share": {
+        "aggregate": 0.004659035575558576,
+        "exchange": 0.0000583401850142279,
+        "filter_project": 0.005657461772851742,
+        "join": 0.03692331285161541,
+        "scan": 0.9527018496149601
+      },
+      "query": 14,
+      "rows_repartitioned": 2749223,
+      "rows_scanned": 2749223,
+      "scan_wall_ms_summed": 21928.586418,
+      "variant": "v3",
+      "wall_ms": 1918.8122079999998
+    },
+    {
+      "ballista_stages": 6,
+      "bytes_scanned": 1070206477,
+      "cpu_ms": {
+        "aggregate": 433.219254,
+        "exchange": 0.156508,
+        "filter_project": 49.006659,
+        "join": 3.953163,
+        "scan": 3788.368719,
+        "sort": 0.047631
+      },
+      "cpu_share": {
+        "aggregate": 0.10134371787853082,
+        "exchange": 0.000036612182979598366,
+        "filter_project": 0.011464211200237566,
+        "join": 0.000924770152990122,
+        "scan": 0.8862195461843143,
+        "sort": 0.000011142400947563381
+      },
+      "query": 15,
+      "rows_repartitioned": 1605004,
+      "rows_scanned": 4631428,
+      "scan_wall_ms_summed": 18870.257834,
+      "variant": "v3",
+      "wall_ms": 2428.0053329999996
+    },
+    {
+      "ballista_stages": 7,
+      "bytes_scanned": 40092999,
+      "cpu_ms": {
+        "aggregate": 236.497858,
+        "exchange": 0.605666,
+        "filter_project": 10.901208,
+        "join": 210.856827,
+        "scan": 299.016025,
+        "sort": 11.329249
+      },
+      "cpu_share": {
+        "aggregate": 0.3074567825634487,
+        "exchange": 0.0007873903013027447,
+        "filter_project": 0.014172011391895683,
+        "join": 0.27412240499428847,
+        "scan": 0.38873292874141696,
+        "sort": 0.014728482007647481
+      },
+      "query": 16,
+      "rows_repartitioned": 10101136,
+      "rows_scanned": 8396824,
+      "scan_wall_ms_summed": 1620.795624,
+      "variant": "v3",
+      "wall_ms": 230.028541
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 779636380,
+      "cpu_ms": {
+        "aggregate": 12463.124342,
+        "exchange": 18.849088,
+        "filter_project": 27.11568,
+        "join": 27141.172177,
+        "scan": 6762.909616
+      },
+      "cpu_share": {
+        "aggregate": 0.26852559520328795,
+        "exchange": 0.00040611506676398304,
+        "filter_project": 0.0005842238199296857,
+        "join": 0.5847730643899118,
+        "scan": 0.1457110015201066
+      },
+      "query": 17,
+      "rows_repartitioned": 119956211,
+      "rows_scanned": 119974148,
+      "scan_wall_ms_summed": 81446.572582,
+      "variant": "v3",
+      "wall_ms": 6695.853416
+    },
+    {
+      "ballista_stages": 7,
+      "bytes_scanned": 396646985,
+      "cpu_ms": {
+        "aggregate": 14819.782342,
+        "exchange": 14.220531,
+        "filter_project": 479.855612,
+        "join": 75513.147141,
+        "scan": 6720.216748,
+        "sort": 70.554582
+      },
+      "cpu_share": {
+        "aggregate": 0.1518143805782407,
+        "exchange": 0.00014567562838897394,
+        "filter_project": 0.0049156580590468575,
+        "join": 0.7735593812491408,
+        "scan": 0.06884214082266035,
+        "sort": 0.0007227636625222638
+      },
+      "query": 18,
+      "rows_repartitioned": 106486064,
+      "rows_scanned": 136472104,
+      "scan_wall_ms_summed": 146388.603794,
+      "variant": "v3",
+      "wall_ms": 13327.065292000001
+    },
+    {
+      "ballista_stages": 4,
+      "bytes_scanned": 563374807,
+      "cpu_ms": {
+        "aggregate": 0.083374,
+        "exchange": 0.221077,
+        "filter_project": 56.960922,
+        "join": 41.50467,
+        "scan": 8125.220364
+      },
+      "cpu_share": {
+        "aggregate": 0.000010137900930554916,
+        "exchange": 0.00002688196229069361,
+        "filter_project": 0.00692619022895706,
+        "join": 0.005046779962762669,
+        "scan": 0.987990009945059
+      },
+      "query": 19,
+      "rows_repartitioned": 1293852,
+      "rows_scanned": 1289098,
+      "scan_wall_ms_summed": 27524.830959,
+      "variant": "v3",
+      "wall_ms": 2405.209541
+    },
+    {
+      "ballista_stages": 10,
+      "bytes_scanned": 595850004,
+      "cpu_ms": {
+        "aggregate": 2679.695696,
+        "exchange": 6.9031,
+        "filter_project": 255.585438,
+        "join": 188.54103,
+        "scan": 6692.44997,
+        "sort": 0.773123
+      },
+      "cpu_share": {
+        "aggregate": 0.2727717612736225,
+        "exchange": 0.0007026808111304081,
+        "filter_project": 0.026016569785597868,
+        "join": 0.019191980978366618,
+        "scan": 0.681238309363804,
+        "sort": 0.00007869778747860737
+      },
+      "query": 20,
+      "rows_repartitioned": 17385675,
+      "rows_scanned": 17220717,
+      "scan_wall_ms_summed": 20726.213917,
+      "variant": "v3",
+      "wall_ms": 2512.532917
+    },
+    {
+      "ballista_stages": 12,
+      "bytes_scanned": 1038276955,
+      "cpu_ms": {
+        "aggregate": 13.77917,
+        "exchange": 76.066822,
+        "filter_project": 2266.779142,
+        "join": 53502.802684,
+        "scan": 11634.754226,
+        "sort": 2.88296
+      },
+      "cpu_share": {
+        "aggregate": 0.0002041447283549799,
+        "exchange": 0.0011269648835174114,
+        "filter_project": 0.033583373467656205,
+        "join": 0.7926685801942548,
+        "scan": 0.17237422435050329,
+        "sort": 0.000042712375713361024
+      },
+      "query": 21,
+      "rows_repartitioned": 200261874,
+      "rows_scanned": 187367341,
+      "scan_wall_ms_summed": 349214.389706,
+      "variant": "v3",
+      "wall_ms": 14869.557208
+    },
+    {
+      "ballista_stages": 6,
+      "bytes_scanned": 96196169,
+      "cpu_ms": {
+        "aggregate": 2.355004,
+        "exchange": 1.274437,
+        "filter_project": 182.529702,
+        "join": 592.698595,
+        "scan": 824.637524,
+        "sort": 0.103879
+      },
+      "cpu_share": {
+        "aggregate": 0.0014685739969475327,
+        "exchange": 0.0007947353970302482,
+        "filter_project": 0.11382501856802878,
+        "join": 0.36960520858747453,
+        "scan": 0.5142416847927209,
+        "sort": 0.00006477865779799641
+      },
+      "query": 22,
+      "rows_repartitioned": 18054361,
+      "rows_scanned": 17863614,
+      "scan_wall_ms_summed": 3651.225375,
+      "variant": "v3",
+      "wall_ms": 486.905292
+    },
+    {
+      "ballista_stages": 3,
+      "bytes_scanned": 474041045,
+      "cpu_ms": {
+        "aggregate": 6052.879459,
+        "exchange": 0.016122,
+        "filter_project": 2026.94349,
+        "scan": 9279.844945,
+        "sort": 0.149876
+      },
+      "cpu_share": {
+        "aggregate": 0.34867150784140694,
+        "exchange": 9.28695522105748e-7,
+        "filter_project": 0.11676053484210377,
+        "scan": 0.5345583951282199,
+        "sort": 8.633492747247307e-6
+      },
+      "query": 1,
+      "rows_repartitioned": 32,
+      "rows_scanned": 47309241,
+      "scan_wall_ms_summed": 21135.319749,
+      "variant": "v2-del",
+      "wall_ms": 2885.8004579999997
+    },
+    {
+      "ballista_stages": 19,
+      "bytes_scanned": 108244202,
+      "cpu_ms": {
+        "aggregate": 158.681287,
+        "exchange": 5.763856,
+        "filter_project": 0.681556,
+        "join": 1316.368032,
+        "scan": 782.344614,
+        "sort": 1.468376
+      },
+      "cpu_share": {
+        "aggregate": 0.07004844663220923,
+        "exchange": 0.002544403105400443,
+        "filter_project": 0.0003008668507513554,
+        "join": 0.5810989914513253,
+        "scan": 0.34535909039970997,
+        "sort": 0.0006482015606037834
+      },
+      "query": 2,
+      "rows_repartitioned": 35132394,
+      "rows_scanned": 16239627,
+      "scan_wall_ms_summed": 10614.019039,
+      "variant": "v2-del",
+      "wall_ms": 1060.1924170000002
+    },
+    {
+      "ballista_stages": 6,
+      "bytes_scanned": 570190966,
+      "cpu_ms": {
+        "aggregate": 15.968962,
+        "exchange": 4.338132,
+        "filter_project": 168.909519,
+        "join": 635.77908,
+        "scan": 5317.984101,
+        "sort": 0.897878
+      },
+      "cpu_share": {
+        "aggregate": 0.0025991666586684605,
+        "exchange": 0.0007060902302418107,
+        "filter_project": 0.027492331068013492,
+        "join": 0.10348172830612959,
+        "scan": 0.8655745418298426,
+        "sort": 0.00014614190710403844
+      },
+      "query": 3,
+      "rows_repartitioned": 33463437,
+      "rows_scanned": 31993307,
+      "scan_wall_ms_summed": 22152.438332,
+      "variant": "v2-del",
+      "wall_ms": 2389.067667
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 369333911,
+      "cpu_ms": {
+        "aggregate": 12.501795,
+        "exchange": 3.660665,
+        "filter_project": 262.38329,
+        "join": 610.173474,
+        "scan": 2500.689597,
+        "sort": 0.070547
+      },
+      "cpu_share": {
+        "aggregate": 0.0036884115944263215,
+        "exchange": 0.0010800080491889868,
+        "filter_project": 0.07741108928915598,
+        "join": 0.18001982244253625,
+        "scan": 0.7377798551036939,
+        "sort": 0.000020813520998544103
+      },
+      "query": 4,
+      "rows_repartitioned": 30797591,
+      "rows_scanned": 48442861,
+      "scan_wall_ms_summed": 15670.379625,
+      "variant": "v2-del",
+      "wall_ms": 1683.0272499999999
+    },
+    {
+      "ballista_stages": 13,
+      "bytes_scanned": 685797396,
+      "cpu_ms": {
+        "aggregate": 2.050875,
+        "exchange": 9.184178,
+        "filter_project": 34.9147,
+        "join": 3956.854873,
+        "scan": 11484.093439,
+        "sort": 0.105672
+      },
+      "cpu_share": {
+        "aggregate": 0.00013242384066403917,
+        "exchange": 0.0005930171873479241,
+        "filter_project": 0.0022544224634035367,
+        "join": 0.25549188479691787,
+        "scan": 0.7415214285302973,
+        "sort": 6.823181369245004e-6
+      },
+      "query": 5,
+      "rows_repartitioned": 61087785,
+      "rows_scanned": 51404510,
+      "scan_wall_ms_summed": 71012.062119,
+      "variant": "v2-del",
+      "wall_ms": 4763.929499999999
+    },
+    {
+      "ballista_stages": 2,
+      "bytes_scanned": 474041045,
+      "cpu_ms": {
+        "aggregate": 6.109711,
+        "exchange": 0.008208,
+        "filter_project": 19.211093,
+        "scan": 3955.88856
+      },
+      "cpu_share": {
+        "aggregate": 0.001534633787153394,
+        "exchange": 2.061680842998148e-6,
+        "filter_project": 0.004825431580306508,
+        "scan": 0.9936378729516971
+      },
+      "query": 6,
+      "rows_repartitioned": 0,
+      "rows_scanned": 911754,
+      "scan_wall_ms_summed": 15134.63729,
+      "variant": "v2-del",
+      "wall_ms": 1925.618666
+    },
+    {
+      "ballista_stages": 13,
+      "bytes_scanned": 753710984,
+      "cpu_ms": {
+        "aggregate": 4.94292,
+        "exchange": 18.907843,
+        "filter_project": 316.645301,
+        "join": 8395.018376,
+        "scan": 8861.72448,
+        "sort": 0.124797
+      },
+      "cpu_share": {
+        "aggregate": 0.0002808898014209295,
+        "exchange": 0.0010744702049736011,
+        "filter_project": 0.0179939055697362,
+        "join": 0.47706113887331664,
+        "scan": 0.5035825037496439,
+        "sort": 7.091800908759952e-6
+      },
+      "query": 7,
+      "rows_repartitioned": 73083429,
+      "rows_scanned": 28178834,
+      "scan_wall_ms_summed": 70912.212705,
+      "variant": "v2-del",
+      "wall_ms": 3987.598583
+    },
+    {
+      "ballista_stages": 17,
+      "bytes_scanned": 921973864,
+      "cpu_ms": {
+        "aggregate": 1.617667,
+        "exchange": 12.130825,
+        "filter_project": 106.635624,
+        "join": 2018.171139,
+        "scan": 11958.979922,
+        "sort": 0.104589
+      },
+      "cpu_share": {
+        "aggregate": 0.00011474736387444162,
+        "exchange": 0.0008604862375088156,
+        "filter_project": 0.0075640763822876645,
+        "join": 0.14315666824366777,
+        "scan": 0.8482966028712186,
+        "sort": 7.418901442796308e-6
+      },
+      "query": 8,
+      "rows_repartitioned": 54292459,
+      "rows_scanned": 53242186,
+      "scan_wall_ms_summed": 108146.324588,
+      "variant": "v2-del",
+      "wall_ms": 4646.692875000001
+    },
+    {
+      "ballista_stages": 13,
+      "bytes_scanned": 925125089,
+      "cpu_ms": {
+        "aggregate": 85.817084,
+        "exchange": 10.039693,
+        "filter_project": 160.100254,
+        "join": 6688.834213,
+        "scan": 10274.317812,
+        "sort": 0.568167
+      },
+      "cpu_share": {
+        "aggregate": 0.004983663914755366,
+        "exchange": 0.0005830360737883153,
+        "filter_project": 0.009297517713407375,
+        "join": 0.38844132363095923,
+        "scan": 0.596661463449314,
+        "sort": 0.00003299521777569152
+      },
+      "query": 9,
+      "rows_repartitioned": 80625395,
+      "rows_scanned": 70083902,
+      "scan_wall_ms_summed": 93018.966665,
+      "variant": "v2-del",
+      "wall_ms": 4495.247125
+    },
+    {
+      "ballista_stages": 9,
+      "bytes_scanned": 572666408,
+      "cpu_ms": {
+        "aggregate": 333.602662,
+        "exchange": 11.172517,
+        "filter_project": 213.658167,
+        "join": 1103.924606,
+        "scan": 8540.277856,
+        "sort": 1.931377
+      },
+      "cpu_share": {
+        "aggregate": 0.032691505279162904,
+        "exchange": 0.001094854568297891,
+        "filter_project": 0.020937504073084312,
+        "join": 0.108179463762333,
+        "scan": 0.836907406377177,
+        "sort": 0.00018926593994490908
+      },
+      "query": 10,
+      "rows_repartitioned": 15504318,
+      "rows_scanned": 13806447,
+      "scan_wall_ms_summed": 23727.525581,
+      "variant": "v2-del",
+      "wall_ms": 2204.622666
+    },
+    {
+      "ballista_stages": 12,
+      "bytes_scanned": 116387715,
+      "cpu_ms": {
+        "aggregate": 21.889781,
+        "exchange": 2.347538,
+        "filter_project": 3.862065,
+        "join": 1214.848248,
+        "scan": 342.128912,
+        "sort": 0.001008
+      },
+      "cpu_share": {
+        "aggregate": 0.013809911680586338,
+        "exchange": 0.0014810240653764554,
+        "filter_project": 0.0024365148538801587,
+        "join": 0.7664282712647993,
+        "scan": 0.21584364220432792,
+        "sort": 6.359310298276181e-7
+      },
+      "query": 11,
+      "rows_repartitioned": 32522046,
+      "rows_scanned": 16200002,
+      "scan_wall_ms_summed": 2672.915956,
+      "variant": "v2-del",
+      "wall_ms": 495.645167
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 475043005,
+      "cpu_ms": {
+        "aggregate": 23.152206,
+        "exchange": 10.349187,
+        "filter_project": 122.563229,
+        "join": 443.468105,
+        "scan": 10759.364505,
+        "sort": 0.167463
+      },
+      "cpu_share": {
+        "aggregate": 0.002038214115480042,
+        "exchange": 0.0009110949957486795,
+        "filter_project": 0.010789905004586296,
+        "join": 0.03904089966097336,
+        "scan": 0.9472051435481326,
+        "sort": 0.00001474267507902419
+      },
+      "query": 12,
+      "rows_repartitioned": 12248680,
+      "rows_scanned": 14080354,
+      "scan_wall_ms_summed": 38129.267002,
+      "variant": "v2-del",
+      "wall_ms": 2896.9252920000004
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 309531971,
+      "cpu_ms": {
+        "aggregate": 1460.888995,
+        "exchange": 2.328074,
+        "filter_project": 2751.969819,
+        "join": 1546.593252,
+        "scan": 3748.325989,
+        "sort": 0.135745
+      },
+      "cpu_share": {
+        "aggregate": 0.15361218088405476,
+        "exchange": 0.00024479650789584114,
+        "filter_project": 0.28936906710265653,
+        "join": 0.16262396608736346,
+        "scan": 0.3941357158588709,
+        "sort": 0.000014273559158480769
+      },
+      "query": 13,
+      "rows_repartitioned": 13370193,
+      "rows_scanned": 13500000,
+      "scan_wall_ms_summed": 10962.7425,
+      "variant": "v2-del",
+      "wall_ms": 1426.906667
+    },
+    {
+      "ballista_stages": 4,
+      "bytes_scanned": 623371941,
+      "cpu_ms": {
+        "aggregate": 17.909294,
+        "exchange": 0.273424,
+        "filter_project": 16.955998,
+        "join": 150.540551,
+        "scan": 2738.890842
+      },
+      "cpu_share": {
+        "aggregate": 0.0061237355688230485,
+        "exchange": 0.0000934920312419838,
+        "filter_project": 0.005797774499513631,
+        "join": 0.05147442030428001,
+        "scan": 0.9365105775961413
+      },
+      "query": 14,
+      "rows_repartitioned": 2599745,
+      "rows_scanned": 2599745,
+      "scan_wall_ms_summed": 20309.761585,
+      "variant": "v2-del",
+      "wall_ms": 1775.553417
+    },
+    {
+      "ballista_stages": 6,
+      "bytes_scanned": 1183575731,
+      "cpu_ms": {
+        "aggregate": 284.319344,
+        "exchange": 0.168733,
+        "filter_project": 31.909772,
+        "join": 2.780419,
+        "scan": 4001.800374,
+        "sort": 0.042549
+      },
+      "cpu_share": {
+        "aggregate": 0.06579910892179654,
+        "exchange": 0.00003904933406747553,
+        "filter_project": 0.00738477563277472,
+        "join": 0.0006434634030009319,
+        "scan": 0.9261237557305004,
+        "sort": 9.846977859914875e-6
+      },
+      "query": 15,
+      "rows_repartitioned": 1533460,
+      "rows_scanned": 3724472,
+      "scan_wall_ms_summed": 19832.249833,
+      "variant": "v2-del",
+      "wall_ms": 2529.9744579999997
+    },
+    {
+      "ballista_stages": 7,
+      "bytes_scanned": 40092999,
+      "cpu_ms": {
+        "aggregate": 183.863344,
+        "exchange": 0.659222,
+        "filter_project": 8.41904,
+        "join": 182.127836,
+        "scan": 259.667308,
+        "sort": 10.614543
+      },
+      "cpu_share": {
+        "aggregate": 0.2849042777078623,
+        "exchange": 0.0010214932659939678,
+        "filter_project": 0.013045669996046633,
+        "join": 0.28221503230179473,
+        "scan": 0.40236582899354323,
+        "sort": 0.016447697734759167
+      },
+      "query": 16,
+      "rows_repartitioned": 10101136,
+      "rows_scanned": 8396824,
+      "scan_wall_ms_summed": 1420.660915,
+      "variant": "v2-del",
+      "wall_ms": 194.349667
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 893005634,
+      "cpu_ms": {
+        "aggregate": 6509.774412,
+        "exchange": 9.254582,
+        "filter_project": 20.230374,
+        "join": 18062.593891,
+        "scan": 6700.228823
+      },
+      "cpu_share": {
+        "aggregate": 0.20796617921283234,
+        "exchange": 0.0002956538793731478,
+        "filter_project": 0.0006462948358196693,
+        "join": 0.5770412921313864,
+        "scan": 0.21405057994058838
+      },
+      "query": 17,
+      "rows_repartitioned": 95952120,
+      "rows_scanned": 95969798,
+      "scan_wall_ms_summed": 71607.738169,
+      "variant": "v2-del",
+      "wall_ms": 5436.028292
+    },
+    {
+      "ballista_stages": 7,
+      "bytes_scanned": 524803667,
+      "cpu_ms": {
+        "aggregate": 21546.580542,
+        "exchange": 28.388951,
+        "filter_project": 432.78221,
+        "join": 70770.711429,
+        "scan": 16978.213195,
+        "sort": 15.567166
+      },
+      "cpu_share": {
+        "aggregate": 0.19628441449658438,
+        "exchange": 0.0002586168424426009,
+        "filter_project": 0.003942546824485717,
+        "join": 0.6447049743819159,
+        "scan": 0.15466763413724594,
+        "sort": 0.0001418133173254557
+      },
+      "query": 18,
+      "rows_repartitioned": 85483888,
+      "rows_scanned": 109467754,
+      "scan_wall_ms_summed": 170852.488833,
+      "variant": "v2-del",
+      "wall_ms": 15867.267792
+    },
+    {
+      "ballista_stages": 4,
+      "bytes_scanned": 620059434,
+      "cpu_ms": {
+        "aggregate": 0.172584,
+        "exchange": 0.271882,
+        "filter_project": 219.324709,
+        "join": 159.606879,
+        "scan": 32576.894448
+      },
+      "cpu_share": {
+        "aggregate": 5.2367575994233475e-6,
+        "exchange": 8.249780568571934e-6,
+        "filter_project": 0.006655022114431606,
+        "join": 0.004842989712392184,
+        "scan": 0.9884885016350082
+      },
+      "query": 19,
+      "rows_repartitioned": 1036340,
+      "rows_scanned": 1031586,
+      "scan_wall_ms_summed": 64772.303753,
+      "variant": "v2-del",
+      "wall_ms": 5746.12925
+    },
+    {
+      "ballista_stages": 10,
+      "bytes_scanned": 652534631,
+      "cpu_ms": {
+        "aggregate": 1419.351812,
+        "exchange": 2.404779,
+        "filter_project": 164.865512,
+        "join": 175.597215,
+        "scan": 5792.114249,
+        "sort": 0.532791
+      },
+      "cpu_share": {
+        "aggregate": 0.1878725241111671,
+        "exchange": 0.00031830860878876186,
+        "filter_project": 0.021822425995056894,
+        "join": 0.023242928025332517,
+        "scan": 0.7666732903708632,
+        "sort": 0.00007052288879151607
+      },
+      "query": 20,
+      "rows_repartitioned": 15558349,
+      "rows_scanned": 15400520,
+      "scan_wall_ms_summed": 21246.478461,
+      "variant": "v2-del",
+      "wall_ms": 2548.024417
+    },
+    {
+      "ballista_stages": 12,
+      "bytes_scanned": 1223118264,
+      "cpu_ms": {
+        "aggregate": 46.589745,
+        "exchange": 45.972174,
+        "filter_project": 1565.449863,
+        "join": 52632.405481,
+        "scan": 19888.652262,
+        "sort": 7.965708
+      },
+      "cpu_share": {
+        "aggregate": 0.0006280038668977012,
+        "exchange": 0.0006196793530785361,
+        "filter_project": 0.02110139403850518,
+        "join": 0.7094555715253595,
+        "scan": 0.2680879778998514,
+        "sort": 0.00010737331630765425
+      },
+      "query": 21,
+      "rows_repartitioned": 160213580,
+      "rows_scanned": 149900012,
+      "scan_wall_ms_summed": 310918.113081,
+      "variant": "v2-del",
+      "wall_ms": 14557.371792
+    },
+    {
+      "ballista_stages": 6,
+      "bytes_scanned": 110983597,
+      "cpu_ms": {
+        "aggregate": 1.728957,
+        "exchange": 0.964057,
+        "filter_project": 133.270796,
+        "join": 345.525459,
+        "scan": 1049.029926,
+        "sort": 0.135087
+      },
+      "cpu_share": {
+        "aggregate": 0.0011295542176518734,
+        "exchange": 0.0006298332754410966,
+        "filter_project": 0.08706786213400473,
+        "join": 0.2257371001821037,
+        "scan": 0.6853473957746391,
+        "sort": 0.00008825441615953354
+      },
+      "query": 22,
+      "rows_repartitioned": 15054361,
+      "rows_scanned": 14863614,
+      "scan_wall_ms_summed": 3822.246289,
+      "variant": "v2-del",
+      "wall_ms": 507.22491700000006
+    },
+    {
+      "ballista_stages": 3,
+      "bytes_scanned": 417356418,
+      "cpu_ms": {
+        "aggregate": 6109.790313,
+        "exchange": 0.018421,
+        "filter_project": 2258.325172,
+        "scan": 8816.372194,
+        "sort": 0.109795
+      },
+      "cpu_share": {
+        "aggregate": 0.35553836933752425,
+        "exchange": 1.0719471481093585e-6,
+        "filter_project": 0.13141551640133414,
+        "scan": 0.5130386531691519,
+        "sort": 6.389144841575756e-6
+      },
+      "query": 1,
+      "rows_repartitioned": 32,
+      "rows_scanned": 47309241,
+      "scan_wall_ms_summed": 20450.441374,
+      "variant": "v3-del",
+      "wall_ms": 2772.235875
+    },
+    {
+      "ballista_stages": 19,
+      "bytes_scanned": 108244202,
+      "cpu_ms": {
+        "aggregate": 182.196682,
+        "exchange": 2.718091,
+        "filter_project": 1.084473,
+        "join": 979.707088,
+        "scan": 460.206165,
+        "sort": 1.218626
+      },
+      "cpu_share": {
+        "aggregate": 0.11197418523968067,
+        "exchange": 0.0016704806135399812,
+        "filter_project": 0.0006664939188597968,
+        "join": 0.6021070293274612,
+        "scan": 0.2828328694161019,
+        "sort": 0.0007489414843564006
+      },
+      "query": 2,
+      "rows_repartitioned": 35131878,
+      "rows_scanned": 16239627,
+      "scan_wall_ms_summed": 6414.867292,
+      "variant": "v3-del",
+      "wall_ms": 700.965042
+    },
+    {
+      "ballista_stages": 6,
+      "bytes_scanned": 498718911,
+      "cpu_ms": {
+        "aggregate": 16.426253,
+        "exchange": 7.779715,
+        "filter_project": 257.632325,
+        "join": 863.410087,
+        "scan": 6530.610824,
+        "sort": 0.946503
+      },
+      "cpu_share": {
+        "aggregate": 0.002139724988092629,
+        "exchange": 0.0010134052230742487,
+        "filter_project": 0.03355983397692105,
+        "join": 0.11246996732152674,
+        "scan": 0.8506937746314387,
+        "sort": 0.00012329385894668964
+      },
+      "query": 3,
+      "rows_repartitioned": 33463437,
+      "rows_scanned": 31993307,
+      "scan_wall_ms_summed": 26360.104876,
+      "variant": "v3-del",
+      "wall_ms": 2702.089375
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 297861856,
+      "cpu_ms": {
+        "aggregate": 11.539494,
+        "exchange": 5.074831,
+        "filter_project": 200.223705,
+        "join": 477.457951,
+        "scan": 2591.985021,
+        "sort": 0.053086
+      },
+      "cpu_share": {
+        "aggregate": 0.0035113575464333618,
+        "exchange": 0.0015442224874612322,
+        "filter_project": 0.06092615651315363,
+        "join": 0.14528588336268994,
+        "scan": 0.788716226528701,
+        "sort": 0.000016153561560841528
+      },
+      "query": 4,
+      "rows_repartitioned": 30797591,
+      "rows_scanned": 48442861,
+      "scan_wall_ms_summed": 14977.23283,
+      "variant": "v3-del",
+      "wall_ms": 1655.080916
+    },
+    {
+      "ballista_stages": 13,
+      "bytes_scanned": 614325341,
+      "cpu_ms": {
+        "aggregate": 3.129336,
+        "exchange": 8.089016,
+        "filter_project": 23.780506,
+        "join": 5243.512886,
+        "scan": 8552.950906,
+        "sort": 0.113627
+      },
+      "cpu_share": {
+        "aggregate": 0.0002262457971043874,
+        "exchange": 0.0005848224264540922,
+        "filter_project": 0.0017192911005771408,
+        "join": 0.3790972757544082,
+        "scan": 0.6183641498780132,
+        "sort": 8.215043442947714e-6
+      },
+      "query": 5,
+      "rows_repartitioned": 61087785,
+      "rows_scanned": 51404510,
+      "scan_wall_ms_summed": 48148.042714,
+      "variant": "v3-del",
+      "wall_ms": 3441.780667
+    },
+    {
+      "ballista_stages": 2,
+      "bytes_scanned": 417356418,
+      "cpu_ms": {
+        "aggregate": 14.946335,
+        "exchange": 0.027,
+        "filter_project": 111.36673,
+        "scan": 17289.563914
+      },
+      "cpu_share": {
+        "aggregate": 0.0008582003562963029,
+        "exchange": 1.5503071234520154e-6,
+        "filter_project": 0.006394542030909529,
+        "scan": 0.9927457073056707
+      },
+      "query": 6,
+      "rows_repartitioned": 0,
+      "rows_scanned": 911754,
+      "scan_wall_ms_summed": 21924.939376,
+      "variant": "v3-del",
+      "wall_ms": 2966.97
+    },
+    {
+      "ballista_stages": 13,
+      "bytes_scanned": 682238929,
+      "cpu_ms": {
+        "aggregate": 5.292874,
+        "exchange": 39.485409,
+        "filter_project": 606.967007,
+        "join": 14295.372122,
+        "scan": 17106.803678,
+        "sort": 0.111214
+      },
+      "cpu_share": {
+        "aggregate": 0.00016512349990174265,
+        "exchange": 0.0012318390592959078,
+        "filter_project": 0.018935745782107327,
+        "join": 0.4459773418340285,
+        "scan": 0.5336864802455837,
+        "sort": 3.4695790827577624e-6
+      },
+      "query": 7,
+      "rows_repartitioned": 73083429,
+      "rows_scanned": 28178834,
+      "scan_wall_ms_summed": 109400.612705,
+      "variant": "v3-del",
+      "wall_ms": 6648.761875
+    },
+    {
+      "ballista_stages": 17,
+      "bytes_scanned": 850501809,
+      "cpu_ms": {
+        "aggregate": 1.773749,
+        "exchange": 19.268965,
+        "filter_project": 119.649319,
+        "join": 2633.33763,
+        "scan": 15930.187223,
+        "sort": 0.064256
+      },
+      "cpu_share": {
+        "aggregate": 0.00009483117723338164,
+        "exchange": 0.0010301900860938203,
+        "filter_project": 0.006396894812029446,
+        "join": 0.14078796239257255,
+        "scan": 0.8516866861688236,
+        "sort": 3.4353632471720467e-6
+      },
+      "query": 8,
+      "rows_repartitioned": 54292459,
+      "rows_scanned": 53242186,
+      "scan_wall_ms_summed": 143218.931462,
+      "variant": "v3-del",
+      "wall_ms": 5742.8357080000005
+    },
+    {
+      "ballista_stages": 13,
+      "bytes_scanned": 853653034,
+      "cpu_ms": {
+        "aggregate": 93.988456,
+        "exchange": 35.82194,
+        "filter_project": 151.836498,
+        "join": 7906.077869,
+        "scan": 13616.847231,
+        "sort": 2.327543
+      },
+      "cpu_share": {
+        "aggregate": 0.0043100329710112515,
+        "exchange": 0.001642688358297819,
+        "filter_project": 0.0069627733067865695,
+        "join": 0.36254937826377714,
+        "scan": 0.6244283928531954,
+        "sort": 0.00010673424693184067
+      },
+      "query": 9,
+      "rows_repartitioned": 80625395,
+      "rows_scanned": 70083902,
+      "scan_wall_ms_summed": 135043.539458,
+      "variant": "v3-del",
+      "wall_ms": 6356.2006249999995
+    },
+    {
+      "ballista_stages": 9,
+      "bytes_scanned": 501194353,
+      "cpu_ms": {
+        "aggregate": 497.653979,
+        "exchange": 13.943297,
+        "filter_project": 683.530582,
+        "join": 2398.611708,
+        "scan": 17951.06867,
+        "sort": 1.879124
+      },
+      "cpu_share": {
+        "aggregate": 0.023096542437602806,
+        "exchange": 0.0006471202169984054,
+        "filter_project": 0.031723232930409954,
+        "join": 0.1113215998322259,
+        "scan": 0.8331242928472138,
+        "sort": 0.00008721173554912526
+      },
+      "query": 10,
+      "rows_repartitioned": 15504318,
+      "rows_scanned": 13806447,
+      "scan_wall_ms_summed": 41165.081961,
+      "variant": "v3-del",
+      "wall_ms": 3953.4542500000002
+    },
+    {
+      "ballista_stages": 12,
+      "bytes_scanned": 116387715,
+      "cpu_ms": {
+        "aggregate": 55.296211,
+        "exchange": 8.022239,
+        "filter_project": 9.725439,
+        "join": 1916.221558,
+        "scan": 595.032738,
+        "sort": 0.003716
+      },
+      "cpu_share": {
+        "aggregate": 0.021396962552480046,
+        "exchange": 0.003104218975691571,
+        "filter_project": 0.0037632751019672757,
+        "join": 0.7414851791342625,
+        "scan": 0.23024892632310145,
+        "sort": 1.4379124972055655e-6
+      },
+      "query": 11,
+      "rows_repartitioned": 32522488,
+      "rows_scanned": 16200002,
+      "scan_wall_ms_summed": 6627.454959,
+      "variant": "v3-del",
+      "wall_ms": 1224.0417080000002
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 403570950,
+      "cpu_ms": {
+        "aggregate": 18.18429,
+        "exchange": 1.576261,
+        "filter_project": 287.389548,
+        "join": 375.182856,
+        "scan": 18257.369972,
+        "sort": 0.070925
+      },
+      "cpu_share": {
+        "aggregate": 0.000960111252758162,
+        "exchange": 0.00008322491135941151,
+        "filter_project": 0.015173863756015876,
+        "join": 0.019809257435266656,
+        "scan": 0.9639697978797176,
+        "sort": 3.7447648823172443e-6
+      },
+      "query": 12,
+      "rows_repartitioned": 12248680,
+      "rows_scanned": 14080354,
+      "scan_wall_ms_summed": 48280.236209,
+      "variant": "v3-del",
+      "wall_ms": 3533.793542
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 294744543,
+      "cpu_ms": {
+        "aggregate": 2977.447943,
+        "exchange": 8.70375,
+        "filter_project": 7179.890166,
+        "join": 3063.542029,
+        "scan": 9883.764935,
+        "sort": 0.144463
+      },
+      "cpu_share": {
+        "aggregate": 0.12881860418751415,
+        "exchange": 0.0003765657528397891,
+        "filter_project": 0.31063630569200495,
+        "join": 0.13254344512500013,
+        "scan": 0.4276188290839907,
+        "sort": 6.250158650293775e-6
+      },
+      "query": 13,
+      "rows_repartitioned": 13370193,
+      "rows_scanned": 13500000,
+      "scan_wall_ms_summed": 24629.987751,
+      "variant": "v3-del",
+      "wall_ms": 3251.2718330000002
+    },
+    {
+      "ballista_stages": 4,
+      "bytes_scanned": 566687314,
+      "cpu_ms": {
+        "aggregate": 70.583417,
+        "exchange": 0.479911,
+        "filter_project": 86.531586,
+        "join": 552.052707,
+        "scan": 10452.397943
+      },
+      "cpu_share": {
+        "aggregate": 0.006323519877722656,
+        "exchange": 0.00004299489705971245,
+        "filter_project": 0.007752305390965523,
+        "join": 0.049458023068861934,
+        "scan": 0.9364231567653902
+      },
+      "query": 14,
+      "rows_repartitioned": 2599745,
+      "rows_scanned": 2599745,
+      "scan_wall_ms_summed": 35030.966919,
+      "variant": "v3-del",
+      "wall_ms": 3130.4093329999996
+    },
+    {
+      "ballista_stages": 6,
+      "bytes_scanned": 1070206477,
+      "cpu_ms": {
+        "aggregate": 1110.285719,
+        "exchange": 0.248006,
+        "filter_project": 126.757061,
+        "join": 5.197254,
+        "scan": 13995.443374,
+        "sort": 0.063715
+      },
+      "cpu_share": {
+        "aggregate": 0.07286297899432805,
+        "exchange": 0.00001627550067449559,
+        "filter_project": 0.008318486777749646,
+        "join": 0.00034107203447708887,
+        "scan": 0.9184570053684259,
+        "sort": 4.181324344876682e-6
+      },
+      "query": 15,
+      "rows_repartitioned": 1533460,
+      "rows_scanned": 3724472,
+      "scan_wall_ms_summed": 32418.667875,
+      "variant": "v3-del",
+      "wall_ms": 4256.002332999999
+    },
+    {
+      "ballista_stages": 7,
+      "bytes_scanned": 40092999,
+      "cpu_ms": {
+        "aggregate": 420.732363,
+        "exchange": 0.923357,
+        "filter_project": 11.343048,
+        "join": 286.042559,
+        "scan": 400.651033,
+        "sort": 15.379791
+      },
+      "cpu_share": {
+        "aggregate": 0.37066574369685157,
+        "exchange": 0.0008134786843166942,
+        "filter_project": 0.009993239627989075,
+        "join": 0.2520038560967214,
+        "scan": 0.35297406657984337,
+        "sort": 0.013549615314277938
+      },
+      "query": 16,
+      "rows_repartitioned": 10101136,
+      "rows_scanned": 8396824,
+      "scan_wall_ms_summed": 3562.973249,
+      "variant": "v3-del",
+      "wall_ms": 498.4305
+    },
+    {
+      "ballista_stages": 5,
+      "bytes_scanned": 779636380,
+      "cpu_ms": {
+        "aggregate": 11347.097739,
+        "exchange": 38.851394,
+        "filter_project": 27.0325,
+        "join": 25161.776732,
+        "scan": 8637.932278
+      },
+      "cpu_share": {
+        "aggregate": 0.25097152099610337,
+        "exchange": 0.000859302851643383,
+        "filter_project": 0.0005978962900803444,
+        "join": 0.5565202241706365,
+        "scan": 0.1910510556915364
+      },
+      "query": 17,
+      "rows_repartitioned": 95951937,
+      "rows_scanned": 95969798,
+      "scan_wall_ms_summed": 101419.74733,
+      "variant": "v3-del",
+      "wall_ms": 7943.9495830000005
+    },
+    {
+      "ballista_stages": 7,
+      "bytes_scanned": 396646985,
+      "cpu_ms": {
+        "aggregate": 6182.937875,
+        "exchange": 20.484173,
+        "filter_project": 74.623193,
+        "join": 46868.051711,
+        "scan": 7414.330373,
+        "sort": 2.211581
+      },
+      "cpu_share": {
+        "aggregate": 0.10209161930008717,
+        "exchange": 0.00033823118295412676,
+        "filter_project": 0.0012321654793778646,
+        "join": 0.773877303856334,
+        "scan": 0.12242416293166933,
+        "sort": 0.00003651724957746015
+      },
+      "query": 18,
+      "rows_repartitioned": 85483888,
+      "rows_scanned": 109467754,
+      "scan_wall_ms_summed": 107347.855119,
+      "variant": "v3-del",
+      "wall_ms": 8844.151249999999
+    },
+    {
+      "ballista_stages": 4,
+      "bytes_scanned": 563374807,
+      "cpu_ms": {
+        "aggregate": 0.22204,
+        "exchange": 0.265923,
+        "filter_project": 60.826169,
+        "join": 116.253841,
+        "scan": 14622.599636
+      },
+      "cpu_share": {
+        "aggregate": 0.000015002532800032427,
+        "exchange": 0.00001796756678879041,
+        "filter_project": 0.004109829740239667,
+        "join": 0.00785490030054159,
+        "scan": 0.98800229985963
+      },
+      "query": 19,
+      "rows_repartitioned": 1036340,
+      "rows_scanned": 1031586,
+      "scan_wall_ms_summed": 258981.426,
+      "variant": "v3-del",
+      "wall_ms": 24744.757709
+    },
+    {
+      "ballista_stages": 10,
+      "bytes_scanned": 595850004,
+      "cpu_ms": {
+        "aggregate": 1069.9979,
+        "exchange": 1.522872,
+        "filter_project": 85.459863,
+        "join": 136.328628,
+        "scan": 3073.067496,
+        "sort": 0.538374
+      },
+      "cpu_share": {
+        "aggregate": 0.24502374500347315,
+        "exchange": 0.0003487294700306694,
+        "filter_project": 0.019569847454601313,
+        "join": 0.031218520133306196,
+        "scan": 0.7037158731978499,
+        "sort": 0.00012328474073874335
+      },
+      "query": 20,
+      "rows_repartitioned": 15558353,
+      "rows_scanned": 15400520,
+      "scan_wall_ms_summed": 22910.726706,
+      "variant": "v3-del",
+      "wall_ms": 2652.397875
+    },
+    {
+      "ballista_stages": 12,
+      "bytes_scanned": 1038276955,
+      "cpu_ms": {
+        "aggregate": 60.27896,
+        "exchange": 24.638476,
+        "filter_project": 710.081845,
+        "join": 30345.673994,
+        "scan": 11941.235825,
+        "sort": 53.648831
+      },
+      "cpu_share": {
+        "aggregate": 0.0013974308642633701,
+        "exchange": 0.0005711871407670653,
+        "filter_project": 0.01646163580718842,
+        "join": 0.703495571856082,
+        "scan": 0.2768304479589971,
+        "sort": 0.001243726372702009
+      },
+      "query": 21,
+      "rows_repartitioned": 160213580,
+      "rows_scanned": 149900012,
+      "scan_wall_ms_summed": 234705.001958,
+      "variant": "v3-del",
+      "wall_ms": 11083.189708000002
+    },
+    {
+      "ballista_stages": 6,
+      "bytes_scanned": 96196169,
+      "cpu_ms": {
+        "aggregate": 1.604004,
+        "exchange": 2.46219,
+        "filter_project": 120.310956,
+        "join": 245.637842,
+        "scan": 686.255842,
+        "sort": 0.113796
+      },
+      "cpu_share": {
+        "aggregate": 0.0015183901340934884,
+        "exchange": 0.002330770374801837,
+        "filter_project": 0.11388934729199912,
+        "join": 0.23252689884365318,
+        "scan": 0.6496268712277649,
+        "sort": 0.00010772212768752609
+      },
+      "query": 22,
+      "rows_repartitioned": 15054361,
+      "rows_scanned": 14863614,
+      "scan_wall_ms_summed": 3325.315041,
+      "variant": "v3-del",
+      "wall_ms": 435.714084
+    }
+  ],
+  "scale_factor": 10.0,
+  "target_partitions": 8
+}

@@ -445,7 +445,14 @@ jobs:
           ./bootstrap.sh
 
       - name: Ignored gates (fixtures and stacks)
-        run: cargo test --workspace --locked -- --ignored --test-threads=1
+        run: cargo test --workspace --exclude nova-spike --locked -- --ignored --test-threads=1
+
+      # Research crate: only its fixture tests. Its Polaris + MinIO tests need
+      # engine/research/research-stack, which CI does not start.
+      - name: Research fixture gates (nova-spike)
+        run: >-
+          cargo test -p nova-spike --locked --test g2_lite --test g2_lite_processes
+          --test plan_safety --test plan_size --test pruning -- --ignored --test-threads=1
 
       # A stack that never started has no .env; there is nothing to remove.
       - name: Tear down the test stack

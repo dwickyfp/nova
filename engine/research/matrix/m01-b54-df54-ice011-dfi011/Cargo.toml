@@ -1,0 +1,13 @@
+[package]
+name = "probe-m01-b54-df54-ice011-dfi011"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+ballista = { version = "=54.1.0", default-features = false }
+datafusion = { version = "=54.2.0", default-features = false, features = ["parquet"] }
+iceberg = { version = "=0.11.0" }
+iceberg-datafusion = { version = "=0.11.0" }

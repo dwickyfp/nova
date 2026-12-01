@@ -1,0 +1,16 @@
+# resolved engine crates (cargo tree -e normal --prefix none)
+arrow-array v58.4.2
+arrow-array v58.4.2 (*)
+arrow-array v59.3.3
+arrow-array v59.3.3 (*)
+arrow-flight v59.3.3
+ballista-core v55.0.0
+datafusion v55.3.0
+datafusion v55.3.0 (*)
+datafusion-proto v55.3.0
+iceberg v0.11.0
+object_store v0.13.2
+object_store v0.13.2 (*)
+parquet v58.4.2
+parquet v59.3.3
+parquet v59.3.3 (*)
