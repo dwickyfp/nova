@@ -889,6 +889,41 @@ fn mask_functions() {
     assert_eq!(fails("select mask_year('2024')"), ErrorCode::TypeMismatch);
 }
 
+/// The masks keep the column's type, as the pinned StarRocks service
+/// definition's transforms do: `MASK` casts its text back to `{type}`, and
+/// `MASK_DATE_SHOW_YEAR` is `date_trunc('year', {col})`, a date for a date.
+/// The D1.7 equivalence check compares which mask applies; these are its
+/// output semantics.
+#[test]
+fn masks_keep_the_column_type() {
+    let sql = |arguments: &str| {
+        types(&format!(
+            "select {}",
+            arguments
+                .split(';')
+                .enumerate()
+                .map(|(i, a)| format!("{a} as c{i}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    };
+    assert_eq!(
+        sql(
+            "mask_shape(cast(80 as int)); mask_shape(cast(80 as bigint)); \
+             mask_shape(cast(1.5 as decimal(10,2))); mask_shape(date '1990-05-17'); \
+             mask_shape('Ab')"
+        ),
+        sql(
+            "cast(80 as int); cast(80 as bigint); cast(1.5 as decimal(10,2)); \
+             date '1990-05-17'; 'Ab'"
+        )
+    );
+    assert_eq!(
+        sql("mask_year(date '2024-07-19'); mask_year(timestamp '2024-07-19 10:00:00')"),
+        sql("date '2024-07-19'; timestamp '2024-07-19 10:00:00'")
+    );
+}
+
 /// `PERCENTILE_DISC` returns an actual value of the group: the first whose
 /// cumulative share reaches the fraction. NULLs are ignored.
 #[test]

@@ -11,7 +11,7 @@ writes files. Nothing is applied to any engine or to Ranger.
   translated with its item and reason, and the source the plan was made from.
 
 ``--snapshot FILE`` also writes what was read from Ranger to ``FILE``, so the
-plan can be made again offline and the equivalence run (ADR-003 D1.7) checks
+plan can be made again offline and the equivalence check (ADR-003 D1.7) tests
 Nova against the same roles and policies. ``--from-snapshot FILE`` makes the
 plan from such a file instead of reading Ranger. Both name the snapshot's
 SHA-256 in the report.

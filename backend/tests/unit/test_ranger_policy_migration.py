@@ -68,10 +68,29 @@ def test_roles_become_nova_roles_and_memberships():
     assert plan.role_grants == [
         "GRANT ROLE accountadmin TO USER nova_admin;",
         "GRANT ROLE analyst TO USER alice;",
-        "GRANT ROLE analyst TO ROLE senior;",
     ]
     assert reasons(plan, "OPS") == {"group_member"}
     assert reasons(plan, "LEADS") == {"role_admin"}
+
+
+def test_a_member_role_is_reported_never_granted():
+    # Ranger in active_role mode gives SENIOR none of ANALYST's policies; a
+    # Nova role grant would let it inherit them, which widens its access.
+    plan = translate(
+        [{"name": "ANALYST", "users": [{"name": "alice"}],
+          "roles": [{"name": "SENIOR"}, {"name": "INTERN"}]}],
+        [access(1, table(), [item(["ANALYST"])])],
+    )
+    assert plan.roles == ["CREATE ROLE IF NOT EXISTS analyst;"]
+    assert plan.role_grants == ["GRANT ROLE analyst TO USER alice;"]
+    assert plan.object_grants == ["GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE analyst;"]
+    entries = [e.as_dict() for e in plan.report]
+    assert [(e["name"], e["item"], e["reason"]) for e in entries] == [
+        ("ANALYST", "member role SENIOR", "member_role"),
+        ("ANALYST", "member role INTERN", "member_role"),
+    ]
+    assert "widens its access" in entries[0]["detail"]
+    assert "SENIOR" in entries[0]["detail"] and "ANALYST" in entries[0]["detail"]
 
 
 # ── Access policies ──────────────────────────────────────────────────────────
@@ -428,7 +447,7 @@ def test_role_names_are_folded_to_lowercase_everywhere():
     )
     script = render_sql(plan)
     assert "CREATE ROLE IF NOT EXISTS analyst;" in script
-    assert "GRANT ROLE analyst TO ROLE senior;" in script
+    assert "GRANT ROLE analyst TO ROLE" not in script  # a member role is reported
     assert "GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE analyst;" in script
     assert "Analyst" not in script and "Senior" not in script
     assert "GRANT ROLE analyst TO USER alice;" in script  # user names are kept

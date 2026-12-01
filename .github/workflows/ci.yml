@@ -554,7 +554,8 @@ jobs:
   gateway-e2e:
     # W2 exit: Studio's and Dataviz's query path on the Nova engine, set inside
     # the test only, against the nova-gateway binary built from this commit.
-    # No Docker and no StarRocks. The product engine stays StarRocks until W5.
+    # Also the policy equivalence check (ADR-003 D1.7). No Docker and no
+    # StarRocks. The product engine stays StarRocks until W5.
     name: Nova gateway end to end
     needs: [changes]
     if: (needs.changes.outputs.backend == 'true' || needs.changes.outputs.engine == 'true') && needs.changes.outputs.full == 'true'
@@ -575,9 +576,26 @@ jobs:
         with:
           workspaces: engine -> target
 
-      - name: Build nova-gateway
+      - name: Build nova-gateway and the policy decisions runner
         working-directory: engine
-        run: cargo build --locked -p nova-gateway --bin nova-gateway
+        run: |
+          cargo build --locked -p nova-gateway --bin nova-gateway
+          cargo build --locked -p nova-policy --example policy_decisions
+
+      # The policy equivalence check (ADR-003 D1.7) runs Ranger's own policy
+      # engine in a JVM: no Ranger admin, no StarRocks, no Docker.
+      - name: JDK 17 for Ranger's policy engine
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Restore Maven and the Ranger jars
+        id: ranger-tools
+        uses: actions/cache/restore@v4
+        with:
+          path: engine/.tools
+          key: ranger-tools-${{ hashFiles('engine/fixtures/ranger-java/pom.xml', 'engine/fixtures/ranger-oracle.sh') }}-mvn-3.9.11
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -593,6 +611,32 @@ jobs:
         env:
           NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
         run: uv run pytest tests/integration/test_nova_gateway_e2e.py -m gateway -v -rs
+
+      - name: Policy equivalence (Ranger's policy engine against nova-policy)
+        working-directory: backend
+        env:
+          NOVA_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+          NOVA_POLICY_DECISIONS_BIN: ${{ github.workspace }}/engine/target/debug/examples/policy_decisions
+          NOVA_RANGER_ORACLE: ${{ github.workspace }}/engine/fixtures/ranger-oracle.sh
+          NOVA_POLICY_EQUIVALENCE_SEEDS: "200"
+          NOVA_EQUIVALENCE_REPORT: ${{ github.workspace }}/backend/policy-equivalence.json
+        run: uv run pytest tests/policy_equivalence -m policy_equivalence -v -rs
+
+      - name: Save Maven and the Ranger jars
+        if: always() && steps.ranger-tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: engine/.tools
+          key: ranger-tools-${{ hashFiles('engine/fixtures/ranger-java/pom.xml', 'engine/fixtures/ranger-oracle.sh') }}-mvn-3.9.11
+
+      - name: Upload the policy equivalence report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: policy-equivalence
+          path: backend/policy-equivalence.json
+          retention-days: 7
+          if-no-files-found: ignore
 
   backend-integration:
     name: Backend integration (L3, real engine)
