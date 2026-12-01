@@ -125,6 +125,8 @@ pub trait RepairSink: Send + Sync {
     fn retired(&self, object: &str);
     /// A reconciler pass failed; the next one tries again.
     fn failed(&self, error: &NovaError);
+    /// A reconciler pass completed.
+    fn passed(&self) {}
 }
 
 /// What one reconciler pass repaired.
@@ -232,8 +234,9 @@ impl Reconciler {
             ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 ticks.tick().await;
-                if let Err(e) = self.run_once().await {
-                    self.sink.failed(&e);
+                match self.run_once().await {
+                    Ok(_) => self.sink.passed(),
+                    Err(e) => self.sink.failed(&e),
                 }
             }
         })

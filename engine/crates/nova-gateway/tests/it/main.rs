@@ -7,3 +7,4 @@ mod create_ownership;
 mod flight_sql;
 mod objects;
 mod policy_store;
+mod query_records;

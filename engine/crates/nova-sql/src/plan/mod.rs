@@ -107,6 +107,8 @@ pub struct NovaSession {
     user_parameters: BTreeMap<String, PropertyValue>,
     /// The ID of the latest statement.
     query_id: std::sync::Mutex<Option<String>>,
+    /// The ID the next statement takes, when its caller chose it.
+    next_query_id: std::sync::Mutex<Option<String>>,
     /// The open transaction, if any: whether a statement in it failed,
     /// which aborts it (dml.md §5). Its rows streams set it too.
     transaction: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -188,6 +190,7 @@ impl NovaSession {
             account_parameters: BTreeMap::new(),
             user_parameters: BTreeMap::new(),
             query_id: std::sync::Mutex::new(None),
+            next_query_id: std::sync::Mutex::new(None),
             transaction: None,
             time_travel: None,
             show_limit: discovery::SERVER_LIMIT,
@@ -681,6 +684,15 @@ impl NovaSession {
         run.await.map_err(|e| tagged(e, &id))
     }
 
+    /// Sets the query ID of the next statement this session starts, so its
+    /// caller can record the statement under that ID before it runs. Used
+    /// once; without it a statement gets a new time-ordered ID.
+    pub fn set_next_query_id(&self, id: uuid::Uuid) {
+        if let Ok(mut n) = self.next_query_id.lock() {
+            *n = Some(id.to_string());
+        }
+    }
+
     /// The ID of the latest statement this session started, if any.
     pub fn query_id(&self) -> Option<String> {
         self.query_id.lock().ok().and_then(|q| q.clone())
@@ -689,7 +701,8 @@ impl NovaSession {
     /// Starts a statement: a new time-ordered query ID, which
     /// `CURRENT_QUERY_ID()` returns while it runs and its errors carry.
     fn begin_statement(&self) -> String {
-        let id = uuid::Uuid::now_v7().to_string();
+        let chosen = self.next_query_id.lock().ok().and_then(|mut n| n.take());
+        let id = chosen.unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
         self.ctx
             .register_udf(context::current_query_id(Some(id.clone())));
         if let Ok(mut q) = self.query_id.lock() {

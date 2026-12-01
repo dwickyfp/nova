@@ -2958,3 +2958,299 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
     assert!(!stderr.contains("select") && !stderr.contains("Bearer"));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A gateway with a metrics listener and `drain_secs`; returns it, its
+/// Flight address and its metrics address.
+fn start_draining(dir: &Path, drain_secs: u64) -> (Gateway, String, String) {
+    let path = config(dir, "127.0.0.1:0", "dept = 'eng'");
+    let mut text: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    text["metrics_listen"] = "127.0.0.1:0".into();
+    text["drain_secs"] = drain_secs.into();
+    std::fs::write(&path, text.to_string()).unwrap();
+    let (child, address, before) = start_lines(&path);
+    let metrics = before
+        .iter()
+        .find_map(|l| l.strip_prefix("nova-gateway metrics on http://"))
+        .and_then(|l| l.strip_suffix("/metrics"))
+        .unwrap_or_else(|| panic!("no metrics address in {before:?}"))
+        .to_owned();
+    (child, address, metrics)
+}
+
+fn terminate(child: &Child) {
+    let pid = child.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+/// The audit records a stopped gateway printed.
+fn audit(child: &mut Child) -> Vec<serde_json::Value> {
+    let mut stderr = String::new();
+    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+    stderr
+        .lines()
+        .filter_map(|l| l.strip_prefix("nova-gateway audit: "))
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// SIGTERM drains: the gateway turns not ready and takes no new statement,
+/// while a result already admitted can still be read; once nothing runs it
+/// stops without waiting out `drain_secs`.
+#[test]
+fn sigterm_drains_what_runs_and_admits_nothing_new() {
+    let dir = dir();
+    let (mut child, address, metrics) = start_draining(&dir, 30);
+    assert_eq!(
+        http_get(&metrics, "/ready"),
+        ("HTTP/1.1 200 OK".into(), "ready\n".into())
+    );
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let stopping = rt.block_on(async {
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let kept = alice
+            .execute("select name from emp order by name".into(), None)
+            .await
+            .unwrap();
+
+        terminate(&child);
+        let mut ready = http_get(&metrics, "/ready");
+        for _ in 0..100 {
+            if ready.0 != "HTTP/1.1 200 OK" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            ready = http_get(&metrics, "/ready");
+        }
+        assert_eq!(
+            ready,
+            (
+                "HTTP/1.1 503 Service Unavailable".into(),
+                "not ready: draining\n".into()
+            )
+        );
+        assert_eq!(
+            query(&mut alice, "select name from emp").await,
+            Err(Code::Unavailable)
+        );
+        let ticket = kept.endpoint[0].ticket.clone().unwrap();
+        let batches: Vec<RecordBatch> = alice
+            .do_get(ticket)
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(rows(&batches), ["ana", "bo"]);
+        std::time::Instant::now()
+    });
+    drop(rt);
+    assert!(exited(&mut child).success());
+    assert!(
+        stopping.elapsed() < std::time::Duration::from_secs(15),
+        "waited out drain_secs: {:?}",
+        stopping.elapsed()
+    );
+    let records = audit(&mut child);
+    assert!(
+        !records.iter().any(|r| r["outcome"] == "cancelled"),
+        "{records:?}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// What is still running when `drain_secs` ends is cancelled and audited
+/// with reason `shutdown`.
+#[test]
+fn sigterm_cancels_what_outlasts_the_drain() {
+    let dir = dir();
+    let (mut child, address, _) = start_draining(&dir, 1);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let query_id = rt.block_on(async {
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let kept = alice
+            .execute("select name from emp".into(), None)
+            .await
+            .unwrap();
+        String::from_utf8(kept.app_metadata.to_vec()).unwrap()
+    });
+    let started = std::time::Instant::now();
+    terminate(&child);
+    assert!(exited(&mut child).success());
+    assert!(started.elapsed() >= std::time::Duration::from_secs(1));
+    drop(rt);
+    let records = audit(&mut child);
+    let cancelled = records
+        .iter()
+        .find(|r| r["event"] == "statement" && r["outcome"] == "cancelled")
+        .unwrap_or_else(|| panic!("{records:?}"));
+    assert_eq!(cancelled["reason"], "shutdown");
+    assert_eq!(cancelled["query_id"], query_id.as_str());
+    assert_eq!(cancelled["principal"], "alice");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A gateway recording its statements in the catalog stack's engine
+/// database under instance `name`.
+fn recording(dir: &Path, name: &str) -> PathBuf {
+    let stack = nova_testkit::catalog_stack::CatalogStack::load();
+    let path = config(dir, "127.0.0.1:0", "dept = 'eng'");
+    let mut text: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    text["metrics_listen"] = "127.0.0.1:0".into();
+    text["drain_secs"] = 1.into();
+    text["coordinator"] =
+        serde_json::json!({"db": stack.engine_db_config(), "name": name, "heartbeat_secs": 1});
+    std::fs::write(&path, text.to_string()).unwrap();
+    path
+}
+
+/// The engine database as its schema owner, for checking records.
+async fn engine_db() -> tokio_postgres::Client {
+    let stack = nova_testkit::catalog_stack::CatalogStack::load();
+    let (client, connection) =
+        tokio_postgres::connect(&stack.engine_db_owner_config(), tokio_postgres::NoTls)
+            .await
+            .unwrap();
+    tokio::spawn(connection);
+    client
+}
+
+/// A gateway killed without a stop leaves its statements open; the next
+/// start of its name fences it, closes them (a read as `failed`, reason
+/// `gateway_restarted`, never replayed) and audits them. A start while an
+/// instance still runs fences that one, which then stops with an error.
+#[test]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+fn a_restart_closes_what_a_killed_gateway_left_open_and_fences_it() {
+    let dir = dir();
+    let name = format!("t-{}", &uuid::Uuid::now_v7().simple().to_string()[20..]);
+    let path = recording(&dir, &name);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let (mut first, address, before) = start_lines(&path);
+    assert!(
+        before
+            .iter()
+            .any(|l| l.starts_with("nova-gateway instance epoch ")),
+        "{before:?}"
+    );
+    let left_open = rt.block_on(async {
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel);
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let kept = alice
+            .execute("select name from emp".into(), None)
+            .await
+            .unwrap();
+        String::from_utf8(kept.app_metadata.to_vec()).unwrap()
+    });
+    first.kill().unwrap();
+    first.wait().unwrap();
+
+    let (mut second, _, before) = start_lines(&path);
+    let epoch_line = before
+        .iter()
+        .find(|l| l.starts_with("nova-gateway instance epoch "))
+        .unwrap_or_else(|| panic!("{before:?}"))
+        .clone();
+    assert!(epoch_line.ends_with(": 1 statement(s) earlier instances left open were closed"));
+    let (state, reason, epochs): (String, String, Vec<(i64, String)>) = rt.block_on(async {
+        let db = engine_db().await;
+        let r = db
+            .query_one(
+                "SELECT state, reason FROM nova_engine.gateway_queries
+                 WHERE query_id = $1::text::uuid",
+                &[&left_open],
+            )
+            .await
+            .unwrap();
+        let epochs = db
+            .query(
+                "SELECT epoch, state FROM nova_engine.gateway_instances
+                 WHERE name = $1 ORDER BY epoch",
+                &[&name],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect();
+        (r.get(0), r.get(1), epochs)
+    });
+    assert_eq!(
+        (state.as_str(), reason.as_str()),
+        ("failed", "gateway_restarted")
+    );
+    assert_eq!(epochs, [(1, "fenced".into()), (2, "running".into())]);
+
+    // A third start fences the running second one, which stops with an
+    // error within a few heartbeats.
+    let (mut third, _, _) = start_lines(&path);
+    let fenced = exited(&mut second);
+    assert!(!fenced.success());
+    let records = audit(&mut second);
+    let closed = records
+        .iter()
+        .find(|r| r["query_id"] == left_open.as_str())
+        .unwrap_or_else(|| panic!("{records:?}"));
+    assert_eq!(closed["outcome"], "failed");
+    assert_eq!(closed["reason"], "gateway_restarted");
+    assert_eq!(closed["principal"], "alice");
+
+    terminate(&third);
+    assert!(exited(&mut third).success());
+    let states: Vec<String> = rt.block_on(async {
+        let db = engine_db().await;
+        let states = db
+            .query(
+                "SELECT state FROM nova_engine.gateway_instances WHERE name = $1 ORDER BY epoch",
+                &[&name],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
+        db.execute(
+            "DELETE FROM nova_engine.gateway_instances WHERE name = $1",
+            &[&name],
+        )
+        .await
+        .unwrap();
+        states
+    });
+    assert_eq!(states, ["fenced", "fenced", "stopped"]);
+    std::fs::remove_dir_all(&dir).ok();
+}

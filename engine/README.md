@@ -49,6 +49,9 @@ in one JSON file, kept outside Git with the deployment's other files:
              "memory_bytes": 2147483648, "spill_bytes": 17179869184},
             {"name": "etl", "max_concurrent": 2, "memory_bytes": 8589934592,
              "spill_bytes": 68719476736, "statement_timeout_ms": 3600000}],
+  "coordinator": {"db": "host=pg dbname=nova_engine user=nova_engine_app password=<secret>",
+                  "name": "gw-1", "heartbeat_secs": 5, "retain_days": 7},
+  "drain_secs": 30,
   "users": [{"name": "alice", "roles": ["analyst"]},
             {"name": "refresher", "kind": "service", "purposes": ["refresh"], "roles": ["analyst"],
              "pool": "etl"}],
@@ -211,10 +214,40 @@ in one JSON file, kept outside Git with the deployment's other files:
   `cancelled` and counted, with the reason `client`, `session_closed`,
   `timeout`, `evicted` (a session keeping more than 8 unread results) or
   `disconnected`.
+- `coordinator` (optional) records each statement in the engine database
+  (`nova_engine.gateway_queries`, migration 0018) as the application login
+  `db`: its query ID (the one clients see), session, principal, role, pool,
+  whether it is a `read` or a `write` (anything not parsed as a read), and
+  how it ended: `succeeded`, `failed` with its code, `cancelled` with its
+  reason, or `interrupted`. A statement is recorded `running` once its pool
+  admits it; a statement that cannot be recorded is refused with
+  `NOVA_STORAGE_UNAVAILABLE`. `name` is this gateway's instance slot
+  (lowercase letters, digits, `_`, `-`). A start fences every live
+  instance of that name and gives this one the next epoch; what they left
+  open is closed and audited with reason `gateway_restarted`: reads as
+  `failed`, writes as `interrupted`, never replayed (a write's outcome
+  belongs to its own recovery). A fenced instance records nothing more,
+  and its late ends do not overwrite those outcomes. Every
+  `heartbeat_secs` (1 to 60) the instance renews itself and checks it still
+  holds its name; a fenced one cancels its statements and exits with an
+  error. Finished records and stopped instances older than `retain_days`
+  (1 to 3650) are removed. A dropped connection to the records is made
+  again on the next use. This is one host's instance slot, not
+  replication or failover between hosts.
+- `GET /ready` on `metrics_listen` answers `200 ready` once the gateway
+  listens, or `503 not ready: <why>` while it is draining or fenced, when
+  the last heartbeat could not reach the query records, or when the last
+  policy store pass failed.
 - This static policy and principal list stand in for the Nova policy store
   and user store (W3).
 - The process prints `nova-gateway listening on <address>` once it accepts
-  connections and stops on SIGINT or SIGTERM. A configuration it cannot
+  connections and stops on SIGINT or SIGTERM. Stopping first drains:
+  `/ready` turns `503`, new statements are refused with the retryable
+  `NOVA_RESOURCE_EXHAUSTED`, and running statements (kept results
+  included) get up to `drain_secs` (default 30, at most 3600) to finish.
+  The rest are then cancelled with reason `shutdown`; calls still open get
+  10 more seconds, and records still open are closed with reason
+  `gateway_stopped`. A configuration it cannot
   apply exits with status 2, and the message never echoes values from the
   file.
 

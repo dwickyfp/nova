@@ -19,6 +19,7 @@ use nova_sql::error::{ErrorCode, NovaError};
 
 pub const CLIENT: &str = "client";
 pub const SESSION_CLOSED: &str = "session_closed";
+pub const SHUTDOWN: &str = "shutdown";
 pub const TIMEOUT: &str = "timeout";
 pub const EVICTED: &str = "evicted";
 pub const DISCONNECTED: &str = "disconnected";

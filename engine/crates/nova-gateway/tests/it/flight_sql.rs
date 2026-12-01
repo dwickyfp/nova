@@ -23,6 +23,7 @@ use datafusion::datasource::MemTable;
 use datafusion::execution::session_state::SessionStateBuilder;
 use futures::TryStreamExt;
 use nova_gateway::config::PoolConfig;
+use nova_gateway::coordinator::Coordinator;
 use nova_gateway::pools::{Pools, builtin_default};
 use nova_gateway::{Authenticator, FlightSqlGateway, Principal, Sessions};
 use nova_sql::ErrorCode;
@@ -32,7 +33,7 @@ use tonic::transport::Channel;
 use tonic::{Code, Request};
 
 /// alice (role analyst) and bob (role reader).
-struct Users;
+pub(crate) struct Users;
 
 #[async_trait]
 impl Authenticator for Users {
@@ -50,7 +51,7 @@ impl Authenticator for Users {
 }
 
 /// A session with `t(v)` = 1, 2, 3.
-fn factory(_: &Principal) -> NovaSession {
+pub(crate) fn factory(_: &Principal) -> NovaSession {
     let s = NovaSession::new();
     let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Int32, true)]));
     let batch = RecordBatch::try_new(
@@ -87,42 +88,60 @@ where
     F: FnOnce(Channel) -> Fut + Send + 'static,
     Fut: Future<Output = ()>,
 {
+    on_large_stack(move || async move {
+        body(serve(sessions, factory, Coordinator::without_records()).await).await
+    })
+}
+
+/// Runs `body` on a current-thread runtime on a thread with enough stack
+/// for unoptimized DataFusion builds.
+pub(crate) fn on_large_stack<F, Fut>(body: F)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = ()>,
+{
     std::thread::Builder::new()
         .stack_size(16 << 20)
         .spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
+            tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
-                .unwrap();
-            rt.block_on(async move {
-                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-                let addr = listener.local_addr().unwrap();
-                let gateway = FlightSqlGateway::new(
-                    Arc::new(Users),
-                    Arc::new(move |p: &Principal| factory(p)),
-                    sessions,
-                );
-                tokio::spawn(
-                    tonic::transport::Server::builder()
-                        .add_service(FlightServiceServer::new(gateway))
-                        .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(
-                            listener,
-                        )),
-                );
-                let channel = Channel::from_shared(format!("http://{addr}"))
-                    .unwrap()
-                    .connect()
-                    .await
-                    .unwrap();
-                body(channel).await;
-            });
+                .unwrap()
+                .block_on(body());
         })
         .unwrap()
         .join()
         .unwrap();
 }
 
-async fn signed_in(
+/// A gateway on a loopback port, recording through `coordinator`, and a
+/// channel to it.
+pub(crate) async fn serve(
+    sessions: Arc<Sessions>,
+    factory: fn(&Principal) -> NovaSession,
+    coordinator: Arc<Coordinator>,
+) -> Channel {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let gateway = FlightSqlGateway::new(
+        Arc::new(Users),
+        Arc::new(move |p: &Principal| factory(p)),
+        sessions,
+    )
+    .with_coordinator(coordinator);
+    tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(FlightServiceServer::new(gateway))
+            .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+    );
+    Channel::from_shared(format!("http://{addr}"))
+        .unwrap()
+        .connect()
+        .await
+        .unwrap()
+}
+
+pub(crate) async fn signed_in(
     channel: &Channel,
     user: &str,
     password: &str,
@@ -132,7 +151,7 @@ async fn signed_in(
     c
 }
 
-fn rows(batches: &[RecordBatch]) -> Vec<String> {
+pub(crate) fn rows(batches: &[RecordBatch]) -> Vec<String> {
     let options = FormatOptions::default().with_null("NULL");
     let mut out = vec![];
     for b in batches {
@@ -153,19 +172,22 @@ fn rows(batches: &[RecordBatch]) -> Vec<String> {
     out
 }
 
-async fn read(c: &mut FlightSqlServiceClient<Channel>, info: &FlightInfo) -> Vec<RecordBatch> {
+pub(crate) async fn read(
+    c: &mut FlightSqlServiceClient<Channel>,
+    info: &FlightInfo,
+) -> Vec<RecordBatch> {
     let ticket = info.endpoint[0].ticket.clone().unwrap();
     c.do_get(ticket).await.unwrap().try_collect().await.unwrap()
 }
 
-async fn query(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> Vec<String> {
+pub(crate) async fn query(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> Vec<String> {
     let info = c.execute(sql.into(), None).await.unwrap();
     rows(&read(c, &info).await)
 }
 
 /// A raw `GetFlightInfo` for a statement, with an optional bearer token, so
 /// the status and its metadata can be read.
-async fn raw_info(
+pub(crate) async fn raw_info(
     channel: &Channel,
     token: Option<&str>,
     sql: &str,
