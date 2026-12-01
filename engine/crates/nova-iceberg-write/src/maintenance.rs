@@ -225,6 +225,9 @@ fn classify(e: Error) -> Failure {
     ) && !msg.to_lowercase().contains("conflict")
         && !msg.contains(crate::intent::GATE_BUSY)
         && !msg.contains(crate::intent::GATE_FROZEN)
+        // A commit whose gate lease ran out was fenced off; recovery owns
+        // that transaction and a new attempt starts afresh.
+        && !msg.contains(crate::intent::FENCED)
     {
         Failure::Fail(e)
     } else {
@@ -526,6 +529,40 @@ pub async fn drain(m: &Maintenance, owner: &str) -> Result<Vec<crate::scheduler:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn commit_gate_contention_is_retried_and_bad_input_is_not() {
+        use super::{Failure, classify};
+        use crate::intent::{FENCED, GATE_BUSY, GATE_FROZEN};
+        use crate::orphan::ORPHAN_ABORTED;
+        let e = |kind, msg: &str| Error::new(kind, msg.to_string());
+        for msg in [
+            format!("{FENCED}: transaction t no longer owns the dispatch on s.t"),
+            format!("{GATE_BUSY}: transaction t is committing to s.t"),
+            format!("{GATE_FROZEN}: s.t has an unresolved commit of transaction t"),
+            "commit conflict on s.t".to_owned(),
+        ] {
+            assert!(
+                matches!(classify(e(ErrorKind::DataInvalid, &msg)), Failure::Retry(_)),
+                "{msg}"
+            );
+        }
+        assert!(matches!(
+            classify(e(ErrorKind::DataInvalid, "TARGET_FILE_SIZE is too small")),
+            Failure::Fail(_)
+        ));
+        assert!(matches!(
+            classify(e(
+                ErrorKind::DataInvalid,
+                &format!("{ORPHAN_ABORTED}: listing")
+            )),
+            Failure::Hold(_)
+        ));
+        assert!(matches!(
+            classify(e(ErrorKind::Unexpected, "connection reset")),
+            Failure::Retry(_)
+        ));
+    }
+
     use super::*;
     use crate::policy::{
         DataCompaction, MetadataCompaction, OrphanRemoval, PrefixMismatch, SnapshotExpiry, Source,
