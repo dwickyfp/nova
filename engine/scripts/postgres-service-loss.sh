@@ -1,18 +1,7 @@
 #!/usr/bin/env bash
 # Runs before the other catalog-stack tests on their disposable GitHub runner.
 set -euo pipefail
-umask 077
-if [[ ${GITHUB_ACTIONS:-} != true || ${GITHUB_JOB:-} != engine-stack || ${RUNNER_ENVIRONMENT:-} != github-hosted ]]; then
-    echo "This drill requires the disposable GitHub-hosted engine-stack job." >&2
-    exit 1
-fi
-cd "$GITHUB_WORKSPACE/engine"
-stack=$PWD/catalog-stack
-unset NOVA_ENGINE_CATALOG_STACK_DIR NOVA_ENGINE_DB_NAME
-compose=(docker compose --project-directory "$stack" -f "$stack/compose.yaml")
-
-docker compose ls
-docker ps --format '{{.Names}} {{.Ports}}'
+source "$(dirname "$0")/service-loss-common.sh"
 src_pg=$("${compose[@]}" ps -q catalog-db)
 src_polaris=$("${compose[@]}" ps -q polaris)
 [[ -n $src_pg && -n $src_polaris ]]
@@ -25,14 +14,6 @@ dst_pg=
 dst_polaris=
 stopped=false
 
-ready() {
-    for _ in {1..90}; do
-        if [[ $(docker inspect -f '{{.State.Health.Status}}' "$1") == healthy ]]; then return 0; fi
-        sleep 1
-    done
-    echo "Timed out waiting for container health" >&2
-    return 1
-}
 cleanup() {
     local status=$?
     if [[ -n $dst_polaris ]]; then docker rm -f "$dst_polaris" >/dev/null || status=1; fi
@@ -53,19 +34,8 @@ assert_source_down() {
         [[ $(docker inspect -f '{{.State.Running}}' "$id") == false ]]
     done
 }
-test_phase() {
-    local name="postgres_service_loss::$1" output rc=0
-    output=$(cargo test -p nova-dr --test it --locked -- --ignored --exact "$name" --format pretty --color never) || rc=$?
-    printf '%s\n' "$output"
-    if (( rc != 0 )); then return "$rc"; fi
-    if ! grep -Fxq "test $name ... ok" <<<"$output" ||
-        ! grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' <<<"$output"; then
-        echo "Expected exactly one passing test named $name" >&2
-        return 1
-    fi
-}
 
-test_phase checkpoints_orders_before_postgres_loss
+test_phase postgres_service_loss::checkpoints_orders_before_postgres_loss
 system_id='SELECT system_identifier FROM pg_control_system()'
 original_id=$(psql_admin "$src_pg" "$system_id")
 [[ $original_id =~ ^[0-9]+$ ]]
@@ -141,6 +111,6 @@ dst_polaris=$("${compose[@]}" run --rm -d --no-deps --service-ports \
 ready "$dst_polaris"
 assert_source_down
 export NOVA_DR_RECOVERY_CONTAINER="$dst_pg"
-test_phase verifies_backup_and_reads_orders_through_the_restored_catalog
+test_phase postgres_service_loss::verifies_backup_and_reads_orders_through_the_restored_catalog
 [[ $(psql_admin "$dst_pg" "SELECT count(*) > 0 FROM pg_stat_activity WHERE datname='nova_dr_offline_polaris' AND usename='polaris_app'") == t ]]
 assert_source_down

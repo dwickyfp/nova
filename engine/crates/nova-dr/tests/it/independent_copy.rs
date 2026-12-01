@@ -45,7 +45,7 @@ async fn restores_checkpoint_and_warehouse_objects_from_an_independent_copy() {
     let dr = Stack::load(&CatalogStack::dir(), None).await.unwrap();
     let stack = CatalogStack::load();
     let run = uuid::Uuid::now_v7().simple().to_string();
-    let (writer, ident) = super::drill::seeded_orders(&stack, &format!("copy_{run}")).await;
+    let (writer, ident) = super::drill::seeded_orders(&stack, &format!("copy_{run}"), 0).await;
     let table = ident.to_string();
     let source = writer.load(&ident).await.unwrap();
     let root = format!("{}/", source.metadata().location().trim_end_matches('/'));

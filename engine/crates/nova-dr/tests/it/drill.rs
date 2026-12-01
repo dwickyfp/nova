@@ -68,6 +68,7 @@ async fn owner(stack: &CatalogStack) -> tokio_postgres::Client {
 pub(super) async fn seeded_orders(
     stack: &CatalogStack,
     name: &str,
+    first_id: i64,
 ) -> (Coordinator, iceberg::TableIdent) {
     let writer = catalog::connect(&stack.catalog_config(WRITER))
         .await
@@ -94,10 +95,10 @@ pub(super) async fn seeded_orders(
             .with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None)),
         profile: LAKE_WRITE.into(),
     };
-    for ids in [0..40, 40..80] {
+    for start in [first_id, first_id + 40] {
         let mut txn = c.begin(&table, "append").await.unwrap();
         let files = c
-            .write_local(&txn, "a", false, vec![orders(ids)])
+            .write_local(&txn, "a", false, vec![orders(start..start + 40)])
             .await
             .unwrap();
         let r = c
@@ -123,7 +124,7 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
     let container = dr.database_container();
     let id = uuid::Uuid::now_v7().simple().to_string();
     let name = format!("dr_{id}");
-    let (c, ident) = seeded_orders(&stack, &name).await;
+    let (c, ident) = seeded_orders(&stack, &name, 0).await;
     let table = ident.to_string();
     let writer = catalog::connect(&stack.catalog_config(WRITER))
         .await
