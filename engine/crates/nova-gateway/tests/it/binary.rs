@@ -180,6 +180,48 @@ async fn query(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> Result<Vec
     Ok(rows(&batches))
 }
 
+/// The static policy binds each grant's row filter and masks to the
+/// columns they read, and `ALTER TABLE`'s guard sees those columns under
+/// every role; a plain grant binds nothing.
+#[tokio::test]
+async fn a_static_policy_is_bound_to_the_columns_it_reads() {
+    use datafusion::common::TableReference;
+    let dir = dir();
+    let path = config(&dir, "127.0.0.1:0", "dept = 'eng'");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let parsed = nova_gateway::config::GatewayConfig::parse(&text).unwrap();
+    let built = nova_gateway::static_policy::build(&parsed, &text)
+        .await
+        .unwrap();
+    let emp = TableReference::full("nova", "public", "emp");
+    let names = |role: &str| -> Vec<String> {
+        built
+            .policy
+            .table_policy(&emp, role)
+            .unwrap()
+            .bound
+            .into_iter()
+            .map(|b| b.name)
+            .collect()
+    };
+    assert_eq!(names("analyst"), ["dept", "salary"]);
+    assert_eq!(names("auditor"), ["name"]);
+    assert_eq!(
+        built.policy.bound_columns(&emp).unwrap(),
+        ["dept", "name", "salary"]
+    );
+    let pay = TableReference::full("nova", "hr", "pay");
+    assert!(built.policy.bound_columns(&pay).unwrap().is_empty());
+    assert!(
+        built
+            .policy
+            .table_policy(&pay, "auditor")
+            .unwrap()
+            .bound
+            .is_empty()
+    );
+}
+
 fn code(e: arrow_flight::error::FlightError) -> Code {
     match e {
         arrow_flight::error::FlightError::Tonic(s) => s.code(),
@@ -1494,6 +1536,16 @@ mod iceberg_stack {
         table: &str,
     ) {
         dee.handshake("dee", "dee-pw").await.unwrap();
+        // ALTER on t holds no right to move a column the analyst's row
+        // filter reads.
+        assert_eq!(
+            nova_code(
+                dee,
+                &format!("alter table {t} rename column region to area")
+            )
+            .await,
+            "NOVA_DEPENDENT_OBJECTS"
+        );
         let rewrite = format!("alter table {t} rewrite manifests");
         assert_eq!(nova_code(bob, &rewrite).await, "NOVA_PERMISSION_DENIED");
         // A role that reads nothing sees no health rows.
@@ -1813,9 +1865,42 @@ mod iceberg_stack {
             "NOVA_PERMISSION_DENIED"
         );
 
+        // A column the policy does not read changes nothing for it: the
+        // table serves its current columns and the analyst's filter and
+        // mask still apply (the policy is bound to region and qty by
+        // field ID, not to the whole schema).
+        alter_schema(
+            &c,
+            &table,
+            &[SchemaChange::AddColumn {
+                name: "note".into(),
+                ty: ::iceberg::spec::PrimitiveType::String,
+                doc: None,
+            }],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            query(&mut alice, totals).await,
+            Ok(vec!["50|0|north|north".into()])
+        );
+        assert_eq!(
+            query(&mut alice, &format!("select count(note) from {t}")).await,
+            Ok(vec!["0".into()])
+        );
+        alter_schema(
+            &c,
+            &table,
+            &[SchemaChange::DropColumn {
+                name: "note".into(),
+            }],
+        )
+        .await
+        .unwrap();
+
         // Renaming the masked column must not unmask it under its new name:
-        // once a snapshot has other columns than the analyst's policy was
-        // compiled against, the gateway refuses the table until it restarts.
+        // a scan where a column the analyst's policy reads is missing, or
+        // has another field ID, is refused.
         alter_schema(
             &c,
             &table,
@@ -1827,11 +1912,14 @@ mod iceberg_stack {
         .await
         .unwrap();
         // A current read uses the current schema at once, before any new
-        // commit: the masked table is refused, never read unmasked.
+        // commit: the masked table is refused, never read unmasked, even by
+        // a query that names neither column (`qty` itself no longer binds).
+        let count = format!("select count(*) from {t}");
         assert_eq!(
-            nova_code(&mut alice, totals).await,
+            nova_code(&mut alice, &count).await,
             "NOVA_PERMISSION_DENIED"
         );
+        assert_eq!(nova_code(&mut alice, totals).await, "NOVA_COLUMN_NOT_FOUND");
         // A snapshot written under the new schema keeps it refused.
         let renamed = Arc::new(Schema::new(vec![
             Field::new("id", DataType::Int64, false),
@@ -1859,7 +1947,7 @@ mod iceberg_stack {
         .await
         .unwrap();
         assert_eq!(
-            nova_code(&mut alice, totals).await,
+            nova_code(&mut alice, &count).await,
             "NOVA_PERMISSION_DENIED"
         );
         // Snapshots from before the rename keep the columns the grants know.

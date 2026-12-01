@@ -108,13 +108,13 @@ in one JSON file, kept outside Git with the deployment's other files:
   table-scoped storage credentials: the file holds the catalog credential
   and no storage key (`storage` takes only `s3.region`, `s3.endpoint` and
   `s3.path-style-access`). Each query binds the table's current snapshot
-  and current columns. A table
-  with a row filter or masks keeps the columns its policy was compiled
-  against, at gateway start or when first used. Once its columns differ
-  (an `ALTER`, even before any new commit), queries of it are refused
-  (`NOVA_PERMISSION_DENIED`) until the gateway restarts, so the policy
-  always applies to the columns it was checked against. A table with a
-  plain grant follows its current columns. `AT` and `BEFORE` read earlier
+  and current columns. A row filter or mask is compiled at gateway start
+  or when first used, and bound to the columns it reads by name and
+  Iceberg field ID. Other column changes do not affect it. A scan where a
+  bound column was renamed, dropped or re-added is refused
+  (`NOVA_PERMISSION_DENIED`), so a policy never moves onto another column,
+  and Nova's `ALTER TABLE` refuses to rename, drop or retype a bound
+  column (`NOVA_DEPENDENT_OBJECTS`). `AT` and `BEFORE` read earlier
   snapshots under the same policy; a point the table no longer holds is
   `NOVA_SNAPSHOT_EXPIRED`.
 - Table DDL (`CREATE`/`ALTER`/`DROP TABLE` in a catalog database) needs
