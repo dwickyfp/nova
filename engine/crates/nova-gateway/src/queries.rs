@@ -400,12 +400,12 @@ impl QueryLog {
     pub(crate) async fn snapshot(
         &self,
         id: Uuid,
-        table: &str,
+        table_uuid: &str,
         user: Option<&str>,
     ) -> Result<crate::query_history::Snapshot> {
         let row = self.client().await?.query_opt(
             &format!("SELECT (snapshots -> $2::text)::text FROM {} WHERE query_id = $1::text::uuid AND state = 'succeeded' AND ($3::text IS NULL OR principal = $3)", self.queries()),
-            &[&id.to_string(), &table, &user],
+            &[&id.to_string(), &table_uuid, &user],
         ).await.map_err(|_| unavailable())?.ok_or_else(crate::query_history::not_found)?;
         let pin: Option<String> = row.try_get(0).map_err(|_| unavailable())?;
         match pin.as_deref() {

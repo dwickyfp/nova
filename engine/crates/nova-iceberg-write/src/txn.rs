@@ -66,6 +66,7 @@ pub struct Fragment {
 #[derive(Debug, Clone, Serialize)]
 pub struct CommitReport {
     pub txn_id: String,
+    pub table_uuid: Option<String>,
     pub state: TxnState,
     pub snapshot_id: Option<i64>,
     pub attempts: Vec<Attempt>,
@@ -160,6 +161,7 @@ impl Coordinator {
         let txn_id = Uuid::now_v7().to_string();
         let md = base.metadata();
         let mut intent = Intent {
+            table_uuid: Some(md.uuid().to_string()),
             txn_id: txn_id.clone(),
             table: table.to_string(),
             operation: operation.to_string(),
@@ -720,6 +722,7 @@ impl Coordinator {
 
 pub(crate) fn report(intent: &Intent, removed: usize) -> CommitReport {
     CommitReport {
+        table_uuid: intent.table_uuid.clone(),
         txn_id: intent.txn_id.clone(),
         state: intent.state,
         snapshot_id: intent.committed_snapshot_id,

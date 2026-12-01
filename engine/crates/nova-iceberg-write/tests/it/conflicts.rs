@@ -364,6 +364,7 @@ async fn concurrent_statements_conflict_or_both_apply() {
                     nova_iceberg_write::rest::CommitOutcome::Committed
                 ));
                 Ok(CommitReport {
+                    table_uuid: None,
                     txn_id: String::new(),
                     state: TxnState::Done,
                     snapshot_id: None,

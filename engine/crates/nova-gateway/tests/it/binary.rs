@@ -1889,7 +1889,7 @@ mod iceberg_stack {
                 {"name": "cy", "salt": "0e0f", "password_sha256": password_hash("0e0f", "cy-pw"),
                  "default_role": "builder", "roles": ["builder"]},
                 {"name": "dee", "salt": "1a1b", "password_sha256": password_hash("1a1b", "dee-pw"),
-                 "default_role": "operator", "roles": ["operator"]},
+                 "default_role": "operator", "roles": ["operator", "ACCOUNTADMIN", "accountadmin"]},
                 {"name": "gus", "salt": "2a2b", "password_sha256": password_hash("2a2b", "gus-pw"),
                  "default_role": "viewonly", "roles": ["viewonly"]}
             ],
@@ -1899,6 +1899,8 @@ mod iceberg_stack {
                   {"table": r, "row_filter": "region = 'north'", "masks": {"qty": "NULL"}},
                   {"table": vt}]},
                 {"name": "reader", "grants": []},
+                {"name": "ACCOUNTADMIN", "grants": [{"table": t}]},
+                {"name": "accountadmin", "grants": [{"table": t}]},
                 {"name": "builder", "grants": [{"table": m}, {"table": q}, {"table": v},
                                                {"table": v2}, {"table": w}, {"table": r},
                                                {"table": vt}, {"table": sa}, {"table": sv}, {"table": rv}],
@@ -2054,6 +2056,16 @@ mod iceberg_stack {
             .await,
             "NOVA_OBJECT_NOT_FOUND"
         );
+        let foreign_read = format!("select count(*) from {t} at (query => '{cached_read}')");
+        query(&mut operator, r#"use role "ACCOUNTADMIN""#)
+            .await
+            .unwrap();
+        assert_eq!(
+            nova_code(&mut operator, &foreign_read).await,
+            "NOVA_OBJECT_NOT_FOUND"
+        );
+        query(&mut operator, "use role accountadmin").await.unwrap();
+        assert_eq!(query(&mut operator, &foreign_read).await.unwrap(), ["100"]);
         let (two_points, _) = recorded(&mut alice, &format!("select count(*) from {t} at (snapshot => {s1}) a cross join {t} at (snapshot => {s2}) b")).await;
         assert_eq!(
             nova_code(&mut alice, &at(format!("query => '{two_points}'"))).await,
@@ -2710,6 +2722,8 @@ mod iceberg_stack {
             format!("lake.{WRITE_NS}.{dst_name}"),
         );
         let feed = format!("{dst}_feed");
+        let history = format!("{dst}_history");
+        let restored = format!("{history}_restored");
 
         let dir = dir();
         let read = stack.catalog_config(PLANNER);
@@ -2740,12 +2754,14 @@ mod iceberg_stack {
                  "privileges": [{"privilege": "insert", "on": dst},
                                 {"privilege": "delete", "on": dst}]},
                 {"name": "reader", "grants": [{"table": dst}]},
-                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}],
+                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}, {"table": history}, {"table": restored}],
                  "privileges": [{"privilege": "insert", "on": dst},
                                 {"privilege": "delete", "on": dst},
                                 {"privilege": "create", "on": format!("lake.{WRITE_NS}")},
                                 {"privilege": "ownership", "on": dst},
-                                {"privilege": "ownership", "on": feed}]}
+                                {"privilege": "ownership", "on": feed},
+                                {"privilege": "ownership", "on": history},
+                                {"privilege": "insert", "on": history}]}
             ]
         });
         let path = dir.join("gateway.json");
@@ -2930,6 +2946,8 @@ mod iceberg_stack {
             .await
             .unwrap();
 
+        verify_restored_query_history(&mut cy, &stack, &c, &src, &history, &restored).await;
+
         child.kill().ok();
         child.wait().ok();
         let logs = audit.join().unwrap();
@@ -2938,6 +2956,95 @@ mod iceberg_stack {
         }
         std::fs::remove_dir_all(&dir).ok();
     }
+    async fn verify_restored_query_history(
+        client: &mut FlightSqlServiceClient<Channel>,
+        stack: &CatalogStack,
+        writer: &Coordinator,
+        source: &str,
+        history: &str,
+        restored: &str,
+    ) {
+        use nova_iceberg_write::expire::{ExpireOptions, expire_snapshots};
+
+        let create = format!("create table {history} (region VARCHAR)");
+        query(client, &create).await.unwrap();
+        let (write_id, _) =
+            recorded(client, &format!("insert into {history} values ('north')")).await;
+        // Only the PIVOT value subquery scans history. Its provider disappears
+        // from the final plan once the planner knows which columns to return.
+        let (pivot_id, rows) = recorded(client, &format!(
+            "select * from (select region, qty from {source}) s pivot (count(*) for region in (select region from {history}))"
+        )).await;
+        assert!(!rows.is_empty());
+        let read =
+            |table, query_id| format!("select region from {table} at (query => '{query_id}')");
+        let read_old = read(history, &pivot_id);
+        query(client, &format!("insert into {history} values ('south')"))
+            .await
+            .unwrap();
+        assert_eq!(query(client, &read_old).await.unwrap(), ["north"]);
+        query(client, &format!("drop table {history}"))
+            .await
+            .unwrap();
+        query(client, &create).await.unwrap();
+        query(
+            client,
+            &format!("insert into {history} values ('replacement')"),
+        )
+        .await
+        .unwrap();
+        query(
+            client,
+            &format!("undrop table {history} rename to {restored}"),
+        )
+        .await
+        .unwrap();
+        for id in [&pivot_id, &write_id] {
+            assert_eq!(
+                nova_code(client, &read(history, id)).await,
+                "NOVA_SNAPSHOT_EXPIRED"
+            );
+            assert_eq!(query(client, &read(restored, id)).await.unwrap(), ["north"]);
+        }
+
+        let maintenance = Coordinator {
+            port: Arc::new(
+                RestCommitPort::connect(&stack.catalog_config(MAINTENANCE))
+                    .await
+                    .unwrap(),
+            ),
+            store: writer.store.clone(),
+            profiles: writer.profiles.clone(),
+            profile: writer.profile.clone(),
+        };
+        let ident = restored.strip_prefix("lake.").unwrap();
+        let pins = writer.store.snapshot_pins().unwrap();
+        expire_snapshots(
+            &maintenance,
+            &pins,
+            ident,
+            &ExpireOptions {
+                older_than_ms: Some(i64::MAX),
+                retain_last: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            query(client, &format!("select count(*) from {restored}"))
+                .await
+                .unwrap(),
+            ["2"]
+        );
+        for id in [&pivot_id, &write_id] {
+            assert_eq!(
+                nova_code(client, &read(restored, id)).await,
+                "NOVA_SNAPSHOT_EXPIRED"
+            );
+        }
+    }
+
     async fn await_run(pg: &tokio_postgres::Client, id: &str) -> (String, Option<String>) {
         tokio::time::timeout(std::time::Duration::from_secs(45), async {
             loop {

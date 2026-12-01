@@ -20,18 +20,13 @@ use crate::coordinator::Coordinator;
 use crate::iceberg_source::pinned_provider;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Proof {
-    Table(String),
-    Transaction(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Snapshot {
     pub id: i64,
-    pub proof: Proof,
+    /// A write must also match this marker in the recorded snapshot's summary.
+    pub transaction: Option<String>,
 }
 
-// None means this query read the same table at different snapshots.
+// Iceberg UUID -> snapshot. None means multiple snapshots of that table were read.
 pub(crate) type Receipts = BTreeMap<String, Option<Snapshot>>;
 
 tokio::task_local! {
@@ -55,12 +50,7 @@ pub(crate) async fn capture<T>(
 
 #[async_trait]
 impl nova_sql::plan::travel::QueryHistory for Coordinator {
-    fn pin_reads(
-        &self,
-        plan: LogicalPlan,
-        current: (&str, &str),
-        partitions: usize,
-    ) -> Result<LogicalPlan> {
+    fn pin_reads(&self, plan: LogicalPlan, partitions: usize) -> Result<LogicalPlan> {
         if RECEIPTS.try_with(|_| ()).is_err() {
             return Ok(plan);
         }
@@ -75,18 +65,15 @@ impl nova_sql::plan::travel::QueryHistory for Coordinator {
                 let Some(pinned) = pinned_provider(provider, partitions) else {
                     return Ok(Transformed::no(LogicalPlan::TableScan(scan)));
                 };
-                let name = scan.table_name.clone().resolve(current.0, current.1);
-                let name =
-                    TableReference::full(name.catalog, name.schema, name.table).to_quoted_string();
                 let binding = pinned.binding();
                 let snapshot = Snapshot {
                     id: binding.snapshot_id,
-                    proof: Proof::Table(binding.table_uuid.clone()),
+                    transaction: None,
                 };
                 RECEIPTS.with(|receipts| {
                     receipts
                         .borrow_mut()
-                        .entry(name)
+                        .entry(binding.table_uuid.clone())
                         .and_modify(|old| {
                             if old.as_ref() != Some(&snapshot) {
                                 *old = None;
@@ -103,7 +90,7 @@ impl nova_sql::plan::travel::QueryHistory for Coordinator {
 
     async fn at_query(
         &self,
-        table: &TableReference,
+        _table: &TableReference,
         provider: Arc<dyn TableProvider>,
         id: Uuid,
         whose: Whose<'_>,
@@ -113,18 +100,20 @@ impl nova_sql::plan::travel::QueryHistory for Coordinator {
             Whose::Everyone => None,
             Whose::User(u) => Some(u),
         };
-        let snapshot = self.snapshot(id, &table.to_quoted_string(), user).await?;
-        crate::iceberg_source::at_recorded(provider, snapshot, before).await
+        let iceberg = crate::iceberg_source::recorded_table(provider.as_ref())?;
+        let table_uuid = iceberg.table_uuid();
+        let snapshot = self.snapshot(id, table_uuid, user).await?;
+        iceberg.at_recorded(&snapshot, before).await
     }
 }
 
-pub(crate) fn wrote(table: &TableReference, id: i64, txn: String) {
+pub(crate) fn wrote(table_uuid: String, id: i64, txn: String) {
     let _ = RECEIPTS.try_with(|receipts| {
         receipts.borrow_mut().insert(
-            table.to_quoted_string(),
+            table_uuid,
             Some(Snapshot {
                 id,
-                proof: Proof::Transaction(txn),
+                transaction: Some(txn),
             }),
         );
     });

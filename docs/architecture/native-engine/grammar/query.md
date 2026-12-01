@@ -143,7 +143,10 @@ changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
   A user can reference their own queries. The active `accountadmin` role can
   reference another user's queries, subject to its own table policies.
   `AT` uses the recorded Iceberg read snapshot or committed INSERT target
-  snapshot. `BEFORE` uses that snapshot's retained parent.
+  snapshot. `BEFORE` uses that snapshot's retained parent. Receipts use the
+  Iceberg table UUID, including for tables read by a dynamic PIVOT value
+  query. Restoring a dropped table under another name keeps its receipts.
+  A replacement table gets its own UUID and query history.
   A hidden, missing or unfinished query returns `NOVA_OBJECT_NOT_FOUND`.
   A visible query without a retained snapshot for that table returns
   `NOVA_SNAPSHOT_EXPIRED`. Multiple read snapshots for the same table

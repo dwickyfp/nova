@@ -320,8 +320,8 @@ Rules:
   is read instead. On Iceberg tables the gateway resolves points from the
   table's snapshots and snapshot log (`BEFORE (SNAPSHOT => n)` reads `n`'s
   parent). For `QUERY => id`, the gateway looks up the exact snapshot of
-  the table in the caller-visible query record. Read receipts identify the
-  Iceberg table UUID. Write receipts identify the committed transaction.
+  the table in the caller-visible query record by its Iceberg table UUID.
+  A write receipt also verifies the committed transaction marker.
   [Query points and retention](grammar/query.md#21-time-travel-and-change-queries).
 - **Discovery** (NSQL-SHOW-001, -002, -003, -005): `information_schema`
   serves `databases`, `schemata`, `tables`, `views` and `columns`, and

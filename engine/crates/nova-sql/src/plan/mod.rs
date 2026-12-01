@@ -655,7 +655,7 @@ impl NovaSession {
         }
         let batches = self
             .ctx
-            .execute_logical_plan(plan)
+            .execute_logical_plan(self.pin_read_inputs(plan)?)
             .await
             .map_err(engine_error)?
             .collect()
@@ -747,7 +747,7 @@ impl NovaSession {
         let plan = self.in_session_zone(plan)?;
         let batches = self
             .ctx
-            .execute_logical_plan(plan)
+            .execute_logical_plan(self.pin_read_inputs(plan)?)
             .await
             .map_err(engine_error)?
             .collect()
@@ -836,7 +836,7 @@ impl NovaSession {
         )?;
         let plan = self.plan(&stmt).await?;
         self.ctx
-            .execute_logical_plan(plan)
+            .execute_logical_plan(self.pin_read_inputs(plan)?)
             .await
             .map_err(engine_error)
     }

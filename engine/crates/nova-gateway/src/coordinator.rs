@@ -263,12 +263,12 @@ impl Coordinator {
     pub(crate) async fn snapshot(
         &self,
         id: Uuid,
-        table: &str,
+        table_uuid: &str,
         user: Option<&str>,
     ) -> Result<Snapshot> {
         let log = self.log.as_ref().ok_or_else(no_records)?;
         self.flush().await;
-        log.snapshot(id, table, user).await
+        log.snapshot(id, table_uuid, user).await
     }
 
     fn finish(&self, query_id: Uuid, outcome: Outcome, receipts: Receipts) {

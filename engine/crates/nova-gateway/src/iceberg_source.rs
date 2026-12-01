@@ -686,21 +686,8 @@ impl TimeTravel for IcebergHistory {
     }
 }
 
-pub(crate) async fn at_recorded(
-    provider: Arc<dyn TableProvider>,
-    snapshot: crate::query_history::Snapshot,
-    before: bool,
-) -> NovaResult<Arc<dyn TableProvider>> {
-    let iceberg = provider
-        .downcast_ref::<IcebergTable>()
-        .ok_or_else(expired)?;
-    iceberg
-        .at(
-            TravelPoint::Snapshot(snapshot.id),
-            before,
-            Some(&snapshot.proof),
-        )
-        .await
+pub(crate) fn recorded_table(provider: &dyn TableProvider) -> NovaResult<&IcebergTable> {
+    provider.downcast_ref::<IcebergTable>().ok_or_else(expired)
 }
 
 fn expired() -> NovaError {
@@ -747,12 +734,29 @@ fn snapshot_at(
 }
 
 impl IcebergTable {
+    pub(crate) fn table_uuid(&self) -> &str {
+        &self.probe.binding().table_uuid
+    }
+
+    pub(crate) async fn at_recorded(
+        &self,
+        snapshot: &crate::query_history::Snapshot,
+        before: bool,
+    ) -> NovaResult<Arc<dyn TableProvider>> {
+        self.at(
+            TravelPoint::Snapshot(snapshot.id),
+            before,
+            Some((self.table_uuid(), snapshot.transaction.as_deref())),
+        )
+        .await
+    }
+
     /// The table as of `point`, pinned to that snapshot.
     async fn at(
         &self,
         point: TravelPoint,
         before: bool,
-        proof: Option<&crate::query_history::Proof>,
+        proof: Option<(&str, Option<&str>)>,
     ) -> NovaResult<Arc<dyn TableProvider>> {
         let ident = TableIdent::from_strs(self.ident.split('.'))
             .map_err(|_| NovaError::new(ErrorCode::ObjectNotFound, "no such table"))?;
@@ -769,22 +773,24 @@ impl IcebergTable {
                 )
             })?;
         let md = loaded.metadata();
-        if let Some(proof) = proof {
-            use crate::query_history::Proof;
-            let valid = match (proof, point) {
-                (Proof::Table(uuid), _) => md.uuid().to_string() == *uuid,
-                (Proof::Transaction(txn), TravelPoint::Snapshot(id)) => {
-                    md.snapshot_by_id(id).is_some_and(|s| {
-                        s.summary()
-                            .additional_properties
-                            .get(nova_iceberg_write::producer::TXN_PROPERTY)
-                            == Some(txn)
-                    })
-                }
-                _ => false,
-            };
-            if !valid {
+        if let Some((table_uuid, transaction)) = proof {
+            if md.uuid().to_string() != table_uuid {
                 return Err(expired());
+            }
+            if let Some(txn) = transaction {
+                let TravelPoint::Snapshot(id) = point else {
+                    return Err(expired());
+                };
+                let snapshot = md.snapshot_by_id(id).ok_or_else(expired)?;
+                if snapshot
+                    .summary()
+                    .additional_properties
+                    .get(nova_iceberg_write::producer::TXN_PROPERTY)
+                    .map(String::as_str)
+                    != Some(txn)
+                {
+                    return Err(expired());
+                }
             }
         }
         let snapshot = snapshot_at(md, point, before)?;
@@ -3100,8 +3106,8 @@ fn committed(
     use nova_iceberg_write::intent::TxnState;
     match report.state {
         TxnState::Done | TxnState::Committed => {
-            if let Some(id) = report.snapshot_id {
-                crate::query_history::wrote(table, id, report.txn_id);
+            if let (Some(uuid), Some(id)) = (report.table_uuid, report.snapshot_id) {
+                crate::query_history::wrote(uuid, id, report.txn_id);
             }
             Ok(())
         }

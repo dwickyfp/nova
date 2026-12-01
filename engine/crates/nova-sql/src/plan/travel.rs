@@ -51,12 +51,7 @@ impl super::NovaSession {
         let Some(history) = &self.query_history else {
             return Ok(plan);
         };
-        let (db, schema) = self.current();
-        history.pin_reads(
-            plan,
-            (&db, &schema),
-            self.ctx.state().config().target_partitions(),
-        )
+        history.pin_reads(plan, self.ctx.state().config().target_partitions())
     }
 }
 
@@ -64,12 +59,7 @@ impl super::NovaSession {
 #[async_trait]
 pub trait QueryHistory: Send + Sync + Debug {
     /// Pin the Iceberg inputs used by a recorded statement, before result-cache lookup or execution.
-    fn pin_reads(
-        &self,
-        plan: LogicalPlan,
-        _current: (&str, &str),
-        _partitions: usize,
-    ) -> Result<LogicalPlan> {
+    fn pin_reads(&self, plan: LogicalPlan, _partitions: usize) -> Result<LogicalPlan> {
         Ok(plan)
     }
 
