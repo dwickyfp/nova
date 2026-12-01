@@ -340,11 +340,12 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, src: &str, dst: &s
         .current_snapshot_id()
         .unwrap();
     let mut second = client(&address, "cy").await;
+    let target_at = format!("select qty from {dst} at (query => '{uncertain}') where id=4");
     let ((), observed) = tokio::join!(
         recovered_history(&mut owner, &uncertain, src, dst, 11, 1005),
-        query(&mut second, &describe)
+        query(&mut second, &target_at)
     );
-    assert!(observed.unwrap()[0].contains("|write|succeeded|"));
+    assert_eq!(observed.unwrap(), ["1005"]);
     for _ in 0..2 {
         assert!(query(&mut owner, &describe).await.unwrap()[0].contains("|write|succeeded|"));
         let retry = writer.recover(&txn).await.unwrap();
@@ -377,13 +378,13 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, src: &str, dst: &s
     super::iceberg_stack::append(writer, source, 22..23).await;
     let mut admin = client(&address, "admin").await;
     let mut owner = client(&address, "cy").await;
-    recovered_history(&mut owner, &interrupted, src, dst, 12, 1006).await;
     assert!(
         query(&mut admin, &format!("describe query '{interrupted}'"))
             .await
             .unwrap()[0]
             .contains("|write|succeeded|")
     );
+    recovered_history(&mut owner, &interrupted, src, dst, 12, 1006).await;
     assert_eq!(query(&mut owner, &current).await.unwrap(), ["1006"]);
     assert_eq!(count().await, before + 3);
 
