@@ -160,7 +160,13 @@ impl GatewaySession {
             let Ok(mut kept) = self.results.lock() else {
                 return;
             };
-            let (ended, live): (Vec<_>, _) = kept
+            if !kept
+                .iter()
+                .any(|r| r.owner.as_ref().is_some_and(|(_, t)| t.ended()))
+            {
+                return;
+            }
+            let (ended, live): (VecDeque<_>, _) = kept
                 .drain(..)
                 .partition(|r| r.owner.as_ref().is_some_and(|(_, t)| t.ended()));
             *kept = live;

@@ -41,21 +41,23 @@ pub trait TransactionalAppend: Send + Sync {
 pub(super) struct Transaction {
     pub(super) state: Arc<StatementState>,
     staged: Option<Staged>,
-    ended: watch::Sender<bool>,
 }
 
-#[derive(Default)]
 pub(super) struct StatementState {
-    aborted: AtomicBool,
+    invalidated: watch::Sender<bool>,
     streaming: AtomicBool,
 }
 
 impl StatementState {
+    fn invalidate(&self) {
+        self.invalidated.send_replace(true);
+    }
+
     pub(super) fn cannot_continue(&self) -> bool {
         if self.streaming.load(Ordering::SeqCst) {
-            self.aborted.store(true, Ordering::SeqCst);
+            self.invalidate();
         }
-        self.aborted.load(Ordering::SeqCst)
+        *self.invalidated.borrow()
     }
 }
 
@@ -86,7 +88,7 @@ impl ActiveStatement {
                 match stream.next().await {
                     Some(row) => {
                         if row.is_err() {
-                            active.state.aborted.store(true, Ordering::SeqCst);
+                            active.state.invalidate();
                         }
                         Some((row, (active, stream)))
                     }
@@ -103,7 +105,7 @@ impl ActiveStatement {
 impl Drop for ActiveStatement {
     fn drop(&mut self) {
         if !self.finished {
-            self.state.aborted.store(true, Ordering::SeqCst);
+            self.state.invalidate();
         }
         if self.owns_stream {
             self.state.streaming.store(false, Ordering::SeqCst);
@@ -149,7 +151,7 @@ impl TransactionRead {
 
 impl Drop for Transaction {
     fn drop(&mut self) {
-        self.ended.send_replace(true);
+        self.state.invalidate();
     }
 }
 
@@ -164,9 +166,11 @@ struct Staged {
 impl Transaction {
     pub(super) fn new() -> Self {
         Self {
-            state: Arc::default(),
+            state: Arc::new(StatementState {
+                invalidated: watch::Sender::new(false),
+                streaming: AtomicBool::new(false),
+            }),
             staged: None,
-            ended: watch::Sender::new(false),
         }
     }
     pub(super) async fn stage(
@@ -254,7 +258,7 @@ impl NovaSession {
     pub fn transaction_read(&self) -> Option<TransactionRead> {
         self.transaction
             .as_ref()
-            .map(|t| TransactionRead(t.ended.subscribe()))
+            .map(|t| TransactionRead(t.state.invalidated.subscribe()))
     }
 
     fn append_store(&self) -> Result<&dyn TransactionalAppend> {
