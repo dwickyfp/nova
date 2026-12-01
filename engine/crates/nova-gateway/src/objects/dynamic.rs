@@ -91,6 +91,13 @@ pub struct RefreshClaim {
     pub name: ObjectName,
 }
 
+pub struct RefreshDefinition {
+    pub query: String,
+    pub columns: serde_json::Value,
+    pub sources: std::collections::BTreeMap<String, String>,
+    pub requested: String,
+}
+
 pub struct UncertainRefresh {
     pub claim: RefreshClaim,
     pub target_name: ObjectName,
@@ -112,8 +119,8 @@ impl ObjectCatalog {
     ) -> Result<Vec<nova_sql::plan::dynamic::DynamicStatus>> {
         let sql=format!("SELECT o.object_id::text,o.schema_name,o.object_name,d.lifecycle,d.suspended,d.requested_mode,d.chosen_mode,
             d.target_lag_seconds,d.visible_snapshot,CASE WHEN d.source_changed_at IS NULL AND d.visible_snapshot IS NULL THEN NULL WHEN d.source_changed_at IS NULL THEN 0 ELSE greatest(0,extract(epoch FROM clock_timestamp()-d.source_changed_at)::bigint) END,
-            d.sla_breach_count,last.state,last.reason FROM {definitions} d JOIN {objects} o ON o.object_id=d.object_id
-            LEFT JOIN LATERAL (SELECT state,reason FROM {runs} r WHERE r.object_id=d.object_id ORDER BY created_at DESC,run_id DESC LIMIT 1) last ON true
+            d.sla_breach_count,last.state,last.reason,last.refresh_mode FROM {definitions} d JOIN {objects} o ON o.object_id=d.object_id
+            LEFT JOIN LATERAL (SELECT state,reason,refresh_mode FROM {runs} r WHERE r.object_id=d.object_id ORDER BY created_at DESC,run_id DESC LIMIT 1) last ON true
             WHERE o.database_name=$1 AND o.dropped_at IS NULL AND ($2::text IS NULL OR (o.schema_name=$2 AND o.object_name=$3)) ORDER BY o.schema_name,o.object_name",
             definitions=self.dynamic_tables(),objects=self.objects(),runs=self.refreshes());
         let client = self.client.lock().await;
@@ -146,6 +153,7 @@ impl ObjectCatalog {
                 breaches: r.get(10),
                 last_state: r.get(11),
                 last_reason: r.get(12),
+                last_mode: r.get(13),
             })
             .collect())
     }
@@ -423,16 +431,9 @@ impl ObjectCatalog {
         }))
     }
 
-    pub async fn refresh_definition(
-        &self,
-        claim: &RefreshClaim,
-    ) -> Result<(
-        String,
-        serde_json::Value,
-        std::collections::BTreeMap<String, String>,
-    )> {
+    pub async fn refresh_definition(&self, claim: &RefreshClaim) -> Result<RefreshDefinition> {
         let definitions = self.dynamic_tables();
-        let sql=format!("SELECT d.definition,d.output_columns,dep.written_name,dep.source_id::text FROM {definitions} d JOIN {objects} o ON o.object_id=d.object_id
+        let sql=format!("SELECT d.definition,d.output_columns,dep.written_name,dep.source_id::text,d.requested_mode FROM {definitions} d JOIN {objects} o ON o.object_id=d.object_id
             LEFT JOIN {schema}.engine_dynamic_sources dep ON dep.object_id=d.object_id WHERE d.object_id=$1::text::uuid AND o.dropped_at IS NULL AND o.revision=$2",
             objects=self.objects(),schema=self.schema);
         let client = self.client.lock().await;
@@ -448,7 +449,12 @@ impl ObjectCatalog {
                     .map(|name| (name, row.get(3)))
             })
             .collect();
-        Ok((first.get(0), first.get(1), bound))
+        Ok(RefreshDefinition {
+            query: first.get(0),
+            columns: first.get(1),
+            sources: bound,
+            requested: first.get(4),
+        })
     }
 
     pub async fn schedule_refreshes(&self, database: &str) -> Result<u64> {
@@ -558,6 +564,7 @@ impl ObjectCatalog {
         claim: &RefreshClaim,
         prepared: &PreparedRefresh,
         base: &RefreshBase,
+        mode: nova_iceberg_write::actions::RefreshWrite,
     ) -> Result<()> {
         let (actor, role, revision) = &prepared.context;
         if actor != &claim.owner || role != &claim.role {
@@ -567,7 +574,7 @@ impl ObjectCatalog {
             ));
         }
         let snapshots = serde_json::to_value(&prepared.sources).map_err(|_| unreadable())?;
-        let sql=format!("{held} UPDATE {runs} r SET source_snapshots=$3,target_uuid=$4::text::uuid,expected_snapshot=$5,target_schema_id=$6,policy_revision=$7
+        let sql=format!("{held} UPDATE {runs} r SET source_snapshots=$3,target_uuid=$4::text::uuid,expected_snapshot=$5,target_schema_id=$6,policy_revision=$7,refresh_mode=$8
             FROM held,{definitions} d,{objects} o WHERE r.run_id=held.run_id AND r.lease_until>clock_timestamp() AND r.target_uuid IS NULL
               AND d.object_id=r.object_id AND o.object_id=r.object_id AND o.revision=r.definition_revision AND o.dropped_at IS NULL
               AND d.target_uuid=$4::text::uuid AND d.visible_snapshot IS NOT DISTINCT FROM $5 AND d.lifecycle IN ('active','provisioning')",
@@ -584,6 +591,10 @@ impl ObjectCatalog {
                     &base.snapshot_id,
                     &base.schema_id,
                     revision,
+                    &match mode {
+                        nova_iceberg_write::actions::RefreshWrite::Append => "incremental",
+                        nova_iceberg_write::actions::RefreshWrite::Overwrite => "full",
+                    },
                 ],
             )
             .await

@@ -149,3 +149,75 @@ pub async fn prepare(
         context,
     })
 }
+
+/// A row-local projection or filter commutes with appending a disjoint set of
+/// input rows. Other nodes, subqueries and functions need their own proof.
+pub(crate) fn append_local(plan: &LogicalPlan) -> bool {
+    let mut node = plan;
+    loop {
+        let scalar = node.expressions().into_iter().all(|expr| {
+            expr.exists(|e| {
+                Ok(!matches!(
+                    e,
+                    Expr::Column(_)
+                        | Expr::Literal(_, _)
+                        | Expr::Alias(_)
+                        | Expr::BinaryExpr(_)
+                        | Expr::Cast(_)
+                        | Expr::TryCast(_)
+                        | Expr::IsNull(_)
+                        | Expr::IsNotNull(_)
+                        | Expr::Not(_)
+                        | Expr::Negative(_)
+                        | Expr::Between(_)
+                        | Expr::Case(_)
+                        | Expr::InList(_)
+                ))
+            })
+            .is_ok_and(|unsupported| !unsupported)
+        });
+        if !scalar {
+            return false;
+        }
+        node = match node {
+            LogicalPlan::TableScan(scan) => {
+                return scan.fetch.is_none() && scan.skip.is_none() && scan.filters.is_empty();
+            }
+            LogicalPlan::Projection(projection) => &projection.input,
+            LogicalPlan::Filter(filter) => &filter.input,
+            LogicalPlan::SubqueryAlias(alias) => &alias.input,
+            _ => return false,
+        };
+    }
+}
+
+pub(crate) fn restrict_to_appends(plan: LogicalPlan, files: Vec<String>) -> Result<LogicalPlan> {
+    if files.is_empty() {
+        return datafusion::logical_expr::LogicalPlanBuilder::from(plan)
+            .limit(0, Some(0))
+            .and_then(|plan| plan.build())
+            .map_err(nova_sql::plan::engine_error);
+    }
+    let mut files = Some(files);
+    plan.transform_up(|node| {
+        let LogicalPlan::TableScan(mut scan) = node else {
+            return Ok(Transformed::no(node));
+        };
+        let provider = source_as_provider(&scan.source)?;
+        let pinned = provider
+            .downcast_ref::<nova_iceberg::NovaIcebergTableProvider>()
+            .ok_or_else(|| {
+                DataFusionError::Plan("missing pinned source for incremental refresh".into())
+            })?;
+        let mut binding = pinned.binding().clone();
+        binding.data_files = files.take().ok_or_else(|| {
+            DataFusionError::Plan("incremental refresh needs one base source".into())
+        })?;
+        scan.source = provider_as_source(Arc::new(
+            nova_iceberg::NovaIcebergTableProvider::from_binding(binding, pinned.schema()),
+        ));
+        Ok(Transformed::yes(LogicalPlan::TableScan(scan)))
+    })
+    .map(|changed| changed.data)
+    .map_err(nova_sql::plan::engine_error)
+}

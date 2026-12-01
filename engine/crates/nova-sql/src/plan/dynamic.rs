@@ -100,9 +100,6 @@ impl NovaSession {
                 _ => return Err(ddl::unsupported("this dynamic table property")),
             }
         }
-        if mode == "incremental" {
-            return Err(ddl::unsupported("incremental refresh for this query"));
-        }
         let query = spec.query.to_string();
         let plan = self
             .plan(&crate::NovaParser::new().parse_one(&query)?)
@@ -197,6 +194,7 @@ pub struct DynamicStatus {
     pub breaches: i64,
     pub last_state: Option<String>,
     pub last_reason: Option<String>,
+    pub last_mode: Option<String>,
 }
 
 impl NovaSession {
@@ -329,6 +327,7 @@ impl NovaSession {
             ("sla_breach_count", number(|r| Some(r.breaches))),
             ("last_state", text(|r| r.last_state.as_deref())),
             ("refresh_reason", text(|r| r.last_reason.as_deref())),
+            ("last_refresh_mode", text(|r| r.last_mode.as_deref())),
         ])
         .map_err(|e| super::engine_error(e.into()))?;
         super::discovery::limited(batch, show.and_then(|s| s.limit), self.show_limit)
