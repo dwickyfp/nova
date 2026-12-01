@@ -727,13 +727,10 @@ async fn materialized_aggregates_use_the_producing_source_policy() {
     session.set_policy_provider(grants.clone());
     let source = TableReference::full("nova", "public", "pay");
     let field = |name: &str, ty, id: &str| {
-        Field::new(name, ty, false).with_metadata(
-            [(
-                datafusion::parquet::arrow::PARQUET_FIELD_ID_META_KEY.to_owned(),
-                id.to_owned(),
-            )]
-            .into(),
-        )
+        Field::new(name, ty, false).with_metadata([(
+            datafusion::parquet::arrow::PARQUET_FIELD_ID_META_KEY.to_owned(),
+            id.to_owned(),
+        )])
     };
     let schema = Arc::new(Schema::new(vec![
         field("dept", DataType::Utf8, "10"),

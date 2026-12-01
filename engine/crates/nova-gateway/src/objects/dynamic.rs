@@ -66,6 +66,8 @@ pub struct RefreshClaim {
     pub fence: i64,
     pub owner: String,
     pub role: String,
+    pub purpose: Option<String>,
+    pub name: ObjectName,
 }
 
 pub struct UncertainRefresh {
@@ -120,7 +122,7 @@ impl ObjectCatalog {
     /// Called after the catalog returns the target with this reservation's
     /// marker. Reconciliation may attach the same verified UUID again.
     pub async fn attach_dynamic_target(&self, object: &Object, target: &str) -> Result<()> {
-        let sql=format!("UPDATE {definitions} d SET target_uuid=$2::text::uuid FROM {objects} o
+        let sql=format!("UPDATE {definitions} d SET target_uuid=$2::text::uuid,next_check_at=CASE WHEN target_lag_seconds IS NOT NULL THEN clock_timestamp()+least(target_lag_seconds,60)*interval '1 second' END FROM {objects} o
             WHERE d.object_id=$1::text::uuid AND o.object_id=d.object_id AND o.revision=$3 AND o.dropped_at IS NULL
               AND d.lifecycle='provisioning' AND (d.target_uuid IS NULL OR d.target_uuid=$2::text::uuid)",
             definitions=self.dynamic_tables(),objects=self.objects());
@@ -202,12 +204,13 @@ impl ObjectCatalog {
         let sql=format!("UPDATE {runs} r SET state='cancelled',finished_at=clock_timestamp() FROM {objects} o
             WHERE o.object_id=r.object_id AND o.database_name=$1 AND r.state='pending' AND (o.dropped_at IS NOT NULL OR o.revision<>r.definition_revision)");
         tx.execute(&sql, &[&database]).await.map_err(pg)?;
-        let sql=format!("WITH candidate AS (SELECT r.run_id FROM {runs} r JOIN {objects} o ON o.object_id=r.object_id
+        let definitions = self.dynamic_tables();
+        let sql=format!("WITH candidate AS (SELECT r.run_id,o.schema_name,o.object_name,d.service_purpose FROM {runs} r JOIN {objects} o ON o.object_id=r.object_id JOIN {definitions} d ON d.object_id=o.object_id
             WHERE o.database_name=$1 AND r.state='pending' AND o.dropped_at IS NULL AND o.revision=r.definition_revision
             ORDER BY r.created_at,r.run_id LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
             UPDATE {runs} r SET state='running',fence=fence+1,started_at=clock_timestamp(),
                 lease_until=clock_timestamp()+$2::integer*interval '1 second' FROM candidate c WHERE r.run_id=c.run_id
-            RETURNING r.run_id::text,r.object_id::text,r.definition_revision,r.fence,r.owner_principal,r.run_role");
+            RETURNING r.run_id::text,r.object_id::text,r.definition_revision,r.fence,r.owner_principal,r.run_role,c.schema_name,c.object_name,c.service_purpose");
         let row = tx
             .query_opt(&sql, &[&database, &lease_seconds])
             .await
@@ -220,7 +223,72 @@ impl ObjectCatalog {
             fence: r.get(3),
             owner: r.get(4),
             role: r.get(5),
+            name: ObjectName::new(database, r.get(6), r.get(7)),
+            purpose: r.get(8),
         }))
+    }
+
+    pub async fn refresh_definition(
+        &self,
+        claim: &RefreshClaim,
+    ) -> Result<(
+        String,
+        serde_json::Value,
+        std::collections::BTreeMap<String, String>,
+    )> {
+        let definitions = self.dynamic_tables();
+        let sql=format!("SELECT d.definition,d.output_columns,dep.written_name,dep.source_id::text FROM {definitions} d JOIN {objects} o ON o.object_id=d.object_id
+            LEFT JOIN {schema}.engine_dynamic_sources dep ON dep.object_id=d.object_id WHERE d.object_id=$1::text::uuid AND o.dropped_at IS NULL AND o.revision=$2",
+            objects=self.objects(),schema=self.schema);
+        let client = self.client.lock().await;
+        let rows = client
+            .query(&sql, &[&claim.object_id, &claim.revision])
+            .await
+            .map_err(pg)?;
+        let first = rows.first().ok_or_else(conflict)?;
+        let bound = rows
+            .iter()
+            .filter_map(|row| {
+                row.get::<_, Option<String>>(2)
+                    .map(|name| (name, row.get(3)))
+            })
+            .collect();
+        Ok((first.get(0), first.get(1), bound))
+    }
+
+    pub async fn schedule_refreshes(&self, database: &str) -> Result<u64> {
+        let sql=format!("WITH due AS (SELECT d.object_id,d.creator,d.run_role,o.revision FROM {definitions} d JOIN {objects} o ON o.object_id=d.object_id
+             WHERE o.database_name=$1 AND o.dropped_at IS NULL AND NOT d.suspended AND d.target_uuid IS NOT NULL AND d.next_check_at<=clock_timestamp()
+             AND NOT EXISTS(SELECT 1 FROM {runs} r WHERE r.object_id=d.object_id AND r.state IN ('pending','running','reconciling'))
+             ORDER BY d.next_check_at LIMIT 32 FOR UPDATE OF d SKIP LOCKED),
+             moved AS (UPDATE {definitions} d SET next_check_at=clock_timestamp()+LEAST(target_lag_seconds,60)*interval '1 second' FROM due WHERE d.object_id=due.object_id)
+             INSERT INTO {runs}(run_id,object_id,definition_revision,reason,owner_principal,run_role,policy_revision,state)
+             SELECT gen_random_uuid(),object_id,revision,'lag',creator,run_role,'awaiting admission','pending' FROM due ON CONFLICT DO NOTHING",definitions=self.dynamic_tables(),objects=self.objects(),runs=self.refreshes());
+        let client = self.client.lock().await;
+        client.execute(&sql, &[&database]).await.map_err(pg)
+    }
+
+    pub async fn skip_unchanged(
+        &self,
+        claim: &RefreshClaim,
+        prepared: &PreparedRefresh,
+    ) -> Result<bool> {
+        let runs = self.refreshes();
+        let stamps = serde_json::to_value(&prepared.sources).map_err(|_| unreadable())?;
+        let sql=format!("{held} UPDATE {runs} r SET state='up_to_date',source_snapshots=$3,policy_revision=$4,finished_at=clock_timestamp(),lease_until=NULL
+            FROM held,{definitions} d WHERE r.run_id=held.run_id AND r.lease_until>clock_timestamp() AND d.object_id=r.object_id AND r.reason IN ('lag','downstream')
+            AND EXISTS(SELECT 1 FROM {runs} prior WHERE prior.object_id=r.object_id AND prior.state='succeeded' AND prior.definition_revision=r.definition_revision
+              AND prior.published_snapshot=d.visible_snapshot AND prior.target_uuid=d.target_uuid AND prior.source_snapshots=$3 AND prior.policy_revision=$4)",
+            held=self.lock_refresh(),definitions=self.dynamic_tables());
+        let client = self.client.lock().await;
+        Ok(client
+            .execute(
+                &sql,
+                &[&claim.id, &claim.fence, &stamps, &prepared.context.2],
+            )
+            .await
+            .map_err(pg)?
+            == 1)
     }
 
     fn lock_refresh(&self) -> String {
@@ -329,6 +397,8 @@ impl ObjectCatalog {
                     fence: row.get(3),
                     owner: row.get(4),
                     role: row.get(5),
+                    name: ObjectName::new(database, row.get(7), row.get(8)),
+                    purpose: None,
                 },
                 target_uuid: row.get(6),
                 target_name: ObjectName::new(database, row.get(7), row.get(8)),

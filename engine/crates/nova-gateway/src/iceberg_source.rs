@@ -1475,6 +1475,16 @@ fn creation(
 
 #[async_trait]
 impl TableDdl for IcebergDdl {
+    async fn create_dynamic(
+        &self,
+        target: &TableReference,
+        session: &nova_sql::plan::NovaSession,
+        new: nova_sql::plan::dynamic::DynamicDefinition,
+        if_absent: bool,
+    ) -> NovaResult<()> {
+        self.reserve_dynamic(target, session, new, if_absent).await
+    }
+
     async fn create_table(
         &self,
         table: &TableReference,

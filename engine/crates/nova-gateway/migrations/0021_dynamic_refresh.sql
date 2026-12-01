@@ -48,7 +48,7 @@ CREATE TABLE nova_engine.engine_dynamic_refreshes (
     owner_principal text NOT NULL,
     run_role text NOT NULL,
     policy_revision text NOT NULL,
-    state text NOT NULL CHECK (state IN ('pending','running','reconciling','succeeded','failed','cancelled')),
+    state text NOT NULL CHECK (state IN ('pending','running','reconciling','succeeded','failed','cancelled','up_to_date')),
     fence bigint NOT NULL DEFAULT 0,
     lease_until timestamptz,
     source_snapshots jsonb CHECK (jsonb_typeof(source_snapshots)='object'),
@@ -62,7 +62,7 @@ CREATE TABLE nova_engine.engine_dynamic_refreshes (
     finished_at timestamptz,
     error_code text,
     CHECK ((state='running')=(lease_until IS NOT NULL)),
-    CHECK ((state IN ('succeeded','failed','cancelled'))=(finished_at IS NOT NULL)),
+    CHECK ((state IN ('succeeded','failed','cancelled','up_to_date'))=(finished_at IS NOT NULL)),
     CHECK (state<>'succeeded' OR (source_snapshots IS NOT NULL AND published_snapshot IS NOT NULL))
 );
 CREATE UNIQUE INDEX engine_dynamic_refresh_open ON nova_engine.engine_dynamic_refreshes(object_id)

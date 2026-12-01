@@ -310,6 +310,7 @@ impl Authenticator for StaticUsers {
 /// What a configured gateway runs with.
 pub struct Built {
     pub auth: Arc<dyn Authenticator>,
+    pub(crate) refresh: Option<Arc<IcebergDdl>>,
     pub task_catalogs: Vec<(String, Arc<crate::objects::ObjectCatalog>)>,
     pub factory: Arc<SessionFactory>,
     /// The static policy, or the Nova policy engine with a governance script.
@@ -354,6 +355,9 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
             .privileges
             .iter()
             .map(|p| {
+                if p.kind == Some(PrivilegeKind::DynamicTable) && p.privilege == "select" {
+                    granted.insert(p.on.clone());
+                }
                 let privilege = match p.privilege.as_str() {
                     "create" => Privilege::Create,
                     "create task" => Privilege::CreateTask,
@@ -507,6 +511,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         .collect();
 
     let ddl = (!sources.is_empty()).then(|| Arc::new(IcebergDdl::new(sources.clone())));
+    let refresh = ddl.clone();
     let task_catalogs = ddl.as_ref().map(|d| d.task_catalogs()).unwrap_or_default();
     let maintenance = IcebergMaintenance::new(&sources).map(Arc::new);
     if let Some(m) = &maintenance {
@@ -598,6 +603,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
 
     Ok(Built {
         task_catalogs,
+        refresh,
         auth: Arc::new(StaticUsers { users }),
         factory,
         policy: provider,

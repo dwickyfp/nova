@@ -22,6 +22,7 @@ pub mod ddl;
 pub mod discovery;
 pub mod distributed;
 pub mod dml;
+pub mod dynamic;
 mod explain;
 mod flatten;
 mod functions;
@@ -1147,6 +1148,12 @@ impl NovaSession {
             }
             Statement::Alter(a) if a.kind == crate::ast::ObjectKind::Stream => {
                 self.alter_stream(a)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Create(c) if matches!(c.body, crate::ast::CreateBody::DynamicTable(_)) => {
+                self.create_dynamic(c)
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)

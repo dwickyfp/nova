@@ -25,6 +25,7 @@ const MAX_IN_FLIGHT: usize = 8;
 #[derive(Clone)]
 pub struct Runner {
     factory: Arc<SessionFactory>,
+    refresh: Option<Arc<crate::iceberg_source::IcebergDdl>>,
     principals: Arc<dyn PrincipalStore>,
     policy: Arc<dyn PolicyProvider>,
     sessions: Arc<Sessions>,
@@ -35,6 +36,7 @@ impl Runner {
     pub fn new(built: &Built, sessions: Arc<Sessions>, coordinator: Arc<Coordinator>) -> Self {
         Self {
             factory: built.factory.clone(),
+            refresh: built.refresh.clone(),
             principals: built.principals.clone(),
             policy: built.policy.clone(),
             sessions,
@@ -59,6 +61,14 @@ impl Runner {
                         if runner.coordinator.ready().is_ok() {
                             if let Err(e) = store.schedule_tasks(&database).await {
                                 log::warn!("task schedule: {}", e.code);
+                            }
+                            if let Some(ddl) = &runner.refresh {
+                                if let Err(e) = runner
+                                    .refresh_tick(&database, &store, ddl, &mut active)
+                                    .await
+                                {
+                                    log::warn!("dynamic refresh scheduling: {}", e.code);
+                                }
                             }
                             while active.len() < MAX_IN_FLIGHT {
                                 match store.claim_task(&database, &worker, LEASE_SECONDS).await {
@@ -86,15 +96,65 @@ impl Runner {
             .collect()
     }
 
+    async fn refresh_tick(
+        &self,
+        database: &str,
+        store: &Arc<ObjectCatalog>,
+        ddl: &Arc<crate::iceberg_source::IcebergDdl>,
+        active: &mut JoinSet<()>,
+    ) -> Result<()> {
+        store.schedule_refreshes(database).await?;
+        for run in store.uncertain_refreshes(database, 4).await? {
+            if let Err(e) = ddl.reconcile_dynamic(store, &run).await {
+                log::warn!("dynamic refresh reconciliation: {}", e.code);
+            }
+        }
+        if active.len() < MAX_IN_FLIGHT
+            && let Some(claim) = store.claim_refresh(database, LEASE_SECONDS).await?
+        {
+            let (runner, store, ddl) = (self.clone(), store.clone(), ddl.clone());
+            active.spawn(async move{
+                let heartbeat=async {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(LEASE_SECONDS as u64/3)).await;
+                        if !matches!(tokio::time::timeout(Duration::from_secs(5),store.renew_refresh(&claim,LEASE_SECONDS)).await,Ok(Ok(true))){break;}
+                    }
+                };
+                let work=async {
+                    runner.check_principal(&claim.owner,&claim.role,&claim.purpose)?;
+                    let principal=Principal{user:claim.owner.clone(),role:claim.role.clone()};
+                    let mut nova=(runner.factory)(&principal);
+                    if let Some(purpose)=&claim.purpose{nova.set_service_purpose(purpose.clone());}
+                    let guard=SessionGuard(&runner.sessions,runner.sessions.open_fixed_role(principal,nova));
+                    let session=runner.sessions.find(&guard.1).ok_or_else(||NovaError::new(ErrorCode::Internal,"the refresh session could not be opened"))?;
+                    let admission=session.pool.admit().await?;
+                    let nova=session.nova.lock().await;
+                    let run=ddl.write_refresh(&nova,&claim);
+                    match session.pool.statement_timeout(){
+                        Some(limit)=>tokio::time::timeout(limit,run).await.map_err(|_|admission.timed_out())?,
+                        None=>run.await,
+                    }
+                };
+                let result=tokio::select!{ biased; _=runner.coordinator.fenced()=>return,_=heartbeat=>return,result=work=>result };
+                if let Err(e)=result && let Err(store_error)=store.fail_refresh(&claim,e.code).await {log::warn!("dynamic refresh completion: {}",store_error.code);}
+            });
+        }
+        Ok(())
+    }
+
     fn check_identity(&self, run: &TaskRun) -> Result<()> {
-        if self.principals.principal(&run.owner).is_some_and(|p| {
+        self.check_principal(&run.owner, &run.role, &run.service_purpose)
+    }
+
+    fn check_principal(&self, owner: &str, role: &str, purpose: &Option<String>) -> Result<()> {
+        if self.principals.principal(owner).is_some_and(|p| {
             p.enabled
-                && match (&run.service_purpose, p.kind) {
+                && match (purpose, p.kind) {
                     (None, Kind::User) => true,
                     (Some(purpose), Kind::Service) => p.purposes.contains(purpose),
                     _ => false,
                 }
-        }) && self.policy.may_activate(&run.owner, &run.role)?
+        }) && self.policy.may_activate(owner, role)?
         {
             return Ok(());
         }
