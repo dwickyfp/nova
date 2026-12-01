@@ -30,7 +30,7 @@ export function AppTitle() {
               label='Enterprise Intelligence OS'
               layout='stacked'
               className='flex-1 gap-1.5 group-data-[collapsible=icon]:hidden'
-              labelClassName='font-medium tracking-[0.04em] text-sidebar-navigation-muted-foreground normal-case'
+              labelClassName='font-medium text-muted-foreground normal-case'
             />
           </Link>
         </SidebarMenuButton>

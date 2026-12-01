@@ -91,7 +91,9 @@ function fakeBackend() {
 }
 
 describe("Workspaces first file", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    // Desktop width: below 672 px the file panel is a closed overlay.
+    await page.viewport(1280, 800);
     useAuthStore.getState().auth.setUser({
       username: "alice",
       roles: ["marketing"],
@@ -112,7 +114,11 @@ describe("Workspaces first file", () => {
       <QueryClientProvider client={client}>
         <SidebarProvider>
           <AssistantProvider>
-            <WorkspacesPage />
+            {/* In the app the page fills the sidebar inset; a bare flex child
+                would take only its content width. */}
+            <div className="min-w-0 flex-1">
+              <WorkspacesPage />
+            </div>
           </AssistantProvider>
         </SidebarProvider>
       </QueryClientProvider>,

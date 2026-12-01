@@ -83,7 +83,7 @@ describe("Wordmark", () => {
     expect(box.width).toBe(76);
   });
 
-  it("draws the strokes in the text colour and the spark in --brand-mark", async () => {
+  it("draws the strokes in the text colour and the spark in the LakeSpace logo ink", async () => {
     const screen = await render(
       <div style={{ color: "rgb(1, 2, 3)" }}>
         <Wordmark />
@@ -95,8 +95,9 @@ describe("Wordmark", () => {
     const spark = svg.querySelector(
       "[data-slot=wordmark-spark]",
     ) as SVGPathElement;
+    // The LakeSpace logo mark is filled with `ink` (SPEC.md, Logo mark).
     const brandMark = getComputedStyle(document.documentElement)
-      .getPropertyValue("--brand-mark")
+      .getPropertyValue("--ink")
       .trim();
     expect(brandMark).not.toBe("");
     const probe = document.createElement("span");

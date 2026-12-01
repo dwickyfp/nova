@@ -110,7 +110,7 @@ export function StudioSidebar({
             <Button
               variant="ghost"
               size="icon"
-              className="sidebar-navigation-item ms-auto size-7 text-sidebar-navigation-muted-foreground"
+              className="sidebar-navigation-item ms-auto size-7 text-muted-foreground"
               onClick={onToggle}
               aria-label="Collapse sidebar"
             >
@@ -165,22 +165,22 @@ export function StudioSidebar({
               "What was total revenue?" you meant. */}
           <div className="pb-3">
             <div className="flex items-center px-1 pb-1">
-              <span className="text-xs font-medium text-sidebar-navigation-muted-foreground">
+              <span className="text-xs font-medium text-muted-foreground">
                 History
               </span>
             </div>
             {threadsError ? (
-              <div role="alert" className="px-1 py-2 text-xs text-sidebar-navigation-muted-foreground">
+              <div role="alert" className="px-1 py-2 text-xs text-muted-foreground">
                 Could not load conversations.
                 {onRetryThreads ? <Button variant="link" size="sm" className="h-auto px-1 text-xs" onClick={onRetryThreads}>Retry history</Button> : null}
               </div>
             ) : null}
             {threadsLoading ? (
-              <p className="px-1 py-2 text-xs text-sidebar-navigation-muted-foreground">
+              <p className="px-1 py-2 text-xs text-muted-foreground">
                 Loading conversations
               </p>
             ) : threads.length === 0 && !threadsError && !hasMoreThreads ? (
-              <p className="px-1 py-2 text-xs text-sidebar-navigation-muted-foreground">
+              <p className="px-1 py-2 text-xs text-muted-foreground">
                 No conversations yet. Ask something and it will appear here.
               </p>
             ) : (
@@ -374,7 +374,7 @@ function ThreadRow({
             <span className="w-full truncate leading-tight font-medium">{label}</span>
             {timestamp ? (
               <span
-                className="text-xs leading-none text-sidebar-navigation-muted-foreground"
+                className="text-xs leading-none text-muted-foreground"
               >
                 {timestamp}
               </span>
@@ -405,7 +405,7 @@ function ThreadRow({
               variant="ghost"
               size="icon"
               className={cn(
-                "sidebar-navigation-item me-1 size-7 shrink-0 text-sidebar-navigation-muted-foreground data-[state=open]:opacity-100",
+                "sidebar-navigation-item me-1 size-7 shrink-0 text-muted-foreground data-[state=open]:opacity-100",
                 "opacity-100 [@media(hover:hover)]:opacity-0",
                 "[@media(hover:hover)]:group-hover/thread:opacity-100",
                 "[@media(hover:hover)]:group-focus-within/thread:opacity-100",

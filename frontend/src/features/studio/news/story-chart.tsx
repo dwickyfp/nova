@@ -86,7 +86,7 @@ export function TrendChart({
                       distance: 8,
                       color: t.text,
                       fontSize: 12,
-                      fontWeight: 600,
+                      fontWeight: 500,
                       formatter: compact(point.value),
                     }
                   : { show: false },
@@ -273,7 +273,7 @@ export function WeekdayChart({ story, height = 150 }: { story: Story; height?: n
                 position: "top",
                 color: t.text,
                 fontSize: 12,
-                fontWeight: 600,
+                fontWeight: 500,
                 formatter: compact(values.get(date) ?? 0),
               },
             })),

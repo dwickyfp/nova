@@ -244,7 +244,7 @@ function WidgetFrame({ element, widget, title, props, chart, download, canImage 
 }
 
 const TEXT_ROLE: Record<NonNullable<TextElement['role']>, string> = {
-  title: 'type-display text-2xl font-semibold', heading: 'text-lg font-semibold',
+  title: 'type-display-small', heading: 'text-lg font-medium',
   body: 'text-sm text-muted-foreground', caption: 'text-xs text-muted-foreground',
 }
 

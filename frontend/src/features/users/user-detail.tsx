@@ -129,7 +129,7 @@ export function UserDetailPage({ username }: { username: string }) {
               <ArrowLeft className="h-4 w-4" />
             </Button>
             <div className="space-y-1">
-              <h1 className="text-3xl font-semibold tracking-tight uppercase">
+              <h1 className="text-3xl font-medium tracking-tight">
                 {detail?.username ?? username}
               </h1>
               <p className="text-sm text-muted-foreground">
@@ -158,7 +158,7 @@ export function UserDetailPage({ username }: { username: string }) {
         <section className="rounded-xl border bg-card p-6">
           <div className="mb-6 flex items-center gap-2">
             <Shield className="h-4 w-4 text-muted-foreground" />
-            <h2 className="text-xl font-semibold">About</h2>
+            <h2 className="text-xl font-medium">About</h2>
           </div>
 
           {detailQuery.isLoading ? (
@@ -257,7 +257,7 @@ export function UserDetailPage({ username }: { username: string }) {
           <div className="mb-5 space-y-4 border-b border-border pb-4">
             <div className="space-y-1">
               <p className="text-sm font-medium text-primary">Roles</p>
-              <h2 className="text-2xl font-semibold">
+              <h2 className="text-2xl font-medium">
                 {(detail?.username ?? username).toUpperCase()} has {total} roles
               </h2>
             </div>

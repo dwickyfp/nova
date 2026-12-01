@@ -123,7 +123,7 @@ function StatCard({
         <Icon className='size-4' />
         {label}
       </div>
-      <div className='mt-2 text-3xl font-semibold tracking-tight'>{value}</div>
+      <div className='mt-2 text-3xl font-medium tracking-tight'>{value}</div>
     </div>
   )
 }

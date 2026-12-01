@@ -613,7 +613,7 @@ export const ChartVisualization = memo(function ChartVisualization({
   };
   const tooltipLabelStyle = {
     color: chartTheme.foreground,
-    fontWeight: 600,
+    fontWeight: 500,
   };
   const tooltipItemStyle = {
     color: chartTheme.mutedForeground,
@@ -659,7 +659,7 @@ export const ChartVisualization = memo(function ChartVisualization({
           <ScrollArea className="h-full">
             <div className="space-y-5 p-4">
               <div className="space-y-1 pr-10">
-                <h3 className="text-sm font-semibold text-foreground">
+                <h3 className="text-sm font-medium text-foreground">
                   Chart Builder
                 </h3>
                 <p className="text-xs text-muted-foreground">
@@ -942,7 +942,7 @@ export const ChartVisualization = memo(function ChartVisualization({
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <BarChart3 className="size-4 text-brand" />
-              <h3 className="text-sm font-semibold text-foreground">
+              <h3 className="text-sm font-medium text-foreground">
                 {chartTitle}
               </h3>
             </div>

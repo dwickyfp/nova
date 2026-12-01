@@ -62,7 +62,7 @@ export function StudioCommandMenu({
           <div key={group} role="group" aria-labelledby={`${listId}-${group}`}>
             <div
               id={`${listId}-${group}`}
-              className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase"
+              className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground"
             >
               {group}
             </div>

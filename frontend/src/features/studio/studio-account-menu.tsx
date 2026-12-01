@@ -102,19 +102,19 @@ export function StudioAccountMenu({
             )}
           >
             <Avatar className="h-8 w-8 rounded-lg">
-              <AvatarFallback className="rounded-lg bg-muted font-semibold">
+              <AvatarFallback className="rounded-lg bg-muted font-medium">
                 {initials}
               </AvatarFallback>
             </Avatar>
             {collapsed ? null : (
               <>
                 <div className="grid min-w-0 flex-1 text-start text-sm leading-tight">
-                  <span className="truncate font-semibold">{username}</span>
-                  <span className="truncate text-xs text-sidebar-navigation-muted-foreground">
+                  <span className="truncate font-medium">{username}</span>
+                  <span className="truncate text-xs text-muted-foreground">
                     {activeRole}
                   </span>
                 </div>
-                <ChevronsUpDown className="ms-auto size-4 text-sidebar-navigation-muted-foreground" />
+                <ChevronsUpDown className="ms-auto size-4 text-muted-foreground" />
               </>
             )}
           </button>
@@ -129,12 +129,12 @@ export function StudioAccountMenu({
           <DropdownMenuLabel className="p-0 font-normal">
             <div className="flex items-center gap-2 px-1 py-1.5 text-start text-sm">
               <Avatar className="h-8 w-8 rounded-lg">
-                <AvatarFallback className="rounded-lg bg-muted font-semibold">
+                <AvatarFallback className="rounded-lg bg-muted font-medium">
                   {initials}
                 </AvatarFallback>
               </Avatar>
               <div className="grid min-w-0 flex-1 text-start text-sm leading-tight">
-                <span className="truncate font-semibold">{username}</span>
+                <span className="truncate font-medium">{username}</span>
                 <span className="truncate text-xs text-muted-foreground">
                   {activeRole}
                 </span>
@@ -144,7 +144,7 @@ export function StudioAccountMenu({
           <DropdownMenuSeparator />
 
           <div className="px-2">
-            <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+            <span className="text-xs font-medium text-muted-foreground">
               Switch Role
             </span>
           </div>

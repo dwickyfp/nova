@@ -377,7 +377,7 @@ function VersionHistoryWorkspace({
                   </p>
                   {changes.map((change) => (
                     <section key={change.key} className="mb-5 min-w-0">
-                      <h3 className="mb-2 text-sm font-semibold">
+                      <h3 className="mb-2 text-sm font-medium">
                         {change.label}
                       </h3>
                       <div className="grid min-w-0 gap-2 md:grid-cols-2">

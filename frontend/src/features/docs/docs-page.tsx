@@ -49,7 +49,7 @@ export function DocsPageView({ page }: { page: DocsPage }) {
     <div className='flex gap-10'>
       <article className='min-w-0 max-w-3xl flex-1'>
         <p className='mb-2 text-sm text-muted-foreground'>{section?.title}</p>
-        <h1 className='text-2xl font-semibold tracking-tight sm:text-3xl'>{page.title}</h1>
+        <h1 className='text-2xl font-medium tracking-tight sm:text-3xl'>{page.title}</h1>
         {page.description && (
           <p className='mt-3 text-base leading-7 text-muted-foreground'>{page.description}</p>
         )}
@@ -98,7 +98,7 @@ export function DocsHome() {
 
   return (
     <div className='max-w-5xl'>
-      <h1 className='text-2xl font-semibold tracking-tight sm:text-3xl'>Nova documentation</h1>
+      <h1 className='text-2xl font-medium tracking-tight sm:text-3xl'>Nova documentation</h1>
       <p className='mt-3 max-w-2xl text-base leading-7 text-muted-foreground'>
         Step-by-step guides for everything you can do in Nova, written for people who are new to
         data tools. Each guide explains the permissions and setup you need before you start.
@@ -106,7 +106,7 @@ export function DocsHome() {
       <div className='mt-10 grid gap-4 sm:grid-cols-2 xl:grid-cols-3'>
         {docsSections.map((section) => (
           <section key={section.id} className='flex flex-col rounded-lg border border-surface-border bg-surface-2 p-5'>
-            <h2 className='font-semibold'>
+            <h2 className='font-medium'>
               <Link {...docsLink(section.pages[0])} className='hover:underline'>
                 {section.title}
               </Link>
@@ -136,7 +136,7 @@ export function DocsHome() {
 export function DocsNotFound() {
   return (
     <div className='max-w-xl'>
-      <h1 className='text-2xl font-semibold tracking-tight'>Page not found</h1>
+      <h1 className='text-2xl font-medium tracking-tight'>Page not found</h1>
       <p className='mt-3 leading-7 text-muted-foreground'>
         This documentation page does not exist or was renamed. Use the menu or search to find the
         topic, or go back to the docs home.

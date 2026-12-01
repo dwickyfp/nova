@@ -58,7 +58,7 @@ export function HighlightedLabel({
     parts.push(
       <mark
         key={`${matchIndex}-${matchEnd}`}
-        className='rounded-sm bg-search-highlight px-0.5 font-semibold text-search-highlight-foreground'
+        className='rounded-sm bg-search-highlight px-0.5 font-medium text-search-highlight-foreground'
       >
         {label.slice(matchIndex, matchEnd)}
       </mark>,

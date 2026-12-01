@@ -99,7 +99,7 @@ function Heading({ level, children }: { level: 2 | 3; children: ReactNode }) {
     <Tag
       id={id}
       className={cn(
-        'group/heading scroll-mt-20 font-semibold text-foreground',
+        'group/heading scroll-mt-20 font-medium text-foreground',
         level === 2 ? 'mt-10 mb-3 border-b border-surface-border pb-2 text-lg' : 'mt-7 mb-2 text-base',
       )}
     >
@@ -119,13 +119,13 @@ const components: Components = {
   h1: ({ children }) => <Heading level={2}>{children}</Heading>,
   h2: ({ children }) => <Heading level={2}>{children}</Heading>,
   h3: ({ children }) => <Heading level={3}>{children}</Heading>,
-  h4: ({ children }) => <h4 className='mt-5 mb-2 font-semibold'>{children}</h4>,
+  h4: ({ children }) => <h4 className='mt-5 mb-2 font-medium'>{children}</h4>,
   p: ({ children }) => <p className='my-3 leading-7'>{children}</p>,
   ul: ({ children }) => <ul className='my-3 list-disc space-y-1.5 ps-6 leading-7'>{children}</ul>,
   ol: ({ children }) => <ol className='my-3 list-decimal space-y-1.5 ps-6 leading-7'>{children}</ol>,
   li: ({ children }) => <li className='ps-1'>{children}</li>,
   hr: () => <hr className='my-8 border-surface-border' />,
-  strong: ({ children }) => <strong className='font-semibold text-foreground'>{children}</strong>,
+  strong: ({ children }) => <strong className='font-medium text-foreground'>{children}</strong>,
   img: ({ src, alt }) => (
     <img src={typeof src === 'string' ? src : undefined} alt={alt ?? ''} className='my-4 rounded-lg border border-surface-border' />
   ),

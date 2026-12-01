@@ -101,7 +101,7 @@ function SectionHeader({
         {step}
       </span>
       <div className="min-w-0 flex-1">
-        <h2 id={id} className="font-heading text-base font-semibold">
+        <h2 id={id} className="font-heading text-base font-medium">
           {title}
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">{description}</p>
@@ -1139,7 +1139,7 @@ export function MigrationPage() {
               <div>
                 <h2
                   id="job-heading"
-                  className="font-heading text-base font-semibold"
+                  className="font-heading text-base font-medium"
                 >
                   Migration job
                 </h2>

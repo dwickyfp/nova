@@ -610,7 +610,7 @@ export function FunctionsTab() {
                     )}
                   >
                     <td className='px-4 py-3'>
-                      <span className='font-mono text-xs font-semibold'>
+                      <span className='font-mono text-xs font-medium'>
                         {getUDFName(alias.function_type)}
                       </span>
                     </td>

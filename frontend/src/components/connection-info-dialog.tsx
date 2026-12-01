@@ -73,7 +73,7 @@ export function ConnectionInfoDialog({
           <DialogTitle
             ref={titleRef}
             tabIndex={-1}
-            className="font-semibold outline-none"
+            className="font-medium outline-none"
           >
             Account details
           </DialogTitle>

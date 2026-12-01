@@ -775,7 +775,7 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
         <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon' className='relative size-9'
           aria-label={openComments ? `Comments, ${openComments} open` : 'Comments'} onClick={() => setCommentsOpen(true)}>
           <MessageSquare />
-          {openComments > 0 && <span aria-hidden className='absolute top-1 right-1 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] leading-4 text-primary-foreground tabular-nums'>{openComments > 99 ? '99+' : openComments}</span>}
+          {openComments > 0 && <span aria-hidden className='absolute top-1 right-1 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-xs leading-4 text-primary-foreground tabular-nums'>{openComments > 99 ? '99+' : openComments}</span>}
         </Button></TooltipTrigger><TooltipContent>Comments</TooltipContent></Tooltip>
         {canEdit && <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon' className='size-9' aria-label='Version history' onClick={() => setHistoryOpen(true)}><History /></Button></TooltipTrigger><TooltipContent>Version history</TooltipContent></Tooltip>}
         {canManage && <Button variant='outline' size='sm' className='h-9' aria-label='Share' onClick={() => setShareOpen(true)}><Share2 /><span className={label}>Share</span></Button>}

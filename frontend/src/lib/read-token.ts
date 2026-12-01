@@ -45,8 +45,46 @@ function rgbToHex([r, g, b]: Rgb): string {
     .join('')}`
 }
 
-function toHex(value: string): string {
-  if (value.startsWith('#')) return value
+/** rgb()/rgba() or color(srgb …) as the browser serialises a computed colour. */
+function parseComputed(value: string): string | null {
+  const rgb = value.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?\s*\)$/i)
+  if (rgb) {
+    const alpha = rgb[4] === undefined ? 1 : rgb[4].endsWith('%') ? Number.parseFloat(rgb[4]) / 100 : Number.parseFloat(rgb[4])
+    const hex = rgbToHex([Number(rgb[1]) / 255, Number(rgb[2]) / 255, Number(rgb[3]) / 255])
+    return alpha >= 1 ? hex : `${hex}${Math.round(alpha * 255).toString(16).padStart(2, '0')}`
+  }
+  const srgb = value.match(/^color\(srgb\s+([\d.e-]+)\s+([\d.e-]+)\s+([\d.e-]+)(?:\s*\/\s*([\d.]+))?\s*\)$/i)
+  if (srgb) {
+    const alpha = srgb[4] === undefined ? 1 : Number.parseFloat(srgb[4])
+    const hex = rgbToHex([Number(srgb[1]), Number(srgb[2]), Number(srgb[3])])
+    return alpha >= 1 ? hex : `${hex}${Math.round(alpha * 255).toString(16).padStart(2, '0')}`
+  }
+  return null
+}
+
+/**
+ * A token written as a colour function (color-mix of two tokens) is not
+ * resolved by getPropertyValue on an unregistered custom property. Painting it
+ * as a probe's `color` makes the browser compute it.
+ */
+function resolveColorFunction(value: string): string {
+  if (typeof document === 'undefined' || !/^color-mix\(/i.test(value)) return value
+  const probe = document.createElement('span')
+  probe.style.color = value
+  probe.style.display = 'none'
+  document.documentElement.appendChild(probe)
+  const computed = getComputedStyle(probe).color
+  probe.remove()
+  return parseComputed(computed) ?? value
+}
+
+function toHex(input: string): string {
+  const value = resolveColorFunction(input)
+  // Hex is lower-case everywhere so tokens compare by value, whatever case
+  // the token file is written in.
+  if (value.startsWith('#')) return value.toLowerCase()
+  const computed = parseComputed(value)
+  if (computed) return computed
   const match = value.match(
     /^oklch\(\s*([\d.]+%?)\s+([\d.]+)\s+([\d.]+)(?:deg)?\s*\)$/i
   )

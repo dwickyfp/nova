@@ -20,11 +20,9 @@ const TOKEN_COLORS: Record<string, string> = {
   predefined: '--code-keyword',
 }
 
-const FONT_STYLES: Record<string, string> = {
-  keyword: 'bold',
-  'keyword.sql': 'bold',
-  comment: 'italic',
-}
+// LakeSpace has two weights and no italic style (RULES.md 2): syntax roles
+// differ by colour only.
+const FONT_STYLES: Record<string, string> = {}
 
 type Rule = { token: string; foreground: string; fontStyle?: string }
 
@@ -60,7 +58,7 @@ export function applyNovaSqlTheme(monaco: Monaco, dark: boolean) {
     colors: {
       'editor.background': readModeToken('--card', 'light', '#ffffff'),
       'editor.foreground': lightForeground,
-      'editor.lineHighlightBackground': readModeToken('--muted', 'light', '#f8f9fa'),
+      'editor.lineHighlightBackground': readModeToken('--accent', 'light', '#EAF1FC'),
       'editor.selectionBackground': readModeToken('--editor-selection', 'light', '#cfe0f1'),
       'editorCursor.foreground': readModeToken('--brand', 'light', '#2f6fb0'),
     },
@@ -72,7 +70,7 @@ export function applyNovaSqlTheme(monaco: Monaco, dark: boolean) {
     colors: {
       'editor.background': readModeToken('--card', 'dark', '#0f1117'),
       'editor.foreground': darkForeground,
-      'editor.lineHighlightBackground': readModeToken('--muted', 'dark', '#1a1d2e'),
+      'editor.lineHighlightBackground': readModeToken('--accent', 'dark', '#13233D'),
       'editor.selectionBackground': readModeToken('--editor-selection', 'dark', '#24405f'),
       'editorCursor.foreground': readModeToken('--brand', 'dark', '#6aa5e0'),
     },

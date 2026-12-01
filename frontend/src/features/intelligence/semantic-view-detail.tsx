@@ -192,7 +192,7 @@ function DefinitionDetail({ view, version }: {
     </> : null}
 
     <details className='border-t pt-5'>
-      <summary className='cursor-pointer text-sm font-semibold'>Raw Ossie definition (advanced)</summary>
+      <summary className='cursor-pointer text-sm font-medium'>Raw Ossie definition (advanced)</summary>
       <p className='text-xs text-muted-foreground'>{legacyReview ? 'Review copy stored with this imported version. The untouched original appears below.' : `Normalized JSON stored with version v${version.version}. Use “Use as draft” in Version history to edit it.`}</p>
       <pre className='max-h-96 overflow-auto rounded-lg border bg-muted p-4 font-mono text-xs'>{JSON.stringify(definition, null, 2)}</pre>
     </details>

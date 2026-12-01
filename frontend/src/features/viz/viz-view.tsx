@@ -78,7 +78,7 @@ export function VizView({
   const geometry = useMemo(() => buildGeometry(presmodel), [presmodel]);
   if (!presmodel.rows.length) {
     return (
-      <p className={cn("type-meta py-8 text-center", className)}>
+      <p className={cn("type-caption text-muted-foreground py-8 text-center", className)}>
         The worksheet returned no marks.
       </p>
     );
@@ -108,7 +108,7 @@ export function VizView({
           className={cn("min-w-0", thumbnail && "min-h-0 flex-1")}
         >
           {panes.length > 1 && !thumbnail ? (
-            <p className="type-label mb-1 px-1 text-ink-secondary">
+            <p className="type-body-medium mb-1 px-1 text-foreground">
               {measurePhrase(pane.series[0].name)}
             </p>
           ) : null}
@@ -496,7 +496,7 @@ function Marks({
           : colorForIndex(geometry, index);
     const legend =
       neutral && geometry.series.length > 1 && !thumbnail ? (
-        <ul className="mb-1 flex flex-wrap gap-x-4 gap-y-1 px-1 type-meta text-ink-secondary">
+        <ul className="mb-1 flex flex-wrap gap-x-4 gap-y-1 px-1 type-caption text-ink-secondary">
           {geometry.series.map((series, index) => (
             <li key={series.name} className="flex items-center gap-1.5">
               <span
@@ -729,7 +729,7 @@ function TextTable({
   };
   return (
     <div className="min-w-0 overflow-x-auto">
-      <table className="type-ui w-full min-w-64 border-collapse">
+      <table className="type-body w-full min-w-64 border-collapse">
         <thead>
           <tr className="border-b">
             {presmodel.columns.map((column) => (
@@ -737,7 +737,7 @@ function TextTable({
                 key={column.name}
                 scope="col"
                 className={cn(
-                  "type-label px-3 py-2 text-left text-ink-secondary",
+                  "type-caption px-3 py-2 text-left text-muted-foreground",
                   column.role === "measure" && "text-right",
                 )}
               >
@@ -801,14 +801,14 @@ function TextTable({
 function FallbackGrid({ presmodel }: { presmodel: PresModel }) {
   return (
     <div className="min-w-0 overflow-x-auto">
-      <table className="type-ui w-full min-w-64 border-collapse">
+      <table className="type-body w-full min-w-64 border-collapse">
         <thead>
           <tr className="border-b">
             {presmodel.columns.map((column) => (
               <th
                 key={column.name}
                 scope="col"
-                className="type-label px-3 py-2 text-left text-ink-secondary"
+                className="type-caption px-3 py-2 text-left text-muted-foreground"
               >
                 {column.name}
               </th>

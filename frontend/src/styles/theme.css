@@ -1,332 +1,358 @@
-:root {
-  /* Monaco takes hex colors only: a transparent editor surface lets a
-     notebook cell's own muted background show through in both modes. */
+/* LakeSpace theme. Every value comes from docs/design/lakespace/tokens.css
+   (generated from the design source); when a value here and that file
+   disagree, tokens.css wins. The first block per mode holds the LakeSpace
+   tokens under their own names. The second block points the variable names
+   the components already use at those tokens, so there is one theme and no
+   parallel palette. DESIGN.md section 2 maps each name to its role. */
+:root,
+.light {
+  /* LakeSpace tokens, light. `.light` pins a region to the light theme, as a
+     dashboard report is in dark mode (RULES.md 5a). */
+  --bg-canvas: #EFEFF1;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #FAFAFA;
+  --bg-muted: #F3F3F5;
+  --bg-emphasis: #ECECEF;
+  --bg-selected: #EAF1FC;
+  --border-shell: #E2E2E6;
+  --border-subtle: #F0F0F2;
+  --border-default: #E8E8EB;
+  --border-strong: #DCDCE0;
+  --text-primary: #18181B;
+  --text-secondary: #52525B;
+  --text-muted: #6A6A75;
+  --text-disabled: #A1A1AA;
+  --text-inverse: #FFFFFF;
+  --accent-lake: #1A66CC;
+  --accent-lake-strong: #1553A8;
+  --accent-lake-subtle: #EAF1FC;
+  --action-primary: #1A66CC;
+  --action-primary-hover: #1553A8;
+  --ink: #18181B;
+  --status-success: #15803D;
+  --status-success-bg: #ECFDF3;
+  --status-warning: #B45309;
+  --status-warning-bg: #FFF7E8;
+  /* tokens.json has #DC2626, which is 4.38:1 as the Danger badge label on
+     its soft background. Nudged to the nearest passing red (DESIGN.md 2.7). */
+  --status-danger: #D12121;
+  --status-danger-bg: #FEF1F1;
+  --status-info: #1A66CC;
+  --status-info-bg: #EAF1FC;
+  --status-neutral: #52525B;
+  --status-neutral-bg: #F3F3F5;
+  --tile-lake: #1A66CC;
+  --tile-lake-bg: #EAF1FC;
+  --tile-green: #15803D;
+  --tile-green-bg: #EAF7EF;
+  --tile-amber: #B45309;
+  --tile-amber-bg: #FEF4E4;
+  --tile-rose: #BE185D;
+  --tile-rose-bg: #FDEEF5;
+  --tile-teal: #0F766E;
+  --tile-teal-bg: #E7F6F4;
+  --tile-slate: #52525B;
+  --tile-slate-bg: #F1F1F3;
+  --chart-1: #1A66CC;
+  /* tokens.json has #F59E0B (2.15:1) and #0EA5B7 (2.96:1) for series 2 and 4;
+     a series mark needs 3:1 on the surface (DESIGN.md 2.7). */
+  --chart-2: #D97706;
+  --chart-3: #16A34A;
+  --chart-4: #0E9AAB;
+  --chart-5: #E11D74;
+  --chart-6: #DC2626;
+  --chart-7: #D4D4D8;
+  --code-keyword: #1553A8;
+  --code-string: #15803D;
+  --code-number: #B45309;
+  --code-comment: #71717A;
+  --diff-added-strong: #C6DAF5;
+  --diff-removed-strong: #F7C6C6;
+  /* Radius by role (RULES.md 6, measured in SPEC.md). */
+  --radius-small: 4px;
+  --radius-chip: 6px;
+  --radius-nav: 7px;
+  --radius-control: 8px;
+  --radius-menu: 10px;
+  --radius-card: 12px;
+  --radius-surface: 12px;
+  --radius-dialog: 14px;
+  /* Older name read by a few components: the card radius. */
+  --radius: var(--radius-card);
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --control-sm: 22px;
+  --control-md: 26px;
+  --control-lg: 28px;
+  --row-list: 52px;
+  --row-table: 34px;
+  --row-compact: 28px;
+  --row-nav: 26px;
+  --row-menu: 28px;
+  /* Shell geometry (RULES.md 6). */
+  --shell-sidebar: 212px;
+  --shell-rail: 44px;
+  --shell-topbar: 44px;
+  --shadow-surface: 0 1px 3px rgba(24,24,27,0.07);
+  --shadow-popover: 0 8px 24px rgba(24,24,27,0.10);
+  --shadow-dialog: 0 16px 48px rgba(24,24,27,0.16);
+  --scrim-dialog: rgba(15,23,42,0.28);
+}
+
+/* Role names the components use, pointed at LakeSpace tokens. Declared on
+   every theme scope so a nested .light or .dark region resolves them against
+   its own tokens instead of inheriting the page's resolved values. */
+:root,
+.light,
+.dark {
+  --background: var(--bg-canvas);
+  --foreground: var(--text-primary);
+  --card: var(--bg-surface);
+  --card-foreground: var(--text-primary);
+  --popover: var(--bg-surface);
+  --popover-foreground: var(--text-primary);
+  --primary: var(--action-primary);
+  --primary-hover: var(--action-primary-hover);
+  --primary-foreground: #FFFFFF;
+  /* One accent: Lake carries links, focus, selection and every interactive
+     state. --brand stays as a name for the components that used it. */
+  --brand: var(--accent-lake);
+  --brand-foreground: #FFFFFF;
+  --secondary: var(--bg-muted);
+  --secondary-foreground: var(--text-primary);
+  --muted: var(--bg-muted);
+  --muted-foreground: var(--text-muted);
+  --ink-secondary: var(--text-secondary);
+  --accent: var(--bg-selected);
+  --accent-foreground: var(--accent-lake);
+  --tooltip-neutral: var(--ink);
+  --destructive: var(--status-danger);
+  --danger: var(--status-danger);
+  --border: var(--border-default);
+  --input: var(--border-strong);
+  --ring: var(--accent-lake);
+
+  /* Status: the -strong names are the readable dot/label colour, the base
+     names the same colour for fills under a soft background. */
+  --success: var(--status-success);
+  --warning: var(--status-warning);
+  --info: var(--status-info);
+  --success-strong: var(--status-success);
+  --warning-strong: var(--status-warning);
+  --info-strong: var(--status-info);
+
+  /* Search match: the warning soft background under primary text. */
+  --search-highlight: var(--status-warning-bg);
+  --search-highlight-foreground: var(--text-primary);
+
+  /* Nesting depths inside the one white content surface. */
+  --surface-1: var(--bg-subtle);
+  --surface-2: var(--bg-surface);
+  --surface-3: var(--bg-surface);
+  --surface-border: var(--border-default);
+
+  /* Charts beyond the seven LakeSpace series reuse tile colours, and the
+     single-tone ramp is mixed from Lake toward the surface. */
+  --chart-8: var(--tile-slate);
+  --chart-9: var(--tile-amber);
+  --chart-tone-1: var(--accent-lake-strong);
+  --chart-tone-2: var(--accent-lake);
+  --chart-tone-3: color-mix(in srgb, var(--accent-lake) 70%, var(--bg-surface));
+  --chart-tone-4: color-mix(in srgb, var(--accent-lake) 48%, var(--bg-surface));
+  --chart-tone-5: var(--diff-added-strong);
+  --chart-tone-6: var(--accent-lake-subtle);
+
+  /* Tool kinds tell categories apart, like icon tiles. */
+  --tool-mcp: var(--tile-lake);
+  --tool-skill: var(--tile-amber);
+  --tool-data: var(--tile-green);
+  --tool-chart: var(--tile-rose);
+  --tool-web: var(--tile-teal);
+  --tool-other: var(--tile-slate);
+
+  /* Viz shelf pills: discrete in lake, continuous in teal. */
+  --pill-discrete: var(--tile-lake-bg);
+  --pill-discrete-border: var(--diff-added-strong);
+  --pill-discrete-foreground: var(--tile-lake);
+  --pill-continuous: var(--tile-teal-bg);
+  --pill-continuous-border: var(--border-strong);
+  --pill-continuous-foreground: var(--tile-teal);
+
+  /* Viz marks (RULES.md 10, chart view). */
+  --viz-mark: var(--text-muted);
+  --viz-line: var(--text-secondary);
+  --viz-highlight: var(--accent-lake);
+  --viz-reference: var(--text-muted);
+  --viz-grid: var(--border-subtle);
+  --viz-axis: var(--border-strong);
+
+  /* Code: four LakeSpace roles; functions read as keywords, types and
+     attributes as primary text. */
+  --code-function: var(--code-keyword);
+  --code-type: var(--text-primary);
+  --code-attr: var(--code-number);
+
+  /* Monaco takes hex colours only; read-token.ts resolves these. */
   --editor-surface-clear: #00000000;
-  /* Selected text in the SQL editor: a --brand tint that stays visible on
-     --card without hiding the syntax colours. */
-  --editor-selection: #cfe0f1;
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  /* Slate rather than near-black: 14.6:1 on white, well above AA, without
-     the page reading heavy next to the glass chrome. */
-  --foreground: #1e293b;
-  --card: oklch(1 0 0);
-  --card-foreground: var(--foreground);
-  --popover: oklch(1 0 0);
-  --popover-foreground: var(--foreground);
-  /* Graphite: the primary action is neutral (14.7:1 on white), so colour is
-     saved for state and data. --brand carries every interactive accent. */
-  --primary: #1f2937;
-  --primary-foreground: #ffffff;
-  /* Steel blue, the same family as the shell backdrop's #8fb4c4: links, focus
-     ring, active tab and toggle, selection, map routes and --viz-highlight.
-     AA as text on --background (5.2:1) and on --accent (4.6:1); white on a
-     --brand fill is 5.2:1. */
-  --brand: #2f6fb0;
-  --brand-foreground: #ffffff;
-  /* The phoenix mark: the only red in the interface (owner decision
-     2026-11-24). Raster colours, not a UI accent; the Logo PNGs are exported
-     from these values and theme-contrast.test.ts checks them. */
-  --brand-mark: #c93f2a;
-  --brand-mark-accent: #d78c55;
-  --secondary: oklch(0.968 0.007 247.896);
-  --secondary-foreground: var(--foreground);
-  --muted: oklch(0.968 0.007 247.896);
-  --tooltip-neutral: color-mix(in srgb, var(--foreground) 20%, var(--background));
-  /* Darkened from oklch(0.554 0.046 257.417) so muted text clears AA on both
-     --background and the cool --accent surface. */
-  --muted-foreground: oklch(0.532 0.046 257.417);
-  --accent: #eef2f6;
-  --accent-foreground: #1f4b7a;
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.929 0.013 255.508);
-  --input: oklch(0.929 0.013 255.508);
-  --ring: var(--brand);
-  --inset-border: rgb(255 255 255 / 80%);
-  --inset-shadow:
-    0 0 0 1px rgb(15 23 42 / 5%), 0 1px 2px rgb(15 23 42 / 6%),
-    0 12px 32px rgb(15 23 42 / 10%);
-  --warning: #e89b17;
-  --info: #4f7ee8;
-  --success: #14a89a;
-  --danger: var(--destructive);
+  --editor-selection: var(--diff-added-strong);
 
-  /* AA-safe as text in this mode, on --background, on the matching /10 tint,
-     and on --accent. Base --warning/--info stay usable as fills; these carry
-     the readable-text role. */
-  --warning-strong: #986411;
-  --info-strong: #4369c4;
-  --success-strong: #107c70;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 500;
 
-  /* Search match mark. A solid fill (not an opacity tint) so the match stays
-     legible on the white background, the hover surface, and the selected row's
-     --primary tint alike. Amber reads as "found", not as another --primary
-     selection. */
-  --search-highlight: #fde68a;
-  --search-highlight-foreground: #78350f;
-
-  /* Surfaces: one token per nesting depth. Opacity variants of --card and
-     --border are not part of the vocabulary. */
-  --surface-1: oklch(0.988 0.002 247.896);
-  --surface-2: oklch(0.997 0.001 247.896);
-  --surface-3: oklch(1 0 0);
-  --surface-border: oklch(0.929 0.013 255.508);
-
-  /* Categorical series in drawing order: steel blue first, then hues that
-     never sit next to a look-alike (coral fifth, olive eighth). Every pair
-     differs by at least 0.08 in OKLab, so even a nine-series chart has no
-     near-twins. Every slot keeps 3:1 against --card; theme-contrast.test.ts
-     enforces it. */
-  --chart-1: #2f6fb0;
-  --chart-2: #12897d;
-  --chart-3: #b8790f;
-  --chart-4: #7a5bd0;
-  --chart-5: #d4503f;
-  --chart-6: #c03f84;
-  --chart-7: #4f8a2b;
-  --chart-8: #6e6a1c;
-  --chart-9: #a0612f;
-
-  /* Tool kinds under an answer: icon tiles, chip accents and detail rules.
-     Strong enough for small text on the page background. */
-  --tool-mcp: #6d4fd1;
-  --tool-skill: var(--warning-strong);
-  --tool-data: var(--success-strong);
-  --tool-chart: #b83f6c;
-  --tool-web: var(--info-strong);
-  --tool-other: var(--muted-foreground);
-
-  /* Single-tone ramp from --chart-1, strongest first. */
-  --chart-tone-1: #2f6fb0;
-  --chart-tone-2: #4a85c0;
-  --chart-tone-3: #6b9ccc;
-  --chart-tone-4: #8fb4d9;
-  --chart-tone-5: #b5cde6;
-  --chart-tone-6: #d9e6f2;
-
-  /* Viz shelf pills, discrete pills make headers,
-     continuous pills make axes. Data-semantic colors, not decoration: tinted
-     fills with strong text, so a shelf reads calmly and the field name stays
-     the loudest thing on it. */
-  --pill-discrete: #eef3fd;
-  --pill-discrete-border: #cddcf7;
-  --pill-discrete-foreground: #2a4fa5;
-  --pill-continuous: #e6f4f2;
-  --pill-continuous-border: #bfe3de;
-  --pill-continuous-foreground: #0f5f57;
-
-  /* Second ink: prose and questions sit between --foreground (values,
-     headings) and --muted-foreground (meta, units, axes). */
-  --ink-secondary: #475569;
-
-  /* Viz marks. Data draws in neutral slate; --viz-highlight (steel blue)
-     marks only the one value the view's answer talks about, so the accent
-     points at the finding instead of painting every bar. --viz-mark keeps
-     3:1 against the card for non-text contrast. */
-  --viz-mark: #7b8da4;
-  --viz-line: #5b7088;
-  --viz-highlight: var(--brand);
-  --viz-reference: #64748b;
-  --viz-grid: #eef2f6;
-  --viz-axis: #cbd5e1;
-
-  /* Code highlighting (highlight.js token roles). Kept as explicit tokens so
-     the markdown renderer never carries raw hex, and so both themes read from
-     the same vocabulary the charts already use. */
-  --code-keyword: #1f5f99;
-  --code-string: #107c70;
-  --code-number: #986411;
-  --code-comment: var(--muted-foreground);
-  --code-function: #4369c4;
-  --code-type: #6b46c1;
-  --code-attr: var(--warning-strong);
-
-  /* Nova Glass Shell. One viewport-fixed backdrop sits behind the navigation
-     chrome and the workspace pane; each paints the same tint colour at its own
-     opacity, so both stay in one hue family. --sidebar and --background remain
-     opaque for layout and legacy consumers. */
-  --shell-backdrop:
-    radial-gradient(90% 70% at 0% 0%, #8fb4c4 0%, rgb(143 180 196 / 0%) 70%),
-    radial-gradient(80% 70% at 100% 100%, #ecd3a0 0%, rgb(236 211 160 / 0%) 70%),
-    radial-gradient(60% 60% at 0% 100%, #c8cfe0 0%, rgb(200 207 224 / 0%) 70%),
-    linear-gradient(160deg, #cfdbe4 0%, #e9edf1 100%);
-  /* The light pane stays fully opaque: --primary and the -strong status tokens
-     are measured as text on --background with no margin for a tint (B4). */
-  --shell-pane-tint: rgb(255 255 255 / 100%);
-  --sidebar-navigation-tint-opacity: 45%;
-  --sidebar-navigation-tint: rgb(255 255 255 / var(--sidebar-navigation-tint-opacity));
-  --sidebar-navigation-fallback: #f4f6f8;
-  --sidebar-navigation-edge: rgb(15 23 42 / 12%);
-  --sidebar-navigation-shadow: inset -1px 0 0 var(--sidebar-navigation-edge);
-  /* Light glass lifts rows with white plates; darkening them reads as grey
-     paint over the backdrop instead of glass. */
-  --sidebar-navigation-hover: rgb(255 255 255 / 40%);
-  --sidebar-navigation-selected: rgb(255 255 255 / 68%);
-  --sidebar-navigation-selected-shadow:
-    0 1px 2px rgb(15 23 42 / 8%), inset 0 0 0 1px rgb(255 255 255 / 70%);
-  --sidebar-navigation-foreground: var(--foreground);
-  --sidebar-navigation-muted-foreground: #485364;
-  --sidebar-navigation-ring: var(--accent-foreground);
-
-  /* Dark text on a light ground reads heavier than the same weight reversed,
-     so the light theme steps each weight down. */
-  --weight-medium: 450;
-  --weight-semibold: 550;
-  /* Text over the tinted chrome has less ground contrast to carry it and
-     still reads heavy at 450, so navigation steps down once more. */
-  --sidebar-navigation-weight-medium: 400;
-  --sidebar-navigation-weight-semibold: 500;
-
-  --sidebar: var(--background);
-  --sidebar-foreground: var(--foreground);
-  --sidebar-primary: var(--primary);
-  --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: var(--accent);
-  --sidebar-accent-foreground: var(--accent-foreground);
-  --sidebar-border: var(--border);
-  --sidebar-ring: var(--ring);
+  /* The shell sits directly on the canvas. */
+  --sidebar: var(--bg-canvas);
+  --sidebar-foreground: var(--text-secondary);
+  --sidebar-primary: var(--action-primary);
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: var(--bg-emphasis);
+  --sidebar-accent-foreground: var(--text-primary);
+  --sidebar-border: var(--border-shell);
+  --sidebar-ring: var(--accent-lake);
+  --sidebar-active: var(--bg-surface);
+  /* Nav item / Active (SPEC.md): drop shadow 0 1 2 #1B2A4514. */
+  --sidebar-active-shadow: 0 1px 2px #1B2A4514;
 }
 
 .dark {
-  --shell-backdrop:
-    radial-gradient(90% 70% at 0% 0%, #2c5360 0%, rgb(44 83 96 / 0%) 70%),
-    radial-gradient(80% 70% at 100% 100%, #6a5330 0%, rgb(106 83 48 / 0%) 70%),
-    radial-gradient(60% 60% at 0% 100%, #2a3346 0%, rgb(42 51 70 / 0%) 70%),
-    linear-gradient(160deg, #1a2733 0%, #0d1217 100%);
-  /* Both tints are --background (#0b0f14) so chrome and pane differ only in
-     how much backdrop they let through. */
-  --shell-pane-tint: rgb(11 15 20 / 82%);
-  --sidebar-navigation-tint-opacity: 46%;
-  --sidebar-navigation-tint: rgb(11 15 20 / var(--sidebar-navigation-tint-opacity));
-  --sidebar-navigation-fallback: #141a22;
-  --sidebar-navigation-edge: rgb(255 255 255 / 12%);
-  --sidebar-navigation-shadow: inset -1px 0 0 var(--sidebar-navigation-edge);
-  --sidebar-navigation-hover: rgb(255 255 255 / 7%);
-  --sidebar-navigation-selected: rgb(255 255 255 / 13%);
-  --sidebar-navigation-muted-foreground: #cdd5dc;
-  --sidebar-navigation-selected-shadow: none;
-  --sidebar-navigation-foreground: var(--foreground);
-  --sidebar-navigation-ring: var(--accent-foreground);
-  --weight-medium: 500;
-  --weight-semibold: 600;
-  --sidebar-navigation-weight-medium: 500;
-  --sidebar-navigation-weight-semibold: 600;
+  color-scheme: dark;
+  /* LakeSpace tokens, dark. */
+  --bg-canvas: #0E0E10;
+  --bg-surface: #141417;
+  --bg-subtle: #18181C;
+  --bg-muted: #1E1E23;
+  --bg-emphasis: #26262C;
+  --bg-selected: #13233D;
+  --border-shell: #25252A;
+  --border-subtle: #1F1F24;
+  --border-default: #27272D;
+  --border-strong: #35353C;
+  --text-primary: #F4F4F5;
+  --text-secondary: #C4C4CA;
+  --text-muted: #9A9AA3;
+  --text-disabled: #62626B;
+  --text-inverse: #18181B;
+  --accent-lake: #5B9BFF;
+  --accent-lake-strong: #8DB9FF;
+  --accent-lake-subtle: #13233D;
+  --action-primary: #2A6CD6;
+  --action-primary-hover: #2B6FDB;
+  --ink: #F4F4F5;
+  --status-success: #4ADE80;
+  --status-success-bg: #0F2A1A;
+  --status-warning: #FBBF24;
+  --status-warning-bg: #2E2310;
+  --status-danger: #F87171;
+  --status-danger-bg: #341515;
+  --status-info: #5B9BFF;
+  --status-info-bg: #13233D;
+  --status-neutral: #C4C4CA;
+  --status-neutral-bg: #1E1E23;
+  --tile-lake: #5B9BFF;
+  --tile-lake-bg: #13233D;
+  --tile-green: #4ADE80;
+  --tile-green-bg: #0F2A1A;
+  --tile-amber: #FBBF24;
+  --tile-amber-bg: #2E2310;
+  --tile-rose: #F472B6;
+  --tile-rose-bg: #33152A;
+  --tile-teal: #2DD4BF;
+  --tile-teal-bg: #0D2A27;
+  --tile-slate: #C4C4CA;
+  --tile-slate-bg: #1E1E23;
+  --chart-1: #5B9BFF;
+  --chart-2: #FBBF24;
+  --chart-3: #4ADE80;
+  --chart-4: #22D3EE;
+  --chart-5: #F472B6;
+  --chart-6: #F87171;
+  --chart-7: #3F3F46;
+  --code-keyword: #8DB9FF;
+  --code-string: #4ADE80;
+  --code-number: #FBBF24;
+  --code-comment: #9A9AA3;
+  --diff-added-strong: #1F3F6E;
+  --diff-removed-strong: #5C2222;
+  /* tokens.json says `none`. A zero transparent shadow renders the same, and
+     unlike `none` it stays valid inside Tailwind's composed box-shadow, so
+     focus rings on shadow-sm elements survive in dark mode. */
+  --shadow-surface: 0 0 #0000;
 
-  --pill-discrete: #1a2740;
-  --pill-discrete-border: #2e4673;
-  --pill-discrete-foreground: #b4c9f6;
-  --pill-continuous: #102d2a;
-  --pill-continuous-border: #1f5049;
-  --pill-continuous-foreground: #93ddd1;
-  --ink-secondary: #c2cbd6;
-  --viz-mark: #62758d;
-  --viz-line: #93a8c0;
-  --viz-highlight: var(--brand);
-  --viz-reference: #a3adba;
-  --viz-grid: rgb(255 255 255 / 7%);
-  --viz-axis: rgb(255 255 255 / 18%);
-
-  --background: #0b0f14;
-  --foreground: #f7f8fa;
-  --card: #11161d;
-  --card-foreground: #f7f8fa;
-  --popover: #171d26;
-  --popover-foreground: #f7f8fa;
-  --editor-selection: #24405f;
-  --primary: #e5e7eb;
-  --primary-foreground: #0b0f14;
-  --brand: #6aa5e0;
-  --brand-foreground: #0b0f14;
-  /* Lifted so the mark keeps 3:1 on the dark navigation glass. */
-  --brand-mark: #da614e;
-  --brand-mark-accent: #e1a980;
-  --secondary: #171d26;
-  --secondary-foreground: #f7f8fa;
-  --muted: #171d26;
-  --tooltip-neutral: color-mix(in srgb, var(--foreground) 20%, var(--background));
-  --muted-foreground: #9ca8b8;
-  --accent: #1c2531;
-  --accent-foreground: #9cc4ec;
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: #28313d;
-  --input: #28313d;
-  --ring: var(--brand);
-  --inset-border: var(--sidebar-navigation-edge);
-  --inset-shadow:
-    0 1px 2px rgb(0 0 0 / 40%), 0 10px 30px rgb(0 0 0 / 24%);
-  --warning: #f0ad3d;
-  --info: #7398ed;
-  --success: #2cc6b6;
-  --danger: var(--destructive);
-
-  --warning-strong: #f0ad3d;
-  --info-strong: #7398ed;
-  --success-strong: #2cc6b6;
-
-  /* Search match mark. Amber fill with near-black text; opaque so it sits on
-     the dark background, the --secondary hover surface, and the selected row's
-     --primary tint without washing out. */
-  --search-highlight: #8a5a05;
-  --search-highlight-foreground: #ffe9b8;
-
-  --surface-1: #0e131a;
-  --surface-2: #11161d;
-  --surface-3: #171d26;
-  --surface-border: #28313d;
-
-  --chart-1: #6aa5e0;
-  --chart-2: #2cc6b6;
-  --chart-3: #f0ad3d;
-  --chart-4: #a78bfa;
-  --chart-5: #f36b5b;
-  --chart-6: #e36a9a;
-  --chart-7: #7cc35a;
-  --chart-8: #d2c49a;
-  --chart-9: #d0915a;
-
-  --tool-mcp: #b4a0fb;
-  --tool-skill: var(--warning-strong);
-  --tool-data: var(--success-strong);
-  --tool-chart: #ec8db1;
-  --tool-web: var(--info-strong);
-  --tool-other: var(--muted-foreground);
-
-  /* Brightest first: on a dark card the strongest tone is the lightest. */
-  --chart-tone-1: #6aa5e0;
-  --chart-tone-2: #5a92cc;
-  --chart-tone-3: #4b7fb7;
-  --chart-tone-4: #3e6c9f;
-  --chart-tone-5: #335a86;
-  --chart-tone-6: #2a4a6e;
-
-  --code-keyword: #7fb2e5;
-  --code-string: #2cc6b6;
-  --code-number: #f0ad3d;
-  --code-comment: var(--muted-foreground);
-  --code-function: #7398ed;
-  --code-type: #a78bfa;
-  --code-attr: #e89b17;
+  /* Dark buttons keep white labels on the deeper Lake (RULES.md 5a). */
+  --primary-foreground: #FFFFFF;
+  --brand-foreground: #FFFFFF;
+  --sidebar-primary-foreground: #FFFFFF;
+  /* Tooltips are ink; in dark the ink is light, so the label is dark. */
+  --tooltip-neutral: var(--bg-emphasis);
+  /* Dark amber tile equals --chart-2; Lake strong is the ninth series. */
+  --chart-9: var(--accent-lake-strong);
+  --chart-tone-1: var(--accent-lake-strong);
+  --chart-tone-2: var(--accent-lake);
+  --chart-tone-3: color-mix(in srgb, var(--accent-lake) 72%, var(--bg-surface));
+  --chart-tone-4: color-mix(in srgb, var(--accent-lake) 52%, var(--bg-surface));
+  --chart-tone-5: var(--diff-added-strong);
+  --chart-tone-6: var(--accent-lake-subtle);
 }
 
 @theme inline {
-  --font-system: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --font-inter: 'Inter', var(--font-system);
-  --font-plex: 'IBM Plex Sans', var(--font-system);
-  --font-sans: var(--font-inter);
-  /* Code and data identifiers (field names, sources, formulas). */
-  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  /* Weight scale: 400 body, 500 labels and controls, 600 headings and
-     emphasis in dark; light steps the upper two down (--weight-*). Nothing
-     in the UI renders heavier than 600. */
-  --font-weight-medium: var(--weight-medium);
-  --font-weight-semibold: var(--weight-semibold);
-  --font-weight-heading: var(--weight-semibold);
-  --font-weight-bold: var(--weight-semibold);
+  --font-sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
+  /* Code, SQL and technical identifiers only (RULES.md 1). */
+  --font-mono: 'Geist Mono', ui-monospace, monospace;
+  /* Two weights only (RULES.md 2): every heavier name renders Medium. */
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 500;
+  --font-weight-heading: 500;
+  --font-weight-bold: 500;
 
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  /* The Tailwind size names map onto the LakeSpace scale (RULES.md 3), so
+     nothing renders under 11px and body text is 12px. */
+  --text-xs: 11px;
+  --text-xs--line-height: 14px;
+  --text-sm: 12px;
+  --text-sm--line-height: 18px;
+  --text-base: 13px;
+  --text-base--line-height: 21px;
+  --text-lg: 16px;
+  --text-lg--line-height: 24px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 22px;
+  --text-2xl--line-height: 28px;
+  --text-3xl: 28px;
+  --text-3xl--line-height: 34px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+
+  /* Radius by role (RULES.md 6, SPEC.md): xs checkbox and small bars, sm
+     chips, keys and menu rows, md controls, lg menus and popovers, xl cards
+     and rows, 2xl the content surface, 3xl dialogs and drawers. Nav pills
+     use rounded-(--radius-nav). */
+  --radius-xs: var(--radius-small);
+  --radius-sm: var(--radius-chip);
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-menu);
+  --radius-xl: var(--radius-card);
+  --radius-2xl: var(--radius-surface);
+  --radius-3xl: var(--radius-dialog);
+
+  /* Depth (RULES.md 5): cards have no shadow; the content surface has one
+     soft shadow; only floating layers lift further. */
+  /* `0 0 #0000`, not `none`: Tailwind composes shadow and ring into one
+     box-shadow list, and a `none` entry would void the focus ring. */
+  --shadow-2xs: 0 0 #0000;
+  --shadow-xs: 0 0 #0000;
+  --shadow-sm: var(--shadow-surface);
+  --shadow: var(--shadow-surface);
+  --shadow-md: var(--shadow-popover);
+  --shadow-lg: var(--shadow-popover);
+  --shadow-xl: var(--shadow-dialog);
+  --shadow-2xl: var(--shadow-dialog);
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -334,6 +360,7 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
@@ -395,7 +422,6 @@
   --color-pill-continuous: var(--pill-continuous);
   --color-pill-continuous-border: var(--pill-continuous-border);
   --color-pill-continuous-foreground: var(--pill-continuous-foreground);
-  --color-sidebar-navigation-muted-foreground: var(--sidebar-navigation-muted-foreground);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -404,6 +430,7 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-active: var(--sidebar-active);
   --color-code-keyword: var(--code-keyword);
   --color-code-string: var(--code-string);
   --color-code-number: var(--code-number);
@@ -411,6 +438,44 @@
   --color-code-function: var(--code-function);
   --color-code-type: var(--code-type);
   --color-code-attr: var(--code-attr);
+
+  /* LakeSpace role utilities (bg-canvas, text-secondary, border-shell, …). */
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-subtle: var(--bg-subtle);
+  --color-emphasis: var(--bg-emphasis);
+  --color-selected: var(--bg-selected);
+  --color-shell: var(--border-shell);
+  --color-divider: var(--border-subtle);
+  --color-disabled: var(--text-disabled);
+  --color-lake: var(--accent-lake);
+  --color-lake-strong: var(--accent-lake-strong);
+  --color-lake-subtle: var(--accent-lake-subtle);
+  --color-ink: var(--ink);
+  --color-status-success: var(--status-success);
+  --color-status-success-bg: var(--status-success-bg);
+  --color-status-warning: var(--status-warning);
+  --color-status-warning-bg: var(--status-warning-bg);
+  --color-status-danger: var(--status-danger);
+  --color-status-danger-bg: var(--status-danger-bg);
+  --color-status-info: var(--status-info);
+  --color-status-info-bg: var(--status-info-bg);
+  --color-status-neutral: var(--status-neutral);
+  --color-status-neutral-bg: var(--status-neutral-bg);
+  --color-tile-lake: var(--tile-lake);
+  --color-tile-lake-bg: var(--tile-lake-bg);
+  --color-tile-green: var(--tile-green);
+  --color-tile-green-bg: var(--tile-green-bg);
+  --color-tile-amber: var(--tile-amber);
+  --color-tile-amber-bg: var(--tile-amber-bg);
+  --color-tile-rose: var(--tile-rose);
+  --color-tile-rose-bg: var(--tile-rose-bg);
+  --color-tile-teal: var(--tile-teal);
+  --color-tile-teal-bg: var(--tile-teal-bg);
+  --color-tile-slate: var(--tile-slate);
+  --color-tile-slate-bg: var(--tile-slate-bg);
+  --color-diff-added-strong: var(--diff-added-strong);
+  --color-diff-removed-strong: var(--diff-removed-strong);
 }
 
 /* highlight.js token roles, mapped onto the code tokens above. */
@@ -433,7 +498,6 @@
 .hljs-comment,
 .hljs-quote {
   color: var(--code-comment);
-  font-style: italic;
 }
 .hljs-title,
 .hljs-title.function_,
@@ -459,93 +523,113 @@
   color: var(--foreground);
 }
 
-.sql-code-block {
-  --code-keyword: #4f83b3;
-  --code-string: #168174;
-  --code-number: #a26316;
-  --code-function: #356bc4;
-  --code-type: #7655b7;
-  --code-attr: #c8662d;
+/* Type styles (RULES.md 3). One utility per LakeSpace style; only weights
+   400 and 500 exist. */
+@utility type-title-document {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 500;
+  letter-spacing: -0.3px;
 }
-
-.dark .sql-code-block {
-  --code-keyword: #73a8d8;
-  --code-string: #4cc8b8;
-  --code-number: #e0a957;
-  --code-function: #82a9ef;
-  --code-type: #b29aeb;
-  --code-attr: #ee9a60;
+@utility type-title-page {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  letter-spacing: -0.2px;
 }
-
-/* Type roles for analytic surfaces (Explore, worksheets, dashboards). Every
-   text on those screens uses exactly one role; line heights sit on a 4px
-   grid and weights read the per-theme --weight-* tokens. */
-@utility type-display {
-  font-size: 32px;
-  line-height: 36px;
-  font-weight: var(--weight-semibold);
-  letter-spacing: -0.028em;
-}
-@utility type-answer {
-  font-size: 26px;
-  line-height: 32px;
-  font-weight: var(--weight-semibold);
-  letter-spacing: -0.022em;
-}
-@utility type-figure {
-  font-size: 48px;
-  line-height: 48px;
-  font-weight: 400;
-  letter-spacing: -0.04em;
-}
-@utility type-title {
-  font-size: 15px;
-  line-height: 20px;
-  font-weight: var(--weight-semibold);
-  letter-spacing: -0.012em;
-}
-@utility type-question {
+@utility type-title-section {
   font-size: 13px;
-  line-height: 20px;
-  font-weight: var(--weight-medium);
-  color: var(--ink-secondary);
+  line-height: 18px;
+  font-weight: 500;
 }
 @utility type-body {
-  font-size: 14px;
-  line-height: 22px;
-  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
 }
-@utility type-ui {
+@utility type-body-medium {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+}
+@utility type-body-prose {
   font-size: 13px;
-  line-height: 20px;
+  line-height: 21px;
+  font-weight: 400;
 }
-@utility type-label {
+@utility type-caption {
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 400;
+}
+@utility type-caption-medium {
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
+}
+@utility type-figure-large {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 500;
+  letter-spacing: -0.4px;
+  font-variant-numeric: tabular-nums;
+}
+@utility type-figure-small {
   font-size: 12px;
   line-height: 16px;
-  font-weight: var(--weight-semibold);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
-@utility type-meta {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--muted-foreground);
-}
-@utility type-code {
+@utility type-mono {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11px;
   line-height: 16px;
-  font-feature-settings: 'zero' 1;
-  letter-spacing: -0.01em;
+  font-weight: 400;
 }
-/* A number's unit (T, M, %) at 60% in the third ink: the value reads first. */
+@utility type-display-large {
+  font-size: 36px;
+  line-height: 40px;
+  font-weight: 500;
+  letter-spacing: -1px;
+}
+@utility type-display {
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 500;
+  letter-spacing: -0.6px;
+}
+@utility type-display-small {
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 500;
+  letter-spacing: -0.4px;
+}
+@utility type-reading-lead {
+  font-size: 17px;
+  line-height: 26px;
+  font-weight: 400;
+}
+@utility type-reading {
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 400;
+}
+@utility type-reading-medium {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 500;
+}
+/* A number's unit (T, M, %) at 60% in the muted colour: the value reads
+   first. */
 @utility type-unit {
   font-size: 0.6em;
-  font-weight: var(--weight-medium);
+  font-weight: 400;
   letter-spacing: 0;
   color: var(--muted-foreground);
   margin-left: 0.06em;
 }
-/* Tabular digits and disambiguated I/l/1, 0/O for data surfaces. */
+/* Tabular digits for numbers that line up (RULES.md 1). */
 @utility viz-numerals {
-  font-feature-settings: 'tnum' 1, 'ss02' 1;
+  font-feature-settings: 'tnum' 1;
   font-variant-numeric: tabular-nums;
 }

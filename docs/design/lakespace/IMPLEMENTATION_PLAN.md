@@ -1,7 +1,7 @@
 # LakeSpace redesign and rebrand: implementation plan
 
-Status: **stage 1, analysis only.** No frontend code has changed. This file is
-the plan the owner approves before stage 2 starts. It is written by hand and is
+Status: **approved 2026-12-01**; implementation stages in progress. This file
+is the plan the owner approved. It is written by hand and is
 not part of the generated package; a `handoff.py` mirror leaves it in place
 (see risk R14).
 
@@ -23,6 +23,14 @@ Binding owner decisions:
 - Only the UI is rebranded. API, SQL, `novaduck`, package names, env vars,
   database/schema names, opaque IDs, internal paths, and StarRocks, Ranger and
   ACCOUNTADMIN flows stay the same.
+
+Sources, in order of authority: `tokens.json` for values, `SPEC.md` /
+`spec.json` for the geometry of each component part, the shell and the
+patterns (padding, gap, alignment, radius, border sides, shadow, icon size,
+text style), `RULES.md` for behaviour and token use, the generator and
+`.figcraft` for remaining geometry, images for composition. `SPEC.md` arrived
+in `e29f71ae` (owner commit `71c03f1e`); it moved the radius scale to radius
+by role (4, 6, 7, 8, 10, 12, 14), the content surface to 12 and dialogs to 14.
 
 How the evidence was gathered: the routes in `frontend/src/routes/`, the
 feature folders, `theme.css`, `fonts.css`, `index.html`, the lint gate files and
@@ -524,11 +532,14 @@ Total: roughly 6–8 weeks of focused work. Stage 5 dominates.
 | D6 | Add lint gate A4 (no 600/700 weights, uppercase, tracking or sub-11px text) with a shrinking baseline? | Yes |
 | D7 | Dashboards pinned to the light theme in dark mode (§5a) changes Native Dataviz behaviour. Apply? | Yes, it is in the design rules |
 
-### 6a. Interim choices (2026-12-01)
+### 6a. Decisions (final, 2026-12-01)
 
-The coordinator stopped without answering and asked me to decide. Until the
-owner overrides them, D1–D7 take the recommendation in the table above.
+The owner approved the plan and D1–D7 as recommended in the table above. They
+are final. The stages run in the order of section 5 without a stop between
+them. A status report goes to the owner at the end of each stage.
 
-The stage gate is separate. The task makes each stage owner-gated, so stage 2
-(Foundation) does **not** start without the owner's approval. The branch stops
-at stage 1.
+### 6b. Later decisions
+
+| ID | Decision | Date |
+| --- | --- | --- |
+| D8 | Three light token values fail the AA gate: `status/danger` `#DC2626` on its soft background (4.38:1), and `chart/2` `#F59E0B` (2.15:1) and `chart/4` `#0EA5B7` (2.96:1) on white. Option A: nudge them to the nearest passing colour of the same hue (`#D12121`, `#D97706`, `#0E9AAB`) and record them in DESIGN.md 2.7 for the designer. The gate stays as it is. Owner's decision (final): option A, recorded in DESIGN.md 2.7 as a design disagreement for the designer. | 2026-12-01 |

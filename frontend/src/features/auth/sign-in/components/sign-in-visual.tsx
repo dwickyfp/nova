@@ -14,10 +14,10 @@ export function SignInVisual() {
         />
       </div>
       <div className="max-w-md shrink-0">
-        <p className="mb-4 text-xs font-semibold text-brand">
+        <p className="mb-4 text-xs font-medium text-brand">
           Enterprise Intelligence OS
         </p>
-        <p className="text-2xl font-semibold tracking-tight text-foreground">
+        <p className="text-2xl font-medium tracking-tight text-foreground">
           Understand, decide, act, and learn.
         </p>
         <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">

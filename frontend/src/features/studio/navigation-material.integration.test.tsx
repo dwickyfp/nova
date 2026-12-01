@@ -135,16 +135,34 @@ async function renderStudio() {
   return { screen, router };
 }
 
+function rendered(color: string) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = color;
+  context.fillRect(0, 0, 1, 1);
+  return Array.from(context.getImageData(0, 0, 1, 1).data)
+    .slice(0, 3)
+    .join(" ");
+}
+
+/** LakeSpace shell (RULES.md 5): the sidebar is the opaque canvas, with no
+ * blur, gradient or pseudo-element layer; the workspace stays solid. */
 function expectMaterialBoundary() {
   const sidebar = document.querySelector<HTMLElement>("aside")!;
   const main = document.querySelector("main")!;
   expect(sidebar.classList.contains("sidebar-navigation-material")).toBe(true);
-  const shellFilter = getComputedStyle(sidebar).backdropFilter;
-  const layerFilter = getComputedStyle(sidebar, "::after").backdropFilter;
-  expect(shellFilter === "none" ? layerFilter : shellFilter).toContain(
-    "blur(12px)",
-  );
-  if (shellFilter !== "none") expect(layerFilter).toBe("none");
+  const style = getComputedStyle(sidebar);
+  const canvas = getComputedStyle(document.documentElement)
+    .getPropertyValue("--sidebar")
+    .trim();
+  expect(canvas).not.toBe("");
+  expect(rendered(style.backgroundColor)).toBe(rendered(canvas));
+  expect(style.backgroundColor).not.toMatch(/rgba\([^)]*,\s*0?\.\d+\)/);
+  expect(style.backgroundImage).toBe("none");
+  expect(style.backdropFilter).toBe("none");
+  for (const pseudo of ["::before", "::after"])
+    expect(getComputedStyle(sidebar, pseudo).content).toBe("none");
   expect(getComputedStyle(main).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
   expect(getComputedStyle(main).backdropFilter).toBe("none");
   expect(main.closest(".sidebar-navigation-material")).toBeNull();
@@ -154,7 +172,7 @@ function expectMaterialBoundary() {
 
 describe("Studio navigation material integration", () => {
   for (const theme of ["light", "dark"] as const) {
-    it(`shares navigation material across expanded and collapsed desktop in ${theme}`, async () => {
+    it(`keeps the flat canvas sidebar across expanded and collapsed desktop in ${theme}`, async () => {
       await page.viewport(1280, 800);
       setCookie("vite-ui-theme", theme);
       const { screen, router } = await renderStudio();
@@ -236,8 +254,6 @@ describe("Studio navigation material integration", () => {
       expect(getComputedStyle(shell.parentElement!).backgroundColor).toBe(
         "rgba(0, 0, 0, 0)",
       );
-      expect(getComputedStyle(shell, "::before").display).not.toBe("none");
-      expect(getComputedStyle(shell, "::before").backdropFilter).toBe("none");
       await expect
         .element(
           screen.getByText("Revenue by category over the last twelve months", {

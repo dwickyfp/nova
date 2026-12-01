@@ -98,7 +98,7 @@ export default function TaskDetail({ graphId }: { graphId: string }) {
             <ArrowLeft className="size-4" />
           </Button>
           <div className="min-w-0">
-            <h1 className="truncate text-lg font-semibold">
+            <h1 className="truncate text-lg font-medium">
               {detail?.graph_id ?? graphId}
             </h1>
             {detail ? (

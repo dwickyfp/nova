@@ -697,7 +697,7 @@ export function DatabaseExplorerPage() {
             className='h-6 w-6 shrink-0'
           />
           <div className='min-w-0'>
-            <h1 className='truncate text-lg font-semibold'>Database Explorer</h1>
+            <h1 className='truncate text-lg font-medium'>Database Explorer</h1>
             <p className='text-sm text-muted-foreground'>Nova Catalog</p>
           </div>
         </div>
@@ -843,7 +843,7 @@ export function DatabaseExplorerPage() {
           <DialogHeader>
             <DialogTitle>Create Stage</DialogTitle>
             <DialogDescription>
-              Create a new stage in <span className='font-semibold'>{createStageDb}</span>.
+              Create a new stage in <span className='font-medium'>{createStageDb}</span>.
               Nova creates a separate empty folder for each new stage.
             </DialogDescription>
           </DialogHeader>

@@ -72,17 +72,9 @@ function consoleRouter(initialPath = "/workspaces") {
 }
 
 function contrastRatio(foreground: string, background: string) {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 1;
-  const context = canvas.getContext("2d")!;
-  const luminance = (color: string) => {
-    context.clearRect(0, 0, 1, 1);
-    context.fillStyle = color;
-    context.fillRect(0, 0, 1, 1);
-    const channels = Array.from(context.getImageData(0, 0, 1, 1).data)
-      .slice(0, 3)
-      .map((channel) => channel / 255);
-    return channels
+  const luminance = (color: string) =>
+    rgbChannels(color)
+      .map((channel) => channel / 255)
       .map((channel) =>
         channel <= 0.04045
           ? channel / 12.92
@@ -93,29 +85,65 @@ function contrastRatio(foreground: string, background: string) {
           sum + channel * [0.2126, 0.7152, 0.0722][index],
         0,
       );
-  };
   const fg = luminance(foreground);
   const bg = luminance(background);
   return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
 }
 
-function compositeColor(foreground: string, background: string) {
+/** Paints a colour on an opaque pixel and reads it back, so any CSS colour
+ * syntax (hex, rgb, color-mix) compares by its rendered value. */
+function rgbChannels(color: string) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 1;
   const context = canvas.getContext("2d")!;
-  context.fillStyle = background;
+  context.fillStyle = color;
   context.fillRect(0, 0, 1, 1);
-  context.fillStyle = foreground;
-  context.fillRect(0, 0, 1, 1);
-  const channels = Array.from(context.getImageData(0, 0, 1, 1).data).slice(
-    0,
-    3,
-  );
-  return `rgb(${channels.join(" ")})`;
+  return Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3);
+}
+
+function rendered(color: string) {
+  return rgbChannels(color).join(" ");
+}
+
+function token(name: string) {
+  const value = getComputedStyle(document.documentElement)
+    .getPropertyValue(name)
+    .trim();
+  expect(value, `${name} is defined`).not.toBe("");
+  return value;
+}
+
+function expectOpaque(color: string, label: string) {
+  expect(color, label).not.toBe("rgba(0, 0, 0, 0)");
+  expect(color, label).not.toMatch(/rgba\([^)]*,\s*0?\.\d+\)|\/\s*0?\.\d/);
 }
 
 function materialShell() {
   return document.querySelector<HTMLElement>(".sidebar-navigation-material")!;
+}
+
+/** LakeSpace shell (RULES.md 5): the sidebar sits on the grey canvas itself.
+ * No panel, border, blur, gradient or pseudo-element layer. */
+function expectFlatShell() {
+  const shell = materialShell();
+  const style = getComputedStyle(shell);
+  expectOpaque(style.backgroundColor, "sidebar background");
+  expect(rendered(style.backgroundColor)).toBe(rendered(token("--sidebar")));
+  expect(rendered(token("--sidebar"))).toBe(rendered(token("--background")));
+  expect(style.backgroundImage).toBe("none");
+  expect(style.backdropFilter).toBe("none");
+  for (const pseudo of ["::before", "::after"])
+    expect(getComputedStyle(shell, pseudo).content).toBe("none");
+  for (const child of Array.from(shell.querySelectorAll("*"))) {
+    const childStyle = getComputedStyle(child);
+    expect(childStyle.backdropFilter).toBe("none");
+    expect(childStyle.filter).toBe("none");
+  }
+  const wrapper = document.querySelector('[data-slot="sidebar-wrapper"]');
+  if (wrapper) {
+    expect(getComputedStyle(wrapper).backgroundImage).toBe("none");
+    expect(getComputedStyle(wrapper).backdropFilter).toBe("none");
+  }
 }
 
 function expectFullDesktopPane() {
@@ -129,17 +157,12 @@ function expectFullDesktopPane() {
   expect(bounds.bottom).toBe(window.innerHeight);
   expect(inner.getBoundingClientRect().top).toBeGreaterThanOrEqual(bounds.top);
   const innerStyle = getComputedStyle(inner);
+  // The inner column paints nothing: the canvas shows through unbroken.
   expect(innerStyle.backgroundColor).toBe("rgba(0, 0, 0, 0)");
   expect(innerStyle.borderTopWidth).toBe("0px");
   expect(innerStyle.borderRadius).toBe("0px");
   expect(innerStyle.boxShadow).toBe("none");
-  for (const pseudo of ["::before", "::after"]) {
-    const layer = getComputedStyle(shell, pseudo);
-    expect(layer.top).toBe("0px");
-    expect(layer.right).toBe("0px");
-    expect(layer.bottom).toBe("0px");
-    expect(layer.left).toBe("0px");
-  }
+  expectFlatShell();
 }
 
 function expectSolidContent() {
@@ -149,43 +172,28 @@ function expectSolidContent() {
   const main = inset.querySelector("main")!;
   for (const element of [inset, main, main.querySelector(".bg-card")!]) {
     const style = getComputedStyle(element);
-    expect(style.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
-    expect(style.backgroundColor).not.toMatch(/\/\s*0\.|rgba\([^)]*,\s*0\./);
+    expectOpaque(style.backgroundColor, "content background");
+    expect(style.backgroundImage).toBe("none");
     expect(style.backdropFilter).toBe("none");
     expect(element.closest(".sidebar-navigation-material")).toBeNull();
   }
+  // The workspace pane is the canvas; the page paints its own surface.
+  expect(rendered(getComputedStyle(inset).backgroundColor)).toBe(
+    rendered(token("--background")),
+  );
+  expect(rendered(getComputedStyle(main.querySelector(".bg-card")!).backgroundColor)).toBe(
+    rendered(token("--card")),
+  );
 }
 
-function expectNavigationFrame() {
-  const wrapper = document.querySelector('[data-slot="sidebar-wrapper"]')!;
-  const style = getComputedStyle(wrapper);
-  const ambient = getComputedStyle(materialShell(), "::before");
-  expect(style.backgroundImage).toContain(ambient.backgroundImage);
-  expect(style.backgroundImage).toContain(
-    getComputedStyle(materialShell(), "::after").backgroundColor,
-  );
-  const viewport = ambient.backgroundSize.split(", ")[0];
-  for (const layers of [style, ambient]) {
-    for (const size of layers.backgroundSize.split(", "))
-      expect(size).toBe(viewport);
-    for (const attachment of layers.backgroundAttachment.split(", "))
-      expect(attachment).toBe("fixed");
-  }
-  expect(style.backdropFilter).toBe("none");
-  expect(style.filter).toBe("none");
+/** Inset layout: a bounded pane inside the canvas, with the text inside it
+ * readable on the pane. */
+function expectInsetPane() {
   const inset = document.querySelector('[data-slot="sidebar-inset"]')!;
   const pane = getComputedStyle(inset);
-  expect(pane.backgroundImage).toContain(ambient.backgroundImage);
-  expect(pane.backgroundSize.split(", ")[0]).toBe(viewport);
-  expect(pane.backgroundAttachment.split(", ")[0]).toBe("fixed");
-  expect(pane.backdropFilter).toBe("none");
-  const paneTint = getComputedStyle(materialShell()).getPropertyValue(
-    "--shell-pane-tint",
-  );
-  for (const color of ambient.backgroundImage.match(/rgba?\([^)]+\)/g)!)
-    expect(
-      contrastRatio(pane.color, compositeColor(paneTint, color)),
-    ).toBeGreaterThanOrEqual(4.5);
+  expect(
+    contrastRatio(pane.color, pane.backgroundColor),
+  ).toBeGreaterThanOrEqual(4.5);
   const bounds = inset.getBoundingClientRect();
   expect(bounds.top).toBeGreaterThan(0);
   expect(bounds.bottom).toBeLessThan(window.innerHeight);
@@ -194,45 +202,27 @@ function expectNavigationFrame() {
 
 const restoreRules: (() => void)[] = [];
 
-// Exercise the real cascade: turn off only the material capability rule, or
-// enable its actual media override. Mocking CSS.supports would not change CSS.
-function changeMaterialRule(kind: "supports" | "transparency" | "motion") {
-  let changed = false;
-  for (const sheet of Array.from(document.styleSheets)) {
-    for (let index = 0; index < sheet.cssRules.length; index++) {
-      const rule = sheet.cssRules[index];
-      if (
-        kind === "supports" &&
-        rule instanceof CSSSupportsRule &&
-        rule.cssText.includes("sidebar-navigation-material")
-      ) {
-        const original = rule.cssText;
-        sheet.deleteRule(index);
-        const restoredIndex = index;
-        restoreRules.push(() => sheet.insertRule(original, restoredIndex));
-        changed = true;
-        index--;
-        continue;
-      }
-      if (
-        rule instanceof CSSMediaRule &&
-        ((kind === "transparency" &&
-          rule.conditionText.includes("prefers-reduced-transparency")) ||
-          (kind === "motion" &&
-            rule.conditionText.includes("prefers-reduced-motion") &&
-            rule.cssText.includes("sidebar-navigation-material")))
-      ) {
+/** Turns on a real media rule (e.g. forced colours or reduced motion) by
+ * rewriting its media list, including rules Tailwind nests in a selector.
+ * Mocking matchMedia would not change the cascade. */
+function enableMediaRules(condition: string) {
+  let changed = 0;
+  const visit = (rules: CSSRuleList) => {
+    for (const rule of Array.from(rules)) {
+      if (rule instanceof CSSMediaRule && rule.conditionText.includes(condition)) {
         const original = rule.media.mediaText;
         rule.media.mediaText = "all";
         restoreRules.push(() => {
           rule.media.mediaText = original;
         });
-        return;
+        changed += 1;
       }
+      if ("cssRules" in rule && (rule as CSSGroupingRule).cssRules)
+        visit((rule as CSSGroupingRule).cssRules);
     }
-  }
-  if (changed) return;
-  throw new Error(`Material ${kind} rule not found`);
+  };
+  for (const sheet of Array.from(document.styleSheets)) visit(sheet.cssRules);
+  if (!changed) throw new Error(`No ${condition} rule found`);
 }
 
 beforeEach(async () => {
@@ -256,65 +246,50 @@ afterEach(async () => {
   await page.viewport(1280, 800);
 });
 
-describe("Nova navigation material", () => {
+describe("LakeSpace navigation shell", () => {
   for (const theme of ["light", "dark"] as const) {
-    it(`preserves solid content and neutral navigation through collapse in ${theme}`, async () => {
+    it(`keeps the canvas flat and the white active pill through collapse in ${theme}`, async () => {
       setCookie("vite-ui-theme", theme);
       const screen = await render(<RouterProvider router={consoleRouter()} />);
       await expect
         .element(screen.getByRole("link", { name: "Workspaces", exact: true }))
         .toBeVisible();
       const shell = materialShell();
-      const tint = getComputedStyle(shell, "::after");
-      // Inset chrome paints nothing itself; the wrapper frame shows through.
-      expect(tint.display).toBe("none");
-      expect(getComputedStyle(shell, "::before").display).toBe("none");
-      expect(getComputedStyle(shell).backgroundColor).toBe("rgba(0, 0, 0, 0)");
       expectFullDesktopPane();
       expectSolidContent();
-      expectNavigationFrame();
-      for (const child of Array.from(shell.querySelectorAll("*")))
-        expect(getComputedStyle(child).backdropFilter).toBe("none");
+      expectInsetPane();
       const selected = screen.getByRole("link", {
         name: "Workspaces",
         exact: true,
       });
       const home = screen.getByRole("link", { name: "Home", exact: true });
-      const selectedBackground = getComputedStyle(
-        selected.element(),
-      ).backgroundColor;
-      const foreground = getComputedStyle(selected.element()).color;
-      const muted = getComputedStyle(shell).getPropertyValue(
-        "--sidebar-navigation-muted-foreground",
+      const active = getComputedStyle(selected.element());
+      // Active: the solid surface pill with a soft shadow, medium weight, a
+      // Lake icon and primary text (RULES.md 5).
+      expect(rendered(active.backgroundColor)).toBe(
+        rendered(token("--sidebar-active")),
       );
-      const ring = getComputedStyle(shell).getPropertyValue("--sidebar-ring");
-      const ambientColors = getComputedStyle(
-        shell,
-        "::before",
-      ).backgroundImage.match(/rgba?\([^)]+\)/g)!;
-      const hover = getComputedStyle(shell).getPropertyValue(
-        "--sidebar-navigation-hover",
+      expectOpaque(active.backgroundColor, "active pill");
+      if (theme === "light") expect(active.boxShadow).not.toBe("none");
+      expect(active.fontWeight).toBe("500");
+      expect(rendered(active.color)).toBe(rendered(token("--foreground")));
+      const icon = selected.element().querySelector("svg")!;
+      expect(rendered(getComputedStyle(icon).color)).toBe(
+        rendered(token("--brand")),
       );
-      // Plates are translucent, so each is measured where it renders: over
-      // every tinted backdrop stop, and over the opaque fallback.
-      const chrome = [
-        ...ambientColors.map((color) =>
-          compositeColor(tint.backgroundColor, color),
-        ),
-        getComputedStyle(shell).getPropertyValue(
-          "--sidebar-navigation-fallback",
-        ),
-      ];
-      for (const background of chrome.flatMap((color) => [
-        color,
-        compositeColor(hover, color),
-        compositeColor(selectedBackground, color),
-      ])) {
-        expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(
-          4.5,
-        );
-        expect(contrastRatio(muted, background)).toBeGreaterThanOrEqual(4.5);
-        expect(contrastRatio(ring, background)).toBeGreaterThanOrEqual(3);
+      // Inactive items: secondary text on the canvas, medium-free weight.
+      const idle = getComputedStyle(home.element());
+      expect(idle.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+      expect(idle.fontWeight).toBe("400");
+      const canvas = getComputedStyle(shell).backgroundColor;
+      const hover = token("--sidebar-accent");
+      for (const background of [canvas, hover, active.backgroundColor]) {
+        expect(contrastRatio(active.color, background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(idle.color, background)).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrastRatio(token("--muted-foreground"), background),
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(token("--ring"), background)).toBeGreaterThanOrEqual(3);
       }
       await page.screenshot({
         path: `../../../coverage/navigation/console-${theme}-expanded.png`,
@@ -322,10 +297,18 @@ describe("Nova navigation material", () => {
       home.element().focus();
       await userEvent.keyboard("{Tab}{Shift>}{Tab}{/Shift}");
       await expect.element(home).toHaveFocus();
-      expect(getComputedStyle(home.element()).boxShadow).not.toBe("none");
+      // Focus (RULES.md 9): a 2px Lake outline with a 2px offset.
+      const focused = getComputedStyle(home.element());
+      expect(focused.outlineStyle).toBe("solid");
+      expect(focused.outlineWidth).toBe("2px");
+      expect(focused.outlineOffset).toBe("2px");
+      expect(rendered(focused.outlineColor)).toBe(rendered(token("--ring")));
       await userEvent.hover(home);
+      expect(rendered(getComputedStyle(home.element()).backgroundColor)).toBe(
+        rendered(hover),
+      );
       expect(getComputedStyle(home.element()).backgroundColor).not.toBe(
-        selectedBackground,
+        active.backgroundColor,
       );
       await userEvent.keyboard("{Tab}");
       await screen
@@ -342,10 +325,7 @@ describe("Nova navigation material", () => {
         )
         .toBeLessThan(64);
       expectFullDesktopPane();
-      expectNavigationFrame();
-      expect(getComputedStyle(shell, "::after").backdropFilter).toBe(
-        tint.backdropFilter,
-      );
+      expectInsetPane();
       await page.screenshot({
         path: `../../../coverage/navigation/console-${theme}-collapsed.png`,
       });
@@ -416,6 +396,7 @@ describe("Nova navigation material", () => {
     await screen.getByRole("button", { name: "AI & ML", exact: true }).click();
     const menu = screen.getByRole("menu").element();
     expect(getComputedStyle(menu).backdropFilter).toBe("none");
+    expectOpaque(getComputedStyle(menu).backgroundColor, "collapsed menu");
     expect(menu.closest(".sidebar-navigation-material")).toBeNull();
     await screen.getByRole("menuitem", { name: "Agent", exact: true }).click();
     await expect
@@ -423,29 +404,21 @@ describe("Nova navigation material", () => {
       .toHaveAttribute("data-active", "true");
   });
 
-  it("switches appearance through the account menu without changing content material", async () => {
+  it("switches appearance through the account menu and repaints the canvas", async () => {
     const screen = await render(<RouterProvider router={consoleRouter()} />);
     await expect
       .element(screen.getByText("navigation-test").first())
       .toBeVisible();
-    const before = getComputedStyle(materialShell(), "::after").backgroundColor;
-    const frameBefore = getComputedStyle(
-      document.querySelector('[data-slot="sidebar-wrapper"]')!,
-    ).backgroundImage;
+    const before = getComputedStyle(materialShell()).backgroundColor;
     await screen.getByRole("button", { name: /navigation-test/ }).click();
     await screen.getByRole("menuitem", { name: "Appearance" }).click();
     await page.getByRole("menuitem", { name: /^dark$/i }).click();
     await expect
       .poll(() => document.documentElement.classList.contains("dark"))
       .toBe(true);
-    expect(
-      getComputedStyle(materialShell(), "::after").backgroundColor,
-    ).not.toBe(before);
-    expect(
-      getComputedStyle(document.querySelector('[data-slot="sidebar-wrapper"]')!)
-        .backgroundImage,
-    ).not.toBe(frameBefore);
-    expectNavigationFrame();
+    expect(getComputedStyle(materialShell()).backgroundColor).not.toBe(before);
+    expectFlatShell();
+    expectInsetPane();
     expectSolidContent();
   });
 
@@ -454,7 +427,7 @@ describe("Nova navigation material", () => {
       [320, 600].map((width) => ({ theme, width })),
     ),
   )(
-    "opens a glass mobile Sheet and closes on navigation in $theme at $width px",
+    "opens a solid mobile Sheet and closes on navigation in $theme at $width px",
     async ({ theme, width }) => {
       await page.viewport(width, 800);
       setCookie("vite-ui-theme", theme);
@@ -467,10 +440,7 @@ describe("Nova navigation material", () => {
       await expect.element(screen.getByRole("dialog")).toBeVisible();
       const shell = materialShell();
       expect(shell.dataset.mobile).toBe("true");
-      expect(getComputedStyle(shell, "::before").display).not.toBe("none");
-      expect(getComputedStyle(shell, "::before").backdropFilter).toBe("none");
-      expect(getComputedStyle(shell).backdropFilter).toContain("blur(12px)");
-      expect(getComputedStyle(shell, "::after").display).toBe("none");
+      expectFlatShell();
       await Promise.all(shell.getAnimations().map((animation) => animation.finished));
       await expect
         .poll(() => Math.round(shell.getBoundingClientRect().left))
@@ -514,72 +484,41 @@ describe("Nova navigation material", () => {
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(900);
       expectFullDesktopPane();
       expectSolidContent();
-      if (variant === "inset") expectNavigationFrame();
-      else
-        expect(
-          getComputedStyle(
-            document.querySelector('[data-slot="sidebar-wrapper"]')!,
-          ).backgroundImage,
-        ).toBe("none");
+      if (variant === "inset") expectInsetPane();
     },
   );
 
-  it.each(["supports", "transparency"] as const)(
-    "uses an opaque, unfiltered fallback for %s",
-    async (kind) => {
-      const screen = await render(<RouterProvider router={consoleRouter()} />);
-      await expect
-        .element(screen.getByRole("link", { name: "Workspaces", exact: true }))
-        .toBeVisible();
-      changeMaterialRule(kind);
-      const style = getComputedStyle(materialShell(), "::after");
-      expect(style.backdropFilter).toBe("none");
-      expect(style.backgroundColor).not.toContain("rgba");
-      const frame = getComputedStyle(
-        document.querySelector('[data-slot="sidebar-wrapper"]')!,
-      );
-      expect(frame.backgroundImage).toBe("none");
-      expect(frame.backgroundColor).toBe(style.backgroundColor);
-      expectSolidContent();
-    },
-  );
-
-  it.each(["supports", "transparency"] as const)(
-    "keeps the mobile fallback opaque for %s",
-    async (kind) => {
-      await page.viewport(320, 800);
-      const screen = await render(<RouterProvider router={consoleRouter()} />);
-      await screen
-        .getByRole("banner")
-        .getByRole("button", { name: "Toggle Sidebar", exact: true })
-        .click();
-      await expect.element(screen.getByRole("dialog")).toBeVisible();
-      changeMaterialRule(kind);
-      const shell = materialShell();
-      expect(getComputedStyle(shell).backdropFilter).toBe("none");
-      expect(getComputedStyle(shell).backgroundColor).not.toContain("rgba");
-      expect(getComputedStyle(shell, "::after").display).toBe("none");
-      expect(getComputedStyle(shell, "::before").display).toBe("none");
-      expectSolidContent();
-    },
-  );
-
-  it("keeps mobile glass static when motion is reduced", async () => {
-    await page.viewport(320, 800);
-    changeMaterialRule("motion");
+  it("shows the active item as a system highlight in forced colours", async () => {
     const screen = await render(<RouterProvider router={consoleRouter()} />);
-    await screen
-      .getByRole("banner")
-      .getByRole("button", { name: "Toggle Sidebar", exact: true })
-      .click();
-    await expect.element(screen.getByRole("dialog")).toBeVisible();
-    const style = getComputedStyle(materialShell());
-    expect(style.animationName).toBe("none");
-    expect(style.transitionProperty).toBe("none");
-    expect(style.backdropFilter).toContain("blur(12px)");
+    await expect
+      .element(screen.getByRole("link", { name: "Workspaces", exact: true }))
+      .toBeVisible();
+    const selected = screen
+      .getByRole("link", { name: "Workspaces", exact: true })
+      .element();
+    const before = getComputedStyle(selected).backgroundColor;
+    enableMediaRules("forced-colors");
+    const style = getComputedStyle(selected);
+    expect(style.forcedColorAdjust).toBe("none");
+    expect(style.backgroundColor).not.toBe(before);
+    expect(contrastRatio(style.color, style.backgroundColor)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("keeps the primitive solid by default and supports a non-collapsible material shell", async () => {
+  it("does not animate the sidebar width when motion is reduced", async () => {
+    enableMediaRules("prefers-reduced-motion");
+    const screen = await render(<RouterProvider router={consoleRouter()} />);
+    await expect
+      .element(screen.getByRole("link", { name: "Workspaces", exact: true }))
+      .toBeVisible();
+    for (const slot of ["sidebar-gap", "sidebar-container"])
+      expect(
+        getComputedStyle(document.querySelector(`[data-slot="${slot}"]`)!)
+          .transitionProperty,
+        slot,
+      ).toBe("none");
+  });
+
+  it("keeps the primitive solid by default and supports a non-collapsible navigation shell", async () => {
     const screen = await render(
       <SidebarProvider>
         <Sidebar collapsible="none">
@@ -599,9 +538,7 @@ describe("Nova navigation material", () => {
     expect(
       document.querySelectorAll(".sidebar-navigation-material"),
     ).toHaveLength(1);
-    expect(
-      getComputedStyle(materialShell(), "::after").backdropFilter,
-    ).toContain("blur(12px)");
+    expectFlatShell();
   });
 
   it("retains the opaque provider for a solid inset sidebar", async () => {
@@ -622,7 +559,7 @@ describe("Nova navigation material", () => {
   });
 
   it.each(["light", "dark"] as const)(
-    "keeps the frame continuous and workspace bounded with the assistant open in %s",
+    "keeps the canvas flat and the workspace bounded with the assistant open in %s",
     async (theme) => {
       setCookie("vite-ui-theme", theme);
       const client = new QueryClient({
@@ -681,7 +618,8 @@ describe("Nova navigation material", () => {
         await expect
           .element(screen.getByRole("button", { name: "Close assistant" }))
           .toBeVisible();
-        expectNavigationFrame();
+        expectFlatShell();
+        expectInsetPane();
         expectSolidContent();
         const panel = document.querySelector("#assistant-panel")!;
         await expect

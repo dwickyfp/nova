@@ -432,7 +432,7 @@ export default function FunctionsPage() {
   return (
     <div className="space-y-6 p-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
+        <h1 className="text-2xl font-medium tracking-tight flex items-center gap-2">
           <Code2 className="h-6 w-6 text-muted-foreground" />
           Functions
         </h1>

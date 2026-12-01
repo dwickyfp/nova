@@ -921,7 +921,7 @@ export function StudioChat({
             ) : (
               <div className="flex flex-col gap-8">
                 {olderCursor ? (
-                  <Button type="button" variant="ghost" size="sm" className="h-auto self-center py-3 sm:py-2"
+                  <Button type="button" variant="ghost" size="sm" className="h-auto min-h-11 self-center py-3 sm:min-h-0 sm:py-2"
                     disabled={loadingOlder || streaming || loadingThread} onClick={() => void loadOlderMessages()}>
                     {loadingOlder ? "Loading…" : "Load older messages"}
                   </Button>

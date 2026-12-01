@@ -51,7 +51,7 @@ function TokenSelect({ id, label, value, onChange, allowNone = true, disabled }:
 }
 
 function Field({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
-  return <div className='grid gap-1.5'><Label htmlFor={id} className='type-meta text-foreground'>{label}</Label>{children}</div>
+  return <div className='grid gap-1.5'><Label htmlFor={id} className='type-caption text-foreground'>{label}</Label>{children}</div>
 }
 
 /** A text field that saves when you leave it or press Enter, and goes back on Escape. */
@@ -122,7 +122,7 @@ function FormatTab({ page, selection, run, upload, disabled }: { page: Page; sel
     : { token: stroke?.token ?? 'border', width: stroke?.width ?? 1, dash: stroke?.dash ?? 'solid', ...next } }, next === null ? 'Outline removed' : 'Outline changed')
   const allDecorative = items.every(item => item.decorative)
   return <div className='grid gap-4'>
-    <p className='type-meta'>{one ? `${insert.kindName(one) ?? 'Item'} selected` : `${items.length} items selected; changes apply to each`}</p>
+    <p className='type-caption text-muted-foreground'>{one ? `${insert.kindName(one) ?? 'Item'} selected` : `${items.length} items selected; changes apply to each`}</p>
     {one && <Field id='format-name' label='Name in the layers list'>
       <CommitInput id='format-name' value={one.name ?? ''} maxLength={120} disabled={disabled} placeholder={insert.itemName(one)}
         onCommit={name => run(insert.propertyCommand(page, one.element_id, { name }, name ? `Renamed to ${name}` : 'Name cleared'))} />
@@ -143,7 +143,7 @@ function FormatTab({ page, selection, run, upload, disabled }: { page: Page; sel
         onChange={token => setStyle({ fill: token ? { kind: 'solid', token, opacity: 100 } : null }, token ? 'Fill changed' : 'Fill removed')} />
     </Field>}
     <fieldset className='grid gap-2'>
-      <legend className='type-meta mb-1.5 text-foreground'>{one?.kind === 'icon' ? 'Colour and line' : one?.kind === 'connector' ? 'Line' : 'Outline'}</legend>
+      <legend className='type-caption mb-1.5 text-foreground'>{one?.kind === 'icon' ? 'Colour and line' : one?.kind === 'connector' ? 'Line' : 'Outline'}</legend>
       <TokenSelect id='format-outline' label={one?.kind === 'icon' ? 'Icon colour' : one?.kind === 'connector' ? 'Line colour' : 'Outline colour'} value={stroke?.token} disabled={disabled} allowNone={one?.kind !== 'connector' && one?.kind !== 'icon'}
         onChange={token => setStroke(token ? { token } : null)} />
       <div className='grid grid-cols-2 gap-2'>
@@ -193,8 +193,8 @@ function FormatTab({ page, selection, run, upload, disabled }: { page: Page; sel
     </Field>
     <div className='flex items-start justify-between gap-3'>
       <div className='grid gap-0.5'>
-        <Label htmlFor='format-decorative' className='type-ui'>Decorative</Label>
-        <p className='type-meta'>Screen readers and the keyboard skip decorative items.</p>
+        <Label htmlFor='format-decorative' className='type-body'>Decorative</Label>
+        <p className='type-caption text-muted-foreground'>Screen readers and the keyboard skip decorative items.</p>
       </div>
       <Switch id='format-decorative' checked={allDecorative} disabled={disabled}
         onCheckedChange={checked => run(insert.decorativeCommand(page, selection, checked))} />
@@ -220,7 +220,7 @@ function IconFields({ page, element, run, disabled }: { page: Page; element: Ele
   return <>
     <Field id='format-icon' label='Icon'>
       <Button id='format-icon' variant='outline' size='sm' className='justify-start' disabled={disabled} onClick={() => setPicking(true)}>
-        <Icon aria-hidden />{insert.iconWords(element.icon)}<span className='ml-auto type-meta'>Change</span>
+        <Icon aria-hidden />{insert.iconWords(element.icon)}<span className='ml-auto type-caption text-muted-foreground'>Change</span>
       </Button>
     </Field>
     <Field id='format-label' label='Label for screen readers'>
@@ -331,7 +331,7 @@ function PageFormat({ page, run, upload, disabled }: { page: Page; run: Run; upl
   useEffect(() => { if (photo) setChoosing(false) }, [photo])
   const setPhoto = (change: Partial<ImageFill>, message: string) => photo && run({ ...insert.backgroundCommand(page, { ...photo, ...change }), message })
   return <div className='grid gap-4'>
-    <p className='type-meta'>Nothing selected. Select an item to format it, or set the page background.</p>
+    <p className='type-caption text-muted-foreground'>Nothing selected. Select an item to format it, or set the page background.</p>
     <Field id='page-background' label='Page background'>
       <Select value={choosing ? 'image' : mode} disabled={disabled} onValueChange={value => {
         setChoosing(value === 'image' && !photo)
@@ -423,9 +423,9 @@ function pickKey(event: React.KeyboardEvent, id: string, selection: string[], on
 function LayersTab({ page, selection, onSelect, run, disabled }: Omit<Props, 'onClose' | 'upload'>) {
   const rows = layerRows(page.elements ?? [])
   const top = (page.elements ?? []).length
-  if (!rows.length) return <p className='type-meta px-3'>Nothing on this page yet.</p>
+  if (!rows.length) return <p className='type-caption text-muted-foreground px-3'>Nothing on this page yet.</p>
   return <>
-    <p className='type-meta px-3 pb-2'>Front to back. Items higher in the list cover the ones below them.</p>
+    <p className='type-caption text-muted-foreground px-3 pb-2'>Front to back. Items higher in the list cover the ones below them.</p>
     <ol aria-label='Layers, front to back' className='grid'>
       {rows.map(({ element, depth, top: onPage }) => {
         const id = element.element_id
@@ -443,9 +443,9 @@ function LayersTab({ page, selection, onSelect, run, disabled }: Omit<Props, 'on
               event.stopPropagation()
               run(insert.layerCommand(page, id, position + (event.key === 'ArrowUp' ? -1 : 1)))
             }}
-            className={cn('type-ui min-w-0 flex-1 truncate rounded-sm py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+            className={cn('type-body min-w-0 flex-1 truncate rounded-sm py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
               selected && 'text-brand', element.hidden && 'text-muted-foreground')}>
-            <span className='type-meta mr-1'>{insert.kindName(element)} </span>{name}
+            <span className='type-caption text-muted-foreground mr-1'>{insert.kindName(element)} </span>{name}
           </button>
           <Button variant='ghost' size='icon' className='size-7' disabled={disabled}
             aria-label={`${element.hidden ? 'Show' : 'Hide'} ${name}`} onClick={() => run(commands.toggleCommand(page, [id], 'hidden'))}>
@@ -464,17 +464,17 @@ function LayersTab({ page, selection, onSelect, run, disabled }: Omit<Props, 'on
         </li>
       })}
     </ol>
-    <p className='type-meta px-3 pt-2'>Shift+Enter adds a name to the selection. Alt+Up or Alt+Down moves it. Items inside a group keep the group’s order.</p>
+    <p className='type-caption text-muted-foreground px-3 pt-2'>Shift+Enter adds a name to the selection. Alt+Up or Alt+Down moves it. Items inside a group keep the group’s order.</p>
   </>
 }
 
 function TabOrderTab({ page, selection, onSelect, run, disabled }: Omit<Props, 'onClose' | 'upload'>) {
   const order = tabOrder(page, { includeHidden: true })
   const custom = (page.tab_order ?? []).length > 0
-  if (!order.length) return <p className='type-meta px-3'>Nothing on this page can be reached with the keyboard yet.</p>
+  if (!order.length) return <p className='type-caption text-muted-foreground px-3'>Nothing on this page can be reached with the keyboard yet.</p>
   return <>
     <div className='flex items-start justify-between gap-2 px-3 pb-2'>
-      <p className='type-meta'>{custom ? 'The order you set. Keyboard and screen-reader users reach items in this order.'
+      <p className='type-caption text-muted-foreground'>{custom ? 'The order you set. Keyboard and screen-reader users reach items in this order.'
         : 'Follows the page: top to bottom, then left to right. Move an item to set your own order.'}</p>
       {custom && <Button variant='outline' size='sm' className='h-7 shrink-0' disabled={disabled} onClick={() => run(insert.resetTabOrderCommand(page))}>Follow the page</Button>}
     </div>
@@ -484,7 +484,7 @@ function TabOrderTab({ page, selection, onSelect, run, disabled }: Omit<Props, '
         const selected = selection.includes(id)
         const name = insert.itemName(element)
         return <li key={id} className={cn('flex items-center gap-1 pr-2 pl-3', selected ? 'bg-brand/10' : 'hover:bg-muted/60')}>
-          <span className='type-meta w-6 shrink-0 tabular-nums'>{position + 1}</span>
+          <span className='type-caption text-muted-foreground w-6 shrink-0 tabular-nums'>{position + 1}</span>
           <button type='button' aria-pressed={selected} onClick={event => pick(event, id, selection, onSelect)}
             onKeyDown={event => {
               if (pickKey(event, id, selection, onSelect)) return
@@ -494,9 +494,9 @@ function TabOrderTab({ page, selection, onSelect, run, disabled }: Omit<Props, '
               event.stopPropagation()
               run(insert.tabOrderCommand(page, id, position + (event.key === 'ArrowUp' ? -1 : 1)))
             }}
-            className={cn('type-ui min-w-0 flex-1 truncate rounded-sm py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+            className={cn('type-body min-w-0 flex-1 truncate rounded-sm py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
               selected && 'text-brand', element.hidden && 'text-muted-foreground')}>
-            {name}{element.hidden && <span className='type-meta'> (hidden)</span>}
+            {name}{element.hidden && <span className='type-caption text-muted-foreground'> (hidden)</span>}
           </button>
           <Button variant='ghost' size='icon' className='size-7' disabled={disabled || position === 0}
             aria-label={`Move ${name} earlier`} onClick={() => run(insert.tabOrderCommand(page, id, position - 1))}><ChevronUp /></Button>
@@ -505,6 +505,6 @@ function TabOrderTab({ page, selection, onSelect, run, disabled }: Omit<Props, '
         </li>
       })}
     </ol>
-    <p className='type-meta px-3 pt-2'>Decorative items are left out. Alt+Up or Alt+Down on a name moves it.</p>
+    <p className='type-caption text-muted-foreground px-3 pt-2'>Decorative items are left out. Alt+Up or Alt+Down on a name moves it.</p>
   </>
 }

@@ -67,7 +67,7 @@ function Page({ props, renderNode }: { props: Props; renderNode: (value: unknown
 function Header({ props }: { props: Props }) {
   return (
     <header className="min-w-0 space-y-1" data-component="Header">
-      <h2 className="text-xl font-semibold leading-tight tracking-tight text-balance">
+      <h2 className="text-xl font-medium leading-tight tracking-tight text-balance">
         {text(props.title)}
       </h2>
       {text(props.subtitle) ? (
@@ -87,7 +87,7 @@ function Section({ props, renderNode }: { props: Props; renderNode: (value: unkn
       data-component="Section"
     >
       {title ? (
-        <h3 id={id} className="text-base font-semibold">
+        <h3 id={id} className="text-base font-medium">
           {title}
         </h3>
       ) : null}
@@ -247,7 +247,7 @@ function Controls({ props, renderNode }: { props: Props; renderNode: (value: unk
       aria-labelledby={id}
       data-component="Controls"
     >
-      <h3 id={id} className="text-sm font-semibold">
+      <h3 id={id} className="text-sm font-medium">
         {text(props.title)}
       </h3>
       <div
@@ -285,7 +285,7 @@ function Slider({ props }: { props: Props }) {
         <label htmlFor={id} className="text-sm">
           {text(props.label)}
         </label>
-        <output htmlFor={id} className="text-sm font-semibold tabular-nums">
+        <output htmlFor={id} className="text-sm font-medium tabular-nums">
           {sliderText(value, format)}
         </output>
       </div>

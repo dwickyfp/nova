@@ -938,7 +938,7 @@ export function Users() {
               <Shield className="size-4" />
               Administrator
             </div>
-            <h1 className="text-2xl font-bold tracking-tight">Users & Roles</h1>
+            <h1 className="text-2xl font-medium tracking-tight">Users & Roles</h1>
             <p className="max-w-3xl text-sm text-muted-foreground">
               Manage identities, role memberships, default roles, and scoped
               privileges from one admin surface.
@@ -1271,7 +1271,7 @@ export function Users() {
         <DialogContent className="overflow-hidden border-border bg-popover p-0 text-popover-foreground sm:max-w-2xl">
           <DialogHeader>
             <div className="border-b border-border px-6 py-5 text-center">
-              <DialogTitle className="text-xl font-semibold text-popover-foreground">
+              <DialogTitle className="text-xl font-medium text-popover-foreground">
                 New user
               </DialogTitle>
               <DialogDescription className="mt-2 text-sm text-muted-foreground">
@@ -1446,7 +1446,7 @@ export function Users() {
         <DialogContent className="border-border bg-popover p-0 text-popover-foreground sm:max-w-xl">
           <DialogHeader>
             <div className="border-b border-border px-6 py-5 text-center">
-              <DialogTitle className="text-xl font-semibold text-popover-foreground">
+              <DialogTitle className="text-xl font-medium text-popover-foreground">
                 {roleActionState?.mode === "grant"
                   ? "Grant User a Role"
                   : "Revoke User Role"}
@@ -1581,7 +1581,7 @@ export function Users() {
               <div className="space-y-5 pb-6">
                 <div className="rounded-xl border bg-muted/30 p-4">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold">
+                    <span className="font-medium">
                       {editingUser.username}
                     </span>
                     <Badge variant="outline">{editingUser.identity}</Badge>
@@ -1871,7 +1871,7 @@ export function Users() {
               <div className="space-y-5 pb-6">
                 <div className="rounded-xl border bg-muted/30 p-4">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold">{editingRole.name}</span>
+                    <span className="font-medium">{editingRole.name}</span>
                     {editingRole.is_builtin ? (
                       <Badge className="border-warning/25 bg-warning/10 text-warning-strong">
                         Built-in

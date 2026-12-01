@@ -303,7 +303,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
       <div className="w-full space-y-6">
          <div className="flex flex-wrap items-start justify-between gap-3">
            <div>
-            <h1 className="text-lg font-semibold tracking-tight">{pageTitle}</h1>
+            <h1 className="text-lg font-medium tracking-tight">{pageTitle}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{pageDescription}</p>
            </div>
            <div className="flex flex-wrap items-center gap-4">
@@ -484,7 +484,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
           <div className="space-y-4 rounded-lg border bg-surface-1 p-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="max-w-xl space-y-2">
-                <h2 className="text-lg font-semibold">Create a shared definition for your data</h2>
+                <h2 className="text-lg font-medium">Create a shared definition for your data</h2>
                 <p className="text-sm text-muted-foreground">A Semantic View connects tables, names business measures, and gives agents a consistent way to answer questions.</p>
               </div>
               <Button asChild><Link to="/semantic-views/builder">Build visually</Link></Button>

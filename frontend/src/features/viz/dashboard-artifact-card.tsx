@@ -17,7 +17,7 @@ export function DashboardArtifactCard({ block }: { block: DashboardArtifactBlock
             <LayoutDashboard aria-hidden="true" className="size-4" />
           </span>
           <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-semibold">{block.title}</h3>
+            <h3 className="text-sm font-medium">{block.title}</h3>
             <p className="mt-0.5 text-xs text-muted-foreground">
               {block.charts.length} chart{block.charts.length === 1 ? "" : "s"}
               {block.charts.length

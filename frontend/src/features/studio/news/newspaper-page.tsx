@@ -59,7 +59,7 @@ function Entry({
       onClick={() => onOpen(story.id)}
     >
       {lead && story.head !== false && (
-        <p className="mb-4 text-xs font-medium tracking-wide text-brand uppercase">
+        <p className="mb-4 text-xs font-medium text-brand">
           Top story for you
           {story.reason ? (
             <span className="text-muted-foreground normal-case"> · {story.reason}</span>
@@ -67,14 +67,14 @@ function Entry({
         </p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+        <span className="text-xs font-medium text-muted-foreground">
           {desk(story) ? <span className="text-foreground">{desk(story)} · </span> : null}
           {kicker(story)}
         </span>
         <Severity story={story} />
       </div>
       <Heading
-        className={`mt-3 font-semibold tracking-tight text-balance ${lead ? "text-3xl sm:text-4xl" : "text-xl sm:text-2xl"}`}
+        className={`mt-3 font-medium tracking-tight text-balance ${lead ? "text-3xl sm:text-4xl" : "text-xl sm:text-2xl"}`}
       >
         <button
           type="button"
@@ -162,7 +162,7 @@ function Edition({
     <>
       <div className="border-b-2 border-foreground py-3">
         <p className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
-          <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+          <span className="text-xs font-medium text-muted-foreground">
             Edition at a glance
           </span>
           <span className="tabular-nums">
@@ -284,7 +284,7 @@ export function NewspaperPage({
       <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
         <header className="border-b-2 border-foreground pb-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-4xl font-semibold tracking-tight">News</h1>
+            <h1 className="text-4xl font-medium tracking-tight">News</h1>
             <div className="flex items-center gap-1">
               <Button variant="ghost" size="sm" onClick={onAlerts}>
                 Monitor alerts

@@ -91,7 +91,7 @@ export function IconPicker({ open, onOpenChange, onPick, current }: {
             <Icon className='size-5' aria-hidden />
           </button>
         })}
-      </div> : <p className='type-meta py-6 text-center'>No icon matches “{query.trim()}”. Try a simpler word, such as cart or chart.</p>}
+      </div> : <p className='type-caption text-muted-foreground py-6 text-center'>No icon matches “{query.trim()}”. Try a simpler word, such as cart or chart.</p>}
     </DialogContent>
   </Dialog>
 }

@@ -21,8 +21,8 @@ type WordmarkProps = {
 
 /**
  * The drawn "nova" wordmark: monoline lowercase strokes in the text colour,
- * with a red four-point spark on the orbit of the "o". The spark uses the
- * logo-only `--brand-mark` token, so it matches the phoenix in both themes.
+ * with a four-point spark on the orbit of the "o" in the LakeSpace logo ink
+ * (`--ink`). Stage 4a replaces this with the LakeSpace logo.
  */
 export function Wordmark({
   size = 17,
@@ -67,7 +67,7 @@ export function Wordmark({
         </g>
         <path
           data-slot="wordmark-spark"
-          fill="var(--brand-mark)"
+          fill="var(--ink)"
           d="M34.5 3.3Q34.5 7.5 38.7 7.5Q34.5 7.5 34.5 11.7Q34.5 7.5 30.3 7.5Q34.5 7.5 34.5 3.3Z"
         />
       </svg>
@@ -75,7 +75,7 @@ export function Wordmark({
         <span
           aria-hidden="true"
           className={cn(
-            "truncate text-xs leading-none font-semibold tracking-[0.12em] text-muted-foreground uppercase",
+            "truncate text-xs leading-none font-medium text-muted-foreground",
             labelClassName,
           )}
         >

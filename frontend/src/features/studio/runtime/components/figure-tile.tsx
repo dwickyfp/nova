@@ -69,7 +69,7 @@ export function FigureTile({ figure }: { figure: Figure }) {
         {figure.label}
       </dt>
       <dd
-        className="mt-1 truncate text-2xl font-semibold tabular-nums"
+        className="mt-1 truncate text-2xl font-medium tabular-nums"
         title={figure.value === null ? undefined : exactFigure(figure)}
       >
         {figure.value === null ? (

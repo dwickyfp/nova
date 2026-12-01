@@ -33,10 +33,10 @@ export function Highlighted({ text, story }: { text: string; story: Story }) {
         data-highlight={mark.kind}
         className={
           mark.kind === "change"
-            ? `font-semibold tabular-nums ${TONE_TEXT[tone(story)]}`
+            ? `font-medium tabular-nums ${TONE_TEXT[tone(story)]}`
             : mark.kind === "figure"
-              ? "font-semibold tabular-nums"
-              : "font-semibold"
+              ? "font-medium tabular-nums"
+              : "font-medium"
         }
       >
         {mark.text}

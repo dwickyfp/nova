@@ -32,7 +32,7 @@ const RULE_SOURCE = {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="border-t py-5">
-      <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+      <h3 className="text-xs font-medium text-muted-foreground">
         {title}
       </h3>
       <div className="mt-2 text-sm leading-relaxed">{children}</div>
@@ -58,13 +58,13 @@ function Body({
   });
   return (
     <article className="min-w-0">
-      <div className="flex flex-wrap items-center gap-2 text-xs tracking-wide text-muted-foreground uppercase">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <Severity story={story} />
         <span>
           {humanize(story.view_name)} · {kicker(story)}
         </span>
       </div>
-      <SheetTitle className="mt-3 text-2xl font-semibold tracking-tight text-balance sm:text-3xl">
+      <SheetTitle className="mt-3 text-2xl font-medium tracking-tight text-balance sm:text-3xl">
         {story.narrative.headline}
       </SheetTitle>
       <SheetDescription className="mt-2 text-base text-muted-foreground">

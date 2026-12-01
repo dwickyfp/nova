@@ -184,7 +184,7 @@ function FormatRules({ state, fields, onChange }: { state: BuilderState; fields:
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return <section className='space-y-2 border-t pt-4 first:border-t-0 first:pt-0'>
-    <h4 className='type-label text-xs font-medium text-muted-foreground'>{title}</h4>
+    <h4 className='type-body text-muted-foreground'>{title}</h4>
     {children}
   </section>
 }
@@ -440,7 +440,7 @@ function Builder({ datasets, chart, initialVisual, saving, error, onSave, fields
             </Select>
             <Input type='number' aria-label='Decimal places' min={0} max={6} value={state.number.decimals} className='h-9 w-20'
               onChange={event => set({ number: { ...state.number, decimals: Math.max(0, Math.min(6, Number(event.target.value) || 0)) } })} />
-            {state.number.kind === 'currency' && <Input aria-label='Currency code' value={state.number.currency} maxLength={3} className='h-9 w-20 uppercase'
+            {state.number.kind === 'currency' && <Input aria-label='Currency code' value={state.number.currency} maxLength={3} className='h-9 w-20'
               onChange={event => set({ number: { ...state.number, currency: event.target.value.toUpperCase().replace(/[^A-Z]/g, '') } })} />}
           </div>
         </Section>

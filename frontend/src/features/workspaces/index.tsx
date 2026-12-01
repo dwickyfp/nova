@@ -4216,12 +4216,12 @@ function MonacoSqlEditor({
         options={{
           readOnly,
           minimap: { enabled: false },
-          fontSize: 12,
+          fontSize: 11,
           fontFamily:
-            "'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Consolas', monospace",
+            "'Geist Mono', ui-monospace, monospace",
           fontLigatures: true,
           fontWeight: "400",
-          lineHeight: 20,
+          lineHeight: 18,
           automaticLayout: true,
           wordWrap: "on",
           wordBasedSuggestions: "off",

@@ -146,7 +146,7 @@ export function ExplorerDetail({
           </div>
           <div className='space-y-1'>
             <div className='flex flex-wrap items-center gap-2'>
-              <h1 className='text-xl font-semibold tracking-tight'>{tableDetail.name}</h1>
+              <h1 className='text-xl font-medium tracking-tight'>{tableDetail.name}</h1>
               <Badge variant='secondary'>
                 {isSourceRelation
                   ? tableDetail.kind || getNodeTypeLabel(node.type)
@@ -188,7 +188,7 @@ export function ExplorerDetail({
             {/* Properties */}
             {isSourceRelation ? (
               <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-                <h2 className='mb-4 text-base font-semibold'>Properties</h2>
+                <h2 className='mb-4 text-base font-medium'>Properties</h2>
                 <dl className='grid gap-x-6 gap-y-4 md:grid-cols-3'>
                   {[
                     ['Source', sourceCatalog?.source_label ?? node.catalog ?? '—'],
@@ -207,7 +207,7 @@ export function ExplorerDetail({
               </section>
             ) : (
             <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-              <h2 className='mb-4 text-base font-semibold'>Properties</h2>
+              <h2 className='mb-4 text-base font-medium'>Properties</h2>
               <div className='grid gap-x-6 gap-y-4 md:grid-cols-3'>
                 <div className='space-y-1'>
                   <p className='text-sm text-muted-foreground'>Table Model</p>
@@ -261,7 +261,7 @@ export function ExplorerDetail({
 
             {/* Columns */}
             <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-              <h2 className='mb-4 text-base font-semibold'>
+              <h2 className='mb-4 text-base font-medium'>
                 Columns <span className='font-normal text-muted-foreground tabular-nums'>{tableDetail.columns.length}</span>
               </h2>
               <div className='overflow-x-auto'>
@@ -303,7 +303,7 @@ export function ExplorerDetail({
             {/* DDL */}
             {tableDetail.properties.create_ddl && (
               <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-                <h2 className='mb-4 text-base font-semibold'>DDL</h2>
+                <h2 className='mb-4 text-base font-medium'>DDL</h2>
                 <SqlCodeBlock
                   source={tableDetail.properties.create_ddl}
                   label='Table DDL'
@@ -369,7 +369,7 @@ export function ExplorerDetail({
           </div>
           <div className='space-y-1'>
             <div className='flex flex-wrap items-center gap-2'>
-              <h1 className='text-xl font-semibold tracking-tight'>{node.label}</h1>
+              <h1 className='text-xl font-medium tracking-tight'>{node.label}</h1>
               <Badge variant='secondary'>Catalog</Badge>
               {catalog && (
                 <Badge variant='outline'>{catalog.source_label ?? catalog.type}</Badge>
@@ -424,7 +424,7 @@ export function ExplorerDetail({
         </div>
 
         <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-          <h2 className='mb-4 text-base font-semibold'>
+          <h2 className='mb-4 text-base font-medium'>
             Databases <span className='font-normal text-muted-foreground tabular-nums'>{databases.length}</span>
           </h2>
           <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-3'>
@@ -484,7 +484,7 @@ export function ExplorerDetail({
           </div>
           <div className='space-y-1'>
             <div className='flex flex-wrap items-center gap-2'>
-              <h1 className='text-xl font-semibold tracking-tight'>{dbName}</h1>
+              <h1 className='text-xl font-medium tracking-tight'>{dbName}</h1>
               <Badge variant='secondary'>Database</Badge>
             </div>
             <QualifiedName node={node} />
@@ -519,7 +519,7 @@ export function ExplorerDetail({
                         <dt className='text-xs text-muted-foreground'>
                           {OBJECT_GROUP_DEFS[group]?.label ?? group}
                         </dt>
-                        <dd className='mt-0.5 text-lg font-semibold tabular-nums'>
+                        <dd className='mt-0.5 text-lg font-medium tabular-nums'>
                           {cached.summary[group as keyof typeof cached.summary] ?? 0}
                         </dd>
                       </div>
@@ -528,7 +528,7 @@ export function ExplorerDetail({
 
                   {cached.tables.length > 0 && (
                     <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-                      <h2 className='mb-3 text-base font-semibold'>
+                      <h2 className='mb-3 text-base font-medium'>
                         Tables <span className='font-normal text-muted-foreground tabular-nums'>{cached.tables.length}</span>
                       </h2>
                       <div className='overflow-x-auto'>
@@ -591,7 +591,7 @@ export function ExplorerDetail({
                         key={group}
                         className='rounded-xl border border-surface-border bg-surface-2 p-5'
                       >
-                        <h2 className='mb-3 text-base font-semibold'>
+                        <h2 className='mb-3 text-base font-medium'>
                           {def.label}{' '}
                           <span className='font-normal text-muted-foreground tabular-nums'>{items.length}</span>
                         </h2>
@@ -687,7 +687,7 @@ export function ExplorerDetail({
             </div>
             <div className='space-y-1'>
               <div className='flex flex-wrap items-center gap-2'>
-                <h1 className='text-xl font-semibold tracking-tight'>{pipeDetail.name}</h1>
+                <h1 className='text-xl font-medium tracking-tight'>{pipeDetail.name}</h1>
                 <Badge variant='secondary'>Pipe</Badge>
                 {pipeDetail.state && (
                   <Badge variant='outline' className={stateColor}>
@@ -701,7 +701,7 @@ export function ExplorerDetail({
 
           {/* Properties */}
           <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-            <h2 className='mb-4 text-base font-semibold'>Properties</h2>
+            <h2 className='mb-4 text-base font-medium'>Properties</h2>
             <div className='grid gap-x-6 gap-y-4 md:grid-cols-3'>
               {pipeDetail.pipe_id != null && (
                 <div className='space-y-1'>
@@ -750,7 +750,7 @@ export function ExplorerDetail({
           {/* Pipe Properties (from PROPERTIES column) */}
           {Object.keys(pipeDetail.properties).length > 0 && (
             <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-              <h2 className='mb-4 text-base font-semibold'>Pipe Configuration</h2>
+              <h2 className='mb-4 text-base font-medium'>Pipe Configuration</h2>
               <div className='grid gap-x-6 gap-y-4 md:grid-cols-2'>
                 {Object.entries(pipeDetail.properties).map(([k, v]) => (
                   <div key={k} className='space-y-1'>
@@ -767,7 +767,7 @@ export function ExplorerDetail({
           {/* Last Error */}
           {pipeDetail.last_error && (
             <section className='rounded-xl border border-destructive/30 bg-destructive/5 p-6'>
-              <h2 className='mb-3 flex items-center gap-2 text-xl font-semibold text-destructive'>
+              <h2 className='mb-3 flex items-center gap-2 text-xl font-medium text-destructive'>
                 <AlertCircle className='h-5 w-5' />
                 Last Error
               </h2>
@@ -780,7 +780,7 @@ export function ExplorerDetail({
           {/* DDL */}
           {pipeDetail.create_ddl && (
             <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-              <h2 className='mb-4 text-base font-semibold'>DDL</h2>
+              <h2 className='mb-4 text-base font-medium'>DDL</h2>
               <SqlCodeBlock source={pipeDetail.create_ddl} label='Pipe DDL' />
             </section>
           )}
@@ -821,7 +821,7 @@ export function ExplorerDetail({
             </div>
             <div className='space-y-1'>
               <div className='flex flex-wrap items-center gap-2'>
-                <h1 className='text-xl font-semibold tracking-tight'>{viewDetail.name}</h1>
+                <h1 className='text-xl font-medium tracking-tight'>{viewDetail.name}</h1>
                 <Badge variant='secondary'>View</Badge>
                 {viewDetail.is_updatable === 'YES' && (
                   <Badge variant='outline'>Updatable</Badge>
@@ -841,7 +841,7 @@ export function ExplorerDetail({
 
           {/* Properties */}
           <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-            <h2 className='mb-4 text-base font-semibold'>Properties</h2>
+            <h2 className='mb-4 text-base font-medium'>Properties</h2>
             <div className='grid gap-x-6 gap-y-4 md:grid-cols-3'>
               <div className='space-y-1'>
                 <p className='text-sm text-muted-foreground'>Definer</p>
@@ -861,7 +861,7 @@ export function ExplorerDetail({
           {/* DDL */}
           {viewDetail.create_ddl && (
             <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-              <h2 className='mb-4 text-base font-semibold'>DDL</h2>
+              <h2 className='mb-4 text-base font-medium'>DDL</h2>
               <SqlCodeBlock source={viewDetail.create_ddl} label='View DDL' />
             </section>
           )}
@@ -869,7 +869,7 @@ export function ExplorerDetail({
           {/* Definition (fallback if no DDL) */}
           {!viewDetail.create_ddl && viewDetail.definition && (
             <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-              <h2 className='mb-4 text-base font-semibold'>Definition</h2>
+              <h2 className='mb-4 text-base font-medium'>Definition</h2>
               <SqlCodeBlock source={viewDetail.definition} label='View definition' />
             </section>
           )}
@@ -910,7 +910,7 @@ export function ExplorerDetail({
             </div>
             <div className='space-y-1'>
               <div className='flex flex-wrap items-center gap-2'>
-                <h1 className='text-xl font-semibold tracking-tight'>{mvDetail.name}</h1>
+                <h1 className='text-xl font-medium tracking-tight'>{mvDetail.name}</h1>
                 <Badge variant='secondary'>Materialized View</Badge>
                 {mvDetail.is_active && (
                   <StateBadge
@@ -934,7 +934,7 @@ export function ExplorerDetail({
 
           {/* Properties */}
           <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-            <h2 className='mb-4 text-base font-semibold'>Properties</h2>
+            <h2 className='mb-4 text-base font-medium'>Properties</h2>
             <div className='grid gap-x-6 gap-y-4 md:grid-cols-3'>
               <div className='space-y-1'>
                 <p className='text-sm text-muted-foreground'>Refresh Type</p>
@@ -972,7 +972,7 @@ export function ExplorerDetail({
           {/* Last Refresh Error */}
           {mvDetail.last_refresh_error_message && (
             <section className='rounded-xl border border-destructive/30 bg-destructive/5 p-6'>
-              <h2 className='mb-3 flex items-center gap-2 text-xl font-semibold text-destructive'>
+              <h2 className='mb-3 flex items-center gap-2 text-xl font-medium text-destructive'>
                 <AlertCircle className='h-5 w-5' />
                 Last Refresh Error
               </h2>
@@ -985,7 +985,7 @@ export function ExplorerDetail({
           {/* DDL / Definition */}
           {mvDetail.definition && (
             <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-              <h2 className='mb-4 text-base font-semibold'>Definition</h2>
+              <h2 className='mb-4 text-base font-medium'>Definition</h2>
               <SqlCodeBlock source={mvDetail.definition} label='Materialized view definition' />
             </section>
           )}
@@ -1026,7 +1026,7 @@ export function ExplorerDetail({
             </div>
             <div className='space-y-1'>
               <div className='flex flex-wrap items-center gap-2'>
-                <h1 className='text-xl font-semibold tracking-tight'>{fnDetail.name}</h1>
+                <h1 className='text-xl font-medium tracking-tight'>{fnDetail.name}</h1>
                 <Badge variant='secondary'>{fnDetail.function_type || 'Function'}</Badge>
                 {fnDetail.return_type && (
                   <Badge variant='outline'>→ {fnDetail.return_type}</Badge>
@@ -1038,7 +1038,7 @@ export function ExplorerDetail({
 
           {/* Properties */}
           <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-            <h2 className='mb-4 text-base font-semibold'>Properties</h2>
+            <h2 className='mb-4 text-base font-medium'>Properties</h2>
             <div className='grid gap-x-6 gap-y-4 md:grid-cols-3'>
               {fnDetail.signature && (
                 <div className='space-y-1'>
@@ -1070,7 +1070,7 @@ export function ExplorerDetail({
           {/* DDL */}
           {fnDetail.create_ddl && (
             <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-              <h2 className='mb-4 text-base font-semibold'>DDL</h2>
+              <h2 className='mb-4 text-base font-medium'>DDL</h2>
               <SqlCodeBlock source={fnDetail.create_ddl} label='Function DDL' />
             </section>
           )}
@@ -1078,7 +1078,7 @@ export function ExplorerDetail({
           {/* Definition fallback */}
           {!fnDetail.create_ddl && fnDetail.definition && (
             <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-              <h2 className='mb-4 text-base font-semibold'>Definition</h2>
+              <h2 className='mb-4 text-base font-medium'>Definition</h2>
               <SqlCodeBlock
                 source={fnDetail.definition}
                 label='Function definition'
@@ -1101,7 +1101,7 @@ export function ExplorerDetail({
         </div>
         <div className='space-y-1'>
           <div className='flex flex-wrap items-center gap-2'>
-            <h1 className='text-xl font-semibold tracking-tight'>{node.label}</h1>
+            <h1 className='text-xl font-medium tracking-tight'>{node.label}</h1>
             <Badge variant='secondary'>{getNodeTypeLabel(node.type)}</Badge>
           </div>
           <QualifiedName node={node} />
@@ -1115,7 +1115,7 @@ export function ExplorerDetail({
       </div>
 
       <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-        <h2 className='mb-4 text-base font-semibold'>Overview</h2>
+        <h2 className='mb-4 text-base font-medium'>Overview</h2>
         <div className='grid gap-x-6 gap-y-4 md:grid-cols-2'>
           {node.metadata.map((item) => (
             <div key={item.label} className='space-y-1'>
@@ -1135,7 +1135,7 @@ export function ExplorerDetail({
       {/* Show children list for groups */}
       {node.type === 'group' && node.children && node.children.length > 0 && (
         <section className='rounded-xl border border-surface-border bg-surface-2 p-5'>
-          <h2 className='mb-4 text-base font-semibold'>
+          <h2 className='mb-4 text-base font-medium'>
             Objects <span className='font-normal text-muted-foreground tabular-nums'>{node.children.length}</span>
           </h2>
           <div className='grid gap-2'>

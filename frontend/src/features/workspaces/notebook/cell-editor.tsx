@@ -13,7 +13,7 @@ type MonacoEditor = Parameters<OnMount>[0];
 hljs.registerLanguage("sql", sql);
 hljs.registerLanguage("python", python);
 
-const LINE_HEIGHT = 20;
+const LINE_HEIGHT = 18;
 const PADDING = 8;
 const MAX_HEIGHT = 560;
 /** Width of the line-number gutter, shared by Monaco and the static preview. */
@@ -214,8 +214,8 @@ export function CellEditor({
         options={{
           readOnly,
           minimap: { enabled: false },
-          fontSize: 12,
-          fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Consolas', monospace",
+          fontSize: 11,
+          fontFamily: "'Geist Mono', ui-monospace, monospace",
           lineHeight: LINE_HEIGHT,
           lineNumbers: "on",
           glyphMargin: false,

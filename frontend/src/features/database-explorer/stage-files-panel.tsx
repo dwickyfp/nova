@@ -159,7 +159,7 @@ export function StageFilesPanel({ node }: { node: ExplorerNode }) {
         </div>
         <div className='flex-1 space-y-1'>
           <div className='flex flex-wrap items-center gap-2'>
-            <h1 className='text-xl font-semibold tracking-tight'>{stageName}</h1>
+            <h1 className='text-xl font-medium tracking-tight'>{stageName}</h1>
             <Badge variant='secondary'>Stage</Badge>
           </div>
           <p className='text-sm text-muted-foreground'>{node.path.join(' / ')}</p>

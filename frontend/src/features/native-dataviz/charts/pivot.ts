@@ -157,7 +157,7 @@ export function cellStyle(formats: readonly ConditionalFormat[] | undefined, fie
   const own = formats.filter(format => format.field_id === fieldId)
   const rule = matchedRule(own, fieldId, value)
   // Weight and the cell's marker carry the meaning without colour.
-  if (rule) return { backgroundColor: `color-mix(in oklab, ${TONES[rule.tone ?? 'accent']} 22%, transparent)`, fontWeight: 600 }
+  if (rule) return { backgroundColor: `color-mix(in oklab, ${TONES[rule.tone ?? 'accent']} 22%, transparent)`, fontWeight: 500 }
   const scale = own.find(format => format.kind === 'scale')
   if (!scale || !range) return undefined
   const share = range.max > range.min ? (value - range.min) / (range.max - range.min) : 1

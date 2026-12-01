@@ -110,13 +110,13 @@ const components: Components = {
     );
   },
   h1: ({ children }) => (
-    <h1 className="mt-3 mb-1 text-base font-semibold">{children}</h1>
+    <h1 className="mt-3 mb-1 text-base font-medium">{children}</h1>
   ),
   h2: ({ children }) => (
-    <h2 className="mt-3 mb-1 text-sm font-semibold">{children}</h2>
+    <h2 className="mt-3 mb-1 text-sm font-medium">{children}</h2>
   ),
   h3: ({ children }) => (
-    <h3 className="mt-2 mb-1 text-sm font-semibold">{children}</h3>
+    <h3 className="mt-2 mb-1 text-sm font-medium">{children}</h3>
   ),
   p: ({ children }) => <p className="my-1.5 leading-relaxed">{children}</p>,
   ul: ({ children }) => (
@@ -147,7 +147,7 @@ const components: Components = {
   ),
   hr: () => <hr className="my-3 border-border" />,
   strong: ({ children }) => (
-    <strong className="font-semibold">{children}</strong>
+    <strong className="font-medium">{children}</strong>
   ),
   table: function MarkdownTable({ node, children }) {
     const { representedTables } = useContext(MarkdownContext);

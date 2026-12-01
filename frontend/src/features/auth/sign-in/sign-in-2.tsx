@@ -21,11 +21,11 @@ export function SignIn2() {
                 label='Enterprise Intelligence OS'
                 layout='stacked'
                 className='gap-1.5'
-                labelClassName='font-medium tracking-[0.04em] normal-case'
+                labelClassName='font-medium normal-case'
               />
             </h1>
             </div>
-            <h2 className='text-2xl font-semibold tracking-tight'>Sign in to Nova</h2>
+            <h2 className='text-2xl font-medium tracking-tight'>Sign in to Nova</h2>
           </header>
           <UserAuthForm redirectTo={redirect} />
         </div>
