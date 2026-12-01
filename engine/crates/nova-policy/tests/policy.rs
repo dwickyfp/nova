@@ -534,6 +534,53 @@ fn ddl_needs_usage_and_create_on_the_schema_or_ownership_of_the_table() {
 }
 
 #[test]
+fn table_maintenance_needs_ownership_of_the_table() {
+    // OPERATE is what a maintenance statement asks for on a table
+    // (grammar/maintenance.md). It is not a grantable table privilege, so
+    // only the owner, directly or through an inherited role, holds it.
+    let script = "
+        CREATE ROLE owner;
+        CREATE ROLE heir;
+        CREATE ROLE reader;
+        CREATE ROLE homeless;
+        GRANT USAGE ON DATABASE sales TO ROLE owner;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE owner;
+        GRANT OWNERSHIP ON TABLE sales.public.orders TO ROLE owner;
+        GRANT ROLE owner TO ROLE heir;
+        GRANT USAGE ON DATABASE sales TO ROLE reader;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE reader;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE sales.public.orders TO ROLE reader;
+        GRANT SELECT ON ALL TABLES IN SCHEMA sales.public TO ROLE reader;
+        GRANT OWNERSHIP ON TABLE sales.public.orders_archive TO ROLE homeless;";
+    let g = Governance::load(script).unwrap();
+    let table = |t: &str| Object::Table(("sales".into(), "public".into(), t.into()));
+    let schema = Object::Schema("sales".into(), "public".into());
+    assert!(g.may_ddl("owner", "OPERATE", &table("orders")));
+    assert!(g.may_ddl("heir", "OPERATE", &table("orders")), "inherited");
+    assert!(
+        !g.may_ddl("owner", "OPERATE", &table("customers")),
+        "a table it does not own"
+    );
+    assert!(
+        !g.may_ddl("reader", "OPERATE", &table("orders")),
+        "reads and writes are not maintenance"
+    );
+    assert!(
+        !g.may_ddl("homeless", "OPERATE", &table("orders_archive")),
+        "ownership without USAGE on the database and schema"
+    );
+    assert!(
+        !g.may_ddl("owner", "OPERATE", &schema),
+        "OPERATE is asked on a table"
+    );
+    assert!(!g.may_ddl("nobody", "OPERATE", &table("orders")));
+    let refused =
+        Governance::load("CREATE ROLE r; GRANT OPERATE ON TABLE sales.public.orders TO ROLE r;")
+            .map(|_| ());
+    assert!(refused.is_err(), "OPERATE on a table is not grantable");
+}
+
+#[test]
 fn ownership_has_one_holder() {
     let script = "
         CREATE ROLE a;

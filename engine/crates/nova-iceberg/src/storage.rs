@@ -203,7 +203,7 @@ impl StorageProfile {
         let creds = config
             .storage_credentials()
             .iter()
-            .filter(|c| location.starts_with(c.prefix().trim_end_matches('/')))
+            .filter(|c| under(&location, c.prefix()))
             .max_by_key(|c| c.prefix().len())
             .map(|c| c.config())
             .unwrap_or(config.props());
@@ -587,8 +587,34 @@ fn denied(location: &str) -> DataFusionError {
     ))
 }
 
+/// Whether `location` is `prefix` or inside it, by whole path segments: a
+/// credential for `.../orders` does not cover `.../orders_2/...`.
+fn under(location: &str, prefix: &str) -> bool {
+    let prefix = prefix.trim_end_matches('/');
+    location
+        .strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_credential_prefix_covers_whole_path_segments_only() {
+        let t = "s3://lake/warehouse/sales/orders";
+        assert!(super::under(t, "s3://lake/warehouse/sales/orders"));
+        assert!(super::under(t, "s3://lake/warehouse/sales/orders/"));
+        assert!(super::under(t, "s3://lake/warehouse/sales"));
+        assert!(super::under(&format!("{t}/data/a.parquet"), t));
+        for other in [
+            "s3://lake/warehouse/sales/orders_0192/data/a.parquet",
+            "s3://lake/warehouse/sales/orders2",
+            "s3://lake/warehouse/sales/order",
+        ] {
+            assert!(!super::under(other, t), "{other}");
+        }
+        assert!(!super::under(t, "s3://lake/warehouse/sales/ord"));
+    }
+
     use super::*;
 
     #[test]

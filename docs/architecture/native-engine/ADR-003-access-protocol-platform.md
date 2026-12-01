@@ -61,6 +61,8 @@
 5. **OIDC.** Optional later, mapped onto the same user and role model. Not part of this delivery.
 6. **Migration of users.** StarRocks password hashes cannot be carried over. Migrated users get a forced password reset or a one-time setup flow. Role assignments and default roles are carried over. `ACCOUNTADMIN` protections are kept.
 
+Status: the user store (D3.1, D3.2) and sign-in into an asserted identity are prepared in [USER_STORE.md](USER_STORE.md) (migration 0065); product sign-in moves at the W5 cutover.
+
 ### D4: Data migration
 
 All StarRocks tables are copied to Iceberg v3 tables managed by Nova (Polaris catalog, object storage) in W5. The migration verifies row counts and content checksums per table, keeps the source until verification passes, and reports tables it cannot convert. That includes types without an exact Iceberg v3 mapping and table models whose semantics need a decision, such as aggregate keys. It never converts them silently. ADR-001 consequence 7 (no SQL migration path) is unchanged: this decision moves data, not saved SQL.

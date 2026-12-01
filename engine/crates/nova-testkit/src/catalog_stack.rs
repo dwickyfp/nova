@@ -107,6 +107,18 @@ impl CatalogStack {
         )
     }
 
+    /// The engine database as the owner of its schema, which applies
+    /// migrations. Tests use it only to build and remove a scratch schema.
+    /// Holds a password: never print it.
+    pub fn engine_db_owner_config(&self) -> String {
+        format!(
+            "host={} port={} dbname=nova_engine user=nova_engine_owner password={}",
+            self.get("NOVA_ENGINE_DB_HOST"),
+            self.get("NOVA_ENGINE_DB_PORT"),
+            self.get("NOVA_ENGINE_DB_OWNER_PASSWORD")
+        )
+    }
+
     /// Every secret of the stack (passwords, keys, principal secrets), for
     /// leak scans. Never print these.
     pub fn secrets(&self) -> Vec<(String, String)> {

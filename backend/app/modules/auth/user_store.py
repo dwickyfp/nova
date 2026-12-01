@@ -1,0 +1,362 @@
+"""Nova's own user store and sign-in (ADR-003 D3), prepared for the Nova engine.
+
+Users, their Argon2id password hashes, password and lock state, and their
+roles live in PostgreSQL (``nova_meta.nova_users`` and
+``nova_meta.nova_user_roles``, migration 0065). Role names are stored folded
+to lowercase, as Nova names roles (``fold_role``).
+
+Sign-in verifies a password against the store, then opens the caller's
+identity with exactly one active role, chosen from the user's stored roles
+(the default role unless another assigned one is asked for). That identity is
+what the app asserts to the Nova gateway (``open_user_session``): the
+gateway never sees a password.
+
+Product sign-in still authenticates against StarRocks until the W5 cutover;
+nothing in the product path calls this module yet.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any, Literal
+
+import psycopg
+from psycopg.pq import TransactionStatus
+
+from app.core.metadata_db import MetadataConflict, MetadataDatabase, MetadataPermissionDenied
+from app.modules.access_control.security_context import SecurityContext
+from app.modules.auth.passwords import hash_password, verify_password
+from app.sql_frontend.engine.assertion import AssertionKey, fold_role
+from app.sql_frontend.engine.gateway import GatewayClient
+from app.sql_frontend.engine.nova import NovaSession, open_nova_session
+
+#: The SERVICE actor sign-in reads credentials as. Row security lets it call
+#: the two sign-in functions and nothing else.
+SIGN_IN_ACTOR = SecurityContext("nova-sign-in", "NOVA_WORKER", principal_type="SERVICE")
+
+Connection = psycopg.AsyncConnection[dict[str, Any]]
+Outcome = Literal["signed_in", "refused", "locked", "stale", "unknown"]
+
+_USER_COLUMNS = (
+    "user_name, has_password, must_change_password, locked, failed_sign_ins, default_role, "
+    "revision, password_changed_at, created_by, created_at, updated_by, updated_at"
+)
+
+
+class SignInRefused(Exception):
+    """Sign-in failed. Deliberately says nothing about why."""
+
+    def __init__(self) -> None:
+        super().__init__("The user name or password is not correct")
+
+
+class RoleNotAssigned(Exception):
+    """The requested role is not one of the user's roles."""
+
+    def __init__(self) -> None:
+        super().__init__("The role is not assigned to this user")
+
+
+class PasswordChangeRequired(Exception):
+    """The user must choose a new password before using data."""
+
+    def __init__(self) -> None:
+        super().__init__("A new password is required before continuing")
+
+
+@dataclass(frozen=True, slots=True)
+class StoredUser:
+    """A signed-in user as the store knows them. Never carries a hash."""
+
+    name: str
+    roles: frozenset[str]
+    default_role: str
+    must_change_password: bool
+
+    def identity(
+        self, *, session_id: str, role: str | None = None, security_context_version: int = 1,
+    ) -> SecurityContext:
+        """The session identity with exactly one active role from the stored roles.
+
+        The role is folded as Nova stores it; without one, the default role.
+        Fails closed (``RoleNotAssigned``) on a role the user does not hold.
+        """
+        active = fold_role(role.strip()) if role is not None else self.default_role
+        if active not in self.roles:
+            raise RoleNotAssigned()
+        return SecurityContext(
+            principal=self.name,
+            active_role=active,
+            session_id=session_id,
+            security_context_version=security_context_version,
+        )
+
+
+def open_user_session(
+    client: GatewayClient, key: AssertionKey, user: StoredUser, identity: SecurityContext,
+) -> NovaSession:
+    """Open a signed-in user's gateway session by identity assertion (ADR-003 D3.4).
+
+    Fails closed unless the identity is this user, its active role (folded)
+    is one of their stored roles and they have no forced password change.
+    The assertion is signed where every Nova session's is,
+    ``open_nova_session``. Blocking (a Flight handshake); async callers use
+    ``asyncio.to_thread``.
+    """
+    role = fold_role(identity.active_role)
+    if identity.principal != user.name or identity.principal_type != "USER":
+        raise SignInRefused()
+    if role not in user.roles:
+        raise RoleNotAssigned()
+    if user.must_change_password:
+        raise PasswordChangeRequired()
+    if identity.session_id is None:
+        raise ValueError("An identity assertion names the Nova session")
+    return open_nova_session(
+        client,
+        key,
+        principal=user.name,
+        role=role,
+        security_context_version=identity.security_context_version,
+        session=identity.session_id,
+    )
+
+
+def _folded_roles(roles: Iterable[str]) -> list[str]:
+    folded = sorted({fold_role(role.strip()) for role in roles})
+    if not folded or any(not role for role in folded):
+        raise ValueError("A user holds at least one named role")
+    return folded
+
+
+class NovaUserRepository:
+    """The user store inside the caller's actor-bound metadata transaction.
+
+    Administration needs an administrator role (``ACCOUNTADMIN``,
+    ``SECURITYADMIN``, ``user_admin`` or ``security_admin``); anything about
+    an ``accountadmin`` holder needs ``ACCOUNTADMIN``. Row security and the
+    0065 triggers enforce both; this class names the revision it read, so a
+    concurrent change is a conflict, never a silent overwrite.
+    """
+
+    def __init__(self, connection: Connection, actor: SecurityContext) -> None:
+        self.connection = connection
+        self.actor = actor
+
+    async def _bound(self) -> None:
+        if self.connection.info.transaction_status != TransactionStatus.INTRANS:
+            raise ValueError("The user store requires an active metadata transaction")
+        cursor = await self.connection.execute(
+            "SELECT current_setting('nova.principal',true)=%s "
+            "AND current_setting('nova.active_role',true)=%s "
+            "AND current_setting('nova.security_context_version',true)=%s "
+            "AND current_setting('nova.principal_type',true)=%s AS valid",
+            (self.actor.principal, self.actor.active_role,
+             str(self.actor.security_context_version), self.actor.principal_type),
+        )
+        row = await cursor.fetchone()
+        if not row or row["valid"] is not True:
+            raise MetadataPermissionDenied()
+
+    async def _one(self, query: str, params: tuple[Any, ...]) -> dict[str, Any] | None:
+        cursor = await self.connection.execute(query, params)
+        return await cursor.fetchone()
+
+    # ── reading ──────────────────────────────────────────────────────
+
+    async def user(self, name: str) -> dict[str, Any] | None:
+        """One user's state and roles, without any password material."""
+        await self._bound()
+        row = await self._one(
+            f"SELECT {_USER_COLUMNS} FROM nova_meta.nova_users WHERE user_name=%s", (name,),
+        )
+        if row is None:
+            return None
+        cursor = await self.connection.execute(
+            "SELECT role_name FROM nova_meta.nova_user_roles WHERE user_name=%s "
+            "ORDER BY role_name", (name,),
+        )
+        row["roles"] = [role["role_name"] for role in await cursor.fetchall()]
+        return row
+
+    # ── administration ───────────────────────────────────────────────
+
+    async def create_user(
+        self, name: str, *, roles: Iterable[str], default_role: str,
+        password: str | None = None, must_change_password: bool = True,
+    ) -> dict[str, Any]:
+        """A new user with their roles. Without a password they cannot sign in
+        until one is set (a user carried over from StarRocks)."""
+        await self._bound()
+        folded = _folded_roles(roles)
+        default = fold_role(default_role.strip())
+        password_hash = await asyncio.to_thread(hash_password, password) if password else None
+        await self.connection.execute(
+            "INSERT INTO nova_meta.nova_users "
+            "(user_name,password_hash,must_change_password,default_role) VALUES (%s,%s,%s,%s)",
+            (name, password_hash, must_change_password, default),
+        )
+        for role in folded:
+            await self.connection.execute(
+                "INSERT INTO nova_meta.nova_user_roles (user_name,role_name) VALUES (%s,%s)",
+                (name, role),
+            )
+        created = await self.user(name)
+        assert created is not None
+        return created
+
+    async def _change(
+        self, name: str, assignments: str, params: tuple[Any, ...], expected_revision: int,
+    ) -> int:
+        if type(expected_revision) is not int or expected_revision < 1:
+            raise ValueError("A positive revision is required")
+        row = await self._one(
+            f"UPDATE nova_meta.nova_users SET {assignments} "
+            "WHERE user_name=%s AND revision=%s RETURNING revision",
+            (*params, name, expected_revision),
+        )
+        if row is None:
+            raise MetadataConflict()
+        return int(row["revision"])
+
+    async def set_password(
+        self, name: str, password: str, *, expected_revision: int,
+        must_change_password: bool = True,
+    ) -> int:
+        """An administrator sets a password; by default the user must change it."""
+        await self._bound()
+        password_hash = await asyncio.to_thread(hash_password, password)
+        return await self._change(
+            name, "password_hash=%s, must_change_password=%s",
+            (password_hash, must_change_password), expected_revision,
+        )
+
+    async def set_locked(self, name: str, locked: bool, *, expected_revision: int) -> int:
+        await self._bound()
+        return await self._change(name, "locked=%s", (locked,), expected_revision)
+
+    async def set_default_role(self, name: str, role: str, *, expected_revision: int) -> int:
+        await self._bound()
+        return await self._change(
+            name, "default_role=%s", (fold_role(role.strip()),), expected_revision,
+        )
+
+    async def grant_role(self, name: str, role: str) -> None:
+        await self._bound()
+        await self.connection.execute(
+            "INSERT INTO nova_meta.nova_user_roles (user_name,role_name) VALUES (%s,%s)",
+            (name, _folded_roles([role])[0]),
+        )
+
+    async def revoke_role(self, name: str, role: str) -> bool:
+        await self._bound()
+        row = await self._one(
+            "DELETE FROM nova_meta.nova_user_roles WHERE user_name=%s AND role_name=%s "
+            "RETURNING role_name", (name, fold_role(role.strip())),
+        )
+        return row is not None
+
+    async def remove_user(self, name: str, *, expected_revision: int) -> None:
+        await self._bound()
+        row = await self._one(
+            "DELETE FROM nova_meta.nova_users WHERE user_name=%s AND revision=%s "
+            "RETURNING user_name", (name, expected_revision),
+        )
+        if row is None:
+            raise MetadataConflict()
+
+    # ── the user themself ────────────────────────────────────────────
+
+    async def change_own_password(self, current: str, new: str) -> int:
+        """The signed-in user replaces their password, which ends a forced change.
+
+        The current password is checked first; a wrong one is ``SignInRefused``.
+        """
+        await self._bound()
+        credential = await self.credential(self.actor.principal)
+        matched, _ = await asyncio.to_thread(
+            verify_password, credential["password_hash"] if credential else None, current,
+        )
+        if not matched or credential is None:
+            raise SignInRefused()
+        password_hash = await asyncio.to_thread(hash_password, new)
+        return await self._change(
+            self.actor.principal, "password_hash=%s, must_change_password=false",
+            (password_hash,), int(credential["revision"]),
+        )
+
+    # ── sign-in ──────────────────────────────────────────────────────
+
+    async def credential(self, name: str) -> dict[str, Any] | None:
+        """The stored hash, state and roles for sign-in. Never leaves this module."""
+        await self._bound()
+        return await self._one(
+            "SELECT password_hash, must_change_password, locked, default_role, roles, revision "
+            "FROM nova_meta.user_sign_in_credential(%s)", (name,),
+        )
+
+    async def record_sign_in(
+        self, name: str, *, revision: int, succeeded: bool, rehash: str | None,
+    ) -> Outcome:
+        await self._bound()
+        row = await self._one(
+            "SELECT nova_meta.user_sign_in_recorded(%s,%s,%s,%s) AS outcome",
+            (name, revision, succeeded, rehash),
+        )
+        assert row is not None
+        return row["outcome"]
+
+    async def audit_sign_in(self, name: str, *, signed_in: bool, reason: str) -> None:
+        """One redacted authentication event per attempt, success or refusal."""
+        await self._bound()
+        await self.connection.execute(
+            "INSERT INTO nova_meta.audit_log "
+            "(query_id,event_type,object_type,object_name,action,status,decision,error_message) "
+            "VALUES (gen_random_uuid()::text,'authentication','nova_user',%s,'SIGN_IN',%s,%s,%s)",
+            (name[:512], "SUCCESS" if signed_in else "REFUSED",
+             "ALLOW" if signed_in else "DENY", None if signed_in else reason),
+        )
+
+
+class NovaSignIn:
+    """Password sign-in against the user store, as the sign-in service actor.
+
+    The credential is read in one short transaction, the password verified
+    outside any transaction (Argon2 is deliberately slow), and the outcome
+    recorded against the revision that was verified: a password changed in
+    between makes the attempt ``stale`` and refused. Every attempt is audited
+    without the password or hash.
+    """
+
+    def __init__(self, database: MetadataDatabase) -> None:
+        self._database = database
+
+    async def authenticate(self, name: str, password: str, *, request_id: str = "") -> StoredUser:
+        async with self._database.transaction(
+            SIGN_IN_ACTOR, read_only=True, request_id=request_id,
+        ) as connection:
+            credential = await NovaUserRepository(connection, SIGN_IN_ACTOR).credential(name)
+        stored = credential["password_hash"] if credential else None
+        matched, rehash = await asyncio.to_thread(verify_password, stored, password)
+        async with self._database.transaction(
+            SIGN_IN_ACTOR, request_id=request_id,
+        ) as connection:
+            repository = NovaUserRepository(connection, SIGN_IN_ACTOR)
+            outcome: Outcome = "unknown"
+            if credential is not None:
+                outcome = await repository.record_sign_in(
+                    name, revision=int(credential["revision"]),
+                    succeeded=matched, rehash=rehash,
+                )
+            signed_in = outcome == "signed_in"
+            await repository.audit_sign_in(name, signed_in=signed_in, reason=outcome)
+        if not signed_in or credential is None:
+            raise SignInRefused()
+        return StoredUser(
+            name=name,
+            roles=frozenset(credential["roles"]),
+            default_role=credential["default_role"],
+            must_change_password=bool(credential["must_change_password"]),
+        )

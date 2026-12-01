@@ -39,6 +39,7 @@ dependencies = [
     "opensandbox-code-interpreter==1.2.0",
     "psycopg-pool>=3.2,<4",
     "jsonschema>=4.23,<5",
+    "argon2-cffi>=25.1.0",
 ]
 
 [dependency-groups]

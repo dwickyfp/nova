@@ -62,7 +62,10 @@ path and describe the request as complete.
 
 ### Identity and governed data
 
-- StarRocks authenticates Nova users. Do not create another user/password store.
+- Today StarRocks authenticates Nova users. The approved replacement (ADR-003 D3)
+  is the Nova PG user store in `nova_meta` (`nova_users` / `nova_user_roles`),
+  prepared but inactive until the W5 cutover. Do not create any other user or
+  password store.
   Preserve principal, exactly one named active role, login/session identity and
   security-context version through SQL, tools, Studio, ML, delegation and caches.
 - Ranger and the patched StarRocks FE govern user data, including filters and

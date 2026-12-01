@@ -114,6 +114,23 @@ and every candidate is re-checked against the table just before deletion. A
 failed metadata read or an unexpected delete volume aborts the sweep before it
 deletes anything.
 
+`engine_objects` is the engine's object catalog (`nova-gateway` `objects`):
+one row per table or view, by database, schema and name, with its owner role,
+comment, retention, creation and change times. A table points at its Iceberg
+table by UUID; a view holds its definition and output columns, and
+`engine_view_dependencies` records the objects it reads. Every change is a
+compare-and-swap on `revision`. A name and an Iceberg table each belong to at
+most one live object. DROP marks the row dropped (a dropped table keeps its
+last metadata location) and refuses while live views read the object, unless
+CASCADE drops those views in the same transaction; UNDROP clears the mark.
+Its tests (`nova-gateway/tests/it/objects.rs`) run on a scratch schema,
+including a view created concurrently with the drop of its source.
+
+A migration that can be reversed ships its reverse script as
+`migrations/down/<same name>.sql`, which `bootstrap.sh` never applies. To
+reverse one, run that script as `nova_engine_owner` in one transaction and
+delete the migration's `schema_migrations` row.
+
 ## Credential vending
 
 The catalog is S3 with STS. When an engine process loads a table with the

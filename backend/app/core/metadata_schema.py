@@ -53,6 +53,20 @@ def load_migrations(directory: Path = MIGRATION_DIRECTORY) -> tuple[SchemaMigrat
     return tuple(migrations)
 
 
+def load_reversal(migration: SchemaMigration, directory: Path = MIGRATION_DIRECTORY) -> str:
+    """The reviewed script that undoes ``migration``: ``rollback/<its name>``."""
+    path = directory / "rollback" / migration.name
+    try:
+        if path.is_symlink() or not 0 < path.stat().st_size <= 4 * 1024 * 1024:
+            raise SchemaManifestError()
+        statement = path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeError):
+        raise SchemaManifestError() from None
+    if not statement.strip() or "\x00" in statement or "$nova_schema_revision$" in statement:
+        raise SchemaManifestError()
+    return statement
+
+
 def verify_applied_migrations(
     migrations: Sequence[SchemaMigration], applied: Sequence[Mapping[str, Any]],
 ) -> int:

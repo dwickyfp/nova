@@ -438,3 +438,116 @@ async fn orphan_sweep_deletes_only_unreferenced_files() {
     )
     .unwrap();
 }
+
+/// Two tables whose locations share a string prefix, as the catalog's
+/// default locations do for `x` and `x_twin`: sweeping `x` never lists,
+/// reports or deletes an object of `x_twin`, not even the twin's own
+/// orphan, and every file of the twin stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn orphan_sweep_stays_inside_its_own_table_location() {
+    let stack = CatalogStack::load();
+    let writer = catalog::connect(&stack.catalog_config(WRITER))
+        .await
+        .unwrap();
+    let ns = NamespaceIdent::new(WRITE_NS.into());
+    if !writer.namespace_exists(&ns).await.unwrap() {
+        writer
+            .create_namespace(&ns, Default::default())
+            .await
+            .unwrap();
+    }
+    let store = IntentStore::postgres(&stack.engine_db_config())
+        .await
+        .unwrap();
+    let pins = store.snapshot_pins().unwrap();
+    let coordinator = |principal: &str| {
+        let (config, profile) = (
+            stack.catalog_config(principal),
+            stack.vended_profile(principal, None),
+        );
+        let store = store.clone();
+        async move {
+            Coordinator {
+                port: Arc::new(RestCommitPort::connect(&config).await.unwrap()),
+                store,
+                profiles: StorageProfiles::new().with_profile(LAKE_WRITE, profile),
+                profile: LAKE_WRITE.into(),
+            }
+        }
+    };
+    let (c, m) = (coordinator(WRITER).await, coordinator(MAINTENANCE).await);
+
+    let name = format!("orphans_{}", uuid::Uuid::now_v7().simple());
+    let twin_name = format!("{name}_twin");
+    let ident = fresh_table(&writer, &name, FormatVersion::V3).await;
+    let twin_ident = fresh_table(&writer, &twin_name, FormatVersion::V3).await;
+    let (table, twin) = (
+        format!("{WRITE_NS}.{name}"),
+        format!("{WRITE_NS}.{twin_name}"),
+    );
+    append(&c, &table, 0..100).await;
+    let twin_snapshot = append(&c, &twin, 0..100).await;
+
+    let location_of = |t: &Table| t.metadata().location().trim_end_matches('/').to_string();
+    let here = location_of(&c.load(&ident).await.unwrap());
+    let there = location_of(&c.load(&twin_ident).await.unwrap());
+    assert!(
+        there.starts_with(&here) && !there.starts_with(&format!("{here}/")),
+        "the test needs locations that share a string prefix: {here} and {there}"
+    );
+
+    // An unreferenced data file in each table.
+    let mut orphans = vec![];
+    for (t, loc) in [(&table, &here), (&twin, &there)] {
+        let orphan = format!(
+            "{loc}/data/orphan-{}.parquet",
+            uuid::Uuid::now_v7().simple()
+        );
+        c.file_io(t, &orphan)
+            .await
+            .unwrap()
+            .new_output(&orphan)
+            .unwrap()
+            .write(b"not iceberg".to_vec().into())
+            .await
+            .unwrap();
+        orphans.push(orphan);
+    }
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let ours = referenced(&c.load(&ident).await.unwrap()).await;
+    let theirs = referenced(&c.load(&twin_ident).await.unwrap()).await;
+
+    let now = OrphanOptions {
+        grace: Duration::ZERO,
+        ..Default::default()
+    };
+    let r = remove_orphans(&m, &pins, &table, &now).await.unwrap();
+    // The listing holds this table's objects only: its files and its orphan.
+    assert_eq!(r.listed_files, ours.len() + 1, "{r:?}");
+    let twin_dir = format!("{there}/");
+    for seen in r
+        .candidates
+        .iter()
+        .chain(&r.deleted)
+        .chain(&r.outside_layout)
+        .chain(&r.failed)
+    {
+        assert!(
+            !seen.starts_with(&twin_dir),
+            "the sweep of {table} reached {seen}"
+        );
+    }
+    assert_eq!(r.deleted, vec![orphans[0].clone()], "{r:?}");
+    assert!(!exists(&m, &table, &orphans[0]).await);
+    assert!(exists(&m, &twin, &orphans[1]).await);
+    for f in &theirs {
+        assert!(exists(&m, &twin, f).await, "{f}");
+    }
+    let t = c.load(&twin_ident).await.unwrap();
+    assert_eq!(rows_at(&t, twin_snapshot).await, 100);
+
+    for i in [&ident, &twin_ident] {
+        writer.purge_table(i).await.ok();
+    }
+}
