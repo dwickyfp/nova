@@ -32,6 +32,7 @@ use datafusion::arrow::array::{Array, AsArray, BooleanArray, new_null_array};
 use datafusion::arrow::compute::{filter_record_batch, not};
 use datafusion::arrow::datatypes::Int64Type;
 use datafusion::arrow::record_batch::RecordBatch;
+use futures::{Stream, StreamExt, stream};
 use iceberg::metadata_columns::{
     RESERVED_COL_NAME_LAST_UPDATED_SEQUENCE_NUMBER, RESERVED_COL_NAME_POS,
 };
@@ -44,7 +45,7 @@ use crate::dv::{self, DvInput};
 use crate::files::{self, err};
 use crate::producer::{Change, LiveEntry, SpecFile, delete_key, live_files};
 use crate::row_level::{self, RowLevelMode, RowLevelOp};
-use crate::txn::{CommitReport, Coordinator, Txn};
+use crate::txn::{Begun, CommitReport, Coordinator, Txn};
 
 /// The error of a DELETE or UPDATE that matched no row (nothing committed).
 pub const NO_ROWS_MATCHED: &str = "no rows matched";
@@ -189,38 +190,125 @@ pub async fn insert_overwrite(
 ) -> Result<CommitReport> {
     let (mut txn, data, deletes) =
         begin(c, table, "insert-overwrite", RowLevelMode::CopyOnWrite).await?;
-    let mut change = base_change(&txn, Operation::Overwrite);
-    let events = overwrite_events(&txn, &data, &batches).await;
-    let events = or_abort(c, &mut txn, events).await?;
-    change.added_data = c.write_local(&txn, "overwrite", false, batches).await?;
+    overwrite(
+        c,
+        &mut txn,
+        data,
+        deletes,
+        stream::iter(batches.into_iter().map(Ok)),
+        None,
+    )
+    .await
+}
+
+fn refresh_key(target: &str, occurrence: uuid::Uuid) -> String {
+    format!("dynamic-refresh/{target}/{occurrence}")
+}
+
+/// Fences a late submitter if the lost run never registered a writer. An
+/// existing writer remains under the coordinator's usual recovery protocol.
+pub async fn reconcile_refresh(
+    c: &Coordinator,
+    table: &str,
+    target: &str,
+    occurrence: uuid::Uuid,
+) -> Result<CommitReport> {
+    let key = refresh_key(target, occurrence);
+    match c.begin_idempotent(table, "dynamic-refresh", &key).await? {
+        Begun::Existing(intent) => Ok(crate::txn::report(&intent, 0)),
+        Begun::New(mut unstarted) => {
+            c.abort(
+                &mut unstarted,
+                "refresh lease expired before writer registration",
+            )
+            .await?;
+            Ok(crate::txn::report(&unstarted.intent, 0))
+        }
+    }
+}
+
+/// Publishes one durable refresh occurrence. Submitting the same occurrence
+/// again observes its original writer intent and never starts a second write.
+pub async fn refresh_overwrite(
+    c: &Coordinator,
+    table: &str,
+    base: crate::producer::RefreshBase,
+    occurrence: uuid::Uuid,
+    batches: impl Stream<Item = Result<RecordBatch>> + Send,
+) -> Result<CommitReport> {
+    let key = refresh_key(&base.table_uuid, occurrence);
+    let mut txn = match c.begin_idempotent(table, "dynamic-refresh", &key).await? {
+        Begun::New(txn) => txn,
+        Begun::Existing(intent) => return Ok(crate::txn::report(&intent, 0)),
+    };
+    if txn.base.metadata().uuid().to_string() != base.table_uuid
+        || txn.intent.base_schema_id != base.schema_id
+        || txn.intent.base_snapshot_id != base.snapshot_id
+    {
+        c.abort(&mut txn, "the refresh target changed before publication")
+            .await?;
+        return Err(err("the refresh target changed before publication"));
+    }
+    let live = live_files(&txn.base).await;
+    let live = or_abort(c, &mut txn, live).await?;
+    let supported = row_level::check(
+        txn.base.metadata(),
+        RowLevelMode::CopyOnWrite,
+        &live.deletes,
+    );
+    or_abort(c, &mut txn, supported).await?;
+    overwrite(c, &mut txn, live.data, live.deletes, batches, Some(base)).await
+}
+
+async fn overwrite(
+    c: &Coordinator,
+    txn: &mut Txn,
+    data: Vec<LiveEntry>,
+    deletes: Vec<LiveEntry>,
+    batches: impl Stream<Item = Result<RecordBatch>> + Send,
+    refresh_base: Option<crate::producer::RefreshBase>,
+) -> Result<CommitReport> {
+    let mut change = base_change(txn, Operation::Overwrite);
+    change.refresh_base = refresh_base;
+    let written = async {
+        let mut events = ChangeSet::for_table(txn.base.metadata())?;
+        if let Some(events) = &mut events {
+            for entry in &data {
+                for batch in files::read_live_rows(&txn.base, entry.file.file_path()).await? {
+                    events.deleted(&batch, false)?;
+                    events.flush_if_full(c, txn).await?;
+                }
+            }
+        }
+        let mut writer = c.local_writer(txn, "overwrite", false).await?;
+        let spec_id = writer.spec_id();
+        futures::pin_mut!(batches);
+        while let Some(batch) = batches.next().await {
+            let batch = batch?;
+            writer.write(&batch).await?;
+            if let Some(events) = &mut events {
+                events.inserted(&batch, false)?;
+                events.flush_if_full(c, txn).await?;
+            }
+        }
+        let files = writer
+            .close()
+            .await?
+            .into_iter()
+            .map(|file| SpecFile { file, spec_id })
+            .collect();
+        Ok((files, events))
+    }
+    .await;
+    let (files, events) = or_abort(c, txn, written).await?;
+    change.added_data = files;
     change.removed_data = data
         .iter()
         .map(|e| e.file.file_path().to_string())
         .collect();
     change.removed_deletes = deletes.iter().map(|e| delete_key(&e.file)).collect();
-    publish(c, &mut txn, events, &mut change).await?;
-    c.commit(&mut txn, change).await
-}
-
-/// A tracked table's INSERT OVERWRITE: every live row is deleted, every new
-/// row inserted.
-async fn overwrite_events(
-    txn: &Txn,
-    data: &[LiveEntry],
-    batches: &[RecordBatch],
-) -> Result<Option<ChangeSet>> {
-    let Some(mut events) = ChangeSet::for_table(txn.base.metadata())? else {
-        return Ok(None);
-    };
-    for entry in data {
-        for b in files::read_live_rows(&txn.base, entry.file.file_path()).await? {
-            events.deleted(&b, false)?;
-        }
-    }
-    for b in batches {
-        events.inserted(b, false)?;
-    }
-    Ok(Some(events))
+    publish(c, txn, events, &mut change).await?;
+    c.commit(txn, change).await
 }
 
 /// Writes a tracked table's change record into `change`; aborts on failure.
