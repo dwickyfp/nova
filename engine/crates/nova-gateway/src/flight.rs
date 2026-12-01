@@ -916,7 +916,9 @@ impl FlightSqlService for FlightSqlGateway {
         let connection = crate::connection::Connection::from_request(&request);
         let kept = session
             .take_for(&handle, connection.map(|c| c.id()))
-            .ok_or_else(|| Status::not_found("no result available for this ticket"))?;
+            .ok_or_else(|| {
+                Status::not_found("the result was already read, or belongs to another session")
+            })?;
         let rows = kept
             .rows
             .map_err(|e| FlightError::Tonic(Box::new(status(&e))));
