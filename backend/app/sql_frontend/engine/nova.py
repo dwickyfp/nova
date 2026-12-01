@@ -195,7 +195,7 @@ class NovaSession:
     not replayed, because its outcome is unknown.
     """
 
-    __slots__ = ("_database", "_gateway", "_principal", "_reopen", "_role")
+    __slots__ = ("_caller", "_database", "_gateway", "_principal", "_reopen", "_role")
 
     #: Tells a port session from a raw driver connection (see ``starrocks.py``).
     is_engine_session = True
@@ -212,6 +212,7 @@ class NovaSession:
         self._role = fold_role(role)
         self._gateway = gateway
         self._reopen = reopen
+        self._caller: SecurityContext | None = None
         self._database: str | None = None
 
     @property
@@ -442,15 +443,15 @@ class NovaCatalogProvider:
         return self._context.database, self._context.schema, name.table
 
     async def _listed(self, name: TableName) -> GatewayTable | None:
-        return await self._exact_table(*self._parts(name))
+        async with self._engine.connect_as_caller(self._context.username, "") as session:
+            return await self._exact_table(session, *self._parts(name))
 
     async def _exact_table(
-        self, database: str | None, schema: str | None, table: str
+        self, session: NovaSession, database: str | None, schema: str | None, table: str
     ) -> GatewayTable | None:
         from app.sql_frontend.errors import BindingError
 
-        async with self._engine.connect_as_caller(self._context.username, "") as session:
-            listed = await session._tables(database, schema, table)
+        listed = await session._tables(database, schema, table)
         # Patterns match ``_`` and ``%`` too; only the exact name counts.
         matches = [
             item for item in listed
@@ -473,7 +474,8 @@ class NovaCatalogProvider:
         # Dataset requests name a database and schema explicitly, unlike parser names.
         if name.catalog != "default_catalog" or not name.database:
             raise SemanticError("Source identity is unavailable")
-        listed = await self._exact_table(name.database, name.schema, name.table)
+        async with self._engine.catalog_session(self._context) as session:
+            listed = await self._exact_table(session, name.database, name.schema, name.table)
         if listed is None or listed.table_type != "TABLE":
             raise SemanticError("Source is unavailable")
         metadata = listed.columns.metadata or {}
@@ -532,7 +534,7 @@ class NovaEngine:
         self._system = system
 
     def _open(self, identity: SecurityContext) -> NovaSession:
-        return open_nova_session(
+        opened = open_nova_session(
             self._client,
             self._key,
             principal=identity.principal,
@@ -540,6 +542,8 @@ class NovaEngine:
             security_context_version=identity.security_context_version,
             session=identity.session_id or uuid.uuid4().hex,
         )
+        opened._caller = identity
+        return opened
 
     @asynccontextmanager
     async def _caller(
@@ -608,6 +612,23 @@ class NovaEngine:
         del password
         return NovaCatalogProvider(self, context)
 
+    @asynccontextmanager
+    async def catalog_session(self, context: ExecutionContext) -> AsyncIterator[NovaSession]:
+        held = context.connection
+        if isinstance(held, NovaSession):
+            from app.core.metadata_scope import acting_actor
+
+            caller = held._caller
+            if (caller is None or caller != acting_actor()
+                    or caller.principal != context.username or caller.active_role != context.role
+                    or caller.session_id != context.session_id
+                    or caller.security_context_version != context.security_context_version):
+                raise StarRocksError("The held catalog session does not match the caller")
+            yield held
+            return
+        async with self.connect_as_caller(context.username, "") as session:
+            yield session
+
     async def describe_table_projection(
         self, table: BoundTable, columns: tuple[str, ...], context: ExecutionContext
     ) -> tuple[BoundColumn, ...]:
@@ -624,9 +645,14 @@ class NovaEngine:
         relation = ".".join(map(quoted, (name.database, name.schema, name.table)))
         projection = ", ".join(map(quoted, columns))
         sql = f"SELECT {projection} FROM {relation} LIMIT 0"
-        async with self.connect_as_caller(context.username, "") as session:
+        async with self.catalog_session(context) as session:
             schema = await session.describe(sql)
-        return _bound_columns(schema)
+        projected = _bound_columns(schema)
+        expected = {col.name: (col.data_type, col.nullable) for col in table.columns}
+        if (tuple(c.name for c in projected) != columns
+                or any((c.data_type, c.nullable) != expected[c.name] for c in projected)):
+            raise SemanticError("Source projection changed during inspection")
+        return projected
 
     def output_schema(self, result: QueryResult) -> tuple[BoundColumn, ...]:
         from app.sql_frontend.binding.models import BoundColumn

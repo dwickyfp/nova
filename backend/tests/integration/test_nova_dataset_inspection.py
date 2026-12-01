@@ -143,7 +143,7 @@ async def test_endpoint_returns_the_callers_masked_schema(warehouse, api):
     assert [(c["name"], c["physical_type"], c["nullable"]) for c in response["fields"]] == [
         ("salary", "INT", True), ("id", "BIGINT", False),
     ]
-    assert set(engine.opened) == {("alice", "analyst", 3)}
+    assert engine.opened == [("alice", "analyst", 3)]
     owner = await inspect(schema, "owner")
     assert owner.status_code == 200, owner.text
     assert owner.json()["fields"][0]["nullable"] is False
