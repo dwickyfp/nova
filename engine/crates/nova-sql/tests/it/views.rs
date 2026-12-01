@@ -44,6 +44,7 @@ impl PolicyProvider for Grants {
             ("analyst", true) => Ok(TablePolicy {
                 row_filter: Some(col("dept").eq(lit("eng"))),
                 column_masks: vec![("salary".into(), lit(ScalarValue::Null))],
+                bound: vec![],
             }),
             ("analyst", false) | ("nosource", false) => Ok(TablePolicy::default()),
             ("noview", true) => Ok(TablePolicy::default()),
@@ -51,6 +52,7 @@ impl PolicyProvider for Grants {
             ("masked", false) => Ok(TablePolicy {
                 row_filter: None,
                 column_masks: vec![("name".into(), lit("***"))],
+                bound: vec![],
             }),
             _ => denied(),
         }
