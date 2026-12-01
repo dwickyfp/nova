@@ -18,6 +18,19 @@ pub struct DynamicDefinition {
 }
 
 impl NovaSession {
+    /// Declares refresh columns after Nova applies its type rules, including integer SUM widening.
+    pub fn dynamic_output_fields(
+        &self,
+        plan: &datafusion::logical_expr::LogicalPlan,
+    ) -> Result<arrow::datatypes::Fields> {
+        let state = self.context().state();
+        let analyzed = state
+            .analyzer()
+            .execute_and_check(plan.clone(), state.config_options(), |_, _| {})
+            .map_err(super::engine_error)?;
+        Ok(analyzed.schema().fields().clone())
+    }
+
     pub async fn authorize_refresh_owner(&self, target: &TableReference) -> Result<()> {
         self.refresh_context()?;
         self.authorize(
@@ -94,7 +107,7 @@ impl NovaSession {
         let plan = self
             .plan(&crate::NovaParser::new().parse_one(&query)?)
             .await?;
-        let fields = plan.schema().fields();
+        let fields = self.dynamic_output_fields(&plan)?;
         if !spec.columns.is_empty() && spec.columns.len() != fields.len() {
             return Err(NovaError::new(
                 ErrorCode::TypeMismatch,

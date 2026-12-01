@@ -367,12 +367,13 @@ impl IcebergDdl {
             iceberg::arrow::schema_to_arrow_schema(table.metadata().current_schema())
                 .map_err(|_| unverifiable())?,
         );
-        if output.fields().len() != prepared.plan.schema().fields().len()
+        let fields = session.dynamic_output_fields(&prepared.plan)?;
+        if output.fields().len() != fields.len()
             || columns.as_array().map(Vec::len) != Some(output.fields().len())
             || output
                 .fields()
                 .iter()
-                .zip(prepared.plan.schema().fields())
+                .zip(&fields)
                 .any(|(target, value)| target.data_type() != value.data_type())
         {
             return Err(NovaError::new(

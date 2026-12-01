@@ -3046,84 +3046,22 @@ mod iceberg_stack {
                         .unwrap();
                 tokio::spawn(connection);
                 let status="SELECT d.lifecycle,d.visible_snapshot,r.state,r.error_code,r.target_uuid IS NOT NULL,
-                           w.state,w.body->'history'->>-1,jsonb_array_length(w.body->'attempts')
+                           w.state,jsonb_array_length(w.body->'attempts')
                     FROM nova_engine.engine_objects o JOIN nova_engine.engine_dynamic_tables d USING(object_id)
                     LEFT JOIN nova_engine.engine_dynamic_refreshes r USING(object_id)
                     LEFT JOIN nova_engine.write_intents w ON w.txn_id=r.write_txn_id
                     WHERE o.database_name||'.'||o.schema_name||'.'||o.object_name=$1 AND o.dropped_at IS NULL
                     ORDER BY r.created_at DESC LIMIT 1";
                 let last = db.query_one(status, &[&target]).await.unwrap();
-                // Intent notes may contain private storage paths. Emit only known categories.
-                let note = last
-                    .get::<_, Option<&str>>(6)
-                    .unwrap_or_default()
-                    .to_lowercase();
-                let categories: Vec<_> = [
-                    "statement failed",
-                    "storage",
-                    "not found",
-                    "access denied",
-                    "permission",
-                    "credential",
-                    "catalog",
-                    "object store",
-                    "s3",
-                    "parquet",
-                    "unsupported",
-                    "data invalid",
-                    "datainvalid",
-                    "schema",
-                    "request",
-                    "expired before writer registration",
-                    "source stream failed",
-                    "result batch",
-                    "policy changed",
-                    "write conflict",
-                    "unexpected",
-                    "validation",
-                    "commit",
-                    "assert",
-                    "not authorized",
-                    "invalid",
-                    "column",
-                    "file set fixed",
-                    "accessdenied",
-                    "forbidden",
-                    "400",
-                    "403",
-                    "404",
-                    "409",
-                    "500",
-                    "502",
-                    "503",
-                    "property",
-                    "location",
-                    "metadata",
-                    "bad request",
-                    "null",
-                    "version",
-                    "evolved",
-                    "failed to set",
-                    "read-only",
-                    "field id",
-                    "sequence",
-                    "snapshot",
-                    "manifest",
-                    "append",
-                    "format",
-                ]
-                .into_iter()
-                .filter(|key| note.contains(key))
-                .collect();
                 let lifecycle = last.get::<_, &str>(0);
                 let snapshot = last.get::<_, Option<i64>>(1);
                 let run = last.get::<_, Option<&str>>(2);
                 let error = last.get::<_, Option<&str>>(3);
                 let prepared = last.get::<_, bool>(4);
                 let writer = last.get::<_, Option<&str>>(5);
-                let attempts = last.get::<_, Option<i32>>(7);
+                let attempts = last.get::<_, Option<i32>>(6);
                 panic!(
-                    "expected {total}, read {rows:?}; table={lifecycle} snapshot={snapshot:?} run={run:?} error={error:?} prepared={prepared} writer={writer:?} attempts={attempts:?} reason={categories:?}"
+                    "expected {total}, read {rows:?}; table={lifecycle} snapshot={snapshot:?} run={run:?} error={error:?} prepared={prepared} writer={writer:?} attempts={attempts:?}"
                 );
             }
             tokio::time::sleep(std::time::Duration::from_millis(150)).await;
@@ -3187,6 +3125,16 @@ mod iceberg_stack {
             .await
             .expect("scheduled refresh exceeded TARGET_LAG");
         }
+        query(
+            owner,
+            &format!("INSERT INTO {source} VALUES (9223372036854775807)"),
+        )
+        .await
+        .unwrap();
+        query(owner, &format!("ALTER DYNAMIC TABLE {target} REFRESH"))
+            .await
+            .unwrap();
+        visible(owner, &read, "9223372036854775851").await;
         query(owner, &format!("DROP DYNAMIC TABLE {target}"))
             .await
             .unwrap();
