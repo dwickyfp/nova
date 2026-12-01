@@ -12,15 +12,16 @@ impl Relay {
     fn new(uri: &str, directory: &Path) -> Self {
         let script =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/binary/merge_catalog_fault.py");
-        let mut child = Gateway(
-            Command::new("python3")
+        let mut child = Gateway {
+            child: Command::new("python3")
                 .arg(script)
                 .arg(uri)
                 .arg(directory)
                 .stdout(Stdio::piped())
                 .spawn()
                 .unwrap(),
-        );
+            stderr: None,
+        };
         let mut address = String::new();
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut address)
