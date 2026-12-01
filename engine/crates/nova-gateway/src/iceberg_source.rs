@@ -52,8 +52,10 @@ use async_trait::async_trait;
 use datafusion::catalog::{CatalogProvider, SchemaProvider, Session, TableProvider};
 use datafusion::common::TableReference;
 use datafusion::error::{DataFusionError, Result};
+use datafusion::execution::SendableRecordBatchStream;
 use datafusion::logical_expr::{Expr, TableProviderFilterPushDown, TableType};
 use datafusion::physical_plan::ExecutionPlan;
+use futures::StreamExt;
 use iceberg::spec::{
     ListType, MapType, NestedField, NestedFieldRef, PartitionSpec, PrimitiveType, Schema,
     StructType, Transform, Type,
@@ -76,6 +78,7 @@ use nova_sql::plan::ddl::{
     Created, NewColumn, NewSchema, NewTable, ObjectInfo, Partition, PropertyChanges, RecordKind,
     TableChange, TableDdl,
 };
+use nova_sql::plan::dml::{InsertColumn, TableWrite};
 use nova_sql::plan::engine_error;
 use nova_sql::plan::maintenance::{
     HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy, TableMaintenance,
@@ -2602,5 +2605,189 @@ impl IcebergSource {
             );
         }
         Ok(out)
+    }
+}
+
+/// Rows an `INSERT` buffers before it writes them as data files.
+const INSERT_BUFFER_BYTES: usize = 64 << 20;
+
+/// A failed write: a commit whose outcome is unknown says so; a conflict
+/// the coordinator could not resolve is retryable; anything else is the
+/// store being unavailable. Never quotes paths or store details.
+fn write_failed(e: &iceberg::Error) -> NovaError {
+    let text = e.to_string();
+    if text.contains(nova_iceberg_write::scheduler::RETRYABLE) || text.contains("conflict") {
+        return NovaError::new(
+            ErrorCode::CatalogConflict,
+            "another commit changed the table while the statement wrote it",
+        )
+        .with_hint("run the statement again");
+    }
+    unavailable("write the table")
+}
+
+#[async_trait]
+impl TableWrite for IcebergDdl {
+    async fn insert_target(&self, table: &TableReference) -> NovaResult<Option<Vec<InsertColumn>>> {
+        let (writer, ident) = self.writer(table).map_err(|e| {
+            if e.code == ErrorCode::FeatureUnsupported {
+                NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    format!("the database of {table} does not take writes"),
+                )
+            } else {
+                e
+            }
+        })?;
+        match record(writer, table, &ident).await {
+            Ok(_) => {}
+            Err(e) if e.code == ErrorCode::ObjectNotFound => return Ok(None),
+            // A view or stream holds the name.
+            Err(e) if e.code == ErrorCode::ObjectExists => {
+                return Err(NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    format!("{table} is not a table; INSERT writes tables only"),
+                ));
+            }
+            Err(e) => return Err(e),
+        }
+        let loaded = writer
+            .coordinator
+            .load(&ident)
+            .await
+            .map_err(|_| unavailable("load the table"))?;
+        let schema = loaded.metadata().current_schema();
+        let arrow = iceberg::arrow::schema_to_arrow_schema(schema)
+            .map_err(|_| unavailable("read the table's columns"))?;
+        Ok(Some(
+            schema
+                .as_struct()
+                .fields()
+                .iter()
+                .zip(arrow.fields())
+                .map(|(f, a)| InsertColumn {
+                    name: f.name.clone(),
+                    data_type: a.data_type().clone(),
+                    nullable: !f.required,
+                    has_default: f.write_default.is_some(),
+                })
+                .collect(),
+        ))
+    }
+
+    async fn insert(
+        &self,
+        table: &TableReference,
+        overwrite: bool,
+        mut rows: SendableRecordBatchStream,
+    ) -> NovaResult<u64> {
+        let (writer, ident) = self.writer(table)?;
+        let c = &writer.coordinator;
+        let name = format!("{}.{}", ident.namespace().join("."), ident.name());
+        if overwrite {
+            // The overwrite replaces every live file in one commit; its new
+            // rows are written together.
+            let mut batches = vec![];
+            let mut count = 0u64;
+            while let Some(b) = rows.next().await {
+                let b = b.map_err(engine_error)?;
+                count += b.num_rows() as u64;
+                batches.push(b);
+            }
+            let report = nova_iceberg_write::actions::insert_overwrite(c, &name, batches)
+                .await
+                .map_err(|e| write_failed(&e))?;
+            return committed(table, report).map(|()| count);
+        }
+        let mut txn = c
+            .begin(&name, "append")
+            .await
+            .map_err(|e| write_failed(&e))?;
+        let mut files = vec![];
+        let mut buffered = vec![];
+        let (mut bytes, mut count, mut part) = (0usize, 0u64, 0usize);
+        loop {
+            let next = rows.next().await;
+            let flush = match &next {
+                Some(Ok(_)) => bytes >= INSERT_BUFFER_BYTES,
+                _ => true,
+            };
+            if flush && !buffered.is_empty() {
+                let written = c
+                    .write_local(
+                        &txn,
+                        &format!("insert{part}"),
+                        false,
+                        std::mem::take(&mut buffered),
+                    )
+                    .await;
+                match written {
+                    Ok(f) => files.extend(f),
+                    Err(e) => {
+                        let _ = c
+                            .abort(&mut txn, "the INSERT could not write its rows")
+                            .await;
+                        return Err(write_failed(&e));
+                    }
+                }
+                part += 1;
+                bytes = 0;
+            }
+            match next {
+                Some(Ok(b)) => {
+                    if b.num_rows() > 0 {
+                        count += b.num_rows() as u64;
+                        bytes += b.get_array_memory_size();
+                        buffered.push(b);
+                    }
+                }
+                Some(Err(e)) => {
+                    // The statement failed while its rows streamed: nothing
+                    // is committed.
+                    let _ = c
+                        .abort(&mut txn, "the INSERT failed before its commit")
+                        .await;
+                    return Err(engine_error(e));
+                }
+                None => break,
+            }
+        }
+        if count == 0 {
+            // Nothing to add: no snapshot.
+            let _ = c.abort(&mut txn, "the INSERT added no rows").await;
+            return Ok(0);
+        }
+        let report = c
+            .commit(
+                &mut txn,
+                nova_iceberg_write::producer::Change {
+                    added_data: files,
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(|e| write_failed(&e))?;
+        committed(table, report).map(|()| count)
+    }
+}
+
+/// Whether a commit report shows the write on the table.
+fn committed(
+    table: &TableReference,
+    report: nova_iceberg_write::txn::CommitReport,
+) -> NovaResult<()> {
+    use nova_iceberg_write::intent::TxnState;
+    match report.state {
+        TxnState::Done | TxnState::Committed => Ok(()),
+        TxnState::Unknown | TxnState::Committing => Err(NovaError::new(
+            ErrorCode::CommitOutcomeUnknown,
+            format!("whether the write to {table} committed is not known yet"),
+        )
+        .with_hint("check the table before running the statement again")),
+        TxnState::Aborted | TxnState::Open => Err(NovaError::new(
+            ErrorCode::CatalogConflict,
+            format!("the write to {table} did not commit"),
+        )
+        .with_hint("run the statement again")),
     }
 }

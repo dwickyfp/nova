@@ -664,8 +664,7 @@ impl FlightSqlService for FlightSqlGateway {
             result.as_ref().err(),
         );
         let batches = result.map_err(|e| status(&e))?;
-        // Statements without rows report no count; DML is not served yet.
-        Ok(batches.iter().map(|b| b.num_rows() as i64).sum())
+        Ok(update_count(&batches))
     }
 
     async fn get_flight_info_catalogs(
@@ -823,4 +822,23 @@ fn listing_stream(
         .build(stream::iter([Ok(batch)]))
         .map_err(Status::from);
     Ok(Response::new(Box::pin(stream)))
+}
+
+/// The update count of a statement run through `DoPut`: the affected-row
+/// count a DML result names in its metadata, else the number of rows.
+fn update_count(batches: &[RecordBatch]) -> i64 {
+    use arrow::array::{Array, Int64Array};
+    let counted = batches.first().and_then(|b| {
+        let column = b
+            .schema()
+            .metadata()
+            .get(nova_sql::plan::dml::ROWS_AFFECTED)?
+            .clone();
+        let a = b
+            .column_by_name(&column)?
+            .as_any()
+            .downcast_ref::<Int64Array>()?;
+        (a.len() == 1).then(|| a.value(0))
+    });
+    counted.unwrap_or_else(|| batches.iter().map(|b| b.num_rows() as i64).sum())
 }

@@ -8,6 +8,7 @@ mod corpus;
 mod ddl;
 mod discovery;
 mod distributed;
+mod dml;
 mod errors;
 mod frontend;
 mod listing;

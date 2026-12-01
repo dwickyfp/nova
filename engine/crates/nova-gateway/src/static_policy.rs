@@ -333,6 +333,8 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                     "create" => Privilege::Create,
                     "alter" => Privilege::Alter,
                     "drop" => Privilege::Drop,
+                    "insert" => Privilege::Insert,
+                    "delete" => Privilege::Delete,
                     _ => Privilege::Ownership,
                 };
                 (privilege, p.on.clone())
@@ -522,6 +524,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         session.set_time_travel(Arc::new(IcebergHistory));
         if let Some(ddl) = &ddl {
             session.set_table_ddl(ddl.clone());
+            session.set_table_write(ddl.clone());
         }
         if let Some(m) = &maintenance {
             session.set_table_maintenance(m.clone());

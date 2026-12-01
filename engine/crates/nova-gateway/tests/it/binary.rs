@@ -88,22 +88,50 @@ fn config(dir: &Path, listen: &str, row_filter: &str) -> PathBuf {
     path
 }
 
+/// A started gateway. Dropping it kills and reaps the process, so a test
+/// that fails part-way never leaves a gateway holding the stack's locks.
+struct Gateway(Child);
+
+impl std::ops::Deref for Gateway {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Gateway {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+impl Drop for Gateway {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            self.0.kill().ok();
+        }
+        self.0.wait().ok();
+    }
+}
+
 /// Starts the binary; returns it and the address it listens on.
-fn start(config: &Path) -> (Child, String) {
+fn start(config: &Path) -> (Gateway, String) {
     let (child, address, _) = start_lines(config);
     (child, address)
 }
 
 /// Starts the binary; returns it, the address it listens on and the lines
 /// it printed before that one.
-fn start_lines(config: &Path) -> (Child, String, Vec<String>) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_nova-gateway"))
-        .arg("--config")
-        .arg(config)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+fn start_lines(config: &Path) -> (Gateway, String, Vec<String>) {
+    let mut child = Gateway(
+        Command::new(env!("CARGO_BIN_EXE_nova-gateway"))
+            .arg("--config")
+            .arg(config)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let mut before = vec![];
     loop {
@@ -2522,6 +2550,253 @@ mod iceberg_stack {
             "NOVA_OBJECT_NOT_FOUND"
         );
         assert_eq!(query(&mut cy, &like).await, Ok(vec![]));
+
+        child.kill().ok();
+        child.wait().ok();
+        let mut logs = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut logs).unwrap();
+        for (key, value) in stack.secrets() {
+            assert!(!logs.contains(&value), "the gateway's output carries {key}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+    /// `INSERT` through the gateway (grammar/dml.md §1): the engine half of
+    /// NSQL-DML-001, NSQL-DML-003 and NSQL-DML-004. `cy` (builder) may insert
+    /// into and delete from `dst`; `alice` (analyst) may too, but reads `src`
+    /// and `dst` through a row filter; `bob` (reader) only reads `dst`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn insert_commits_one_snapshot_under_the_write_privileges() {
+        let stack = CatalogStack::load();
+        let writer = catalog::connect(&stack.catalog_config(WRITER))
+            .await
+            .unwrap();
+        let c = Coordinator {
+            port: Arc::new(
+                RestCommitPort::connect(&stack.catalog_config(WRITER))
+                    .await
+                    .unwrap(),
+            ),
+            store: IntentStore::postgres(&stack.engine_db_config())
+                .await
+                .unwrap(),
+            profiles: StorageProfiles::new()
+                .with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None)),
+            profile: LAKE_WRITE.into(),
+        };
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let base = format!("insert_{}", uuid::Uuid::now_v7().simple());
+        let src_name = format!("{base}_src");
+        let dst_name = format!("{base}_dst");
+        fresh_table(&writer, &src_name, FormatVersion::V3).await;
+        let dst_ident = fresh_table(&writer, &dst_name, FormatVersion::V3).await;
+        // Ids 0..8; north are 0 and 4.
+        append(&c, &format!("{WRITE_NS}.{src_name}"), 0..8).await;
+        let (src, dst) = (
+            format!("lake.{WRITE_NS}.{src_name}"),
+            format!("lake.{WRITE_NS}.{dst_name}"),
+        );
+        let feed = format!("{dst}_feed");
+
+        let dir = dir();
+        let read = stack.catalog_config(PLANNER);
+        let write = stack.catalog_config(WRITER);
+        let upkeep = stack.catalog_config(MAINTENANCE);
+        let north = |t: &str| serde_json::json!({"table": t, "row_filter": "region = 'north'", "masks": {"qty": "NULL"}});
+        let text = serde_json::json!({
+            "listen": "127.0.0.1:0",
+            "databases": [{"name": "lake", "iceberg": {
+                "uri": read.uri, "warehouse": read.warehouse,
+                "credential": read.credential, "scope": read.scope,
+                "lake_root": stack.lake_root(),
+                "storage": {"s3.region": "us-east-1", "s3.path-style-access": "true"},
+                "ddl_credential": write.credential,
+                "maintenance_credential": upkeep.credential,
+                "engine_db": stack.engine_db_config()}}],
+            "users": [
+                {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
+                 "default_role": "analyst", "roles": ["analyst"]},
+                {"name": "bob", "salt": "0c0d", "password_sha256": password_hash("0c0d", "bob-pw"),
+                 "default_role": "reader", "roles": ["reader"]},
+                {"name": "cy", "salt": "0e0f", "password_sha256": password_hash("0e0f", "cy-pw"),
+                 "default_role": "builder", "roles": ["builder"]}
+            ],
+            "roles": [
+                {"name": "analyst", "grants": [north(&src), north(&dst)],
+                 "privileges": [{"privilege": "insert", "on": dst},
+                                {"privilege": "delete", "on": dst}]},
+                {"name": "reader", "grants": [{"table": dst}]},
+                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}],
+                 "privileges": [{"privilege": "insert", "on": dst},
+                                {"privilege": "delete", "on": dst},
+                                {"privilege": "create", "on": format!("lake.{WRITE_NS}")},
+                                {"privilege": "ownership", "on": dst},
+                                {"privilege": "ownership", "on": feed}]}
+            ]
+        });
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, text.to_string()).unwrap();
+        let (mut child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut cy = FlightSqlServiceClient::new(channel.clone());
+        cy.handshake("cy", "cy-pw").await.unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let mut bob = FlightSqlServiceClient::new(channel.clone());
+        bob.handshake("bob", "bob-pw").await.unwrap();
+        let snapshots = || async {
+            writer
+                .load_table(&dst_ident)
+                .await
+                .unwrap()
+                .metadata()
+                .snapshots()
+                .count()
+        };
+        let all = format!("select id, region, qty from {dst} order by id");
+
+        // DML-001: VALUES and SELECT each commit one snapshot.
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("insert into {dst} values (1, 'north', 5), (2, 'south', null)")
+            )
+            .await,
+            Ok(vec!["2".into()])
+        );
+        assert_eq!(snapshots().await, 1);
+        assert_eq!(
+            query(&mut cy, &all).await,
+            Ok(vec!["1|north|5".into(), "2|south|NULL".into()])
+        );
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!(
+                    "insert into {dst} (id, region) select id + 100, region from {src} where id < 3"
+                )
+            )
+            .await,
+            Ok(vec!["3".into()])
+        );
+        assert_eq!(snapshots().await, 2);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select count(*), count(qty) from {dst} where id >= 100")
+            )
+            .await,
+            Ok(vec!["3|0".into()])
+        );
+        // The source is read under the writer's policy: alice copies only
+        // the north rows, with qty masked.
+        query(
+            &mut alice,
+            &format!("insert into {dst} select id + 200, region, qty from {src}"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id, qty from {dst} where id >= 200 order by id")
+            )
+            .await,
+            Ok(vec!["200|NULL".into(), "204|NULL".into()])
+        );
+        // A Flight SQL update reports the rows it added.
+        assert_eq!(
+            cy.execute_update(format!("insert into {dst} values (300, 'east', 1)"), None)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(snapshots().await, 4);
+
+        // Without INSERT nothing is written.
+        let denied = format!("insert into {dst} values (9, 'west', 9)");
+        assert_eq!(nova_code(&mut bob, &denied).await, "NOVA_PERMISSION_DENIED");
+        // DML-004: a NOT NULL column without a value fails before any data
+        // is written.
+        for bad in [
+            format!("insert into {dst} (region) values ('west')"),
+            format!("insert into {dst} values (null, 'west', 1)"),
+            format!(
+                "insert into {dst} select case when id = 5 then null else id end, region, qty from {src}"
+            ),
+        ] {
+            assert_eq!(
+                nova_code(&mut cy, &bad).await,
+                "NOVA_CONSTRAINT_VIOLATION",
+                "{bad}"
+            );
+        }
+        // A table without an INSERT grant is refused before it is looked
+        // up, so the refusal does not say whether it exists.
+        assert_eq!(
+            nova_code(
+                &mut cy,
+                &format!("insert into {dst}_nope values (1, 'a', 1)")
+            )
+            .await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        assert_eq!(snapshots().await, 4);
+
+        // An INSERT into a change-tracked table is a change: a stream on it
+        // returns the new rows.
+        query(&mut cy, &format!("create stream {feed} on table {dst}"))
+            .await
+            .unwrap();
+        query(
+            &mut cy,
+            &format!("insert into {dst} by name select 'north' as region, 400 as id"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id, region, qty, \"nova$action\" from {feed}")
+            )
+            .await,
+            Ok(vec!["400|north|NULL|INSERT".into()])
+        );
+
+        // DML-003: INSERT OVERWRITE replaces every row in one snapshot. A
+        // role that reads the table through a row filter may not: it would
+        // remove rows it cannot see.
+        let overwrite = format!("insert overwrite into {dst} values (9, 'west', 9)");
+        assert_eq!(
+            nova_code(&mut alice, &overwrite).await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        assert_eq!(query(&mut cy, &overwrite).await, Ok(vec!["1".into()]));
+        let t = writer.load_table(&dst_ident).await.unwrap();
+        assert_eq!(t.metadata().snapshots().count(), 6);
+        assert_eq!(
+            t.metadata()
+                .current_snapshot()
+                .unwrap()
+                .summary()
+                .operation
+                .as_str(),
+            "overwrite"
+        );
+        assert_eq!(query(&mut cy, &all).await, Ok(vec!["9|west|9".into()]));
+        query(&mut cy, &format!("drop stream {feed}"))
+            .await
+            .unwrap();
 
         child.kill().ok();
         child.wait().ok();

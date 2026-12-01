@@ -27,6 +27,27 @@ expr_or_default ::= expr | DEFAULT
 - Multi-table insert (`INSERT ALL`, `INSERT FIRST`) is `[P2]`: it needs a
   multi-table commit.
 
+What the engine serves today (`nova-sql` with `nova-gateway`):
+
+- `INSERT [OVERWRITE] INTO t [(columns) | BY NAME] VALUES ... | query` into
+  an Iceberg table, as one snapshot (`OVERWRITE` as one `overwrite`
+  snapshot). An `INSERT` that adds no rows commits nothing.
+- The role needs `INSERT` on the table, and `INSERT OVERWRITE` also needs
+  `DELETE`. The query is read under the inserting role's policy, so row
+  filters and masks apply to what it copies. `INSERT OVERWRITE` is refused
+  when the role reads the table through a row filter, because it would
+  remove rows the role cannot see.
+- Values are cast to the column types. A `NOT NULL` column with no value,
+  or a `NULL` in one, fails with `NOVA_CONSTRAINT_VIOLATION` and nothing
+  is committed. `DEFAULT` in `VALUES` writes `NULL`.
+- The result is one row, `rows_inserted`; a Flight SQL update returns the
+  same count. An `INSERT` into a change-tracked table is a change that its
+  streams return.
+- Not yet: columns with a `write-default` (refused with
+  `NOVA_FEATURE_UNSUPPORTED`), `INSERT` inside an explicit transaction, an
+  `INSERT` that consumes a stream (moves its offset), and `UPDATE`,
+  `DELETE` and `MERGE` statements.
+
 ## 2. UPDATE `[v1]`
 
 ```ebnf

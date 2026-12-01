@@ -259,7 +259,8 @@ pub struct RoleConfig {
 /// A DDL privilege: `create` on a catalog database (`database`, for
 /// CREATE SCHEMA) or on a schema (`database.schema`), `drop` or
 /// `ownership` on a schema or a table (`database.schema.table`), or
-/// `alter` on a table. Table
+/// `alter`, `insert` or `delete` on a table (`INSERT` needs `insert`, and
+/// `INSERT OVERWRITE` also `delete`). Table
 /// maintenance needs `alter`, and `ownership` when destructive; `OPERATE`
 /// is not grantable on a table.
 #[derive(Deserialize)]
@@ -477,10 +478,10 @@ impl GatewayConfig {
                     "drop" | "ownership" => {
                         (parts == 2 && in_database) || (parts == 3 && known_table(&p.on))
                     }
-                    "alter" => parts == 3 && known_table(&p.on),
+                    "alter" | "insert" | "delete" => parts == 3 && known_table(&p.on),
                     _ => {
                         return Err(format!(
-                            "role {}: privilege {} is not create, alter, drop or ownership",
+                            "role {}: privilege {} is not create, alter, drop, ownership, insert or delete",
                             r.name, p.privilege
                         ));
                     }
@@ -489,7 +490,7 @@ impl GatewayConfig {
                     return Err(format!(
                         "role {}: {} is held on a catalog database (create), on a \
                          schema of one (create, drop, ownership) or on a table (alter, \
-                         drop, ownership), not on {}",
+                         drop, ownership, insert, delete), not on {}",
                         r.name, p.privilege, p.on
                     ));
                 }
@@ -816,7 +817,7 @@ mod tests {
             // `OPERATE` is not grantable on a table (governance.md).
             (
                 maintained.replacen(r#""privilege": "alter""#, r#""privilege": "operate""#, 1),
-                "is not create, alter, drop or ownership",
+                "is not create, alter, drop, ownership, insert or delete",
             ),
         ] {
             let e = GatewayConfig::parse(&bad).err().unwrap();
