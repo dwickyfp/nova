@@ -26,7 +26,14 @@ impl IcebergSource {
             .filter(|o| o.kind == Kind::DynamicTable && o.id == id)
             .ok_or_else(unverifiable)?;
         let uuid = loaded.metadata().uuid().to_string();
-        let (snapshot, direct) = catalog.publication(&target.id, &uuid, None).await?;
+        let (snapshot, direct) = catalog
+            .publication(
+                &target.id,
+                &uuid,
+                None,
+                loaded.metadata().current_schema_id(),
+            )
+            .await?;
         let location = loaded.metadata_location().ok_or_else(unverifiable)?;
         let pinned = self
             .bind_at(
@@ -39,7 +46,10 @@ impl IcebergSource {
             )
             .await
             .map_err(|_| unverifiable())?;
-        if pinned.binding().table_uuid != uuid || pinned.binding().snapshot_id != snapshot {
+        if pinned.binding().table_uuid != uuid
+            || pinned.binding().snapshot_id != snapshot
+            || pinned.binding().schema_id != loaded.metadata().current_schema_id()
+        {
             return Err(unverifiable());
         }
         let mut sources = vec![];
@@ -83,6 +93,9 @@ impl IcebergSource {
             let metadata = current.metadata();
             if metadata.uuid().to_string() != stamp.table_uuid
                 || metadata.current_schema_id() != stamp.schema_id
+                || stamp
+                    .snapshot_id
+                    .is_some_and(|id| metadata.snapshot_by_id(id).is_none())
             {
                 return Err(unverifiable());
             }
@@ -92,7 +105,7 @@ impl IcebergSource {
                 {
                     let nested = stamp.snapshot_id.ok_or_else(unverifiable)?;
                     let (_, dependencies) = catalog
-                        .publication(&object.id, &stamp.table_uuid, Some(nested))
+                        .publication(&object.id, &stamp.table_uuid, Some(nested), stamp.schema_id)
                         .await?;
                     ancestors.insert(object.id.clone());
                     pending.push(Visit::Leave(object.id.clone()));
@@ -180,7 +193,7 @@ impl IcebergDdl {
         let (writer, ident) = self.writer(target)?;
         if let Some(existing) = writer.objects.get(&object_name(target)).await? {
             if if_absent && existing.kind == Kind::DynamicTable {
-                return Ok(());
+                return self.provision_dynamic(&existing).await;
             }
             return Err(NovaError::new(
                 ErrorCode::ObjectExists,
@@ -241,7 +254,7 @@ impl IcebergDdl {
             name.schema.clone(),
             name.name.clone(),
         ))?;
-        writer
+        let attached = writer
             .objects
             .provision_target(object, |template| async {
                 let template: TargetTemplate =
@@ -284,9 +297,11 @@ impl IcebergDdl {
                     .map_err(|_| unavailable("verify the reserved dynamic table"))?
             })
             .await?;
-        writer
-            .grant_on_create(&object.id, object.owner_role.as_deref())
-            .await;
+        if attached {
+            writer
+                .grant_on_create(&object.id, object.owner_role.as_deref())
+                .await;
+        }
         Ok(())
     }
 

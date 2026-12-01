@@ -758,8 +758,7 @@ impl NovaSession {
                 "a PIVOT values subquery returns one column",
             ));
         }
-        let (plan, _) = self.govern(plan)?;
-        let plan = self.in_session_zone(plan)?;
+        let (plan, access) = self.guard_materialized_plan(plan)?;
         let batches = self
             .ctx
             .execute_logical_plan(plan)
@@ -768,6 +767,9 @@ impl NovaSession {
             .collect()
             .await
             .map_err(engine_error)?;
+        if let Some(access) = access {
+            access.check()?;
+        }
         let mut seen = std::collections::HashSet::new();
         let mut values: Vec<ScalarValue> = vec![];
         for batch in &batches {

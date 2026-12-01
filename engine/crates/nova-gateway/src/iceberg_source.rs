@@ -1541,6 +1541,9 @@ impl TableDdl for IcebergDdl {
                             .await
                             .map_err(|_| unavailable("drop the verified dynamic table"))?;
                     }
+                    // A conflicting external table may already own a name the
+                    // reservation never attached. Only retire the reservation.
+                    Ok(_) if uuid.is_none() => {}
                     Ok(_) => return Err(crate::dynamic_refresh::unverifiable()),
                     Err(e)
                         if matches!(

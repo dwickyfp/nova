@@ -1458,6 +1458,25 @@ async fn check_refresh_publication(stack: CatalogStack, schema: String) {
     app.publish_refresh(&current, "write-1", 5).await.unwrap();
     app.publish_refresh(&current, "write-1", 5).await.unwrap();
     assert_eq!(app.change_counter().await.unwrap(), counter + 1);
+    let (visible, stamps) = app
+        .publication(&dt.id, &base.table_uuid, None, base.schema_id)
+        .await
+        .unwrap();
+    assert_eq!(visible, 5);
+    assert_eq!(
+        stamps,
+        prepared.sources.values().cloned().collect::<Vec<_>>()
+    );
+    assert!(
+        app.publication(&dt.id, &base.table_uuid, None, base.schema_id + 1)
+            .await
+            .is_err()
+    );
+    assert!(
+        app.publication(&dt.id, &base.table_uuid, Some(4), base.schema_id)
+            .await
+            .is_err()
+    );
     assert!(app.publish_refresh(&current, "write-2", 6).await.is_err());
     let next_id = app.request_refresh(&dt, None, "lag", "v2").await.unwrap();
     let next = app.claim_refresh("lake", 30).await.unwrap().unwrap();

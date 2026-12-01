@@ -204,19 +204,20 @@ impl ObjectCatalog {
         id: &str,
         target: &str,
         snapshot: Option<i64>,
+        schema_id: i32,
     ) -> Result<(i64, Vec<crate::dynamic_refresh::SourceSnapshot>)> {
         let sql=format!("SELECT r.published_snapshot,r.source_snapshots FROM {definitions} d JOIN {runs} r ON d.object_id=r.object_id
             JOIN {objects} o ON o.object_id=d.object_id
             WHERE d.object_id=$1::text::uuid AND d.target_uuid=$2::text::uuid AND o.dropped_at IS NULL AND d.lifecycle='active'
             AND r.definition_revision=o.revision AND r.target_uuid=d.target_uuid AND r.state='succeeded'
-            AND r.published_snapshot=COALESCE($3,d.visible_snapshot)
+            AND r.published_snapshot=COALESCE($3,d.visible_snapshot) AND r.target_schema_id=$4
             AND NOT EXISTS (SELECT 1 FROM {sources} dep WHERE dep.object_id=d.object_id AND NOT r.source_snapshots ? dep.source_id::text)
             AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(r.source_snapshots) k WHERE NOT EXISTS
             (SELECT 1 FROM {sources} dep WHERE dep.object_id=d.object_id AND dep.source_id::text=k))",
             definitions=self.dynamic_tables(),runs=self.refreshes(),objects=self.objects(),sources=format_args!("{}.engine_dynamic_sources",self.schema));
         let client = self.client.lock().await;
         let row = client
-            .query_opt(&sql, &[&id, &target, &snapshot])
+            .query_opt(&sql, &[&id, &target, &snapshot, &schema_id])
             .await
             .map_err(pg)?
             .ok_or_else(crate::dynamic_refresh::unverifiable)?;
@@ -254,7 +255,7 @@ impl ObjectCatalog {
 
     /// Serialize creation against competing gateways and DROP. A lost catalog
     /// response leaves the reservation for verification under the same marker.
-    pub async fn provision_target<F, Fut>(&self, object: &Object, verify: F) -> Result<()>
+    pub async fn provision_target<F, Fut>(&self, object: &Object, verify: F) -> Result<bool>
     where
         F: FnOnce(serde_json::Value) -> Fut,
         Fut: std::future::Future<Output = Result<String>>,
@@ -275,7 +276,8 @@ impl ObjectCatalog {
             .await
             .map_err(pg)?
             .ok_or_else(conflict)?;
-        if row.get::<_, Option<String>>(0).is_none() {
+        let provisioned = row.get::<_, Option<String>>(0).is_none();
+        if provisioned {
             let uuid = verify(row.get(1)).await?;
             let attach=format!("UPDATE {definitions} SET target_uuid=$2::text::uuid,
                 next_check_at=CASE WHEN target_lag_seconds IS NOT NULL THEN clock_timestamp()+GREATEST(1,LEAST(target_lag_seconds/2,60))*interval '1 second' END
@@ -291,7 +293,8 @@ impl ObjectCatalog {
                     .map_err(pg)?;
             }
         }
-        tx.commit().await.map_err(pg)
+        tx.commit().await.map_err(pg)?;
+        Ok(provisioned)
     }
 
     /// A retry of a request joins the outstanding occurrence. No replacement
