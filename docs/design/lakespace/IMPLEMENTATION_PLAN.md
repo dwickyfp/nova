@@ -523,3 +523,12 @@ Total: roughly 6–8 weeks of focused work. Stage 5 dominates.
 | D5 | Missing tokens: `chart-8/9` and the tone ramp, `code-function/type/attr`, search highlight. Also `chart/7` fails 3:1 as a data mark. Ask the designer, or map to the nearest token (listed in 2a)? | Map to the nearest token now and list each mapping for the designer. Restrict `chart/7` to "other" with a label |
 | D6 | Add lint gate A4 (no 600/700 weights, uppercase, tracking or sub-11px text) with a shrinking baseline? | Yes |
 | D7 | Dashboards pinned to the light theme in dark mode (§5a) changes Native Dataviz behaviour. Apply? | Yes, it is in the design rules |
+
+### 6a. Interim choices (2026-12-01)
+
+The coordinator stopped without answering and asked me to decide. Until the
+owner overrides them, D1–D7 take the recommendation in the table above.
+
+The stage gate is separate. The task makes each stage owner-gated, so stage 2
+(Foundation) does **not** start without the owner's approval. The branch stops
+at stage 1.
