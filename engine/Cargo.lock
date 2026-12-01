@@ -3563,6 +3563,7 @@ dependencies = [
  "nova-testkit",
  "opendal",
  "prost",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
