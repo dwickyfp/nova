@@ -179,6 +179,19 @@ fn nsql_qry_001_qualify_keeps_one_row_per_partition() {
     );
 }
 
+#[test]
+fn window_and_qualify_can_follow_the_select_list() {
+    assert_eq!(
+        rows("select row_number() over w window w as (order by 1) qualify row_number() over w = 1"),
+        ["1"]
+    );
+    assert_eq!(rows("select 42 qualify row_number() over () = 1"), ["42"]);
+    assert_eq!(
+        rows(r#"select "window"."qualify" from (select 7 "qualify") "window""#),
+        ["7"]
+    );
+}
+
 /// NSQL-QRY-002: `GROUP BY ALL` groups by every non-aggregate select item.
 #[test]
 fn nsql_qry_002_group_by_all() {
