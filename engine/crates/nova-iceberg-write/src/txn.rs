@@ -117,6 +117,8 @@ fn is_conflict(e: &Error) -> bool {
     e.to_string().contains(CONFLICT)
 }
 
+pub const EXPLICIT_APPEND: &str = "explicit-append";
+
 fn unresolved_target() -> Error {
     err(format!(
         "{OUTCOME_UNKNOWN}: the original write cannot be verified against the catalog"
@@ -389,7 +391,7 @@ impl Coordinator {
         self.commit_recorded(txn, change, None).await
     }
 
-    pub(crate) async fn commit_recorded(
+    pub async fn commit_recorded(
         &self,
         txn: &mut Txn,
         mut change: Change,
@@ -431,7 +433,7 @@ impl Coordinator {
         if let Some(observer) = &observer
             && let Err(e) = observer.record(self, &intent.txn_id).await
         {
-            self.abort_intent(intent, "MERGE receipt unavailable")
+            self.abort_intent(intent, "write receipt unavailable")
                 .await?;
             return Err(e);
         }
@@ -580,8 +582,27 @@ impl Coordinator {
         table_uuid: &str,
         txn_id: &str,
     ) -> Result<Option<CommitReport>> {
+        self.observe_recorded(table_uuid, txn_id, &["merge-mor", "merge-cow"])
+            .await
+    }
+
+    pub async fn observe_append(
+        &self,
+        table_uuid: &str,
+        txn_id: &str,
+    ) -> Result<Option<CommitReport>> {
+        self.observe_recorded(table_uuid, txn_id, &[EXPLICIT_APPEND])
+            .await
+    }
+
+    async fn observe_recorded(
+        &self,
+        table_uuid: &str,
+        txn_id: &str,
+        operations: &[&str],
+    ) -> Result<Option<CommitReport>> {
         let mut intent = self.store.get(txn_id).await?;
-        if !matches!(intent.operation.as_str(), "merge-mor" | "merge-cow") {
+        if !operations.contains(&intent.operation.as_str()) {
             return Ok(None);
         }
         restore_bound_identity(&mut intent)?;
@@ -597,7 +618,7 @@ impl Coordinator {
         }
         match intent.state {
             TxnState::Open => {
-                self.abort_intent(&mut intent, "the original MERGE stopped before commit")
+                self.abort_intent(&mut intent, "the original write stopped before commit")
                     .await?;
             }
             TxnState::Committing | TxnState::Unknown => {
@@ -697,6 +718,12 @@ impl Coordinator {
             if let Some(id) = find_txn_snapshot(&table, &intent.txn_id) {
                 return self.mark_committed(intent, id, "found on main").await;
             }
+            // An explicit COMMIT may observe a dispatched attempt, but cannot submit another.
+            if intent.operation == EXPLICIT_APPEND && !intent.attempts.is_empty() {
+                return self
+                    .abort_if_safe(intent, &table, "explicit COMMIT was already dispatched")
+                    .await;
+            }
             // MERGE intents from before the target UUID was persisted can
             // reconcile a landed attempt above, but cannot prove a safe replay.
             if change.write_base.is_none()
@@ -785,6 +812,11 @@ impl Coordinator {
                         base.verify_table(&t)?;
                     }
                     let landed = find_txn_snapshot(&t, &intent.txn_id);
+                    if intent.operation == EXPLICIT_APPEND && landed.is_none() {
+                        return self
+                            .abort_if_safe(intent, &t, "explicit COMMIT has an uncertain outcome")
+                            .await;
+                    }
                     self.store
                         .resolve(&intent.table, &intent.txn_id, lease)
                         .await?;
