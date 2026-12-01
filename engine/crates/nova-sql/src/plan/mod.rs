@@ -1338,10 +1338,46 @@ impl NovaSession {
                 format!("the database of table {reference} does not take DDL"),
             ));
         };
+        // OR REPLACE of an existing table needs OWNERSHIP of it, and is
+        // refused while a row access or masking policy reads its columns:
+        // the policy would point at a dropped table's fields.
+        if let ddl::Planned::Create {
+            or_replace: true,
+            definition,
+            ..
+        } = &planned
+            && self.ctx.table_provider(reference.clone()).await.is_ok()
+        {
+            self.authorize(
+                policy::Privilege::Ownership,
+                &policy::Securable::Table(reference.clone()),
+            )?;
+            if let Some(provider) = &self.policy
+                && !provider.bound_columns(&reference)?.is_empty()
+            {
+                return Err(NovaError::new(
+                    ErrorCode::DependentObjects,
+                    format!(
+                        "table {reference} cannot be replaced: a row access or masking policy reads it"
+                    ),
+                )
+                .with_hint("unset the policy first"));
+            }
+            return hook
+                .replace_table(
+                    &reference,
+                    &ddl::NewTable {
+                        owner_role: self.role.clone(),
+                        ..definition.clone()
+                    },
+                )
+                .await;
+        }
         let (result, tolerated, notice) = match &planned {
             ddl::Planned::Create {
                 if_not_exists,
                 definition,
+                ..
             } => (
                 hook.create_table(
                     &reference,

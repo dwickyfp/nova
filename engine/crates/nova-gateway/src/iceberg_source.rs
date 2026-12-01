@@ -181,6 +181,10 @@ struct Writer {
 }
 
 /// One database's catalog connection and storage profile.
+/// How long a reader waits for a table being replaced, in steps.
+const REPLACE_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+const REPLACE_WAITS: u32 = 20;
+
 pub struct IcebergSource {
     database: String,
     catalog: Arc<RestCatalog>,
@@ -313,29 +317,32 @@ impl IcebergSource {
         tokio::task::block_in_place(|| handle.block_on(f)).unwrap_or_default()
     }
 
+    /// Whether the record names a live table `namespace.name`.
+    async fn recorded(&self, namespace: &str, name: &str) -> Result<bool> {
+        let Some(writer) = &self.writer else {
+            return Ok(false);
+        };
+        let object = writer
+            .objects
+            .get(&ObjectName::new(&self.database, namespace, name))
+            .await
+            .map_err(nova)?;
+        Ok(object.is_some_and(|o| o.kind == nova_objects::Kind::Table))
+    }
+
     /// The table `namespace.name` as it is now; `None` if it does not exist.
     async fn open(self: &Arc<Self>, namespace: &str, name: &str) -> Result<Option<IcebergTable>> {
-        let ident = TableIdent::new(NamespaceIdent::new(namespace.to_owned()), name.to_owned());
-        let full = format!("{}.{namespace}.{name}", self.database);
-        let loaded = match self.catalog.load_table(&ident).await {
-            Ok(t) => t,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound
-                ) =>
-            {
-                return Ok(None);
-            }
-            Err(_) => return Err(nova(unavailable("load the table"))),
+        let Some(loaded) = self.load(namespace, name).await? else {
+            return Ok(None);
         };
         let location = loaded
             .metadata_location()
             .ok_or_else(|| nova(unavailable("give the table's metadata")))?
             .to_owned();
+        let full = format!("{}.{namespace}.{name}", self.database);
         let ident = format!("{namespace}.{name}");
         let probe = self
-            .bind_at(&ident, &location, &BindOptions::default())
+            .bind_settled(namespace, name, location, &BindOptions::default())
             .await?;
         let schema = probe.schema();
         self.readable.see(&full, &schema);
@@ -346,6 +353,88 @@ impl IcebergSource {
             schema,
             probe,
         }))
+    }
+
+    /// Loads the table `namespace.name` from the catalog; `None` if it does
+    /// not exist. A CREATE OR REPLACE TABLE drops the old table from the
+    /// catalog and then renames the new one into its name: while the record
+    /// still names a live table, a reader waits for it instead of missing it.
+    async fn load(&self, namespace: &str, name: &str) -> Result<Option<iceberg::table::Table>> {
+        let ident = TableIdent::new(NamespaceIdent::new(namespace.to_owned()), name.to_owned());
+        let mut waits = 0;
+        loop {
+            match self.catalog.load_table(&ident).await {
+                Ok(t) => return Ok(Some(t)),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound
+                    ) =>
+                {
+                    if waits >= REPLACE_WAITS || !self.recorded(namespace, name).await? {
+                        return Ok(None);
+                    }
+                    waits += 1;
+                    tokio::time::sleep(REPLACE_WAIT).await;
+                }
+                Err(_) => return Err(nova(unavailable("load the table"))),
+            }
+        }
+    }
+
+    /// Binds the metadata file `location` of `namespace.name`. Credentials
+    /// are vended by the table's name, so a replace between loading the
+    /// location and binding it can leave them covering the new table only:
+    /// when the binding fails and the name now has another metadata file,
+    /// that one is bound instead.
+    async fn bind_settled(
+        &self,
+        namespace: &str,
+        name: &str,
+        mut location: String,
+        options: &BindOptions,
+    ) -> Result<NovaIcebergTableProvider> {
+        let ident = format!("{namespace}.{name}");
+        let mut tries = 0;
+        loop {
+            let failed = match self.bind_at(&ident, &location, options).await {
+                Ok(bound) => return Ok(bound),
+                Err(e) => e,
+            };
+            if tries >= REPLACE_WAITS {
+                return Err(failed);
+            }
+            tries += 1;
+            match self.load(namespace, name).await? {
+                Some(t) if t.metadata_location().is_some_and(|l| l != location) => {
+                    location = t.metadata_location().unwrap_or_default().to_owned();
+                }
+                _ => return Err(failed),
+            }
+        }
+    }
+
+    /// Binds the current metadata file of `ident` (`namespace.table`) for a
+    /// scan.
+    async fn bind_current(
+        &self,
+        ident: &str,
+        options: &BindOptions,
+    ) -> Result<NovaIcebergTableProvider> {
+        let Some((namespace, name)) = ident.split_once('.') else {
+            return self.bind(ident, options).await;
+        };
+        let loaded = self.load(namespace, name).await?.ok_or_else(|| {
+            nova(NovaError::new(
+                ErrorCode::ObjectNotFound,
+                format!("table {}.{ident} no longer exists", self.database),
+            ))
+        })?;
+        let location = loaded
+            .metadata_location()
+            .ok_or_else(|| nova(unavailable("give the table's metadata")))?
+            .to_owned();
+        self.bind_settled(namespace, name, location, options).await
     }
 
     async fn bind_at(
@@ -482,7 +571,7 @@ impl TableProvider for IcebergTable {
             target_partitions: state.config().target_partitions() as u32,
             ..BindOptions::default()
         };
-        let current = self.source.bind(&self.ident, &options).await?;
+        let current = self.source.bind_current(&self.ident, &options).await?;
         if current.schema() != self.schema {
             return Err(nova(
                 NovaError::new(
@@ -1006,6 +1095,22 @@ async fn record(
     for _ in 0..2 {
         match writer.objects.get(&name).await? {
             Some(o) if o.table_uuid.as_deref() == Some(uuid.as_str()) => return Ok(o),
+            // The catalog still serves the table a CREATE OR REPLACE is
+            // replacing: the record already names the new one.
+            Some(_)
+                if writer
+                    .objects
+                    .dropped(&name)
+                    .await?
+                    .first()
+                    .is_some_and(|d| d.table_uuid.as_deref() == Some(uuid.as_str())) =>
+            {
+                return Err(NovaError::new(
+                    ErrorCode::CatalogConflict,
+                    format!("table {table} is being replaced"),
+                )
+                .with_hint("run the statement again"));
+            }
             // An earlier table of the same name, dropped outside Nova.
             Some(stale) => {
                 writer
@@ -1173,39 +1278,49 @@ fn primitive(t: &NovaType) -> NovaResult<PrimitiveType> {
     }
 }
 
+/// A new table `definition` named `name` in `ident`'s namespace, at a
+/// location of its own under the lake root named after `ident`: a table
+/// created under the name of a dropped one never shares its files, so the
+/// dropped table stays restorable and no sweep of the new one reaches them.
+fn creation(
+    writer: &Writer,
+    ident: &TableIdent,
+    name: &str,
+    definition: &NewTable,
+) -> NovaResult<TableCreation> {
+    let schema = iceberg_schema(&definition.columns)?;
+    let spec = partition_spec(&schema, &definition.partition_by)?;
+    let mut properties = vec![("format-version".to_owned(), "3".to_owned())];
+    if let Some(owner) = &definition.owner_role {
+        properties.push((OWNER_PROPERTY.to_owned(), owner.clone()));
+    }
+    if let Some(comment) = &definition.comment {
+        properties.push((COMMENT_PROPERTY.to_owned(), comment.clone()));
+    }
+    if let Some(days) = definition.retention_days {
+        properties.push((RETENTION_PROPERTY.to_owned(), days.to_string()));
+    }
+    let location = format!(
+        "{}/{}/{}_{}",
+        writer.lake_root.trim_end_matches('/'),
+        ident.namespace().join("/"),
+        ident.name(),
+        uuid::Uuid::now_v7().simple()
+    );
+    Ok(TableCreation::builder()
+        .name(name.to_owned())
+        .location(location)
+        .schema(schema)
+        .partition_spec(spec)
+        .properties(properties)
+        .build())
+}
+
 #[async_trait]
 impl TableDdl for IcebergDdl {
     async fn create_table(&self, table: &TableReference, definition: &NewTable) -> NovaResult<()> {
         let (writer, ident) = self.writer(table)?;
-        let schema = iceberg_schema(&definition.columns)?;
-        let spec = partition_spec(&schema, &definition.partition_by)?;
-        let mut properties = vec![("format-version".to_owned(), "3".to_owned())];
-        if let Some(owner) = &definition.owner_role {
-            properties.push((OWNER_PROPERTY.to_owned(), owner.clone()));
-        }
-        if let Some(comment) = &definition.comment {
-            properties.push((COMMENT_PROPERTY.to_owned(), comment.clone()));
-        }
-        if let Some(days) = definition.retention_days {
-            properties.push((RETENTION_PROPERTY.to_owned(), days.to_string()));
-        }
-        // Each table gets a location of its own, so a table created under the
-        // name of a dropped one never shares its files: the dropped table
-        // stays restorable and no sweep of the new one reaches its files.
-        let location = format!(
-            "{}/{}/{}_{}",
-            writer.lake_root.trim_end_matches('/'),
-            ident.namespace().join("/"),
-            ident.name(),
-            uuid::Uuid::now_v7().simple()
-        );
-        let creation = TableCreation::builder()
-            .name(ident.name().to_owned())
-            .location(location)
-            .schema(schema)
-            .partition_spec(spec)
-            .properties(properties)
-            .build();
+        let creation = creation(writer, &ident, ident.name(), definition)?;
         match writer
             .catalog
             .create_table(ident.namespace(), creation)
@@ -1268,6 +1383,107 @@ impl TableDdl for IcebergDdl {
                 _ => unavailable("create the table"),
             }),
         }
+    }
+
+    async fn replace_table(&self, table: &TableReference, definition: &NewTable) -> NovaResult<()> {
+        let (writer, ident) = self.writer(table)?;
+        let old = record(writer, table, &ident).await?;
+        let old_location = match writer.catalog.load_table(&ident).await {
+            Ok(t) => t
+                .metadata_location()
+                .map(str::to_owned)
+                .ok_or_else(|| unavailable("give the table's metadata"))?,
+            Err(_) => return Err(unavailable("load the table")),
+        };
+        // The new table is made under a name of its own first, then takes the
+        // table's name once the record says it holds it.
+        let staged = TableIdent::new(
+            ident.namespace().clone(),
+            format!(
+                "{}_nova_replacing_{}",
+                ident.name(),
+                uuid::Uuid::now_v7().simple()
+            ),
+        );
+        let created = writer
+            .catalog
+            .create_table(
+                ident.namespace(),
+                creation(writer, &ident, staged.name(), definition)?,
+            )
+            .await
+            .map_err(|_| unavailable("create the table"))?;
+        let new = NewObject {
+            name: object_name(table),
+            kind: NewKind::Table {
+                table_uuid: created.metadata().uuid().to_string(),
+            },
+            owner_role: definition.owner_role.clone(),
+            comment: definition.comment.clone(),
+            retention_days: retention(definition.retention_days),
+            created_at: None,
+        };
+        let drop_staged = || async {
+            if writer.catalog.drop_table(&staged).await.is_err() {
+                log::warn!("table {table}: a staged replacement could not be removed");
+            }
+        };
+        // The record first: from here the name belongs to the new table and
+        // the old one is dropped, with its metadata file for UNDROP.
+        let (dropped, recorded) = match writer
+            .objects
+            .replace_table(&old.id, old.revision, Some(&old_location), &new)
+            .await
+        {
+            Ok(pair) => pair,
+            Err(e) => {
+                drop_staged().await;
+                return Err(e);
+            }
+        };
+        let undo_record = || async {
+            let undone = match writer
+                .objects
+                .drop_object(&recorded.id, recorded.revision, false, None)
+                .await
+            {
+                Ok(_) => writer
+                    .objects
+                    .undrop(&dropped.id, dropped.revision, None)
+                    .await
+                    .map(|_| ()),
+                Err(e) => Err(e),
+            };
+            if undone.is_err() {
+                log::warn!(
+                    "table {table}: the replace failed and its record could not be restored"
+                );
+            }
+        };
+        if writer.catalog.drop_table(&ident).await.is_err() {
+            undo_record().await;
+            drop_staged().await;
+            return Err(unavailable("replace the table"));
+        }
+        if writer.catalog.rename_table(&staged, &ident).await.is_ok() {
+            return Ok(());
+        }
+        // Put the old table back under its name, then its record.
+        if writer
+            .catalog
+            .register_table(&ident, old_location.clone())
+            .await
+            .is_ok()
+        {
+            undo_record().await;
+            drop_staged().await;
+        } else {
+            log::warn!(
+                "table {table}: the replace failed after the old table was dropped; \
+                 restore it with UNDROP TABLE"
+            );
+        }
+        Err(unavailable("replace the table"))
     }
 
     async fn alter_table(&self, table: &TableReference, change: &TableChange) -> NovaResult<()> {

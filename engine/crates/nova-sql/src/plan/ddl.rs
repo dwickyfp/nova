@@ -166,6 +166,18 @@ pub trait TableDdl: Debug + Send + Sync {
         Err(unsupported("CREATE VIEW"))
     }
 
+    /// Replaces the table `table` with a new, empty one made from
+    /// `definition`, in one metadata commit: the new table has its own
+    /// object ID and location, and the old one is dropped (restorable with
+    /// `UNDROP TABLE ... RENAME TO` within its retention). A reader sees the
+    /// old or the new table. Views that read the old table are
+    /// `NOVA_DEPENDENT_OBJECTS`; `NOVA_OBJECT_NOT_FOUND` if there is no
+    /// table of the name.
+    async fn replace_table(&self, table: &TableReference, definition: &NewTable) -> Result<()> {
+        let _ = (table, definition);
+        Err(unsupported("CREATE OR REPLACE TABLE"))
+    }
+
     /// Replaces the live view `view` with `new` in one metadata commit: it
     /// keeps its object ID, so its grants, owner and the views that read
     /// it stay bound. `NOVA_OBJECT_NOT_FOUND` if no view has the name.
@@ -230,6 +242,8 @@ pub trait TableDdl: Debug + Send + Sync {
 pub(crate) enum Planned {
     Create {
         if_not_exists: bool,
+        /// `OR REPLACE`: an existing table of the name is replaced.
+        or_replace: bool,
         definition: NewTable,
     },
     Alter {
@@ -360,9 +374,6 @@ pub(crate) fn plan_create(c: &Create) -> Result<Planned> {
             c.kind().keywords().join(" ")
         )));
     };
-    if c.or_replace {
-        return Err(unsupported("CREATE OR REPLACE TABLE"));
-    }
     if t.as_query.is_some() {
         return Err(unsupported("CREATE TABLE ... AS SELECT"));
     }
@@ -410,6 +421,7 @@ pub(crate) fn plan_create(c: &Create) -> Result<Planned> {
     }
     Ok(Planned::Create {
         if_not_exists: c.if_not_exists,
+        or_replace: c.or_replace,
         definition: NewTable {
             columns,
             partition_by,

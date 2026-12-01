@@ -336,6 +336,47 @@ async fn executors_load_their_own_vended_credentials() {
     assert_eq!(eager.vended_loads(LAKE).unwrap(), 2);
     assert_eq!(lazy.vended_loads(LAKE).unwrap(), 1);
 
+    // A table made again under the same name at a location of its own (DROP
+    // then CREATE, or CREATE OR REPLACE TABLE): the cached credential covers
+    // only the old location, so reading the new table loads a new one.
+    let again = format!("vended_again_{run}");
+    let again_ident = format!("{WRITE_NS}.{again}");
+    let ns = NamespaceIdent::new(WRITE_NS.into());
+    let ident = iceberg::TableIdent::new(ns.clone(), again.clone());
+    let mut metas = vec![];
+    for _ in 0..2 {
+        if writer_catalog.table_exists(&ident).await.unwrap() {
+            writer_catalog.drop_table(&ident).await.unwrap();
+        }
+        let made = writer_catalog
+            .create_table(
+                &ns,
+                iceberg::TableCreation::builder()
+                    .name(again.clone())
+                    .location(format!(
+                        "{}/{WRITE_NS}/{again}_{}",
+                        stack.lake_root(),
+                        uuid::Uuid::now_v7().simple()
+                    ))
+                    .schema(orders_schema())
+                    .build(),
+            )
+            .await
+            .unwrap();
+        let meta = made.metadata_location().unwrap().to_owned();
+        let io = lazy.table_file_io(LAKE, &again_ident, &meta).await.unwrap();
+        assert!(io.new_input(&meta).unwrap().read().await.is_ok(), "{meta}");
+        metas.push(meta);
+    }
+    assert_eq!(lazy.vended_loads(LAKE).unwrap(), 3);
+    // The new table's credential does not read the old table's files.
+    let io = lazy
+        .table_file_io(LAKE, &again_ident, &metas[1])
+        .await
+        .unwrap();
+    assert!(io.new_input(&metas[0]).unwrap().read().await.is_err());
+    writer_catalog.drop_table(&ident).await.unwrap();
+
     std::fs::write(
         cluster::evidence_dir().join("vended.json"),
         serde_json::to_string_pretty(&serde_json::json!({

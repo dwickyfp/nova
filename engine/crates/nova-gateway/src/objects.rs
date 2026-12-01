@@ -678,6 +678,110 @@ impl ObjectCatalog {
         .await
     }
 
+    /// Replaces the live table `id` at `revision` with the new table `new`
+    /// (same name), in one transaction: the old table is marked dropped with
+    /// its last metadata file `metadata_location` (restorable with UNDROP),
+    /// and `new` is recorded with an object ID of its own. A live view that
+    /// reads the old table is `NOVA_DEPENDENT_OBJECTS`. Returns the dropped
+    /// old record and the new one.
+    pub async fn replace_table(
+        &self,
+        id: &str,
+        revision: i64,
+        metadata_location: Option<&str>,
+        new: &NewObject,
+    ) -> Result<(Object, Object)> {
+        let objects = self.objects();
+        let dependencies = self.dependencies();
+        self.serializable(|tx| {
+            let (objects, dependencies) = (objects.clone(), dependencies.clone());
+            let id = id.to_string();
+            let location = metadata_location.map(str::to_string);
+            let new = new.clone();
+            Box::pin(async move {
+                let NewKind::Table { table_uuid } = &new.kind else {
+                    return Err(NovaError::new(ErrorCode::Internal, "not a table"));
+                };
+                let current = locked_live(tx, &objects, &id).await?;
+                if current.revision != revision
+                    || current.kind != Kind::Table
+                    || current.name != new.name
+                {
+                    return Err(conflict());
+                }
+                let readers: Vec<String> = tx
+                    .query(
+                        &format!(
+                            "SELECT o.database_name || '.' || o.schema_name || '.' || o.object_name \
+                             FROM {dependencies} d JOIN {objects} o ON o.object_id = d.view_id \
+                             WHERE d.source_id = $1::text::uuid AND o.dropped_at IS NULL \
+                             ORDER BY 1 FOR SHARE OF o"
+                        ),
+                        &[&id],
+                    )
+                    .await
+                    .map_err(pg)?
+                    .iter()
+                    .map(|r| r.get::<_, String>(0))
+                    .collect();
+                if !readers.is_empty() {
+                    return Err(NovaError::new(
+                        ErrorCode::DependentObjects,
+                        format!(
+                            "table {} cannot be replaced: {} read it",
+                            current.name,
+                            readers.join(", ")
+                        ),
+                    )
+                    .with_hint("drop or replace those views first"));
+                }
+                let old = tx
+                    .query_one(
+                        &format!(
+                            "UPDATE {objects} SET dropped_at = now(), metadata_location = $2, \
+                               revision = revision + 1 \
+                             WHERE object_id = $1::text::uuid RETURNING {COLUMNS}"
+                        ),
+                        &[&id, &location],
+                    )
+                    .await
+                    .map_err(pg)?;
+                let new_id = uuid::Uuid::now_v7().to_string();
+                let row = tx
+                    .query_one(
+                        &format!(
+                            "INSERT INTO {objects} (object_id, database_name, schema_name, \
+                               object_name, kind, table_uuid, owner_role, comment, \
+                               retention_days, created_at) \
+                             VALUES ($1::text::uuid, $2, $3, $4, 'table', $5::text::uuid, $6, \
+                               $7, $8, now()) \
+                             RETURNING {COLUMNS}"
+                        ),
+                        &[
+                            &new_id,
+                            &new.name.database,
+                            &new.name.schema,
+                            &new.name.name,
+                            table_uuid,
+                            &new.owner_role,
+                            &new.comment,
+                            &new.retention_days,
+                        ],
+                    )
+                    .await
+                    .map_err(|e| {
+                        if unique_violation(&e) {
+                            exists(&new.name)
+                        } else {
+                            pg(e)
+                        }
+                    })?;
+                Ok((read(&old)?, read(&row)?))
+            })
+        })
+        .await
+    }
+
     /// Replaces the definition, output columns and sources of the live
     /// view `id` at `revision`, in one transaction: the view keeps its
     /// object ID, so its grants, owner and the views that read it stay

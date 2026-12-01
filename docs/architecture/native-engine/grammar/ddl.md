@@ -158,7 +158,8 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
   and `PARTITION BY` forms of `CREATE TABLE` with the `COMMENT` and
   `RETENTION` properties, the column actions of `ALTER TABLE` without
   defaults, `ALTER TABLE ... SET | UNSET` of `COMMENT` and `RETENTION`, and
-  `DROP TABLE`, and `UNDROP TABLE [RENAME TO]` in the table's own schema.
+  `DROP TABLE`, `UNDROP TABLE [RENAME TO]` in the table's own schema, and
+  `CREATE OR REPLACE TABLE`.
   `RETENTION` takes whole days; another duration is
   `NOVA_INVALID_PROPERTY`. A table without `RETENTION` can be restored for
   1 day after `DROP`. Each table is created at a location of its own, so a
@@ -166,6 +167,22 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
   column only. `DATE` to `TIMESTAMP` is `NOVA_FEATURE_UNSUPPORTED` until the
   Iceberg library promotes it. The other forms above are
   `NOVA_FEATURE_UNSUPPORTED`.
+- `CREATE OR REPLACE TABLE` on an existing table makes a new, empty table
+  from the definition, with a new object ID and a location of its own, and
+  drops the old table in the same metadata commit; the old table can be
+  restored with `UNDROP TABLE ... RENAME TO` within its retention. A
+  concurrent reader reads the old or the new table, never neither; a query
+  planned against the old table that runs after the swap fails with
+  `NOVA_CATALOG_CONFLICT` if the columns changed, as after a concurrent
+  `ALTER`. Replacing needs `CREATE` on the schema and `OWNERSHIP` of the
+  existing table; the replacing role owns the new table. Grants on the old
+  table do not carry over to the new one (`COPY GRANTS` is a follow-up);
+  this differs from `CREATE OR REPLACE VIEW`, which keeps the view's object
+  ID and grants. A table that a view reads is `NOVA_DEPENDENT_OBJECTS`
+  (drop or replace those views first), and so is a table whose columns a
+  row access or masking policy reads (unset the policy first), so no policy
+  is left pointing at a dropped column. Without a table of that name it
+  creates one. `OR REPLACE` on a schema stays `NOVA_FEATURE_UNSUPPORTED`.
 
 ## 4. View `[v1]`
 

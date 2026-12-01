@@ -1459,8 +1459,65 @@ mod iceberg_stack {
         assert!(restored.metadata().current_snapshot().is_some());
         assert_eq!(objects.get(&name(&old)).await.unwrap().unwrap().id, m_id);
         assert_ne!(objects.get(&name(m)).await.unwrap().unwrap().id, m_id);
-        query(cy, &format!("drop table {m}")).await.unwrap();
         writer.drop_table(&ident(&old)).await.unwrap();
+
+        // DDL-002: CREATE OR REPLACE TABLE makes a new table with its own
+        // object ID and location and drops the old one in the same commit; a
+        // reader concurrent with the swaps reads the old or the new table,
+        // never a missing one.
+        let replaced = objects.get(&name(m)).await.unwrap().unwrap();
+        let replace = format!("create or replace table {m} (id BIGINT)");
+        assert_eq!(nova_code(bob, &replace).await, "NOVA_PERMISSION_DENIED");
+        let reader = {
+            let channel = channel.clone();
+            let m = m.to_owned();
+            tokio::spawn(async move {
+                let mut c = FlightSqlServiceClient::new(channel);
+                c.handshake("cy", "cy-pw").await.unwrap();
+                for _ in 0..40 {
+                    let rows = query(&mut c, &format!("select count(*) from {m}")).await;
+                    assert_eq!(rows, Ok(vec!["0".into()]));
+                }
+            })
+        };
+        for _ in 0..10 {
+            query(cy, &replace).await.unwrap();
+        }
+        reader.await.unwrap();
+        let now = objects.get(&name(m)).await.unwrap().unwrap();
+        assert_ne!(now.id, replaced.id);
+        assert_eq!(now.owner_role.as_deref(), Some("builder"));
+        let dropped = objects.dropped(&name(m)).await.unwrap();
+        assert_eq!(dropped.len(), 10, "{dropped:?}");
+        assert_eq!(dropped.last().unwrap().id, replaced.id);
+        // No staged table is left behind.
+        let staged = writer
+            .list_tables(ident(m).namespace())
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|t| t.name().contains("_nova_replacing_"))
+            .count();
+        assert_eq!(staged, 0);
+        // The table it replaced is restorable under another name.
+        let was = format!("{m}_was");
+        query(cy, &format!("undrop table {m} rename to {was}"))
+            .await
+            .unwrap();
+        assert!(writer.table_exists(&ident(&was)).await.unwrap());
+        assert_eq!(
+            objects.get(&name(&was)).await.unwrap().unwrap().id,
+            dropped[0].id
+        );
+        writer.drop_table(&ident(&was)).await.unwrap();
+        // A table a view reads is not replaced.
+        query(cy, &format!("create view {v} as select id from {m}"))
+            .await
+            .unwrap();
+        assert_eq!(nova_code(cy, &replace).await, "NOVA_DEPENDENT_OBJECTS");
+        assert_eq!(objects.get(&name(m)).await.unwrap().unwrap().id, now.id);
+        query(cy, &format!("drop view {v}")).await.unwrap();
+        query(cy, &format!("drop table {m}")).await.unwrap();
     }
 
     /// Schemas through the gateway as `cy` (role builder, with `CREATE` on
