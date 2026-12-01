@@ -494,7 +494,9 @@ impl MaintenanceScheduler {
 
     /// Leases the next ready job of `pool` to `owner`, if the pool has room
     /// and a ready job's table has no leased job. Lapsed leases are put back
-    /// in the queue first (or failed, after their last attempt).
+    /// in the queue first (or failed, after their last attempt). The lease
+    /// runs a full TTL from when it is granted, however long the claim
+    /// waited for the pool or swept lapsed leases.
     pub async fn claim(&self, pool: &str, owner: &str) -> Result<Option<JobLease>> {
         let s = &self.schema;
         let ttl = self.lease_ttl.as_secs_f64();
@@ -554,7 +556,8 @@ impl MaintenanceScheduler {
                            LIMIT 1 FOR UPDATE SKIP LOCKED) \
                          UPDATE {s}.maintenance_jobs j SET state = 'LEASED', \
                            attempts = attempts + 1, fence = fence + 1, lease_owner = $2, \
-                           lease_until = now() + make_interval(secs => $3), updated_at = now() \
+                           lease_until = clock_timestamp() + make_interval(secs => $3), \
+                           updated_at = now() \
                          FROM next WHERE j.job_id = next.job_id \
                          RETURNING {}",
                         COLUMNS
@@ -600,7 +603,8 @@ impl MaintenanceScheduler {
             .execute(
                 &format!(
                     "UPDATE {s}.maintenance_jobs SET \
-                       lease_until = now() + make_interval(secs => $3), updated_at = now() \
+                       lease_until = clock_timestamp() + make_interval(secs => $3), \
+                       updated_at = now() \
                      WHERE job_id = $1 AND fence = $2 AND state = 'LEASED'"
                 ),
                 &[
@@ -775,10 +779,15 @@ impl LeaseWatch {
     fn start(scheduler: Arc<MaintenanceScheduler>, lease: JobLease) -> Self {
         let fenced = Arc::new(AtomicBool::new(false));
         let flag = fenced.clone();
-        let every = scheduler.lease_ttl / 3;
+        // A fixed cadence from the grant: a slow heartbeat does not push the
+        // next one later, so database latency never adds up past the TTL.
+        let mut every = tokio::time::interval(scheduler.lease_ttl / 3);
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let task = tokio::spawn(async move {
+            // The first tick is immediate; the claim just granted the lease.
+            every.tick().await;
             loop {
-                tokio::time::sleep(every).await;
+                every.tick().await;
                 match scheduler.heartbeat(&lease).await {
                     Ok(()) => {}
                     Err(e) if e.to_string().contains(JOB_FENCED) => {
