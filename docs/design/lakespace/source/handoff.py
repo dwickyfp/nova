@@ -130,13 +130,13 @@ def export(page, folder):
     return sorted(os.listdir(folder))
 
 
-SOURCE_FILES = lambda: sorted(f for f in os.listdir(D) if f.endswith('.mjs') or f in ('build.mjs', 'run.py', 'handoff.py', 'abspath.py', 'icons.json', 'icons_abs.json'))
+SOURCE_FILES = lambda: sorted(f for f in os.listdir(D) if f.endswith('.mjs') or f in ('build.mjs', 'run.py', 'handoff.py', 'spec.py', 'abspath.py', 'icons.json', 'icons_abs.json'))
 # Paths in AGENTS.md as written for the FigCraft folder, and as they are inside the repository mirror.
 REPO_PATHS = [('`../LakeSpace Design Rules.md`', '`RULES.md`'), ('`../LakeSpace Design System - Inventory.md`', '`INVENTORY.md`'),
               ('`../LakeSpace Design System - States audit.md`', '`STATES.md`'), ('`../LakeSpace Design System.figcraft`', '`LakeSpace Design System.figcraft`'),
               ('`../lakespace-v2/*.mjs`', '`source/*.mjs`'), ('`tokens/tokens.json`', '`tokens.json`'), ('`tokens/tokens.css`', '`tokens.css`'),
               ('`LakeSpace Design Rules.md`', '`RULES.md`'), ('`LakeSpace Design System - States audit.md`', '`STATES.md`'),
-              ('`lakespace-v2/*.mjs`', '`source/*.mjs`')]
+              ('`lakespace-v2/*.mjs`', '`source/*.mjs`'), ('`LakeSpace Handoff/SPEC.md`', '`SPEC.md`')]
 
 
 def mirror():
@@ -149,6 +149,8 @@ def mirror():
             shutil.rmtree(dst)
         shutil.copytree(os.path.join(OUT, sub), dst)
     shutil.copyfile(FILE, os.path.join(REPO_TOKENS, 'LakeSpace Design System.figcraft'))
+    for f in ('SPEC.md', 'spec.json'):
+        shutil.copyfile(os.path.join(OUT, f), os.path.join(REPO_TOKENS, f))
     src = os.path.join(REPO_TOKENS, 'source')
     if os.path.isdir(src):
         shutil.rmtree(src)
@@ -191,6 +193,7 @@ def main():
         print(f'{p["name"]}: {len(files)} light, {len(dfiles)} dark')
     open(os.path.join(OUT, 'screens', 'INDEX.md'), 'w').write('\n'.join(idx))
     print(f'tokens: {nc} colours, {nt} type styles; frames indexed: {total}')
+    subprocess.run([sys.executable, os.path.join(D, 'spec.py'), FILE, OUT], check=True)
     mirror()
 
 

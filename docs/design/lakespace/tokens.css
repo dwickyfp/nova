@@ -58,10 +58,14 @@
   --code-comment: #71717A;
   --diff-added-strong: #C6DAF5;
   --diff-removed-strong: #F7C6C6;
+  --radius-small: 4px;
+  --radius-chip: 6px;
+  --radius-nav: 7px;
   --radius-control: 8px;
   --radius-menu: 10px;
   --radius-card: 12px;
-  --radius-surface: 16px;
+  --radius-surface: 12px;
+  --radius-dialog: 14px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
