@@ -192,21 +192,25 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, dst: &str) {
         "merge into {dst} d using (select id, qty + cast(1 as int) as qty from {dst} where id=4) s on d.id=s.id when matched then update set qty=s.qty"
     );
 
-    // Pause the writer's OPEN insert. Its query cannot acquire a receipt yet.
-    let lock = pg.transaction().await.unwrap();
-    lock.batch_execute("LOCK TABLE nova_engine.write_intents IN SHARE MODE")
-        .await
-        .unwrap();
-    let cancelled = refused_merge(&mut owner, &merge, "57014", "none").await;
-    lock.rollback().await.unwrap();
-    assert!(receipt(&pg, &cancelled).await.is_none());
-    assert_eq!(count().await, before);
-    assert!(
-        query(&mut owner, &format!("describe query '{cancelled}'"))
-            .await
-            .unwrap()[0]
-            .contains("|cancelled|")
-    );
+    // Stop the binder, then stop the writer's OPEN insert after binding.
+    // Neither boundary can have admitted a catalog attempt or linked an intent.
+    for barrier in [
+        "LOCK TABLE nova_engine.engine_objects IN ACCESS EXCLUSIVE MODE",
+        "LOCK TABLE nova_engine.write_intents IN SHARE MODE",
+    ] {
+        let lock = pg.transaction().await.unwrap();
+        lock.batch_execute(barrier).await.unwrap();
+        let cancelled = refused_merge(&mut owner, &merge, "57014", "none").await;
+        lock.rollback().await.unwrap();
+        assert!(receipt(&pg, &cancelled).await.is_none());
+        assert_eq!(count().await, before);
+        assert!(
+            query(&mut owner, &format!("describe query '{cancelled}'"))
+                .await
+                .unwrap()[0]
+                .contains("|cancelled|")
+        );
+    }
 
     // The receipt is durable while the writer waits for its target gate.
     let gate = writer.store.acquire_gate(target, "fixture").await.unwrap();
