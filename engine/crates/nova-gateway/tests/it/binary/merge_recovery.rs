@@ -83,7 +83,12 @@ async fn refused_merge(
     state: &str,
     outcome: &str,
 ) -> String {
-    let e = match c.execute(sql.into(), None).await {
+    let result = tokio::time::timeout(Duration::from_secs(25), c.execute(sql.into(), None))
+        .await
+        .unwrap_or_else(|_| {
+            panic!("Flight MERGE did not return SQLSTATE {state} within 25 seconds")
+        });
+    let e = match result {
         Err(arrow_flight::error::FlightError::Tonic(e)) => e,
         Ok(_) => panic!("expected MERGE SQLSTATE {state}, received successful FlightInfo"),
         Err(other) => panic!(
@@ -154,6 +159,16 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, dst: &str) {
     let name = format!("merge-{}", uuid::Uuid::now_v7().simple());
     config["coordinator"] = serde_json::json!({"db":db,"name":name,"heartbeat_secs":1});
     config["pools"] = serde_json::json!([{"name":"default","max_concurrent":4,"memory_bytes":268435456,"statement_timeout_ms":7000}]);
+    for (user, role) in [("admin", "accountadmin"), ("mixed", "AccountAdmin")] {
+        config["users"].as_array_mut().unwrap().push(serde_json::json!({
+            "name":user, "salt":"0102", "password_sha256": password_hash("0102", &format!("{user}-pw")),
+            "default_role":role, "roles":[role]
+        }));
+        config["roles"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"name":role,"grants":[]}));
+    }
     std::fs::write(path, config.to_string()).unwrap();
     let (mut gateway, address) = start(path);
     let mut pg = engine_db().await;
@@ -177,9 +192,9 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, dst: &str) {
         "merge into {dst} d using (select id, qty + cast(1 as int) as qty from {dst} where id=4) s on d.id=s.id when matched then update set qty=s.qty"
     );
 
-    // No receipt can exist before the target is bound.
+    // Pause the writer's OPEN insert. Its query cannot acquire a receipt yet.
     let lock = pg.transaction().await.unwrap();
-    lock.batch_execute("LOCK TABLE nova_engine.engine_objects IN ACCESS EXCLUSIVE MODE")
+    lock.batch_execute("LOCK TABLE nova_engine.write_intents IN SHARE MODE")
         .await
         .unwrap();
     let cancelled = refused_merge(&mut owner, &merge, "57014", "none").await;
@@ -252,9 +267,23 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, dst: &str) {
     relay.release();
     let (_restarted, address) = start(path);
     let mut owner = client(&address, "cy").await;
-    let mut bob = client(&address, "bob").await;
     let describe = format!("describe query '{uncertain}'");
-    assert_eq!(query(&mut bob, &describe).await, Err(Code::NotFound));
+    let unobserved = writer.store.get(&txn).await.unwrap();
+    assert_eq!(
+        unobserved.state,
+        nova_iceberg_write::intent::TxnState::Committing
+    );
+    for denied in ["bob", "mixed"] {
+        let mut viewer = client(&address, denied).await;
+        if denied == "mixed" {
+            viewer
+                .execute_update(r#"use role "AccountAdmin""#.into(), None)
+                .await
+                .unwrap();
+        }
+        assert_eq!(query(&mut viewer, &describe).await, Err(Code::NotFound));
+        assert_eq!(writer.store.get(&txn).await.unwrap(), unobserved);
+    }
     let accepted = writer
         .load(&ident)
         .await
@@ -291,9 +320,10 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, dst: &str) {
         }
     }).await.expect("dropping the RPC interrupted the original statement");
     relay.release();
+    let mut admin = client(&address, "admin").await;
     let mut owner = client(&address, "cy").await;
     assert!(
-        query(&mut owner, &format!("describe query '{interrupted}'"))
+        query(&mut admin, &format!("describe query '{interrupted}'"))
             .await
             .unwrap()[0]
             .contains("|write|succeeded|")
