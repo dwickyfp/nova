@@ -12,6 +12,9 @@
 //! attempt is safe because it requires the same or a newer `main`, which the
 //! in-flight attempt either already failed or will fail. The transaction is
 //! aborted (and its files removed) only when every attempt is provably dead.
+//! One that used all [`MAX_ATTEMPTS`] is aborted as soon as that holds; until
+//! then (its last outcome unknown and `main` not moved) it is left for
+//! recovery, which aborts it once `main` moves on.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -484,14 +487,15 @@ impl Coordinator {
                     .await;
             }
             if intent.attempts.len() as u32 >= MAX_ATTEMPTS {
-                intent
-                    .history
-                    .push("attempts exhausted; left for recovery".into());
-                self.store.put(intent).await?;
-                return Err(err(format!(
-                    "transaction {} not committed after {MAX_ATTEMPTS} attempts; recover it later",
-                    intent.txn_id
-                )));
+                // Recovery would only find the attempts used up again: abort
+                // once no attempt can land, instead of leaving it in doubt.
+                return self
+                    .abort_if_safe(
+                        intent,
+                        &table,
+                        &format!("not committed after {MAX_ATTEMPTS} attempts"),
+                    )
+                    .await;
             }
             let number = intent.attempts.len() as u32 + 1;
             let produced =
