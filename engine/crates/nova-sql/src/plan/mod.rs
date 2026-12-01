@@ -20,6 +20,7 @@ mod datetime;
 pub mod ddl;
 pub mod discovery;
 pub mod distributed;
+pub mod dml;
 mod explain;
 mod flatten;
 mod functions;
@@ -115,6 +116,7 @@ pub struct NovaSession {
     show_limit: usize,
     /// Carries out table DDL.
     table_ddl: Option<Arc<dyn ddl::TableDdl>>,
+    table_write: Option<Arc<dyn dml::TableWrite>>,
     table_maintenance: Option<Arc<dyn maintenance::TableMaintenance>>,
     /// The latest statement's notice, if it left one.
     notice: std::sync::Mutex<Option<String>>,
@@ -190,6 +192,7 @@ impl NovaSession {
             time_travel: None,
             show_limit: discovery::SERVER_LIMIT,
             table_ddl: None,
+            table_write: None,
             table_maintenance: None,
             notice: std::sync::Mutex::new(None),
         }
@@ -230,6 +233,12 @@ impl NovaSession {
     /// `NOVA_FEATURE_UNSUPPORTED`.
     pub fn set_table_ddl(&mut self, ddl: Arc<dyn ddl::TableDdl>) {
         self.table_ddl = Some(ddl);
+    }
+
+    /// Serves `INSERT` (grammar/dml.md §1); without it a session refuses
+    /// writes.
+    pub fn set_table_write(&mut self, write: Arc<dyn dml::TableWrite>) {
+        self.table_write = Some(write);
     }
 
     /// Serves table maintenance (`ALTER TABLE t OPTIMIZE` and the other
@@ -1013,6 +1022,16 @@ impl NovaSession {
             Statement::Commit | Statement::Rollback => {
                 self.transaction = None;
                 Ok(Output::Done)
+            }
+            Statement::InsertByName { .. } | Statement::Dml(_) => {
+                let batch = self
+                    .run_insert(stmt, params)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Rows {
+                    schema: batch.schema(),
+                    stream: Box::pin(futures::stream::iter([Ok(batch)])),
+                })
             }
             Statement::Explain(explain) => {
                 let batch = self

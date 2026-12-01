@@ -142,6 +142,10 @@ pub enum Privilege {
     /// Run maintenance on a table (grammar/maintenance.md).
     Operate,
     Ownership,
+    /// Add rows to a table (`INSERT`).
+    Insert,
+    /// Remove rows from a table (`INSERT OVERWRITE` removes every row).
+    Delete,
 }
 
 impl Privilege {
@@ -152,6 +156,8 @@ impl Privilege {
             Privilege::Drop => "DROP",
             Privilege::Operate => "OPERATE",
             Privilege::Ownership => "OWNERSHIP",
+            Privilege::Insert => "INSERT",
+            Privilege::Delete => "DELETE",
         }
     }
 }
