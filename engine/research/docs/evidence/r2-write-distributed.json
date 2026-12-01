@@ -1,0 +1,80 @@
+{
+  "cases": [
+    {
+      "executors": [
+        "exec-0",
+        "exec-1",
+        "exec-2"
+      ],
+      "files_committed": 6,
+      "format_version": 3,
+      "fragments_seen": 12,
+      "injected_failed_job": "Execution error: Job 038HBTZWA6000 failed: Job failed due to stage 0 failed: Task failed due to runtime execution error: DataFusionError(Shared(External(DataFusionError(Execution(\"injected failure aft",
+      "matches_source": true,
+      "orphans_removed": 18,
+      "report": {
+        "attempts": [
+          {
+            "metadata_files": [
+              "s3://nova-research/warehouse/writes/dist_v3/metadata/b2e3ba7f-8990-4c86-8f98-8dfa9e3c1df8-a1-m0.avro",
+              "s3://nova-research/warehouse/writes/dist_v3/metadata/snap-848624854255620682-1-b2e3ba7f-8990-4c86-8f98-8dfa9e3c1df8.avro"
+            ],
+            "number": 1,
+            "outcome": "COMMITTED",
+            "parent_snapshot_id": null,
+            "snapshot_id": 848624854255620682
+          }
+        ],
+        "orphans_removed": 18,
+        "snapshot_id": 848624854255620682,
+        "state": "DONE",
+        "txn_id": "01a22bd7-f898-7792-96a2-522f31d52b7c"
+      },
+      "rows": 60000,
+      "table": "writes.dist_v3"
+    },
+    {
+      "executors": [
+        "exec-0",
+        "exec-1",
+        "exec-2"
+      ],
+      "files_committed": 6,
+      "format_version": 2,
+      "fragments_seen": 6,
+      "injected_failed_job": null,
+      "matches_source": true,
+      "orphans_removed": 6,
+      "report": {
+        "attempts": [
+          {
+            "metadata_files": [
+              "s3://nova-research/warehouse/writes/dist_v2/metadata/27468ed3-beb8-45d6-af4e-07c68182e81f-a1-m0.avro",
+              "s3://nova-research/warehouse/writes/dist_v2/metadata/snap-2571797812495054840-1-27468ed3-beb8-45d6-af4e-07c68182e81f.avro"
+            ],
+            "number": 1,
+            "outcome": "COMMITTED",
+            "parent_snapshot_id": null,
+            "snapshot_id": 2571797812495054840
+          }
+        ],
+        "orphans_removed": 6,
+        "snapshot_id": 2571797812495054840,
+        "state": "DONE",
+        "txn_id": "01a22bd7-fad7-70ea-a7eb-c05e82d00ea2"
+      },
+      "rows": 60000,
+      "table": "writes.dist_v2"
+    }
+  ],
+  "gate": "distributed INSERT ... SELECT, 3 executors, per-executor keys",
+  "leaks": [],
+  "payload_kinds": [
+    "ballista-physical",
+    "scan-exec",
+    "table-provider",
+    "write-exec",
+    "write-target"
+  ],
+  "payloads_scanned": 33
+}

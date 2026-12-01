@@ -1,0 +1,13 @@
+[package]
+name = "probe-m09-b56-df56-icehead-core"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+ballista = { version = "=56.0.0", default-features = false }
+datafusion = { version = "=56.0.0", default-features = false, features = ["parquet"] }
+iceberg = { git = "https://github.com/apache/iceberg-rust", rev = "3cef7b693e53a3f8c31c9ee1172de298546a8969" }
+

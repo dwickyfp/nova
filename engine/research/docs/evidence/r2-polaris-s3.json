@@ -1,0 +1,636 @@
+{
+  "cases": [
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1",
+          "exec-2"
+        ],
+        "partitions": 6,
+        "partitions_by_executor": {
+          "exec-0": [
+            2,
+            3
+          ],
+          "exec-1": [
+            4,
+            5
+          ],
+          "exec-2": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 72,
+        "row_groups": 144,
+        "rows": 300000,
+        "rows_by_executor": {
+          "exec-0": 100666,
+          "exec-1": 99887,
+          "exec-2": 99447
+        }
+      },
+      "label": "appended",
+      "matches_reference": true,
+      "rows": 300000,
+      "table": "fixtures.ice001_large"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1",
+          "exec-2"
+        ],
+        "partitions": 6,
+        "partitions_by_executor": {
+          "exec-0": [
+            2,
+            3
+          ],
+          "exec-1": [
+            0,
+            1
+          ],
+          "exec-2": [
+            4,
+            5
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 72,
+        "row_groups": 144,
+        "rows": 299497,
+        "rows_by_executor": {
+          "exec-0": 100516,
+          "exec-1": 99467,
+          "exec-2": 99514
+        }
+      },
+      "label": "current",
+      "matches_reference": true,
+      "rows": 299497,
+      "table": "fixtures.ice001_large"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-1",
+          "exec-2"
+        ],
+        "partitions": 3,
+        "partitions_by_executor": {
+          "exec-1": [
+            0,
+            1
+          ],
+          "exec-2": [
+            2
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 3,
+        "row_groups": 24,
+        "rows": 18000,
+        "rows_by_executor": {
+          "exec-1": 12000,
+          "exec-2": 6000
+        }
+      },
+      "label": "s1_appended",
+      "matches_reference": true,
+      "rows": 18000,
+      "table": "fixtures.ice002_v2_compat"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-2"
+        ],
+        "partitions": 3,
+        "partitions_by_executor": {
+          "exec-0": [
+            2
+          ],
+          "exec-2": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 3,
+        "row_groups": 24,
+        "rows": 17393,
+        "rows_by_executor": {
+          "exec-0": 6000,
+          "exec-2": 11393
+        }
+      },
+      "label": "s2_pos_deleted",
+      "matches_reference": true,
+      "rows": 17393,
+      "table": "fixtures.ice002_v2_compat"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1"
+        ],
+        "partitions": 4,
+        "partitions_by_executor": {
+          "exec-0": [
+            0,
+            1
+          ],
+          "exec-1": [
+            2,
+            3
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 4,
+        "row_groups": 27,
+        "rows": 19051,
+        "rows_by_executor": {
+          "exec-0": 11053,
+          "exec-1": 7998
+        }
+      },
+      "label": "s3_pos_and_eq",
+      "matches_reference": true,
+      "rows": 19051,
+      "table": "fixtures.ice002_v2_compat"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-1",
+          "exec-2"
+        ],
+        "partitions": 3,
+        "partitions_by_executor": {
+          "exec-1": [
+            0,
+            1
+          ],
+          "exec-2": [
+            2
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 3,
+        "row_groups": 24,
+        "rows": 18000,
+        "rows_by_executor": {
+          "exec-1": 12000,
+          "exec-2": 6000
+        }
+      },
+      "label": "s1_appended",
+      "matches_reference": true,
+      "rows": 18000,
+      "table": "fixtures.ice003_dv"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-2"
+        ],
+        "partitions": 3,
+        "partitions_by_executor": {
+          "exec-0": [
+            2
+          ],
+          "exec-2": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 3,
+        "row_groups": 24,
+        "rows": 17393,
+        "rows_by_executor": {
+          "exec-0": 6000,
+          "exec-2": 11393
+        }
+      },
+      "label": "s2_dv",
+      "matches_reference": true,
+      "rows": 17393,
+      "table": "fixtures.ice003_dv"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-2"
+        ],
+        "partitions": 4,
+        "partitions_by_executor": {
+          "exec-0": [
+            0,
+            1
+          ],
+          "exec-2": [
+            2,
+            3
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 4,
+        "row_groups": 27,
+        "rows": 19393,
+        "rows_by_executor": {
+          "exec-0": 11393,
+          "exec-2": 8000
+        }
+      },
+      "label": "s3_appended",
+      "matches_reference": true,
+      "rows": 19393,
+      "table": "fixtures.ice003_dv"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1"
+        ],
+        "partitions": 4,
+        "partitions_by_executor": {
+          "exec-0": [
+            2,
+            3
+          ],
+          "exec-1": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 4,
+        "row_groups": 27,
+        "rows": 19291,
+        "rows_by_executor": {
+          "exec-0": 7998,
+          "exec-1": 11293
+        }
+      },
+      "label": "s4_dv_merged",
+      "matches_reference": true,
+      "rows": 19291,
+      "table": "fixtures.ice003_dv"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-2"
+        ],
+        "partitions": 2,
+        "partitions_by_executor": {
+          "exec-2": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 2,
+        "row_groups": 2,
+        "rows": 800,
+        "rows_by_executor": {
+          "exec-2": 800
+        }
+      },
+      "label": "s1_appended",
+      "matches_reference": true,
+      "rows": 800,
+      "table": "fixtures.ice004_eqdel"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-1"
+        ],
+        "partitions": 2,
+        "partitions_by_executor": {
+          "exec-1": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 2,
+        "row_groups": 2,
+        "rows": 600,
+        "rows_by_executor": {
+          "exec-1": 600
+        }
+      },
+      "label": "s2_eq_k_p1",
+      "matches_reference": true,
+      "rows": 600,
+      "table": "fixtures.ice004_eqdel"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-2"
+        ],
+        "partitions": 3,
+        "partitions_by_executor": {
+          "exec-0": [
+            2
+          ],
+          "exec-2": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 3,
+        "row_groups": 3,
+        "rows": 650,
+        "rows_by_executor": {
+          "exec-0": 50,
+          "exec-2": 600
+        }
+      },
+      "label": "s3_late_append",
+      "matches_reference": true,
+      "rows": 650,
+      "table": "fixtures.ice004_eqdel"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-2"
+        ],
+        "partitions": 3,
+        "partitions_by_executor": {
+          "exec-0": [
+            0,
+            1
+          ],
+          "exec-2": [
+            2
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 3,
+        "row_groups": 3,
+        "rows": 598,
+        "rows_by_executor": {
+          "exec-0": 548,
+          "exec-2": 50
+        }
+      },
+      "label": "s4_eq_kv_and_dv_p2",
+      "matches_reference": true,
+      "rows": 598,
+      "table": "fixtures.ice004_eqdel"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-1"
+        ],
+        "partitions": 1,
+        "partitions_by_executor": {
+          "exec-1": [
+            0
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 1,
+        "row_groups": 1,
+        "rows": 300,
+        "rows_by_executor": {
+          "exec-1": 300
+        }
+      },
+      "label": "s1_spec0",
+      "matches_reference": true,
+      "rows": 300,
+      "table": "fixtures.ice005_evolve"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-1",
+          "exec-2"
+        ],
+        "partitions": 4,
+        "partitions_by_executor": {
+          "exec-1": [
+            0,
+            1
+          ],
+          "exec-2": [
+            2,
+            3
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 4,
+        "row_groups": 4,
+        "rows": 900,
+        "rows_by_executor": {
+          "exec-1": 400,
+          "exec-2": 500
+        }
+      },
+      "label": "s2_spec1",
+      "matches_reference": true,
+      "rows": 900,
+      "table": "fixtures.ice005_evolve"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-2"
+        ],
+        "partitions": 6,
+        "partitions_by_executor": {
+          "exec-0": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "exec-2": [
+            4,
+            5
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 12,
+        "row_groups": 12,
+        "rows": 1300,
+        "rows_by_executor": {
+          "exec-0": 1077,
+          "exec-2": 223
+        }
+      },
+      "label": "s3_spec2",
+      "matches_reference": true,
+      "rows": 1300,
+      "table": "fixtures.ice005_evolve"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1",
+          "exec-2"
+        ],
+        "partitions": 6,
+        "partitions_by_executor": {
+          "exec-0": [
+            2,
+            3
+          ],
+          "exec-1": [
+            0,
+            1
+          ],
+          "exec-2": [
+            4,
+            5
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 12,
+        "row_groups": 12,
+        "rows": 1294,
+        "rows_by_executor": {
+          "exec-0": 493,
+          "exec-1": 578,
+          "exec-2": 223
+        }
+      },
+      "label": "s4_deletes_on_old_spec",
+      "matches_reference": true,
+      "rows": 1294,
+      "table": "fixtures.ice005_evolve"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0"
+        ],
+        "partitions": 1,
+        "partitions_by_executor": {
+          "exec-0": [
+            0
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 1,
+        "row_groups": 1,
+        "rows": 500,
+        "rows_by_executor": {
+          "exec-0": 500
+        }
+      },
+      "label": "s1_appended",
+      "matches_reference": true,
+      "rows": 500,
+      "table": "fixtures.ice006_v3_types"
+    },
+    {
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-1"
+        ],
+        "partitions": 2,
+        "partitions_by_executor": {
+          "exec-1": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          80323
+        ],
+        "ranges": 2,
+        "row_groups": 2,
+        "rows": 595,
+        "rows_by_executor": {
+          "exec-1": 595
+        }
+      },
+      "label": "s2_default_and_dv",
+      "matches_reference": true,
+      "rows": 595,
+      "table": "fixtures.ice006_v3_types"
+    }
+  ],
+  "gate": "R2 Polaris REST + S3, per-process read-only keys",
+  "leaks": [],
+  "payloads_scanned": 113,
+  "secrets_checked": 5
+}

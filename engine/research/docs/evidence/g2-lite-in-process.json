@@ -1,0 +1,1145 @@
+{
+  "cases": [
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 300000,
+      "count_star_matches": true,
+      "delete_refs": 0,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1",
+          "exec-2"
+        ],
+        "partitions": 6,
+        "partitions_by_executor": {
+          "exec-0": [
+            4,
+            5
+          ],
+          "exec-1": [
+            0,
+            1
+          ],
+          "exec-2": [
+            2,
+            3
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 72,
+        "row_groups": 144,
+        "rows": 300000,
+        "rows_by_executor": {
+          "exec-0": 99887,
+          "exec-1": 99447,
+          "exec-2": 100666
+        }
+      },
+      "dv_refs": 0,
+      "expected_rows": 300000,
+      "format_version": 3,
+      "label": "appended",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 144,
+      "plan": {
+        "data_files": 12,
+        "data_manifests_read": 3,
+        "delete_file_refs": 0,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 8262636,
+        "live_data_files": 12,
+        "partitions": 6,
+        "planned_bytes": 8262636,
+        "planning_micros": 14374,
+        "pruning_predicate": null,
+        "row_groups": 144,
+        "works": 72
+      },
+      "snapshot_id": 556955714864804858,
+      "table": "ice001_large"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 299497,
+      "count_star_matches": true,
+      "delete_refs": 2,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1",
+          "exec-2"
+        ],
+        "partitions": 6,
+        "partitions_by_executor": {
+          "exec-0": [
+            2,
+            3
+          ],
+          "exec-1": [
+            0,
+            1
+          ],
+          "exec-2": [
+            4,
+            5
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 72,
+        "row_groups": 144,
+        "rows": 299497,
+        "rows_by_executor": {
+          "exec-0": 100516,
+          "exec-1": 99467,
+          "exec-2": 99514
+        }
+      },
+      "dv_refs": 2,
+      "expected_rows": 299497,
+      "format_version": 3,
+      "label": "current",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 144,
+      "plan": {
+        "data_files": 12,
+        "data_manifests_read": 3,
+        "delete_file_refs": 2,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 8262636,
+        "live_data_files": 12,
+        "partitions": 6,
+        "planned_bytes": 11408364,
+        "planning_micros": 13156,
+        "pruning_predicate": null,
+        "row_groups": 144,
+        "works": 72
+      },
+      "snapshot_id": 1038940919777305056,
+      "table": "ice001_large"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 18000,
+      "count_star_matches": true,
+      "delete_refs": 0,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-2"
+        ],
+        "partitions": 3,
+        "partitions_by_executor": {
+          "exec-0": [
+            2
+          ],
+          "exec-2": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 3,
+        "row_groups": 24,
+        "rows": 18000,
+        "rows_by_executor": {
+          "exec-0": 6000,
+          "exec-2": 12000
+        }
+      },
+      "dv_refs": 0,
+      "expected_rows": 18000,
+      "format_version": 2,
+      "label": "s1_appended",
+      "lineage_matches_reference": null,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": null,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 24,
+      "plan": {
+        "data_files": 3,
+        "data_manifests_read": 1,
+        "delete_file_refs": 0,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 40435,
+        "live_data_files": 3,
+        "partitions": 3,
+        "planned_bytes": 40435,
+        "planning_micros": 3468,
+        "pruning_predicate": null,
+        "row_groups": 24,
+        "works": 3
+      },
+      "snapshot_id": 8066129085709879481,
+      "table": "ice002_v2_compat"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 17393,
+      "count_star_matches": true,
+      "delete_refs": 2,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-1",
+          "exec-2"
+        ],
+        "partitions": 3,
+        "partitions_by_executor": {
+          "exec-1": [
+            2
+          ],
+          "exec-2": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 3,
+        "row_groups": 24,
+        "rows": 17393,
+        "rows_by_executor": {
+          "exec-1": 6000,
+          "exec-2": 11393
+        }
+      },
+      "dv_refs": 0,
+      "expected_rows": 17393,
+      "format_version": 2,
+      "label": "s2_pos_deleted",
+      "lineage_matches_reference": null,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": null,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 24,
+      "plan": {
+        "data_files": 3,
+        "data_manifests_read": 1,
+        "delete_file_refs": 2,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 40435,
+        "live_data_files": 3,
+        "partitions": 3,
+        "planned_bytes": 564723,
+        "planning_micros": 3591,
+        "pruning_predicate": null,
+        "row_groups": 24,
+        "works": 3
+      },
+      "snapshot_id": 1576744030432818075,
+      "table": "ice002_v2_compat"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 19051,
+      "count_star_matches": true,
+      "delete_refs": 7,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1"
+        ],
+        "partitions": 4,
+        "partitions_by_executor": {
+          "exec-0": [
+            2,
+            3
+          ],
+          "exec-1": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 4,
+        "row_groups": 27,
+        "rows": 19051,
+        "rows_by_executor": {
+          "exec-0": 7998,
+          "exec-1": 11053
+        }
+      },
+      "dv_refs": 0,
+      "expected_rows": 19051,
+      "format_version": 2,
+      "label": "s3_pos_and_eq",
+      "lineage_matches_reference": null,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": null,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 27,
+      "plan": {
+        "data_files": 4,
+        "data_manifests_read": 2,
+        "delete_file_refs": 7,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 45920,
+        "live_data_files": 4,
+        "partitions": 4,
+        "planned_bytes": 1880928,
+        "planning_micros": 5336,
+        "pruning_predicate": null,
+        "row_groups": 27,
+        "works": 4
+      },
+      "snapshot_id": 5265879091867364647,
+      "table": "ice002_v2_compat"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 18000,
+      "count_star_matches": true,
+      "delete_refs": 0,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1"
+        ],
+        "partitions": 3,
+        "partitions_by_executor": {
+          "exec-0": [
+            0,
+            1
+          ],
+          "exec-1": [
+            2
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 3,
+        "row_groups": 24,
+        "rows": 18000,
+        "rows_by_executor": {
+          "exec-0": 12000,
+          "exec-1": 6000
+        }
+      },
+      "dv_refs": 0,
+      "expected_rows": 18000,
+      "format_version": 3,
+      "label": "s1_appended",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 24,
+      "plan": {
+        "data_files": 3,
+        "data_manifests_read": 1,
+        "delete_file_refs": 0,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 45607,
+        "live_data_files": 3,
+        "partitions": 3,
+        "planned_bytes": 45607,
+        "planning_micros": 3463,
+        "pruning_predicate": null,
+        "row_groups": 24,
+        "works": 3
+      },
+      "snapshot_id": 1863800487582529867,
+      "table": "ice003_dv"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 17393,
+      "count_star_matches": true,
+      "delete_refs": 2,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1"
+        ],
+        "partitions": 3,
+        "partitions_by_executor": {
+          "exec-0": [
+            0,
+            1
+          ],
+          "exec-1": [
+            2
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 3,
+        "row_groups": 24,
+        "rows": 17393,
+        "rows_by_executor": {
+          "exec-0": 11393,
+          "exec-1": 6000
+        }
+      },
+      "dv_refs": 2,
+      "expected_rows": 17393,
+      "format_version": 3,
+      "label": "s2_dv",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 24,
+      "plan": {
+        "data_files": 3,
+        "data_manifests_read": 1,
+        "delete_file_refs": 2,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 45607,
+        "live_data_files": 3,
+        "partitions": 3,
+        "planned_bytes": 569895,
+        "planning_micros": 4394,
+        "pruning_predicate": null,
+        "row_groups": 24,
+        "works": 3
+      },
+      "snapshot_id": 4218605655868038289,
+      "table": "ice003_dv"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 19393,
+      "count_star_matches": true,
+      "delete_refs": 2,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1"
+        ],
+        "partitions": 4,
+        "partitions_by_executor": {
+          "exec-0": [
+            0,
+            1
+          ],
+          "exec-1": [
+            2,
+            3
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 4,
+        "row_groups": 27,
+        "rows": 19393,
+        "rows_by_executor": {
+          "exec-0": 11393,
+          "exec-1": 8000
+        }
+      },
+      "dv_refs": 2,
+      "expected_rows": 19393,
+      "format_version": 3,
+      "label": "s3_appended",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 27,
+      "plan": {
+        "data_files": 4,
+        "data_manifests_read": 2,
+        "delete_file_refs": 2,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 51092,
+        "live_data_files": 4,
+        "partitions": 4,
+        "planned_bytes": 575380,
+        "planning_micros": 5220,
+        "pruning_predicate": null,
+        "row_groups": 27,
+        "works": 4
+      },
+      "snapshot_id": 7318143555916884207,
+      "table": "ice003_dv"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 19291,
+      "count_star_matches": true,
+      "delete_refs": 3,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1"
+        ],
+        "partitions": 4,
+        "partitions_by_executor": {
+          "exec-0": [
+            0,
+            1
+          ],
+          "exec-1": [
+            2,
+            3
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 4,
+        "row_groups": 27,
+        "rows": 19291,
+        "rows_by_executor": {
+          "exec-0": 11293,
+          "exec-1": 7998
+        }
+      },
+      "dv_refs": 3,
+      "expected_rows": 19291,
+      "format_version": 3,
+      "label": "s4_dv_merged",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 27,
+      "plan": {
+        "data_files": 4,
+        "data_manifests_read": 2,
+        "delete_file_refs": 3,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 51092,
+        "live_data_files": 4,
+        "partitions": 4,
+        "planned_bytes": 837524,
+        "planning_micros": 5011,
+        "pruning_predicate": null,
+        "row_groups": 27,
+        "works": 4
+      },
+      "snapshot_id": 7898820485825518761,
+      "table": "ice003_dv"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 800,
+      "count_star_matches": true,
+      "delete_refs": 0,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0"
+        ],
+        "partitions": 2,
+        "partitions_by_executor": {
+          "exec-0": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 2,
+        "row_groups": 2,
+        "rows": 800,
+        "rows_by_executor": {
+          "exec-0": 800
+        }
+      },
+      "dv_refs": 0,
+      "expected_rows": 800,
+      "format_version": 3,
+      "label": "s1_appended",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 2,
+      "plan": {
+        "data_files": 2,
+        "data_manifests_read": 1,
+        "delete_file_refs": 0,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 3678,
+        "live_data_files": 2,
+        "partitions": 2,
+        "planned_bytes": 3678,
+        "planning_micros": 3569,
+        "pruning_predicate": null,
+        "row_groups": 2,
+        "works": 2
+      },
+      "snapshot_id": 5962208971753425558,
+      "table": "ice004_eqdel"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 600,
+      "count_star_matches": true,
+      "delete_refs": 1,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-1"
+        ],
+        "partitions": 2,
+        "partitions_by_executor": {
+          "exec-1": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 2,
+        "row_groups": 2,
+        "rows": 600,
+        "rows_by_executor": {
+          "exec-1": 600
+        }
+      },
+      "dv_refs": 0,
+      "expected_rows": 600,
+      "format_version": 3,
+      "label": "s2_eq_k_p1",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 2,
+      "plan": {
+        "data_files": 2,
+        "data_manifests_read": 1,
+        "delete_file_refs": 1,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 3678,
+        "live_data_files": 2,
+        "partitions": 2,
+        "planned_bytes": 265822,
+        "planning_micros": 3329,
+        "pruning_predicate": null,
+        "row_groups": 2,
+        "works": 2
+      },
+      "snapshot_id": 8639449989918606210,
+      "table": "ice004_eqdel"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 650,
+      "count_star_matches": true,
+      "delete_refs": 1,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1"
+        ],
+        "partitions": 3,
+        "partitions_by_executor": {
+          "exec-0": [
+            0,
+            1
+          ],
+          "exec-1": [
+            2
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 3,
+        "row_groups": 3,
+        "rows": 650,
+        "rows_by_executor": {
+          "exec-0": 600,
+          "exec-1": 50
+        }
+      },
+      "dv_refs": 0,
+      "expected_rows": 650,
+      "format_version": 3,
+      "label": "s3_late_append",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 3,
+      "plan": {
+        "data_files": 3,
+        "data_manifests_read": 2,
+        "delete_file_refs": 1,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 5054,
+        "live_data_files": 3,
+        "partitions": 3,
+        "planned_bytes": 267198,
+        "planning_micros": 4519,
+        "pruning_predicate": null,
+        "row_groups": 3,
+        "works": 3
+      },
+      "snapshot_id": 2672384215986868833,
+      "table": "ice004_eqdel"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 598,
+      "count_star_matches": true,
+      "delete_refs": 3,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1"
+        ],
+        "partitions": 3,
+        "partitions_by_executor": {
+          "exec-0": [
+            0,
+            1
+          ],
+          "exec-1": [
+            2
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 3,
+        "row_groups": 3,
+        "rows": 598,
+        "rows_by_executor": {
+          "exec-0": 548,
+          "exec-1": 50
+        }
+      },
+      "dv_refs": 1,
+      "expected_rows": 598,
+      "format_version": 3,
+      "label": "s4_eq_kv_and_dv_p2",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 3,
+      "plan": {
+        "data_files": 3,
+        "data_manifests_read": 2,
+        "delete_file_refs": 3,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 5054,
+        "live_data_files": 3,
+        "partitions": 3,
+        "planned_bytes": 791486,
+        "planning_micros": 6003,
+        "pruning_predicate": null,
+        "row_groups": 3,
+        "works": 3
+      },
+      "snapshot_id": 3064102153005028729,
+      "table": "ice004_eqdel"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 300,
+      "count_star_matches": true,
+      "delete_refs": 0,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0"
+        ],
+        "partitions": 1,
+        "partitions_by_executor": {
+          "exec-0": [
+            0
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 1,
+        "row_groups": 1,
+        "rows": 300,
+        "rows_by_executor": {
+          "exec-0": 300
+        }
+      },
+      "dv_refs": 0,
+      "expected_rows": 300,
+      "format_version": 3,
+      "label": "s1_spec0",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 1,
+      "plan": {
+        "data_files": 1,
+        "data_manifests_read": 1,
+        "delete_file_refs": 0,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 2596,
+        "live_data_files": 1,
+        "partitions": 1,
+        "planned_bytes": 2596,
+        "planning_micros": 4410,
+        "pruning_predicate": null,
+        "row_groups": 1,
+        "works": 1
+      },
+      "snapshot_id": 4620401017627777177,
+      "table": "ice005_evolve"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 900,
+      "count_star_matches": true,
+      "delete_refs": 0,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1"
+        ],
+        "partitions": 4,
+        "partitions_by_executor": {
+          "exec-0": [
+            0,
+            1
+          ],
+          "exec-1": [
+            2,
+            3
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 4,
+        "row_groups": 4,
+        "rows": 900,
+        "rows_by_executor": {
+          "exec-0": 400,
+          "exec-1": 500
+        }
+      },
+      "dv_refs": 0,
+      "expected_rows": 900,
+      "format_version": 3,
+      "label": "s2_spec1",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 4,
+      "plan": {
+        "data_files": 4,
+        "data_manifests_read": 4,
+        "delete_file_refs": 0,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 10467,
+        "live_data_files": 4,
+        "partitions": 4,
+        "planned_bytes": 10467,
+        "planning_micros": 11595,
+        "pruning_predicate": null,
+        "row_groups": 4,
+        "works": 4
+      },
+      "snapshot_id": 5877997814456740807,
+      "table": "ice005_evolve"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 1300,
+      "count_star_matches": true,
+      "delete_refs": 0,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1",
+          "exec-2"
+        ],
+        "partitions": 6,
+        "partitions_by_executor": {
+          "exec-0": [
+            4,
+            5
+          ],
+          "exec-1": [
+            2,
+            3
+          ],
+          "exec-2": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 12,
+        "row_groups": 12,
+        "rows": 1300,
+        "rows_by_executor": {
+          "exec-0": 223,
+          "exec-1": 593,
+          "exec-2": 484
+        }
+      },
+      "dv_refs": 0,
+      "expected_rows": 1300,
+      "format_version": 3,
+      "label": "s3_spec2",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 12,
+      "plan": {
+        "data_files": 12,
+        "data_manifests_read": 3,
+        "delete_file_refs": 0,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 27771,
+        "live_data_files": 12,
+        "partitions": 6,
+        "planned_bytes": 27771,
+        "planning_micros": 6704,
+        "pruning_predicate": null,
+        "row_groups": 12,
+        "works": 12
+      },
+      "snapshot_id": 2454365828482717088,
+      "table": "ice005_evolve"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 1294,
+      "count_star_matches": true,
+      "delete_refs": 2,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0",
+          "exec-1",
+          "exec-2"
+        ],
+        "partitions": 6,
+        "partitions_by_executor": {
+          "exec-0": [
+            0,
+            1
+          ],
+          "exec-1": [
+            2,
+            3
+          ],
+          "exec-2": [
+            4,
+            5
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 12,
+        "row_groups": 12,
+        "rows": 1294,
+        "rows_by_executor": {
+          "exec-0": 578,
+          "exec-1": 493,
+          "exec-2": 223
+        }
+      },
+      "dv_refs": 1,
+      "expected_rows": 1294,
+      "format_version": 3,
+      "label": "s4_deletes_on_old_spec",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 12,
+      "plan": {
+        "data_files": 12,
+        "data_manifests_read": 3,
+        "delete_file_refs": 13,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 27771,
+        "live_data_files": 12,
+        "partitions": 6,
+        "planned_bytes": 3435643,
+        "planning_micros": 7512,
+        "pruning_predicate": null,
+        "row_groups": 12,
+        "works": 12
+      },
+      "snapshot_id": 8943668940494980662,
+      "table": "ice005_evolve"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 500,
+      "count_star_matches": true,
+      "delete_refs": 0,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-2"
+        ],
+        "partitions": 1,
+        "partitions_by_executor": {
+          "exec-2": [
+            0
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 1,
+        "row_groups": 1,
+        "rows": 500,
+        "rows_by_executor": {
+          "exec-2": 500
+        }
+      },
+      "dv_refs": 0,
+      "expected_rows": 500,
+      "format_version": 3,
+      "label": "s1_appended",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 1,
+      "plan": {
+        "data_files": 1,
+        "data_manifests_read": 1,
+        "delete_file_refs": 0,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 5884,
+        "live_data_files": 1,
+        "partitions": 1,
+        "planned_bytes": 5884,
+        "planning_micros": 3193,
+        "pruning_predicate": null,
+        "row_groups": 1,
+        "works": 1
+      },
+      "snapshot_id": 6205456002993432151,
+      "table": "ice006_v3_types"
+    },
+    {
+      "ballista_matches_reference": true,
+      "ballista_rows": 595,
+      "count_star_matches": true,
+      "delete_refs": 1,
+      "distribution": {
+        "exactly_once": true,
+        "executors": [
+          "exec-0"
+        ],
+        "partitions": 2,
+        "partitions_by_executor": {
+          "exec-0": [
+            0,
+            1
+          ]
+        },
+        "pids": [
+          56322
+        ],
+        "ranges": 2,
+        "row_groups": 2,
+        "rows": 595,
+        "rows_by_executor": {
+          "exec-0": 595
+        }
+      },
+      "dv_refs": 1,
+      "expected_rows": 595,
+      "format_version": 3,
+      "label": "s2_default_and_dv",
+      "lineage_matches_reference": true,
+      "local_matches_reference": true,
+      "max_split_exactly_once": true,
+      "max_split_lineage_matches_reference": true,
+      "max_split_matches_reference": true,
+      "max_split_ranges": 2,
+      "plan": {
+        "data_files": 2,
+        "data_manifests_read": 2,
+        "delete_file_refs": 1,
+        "files_without_split_offsets": 0,
+        "live_data_bytes": 7676,
+        "live_data_files": 2,
+        "partitions": 2,
+        "planned_bytes": 269820,
+        "planning_micros": 6427,
+        "pruning_predicate": null,
+        "row_groups": 2,
+        "works": 2
+      },
+      "snapshot_id": 8110088964535615714,
+      "table": "ice006_v3_types"
+    }
+  ],
+  "engine_build": "nova-iceberg/0.0.0 datafusion/56.0.0 ballista/56.0.0 iceberg-rust/3cef7b69",
+  "gate": "G2-lite (in-process cluster: 1 scheduler, 3 executors x 2 vcores)",
+  "reference_reader": "iceberg-java 1.12.0",
+  "secrets": {
+    "codec_payloads_scanned": {
+      "ballista-physical": 237,
+      "scan-exec": 220,
+      "table-provider": 89
+    },
+    "control_fileio_serialize_all_contains_profile_secret": true,
+    "control_table_property_present_in_metadata_file": true,
+    "leaks": [],
+    "logical_plan_bytes": 1179,
+    "physical_plan_bytes": 5360
+  }
+}

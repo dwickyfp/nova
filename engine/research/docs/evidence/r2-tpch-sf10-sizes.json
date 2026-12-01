@@ -1,0 +1,108 @@
+{
+  "tpch_sf10_v2": {
+    "tables": {
+      "customer": {
+        "data_bytes": 85686595,
+        "delete_bytes": 0,
+        "metadata_bytes": 9410,
+        "objects": 8
+      },
+      "lineitem": {
+        "data_bytes": 1659137240,
+        "delete_bytes": 21698811,
+        "metadata_bytes": 35790,
+        "objects": 58
+      },
+      "nation": {
+        "data_bytes": 3004,
+        "delete_bytes": 0,
+        "metadata_bytes": 7891,
+        "objects": 5
+      },
+      "orders": {
+        "data_bytes": 407539689,
+        "delete_bytes": 7427450,
+        "metadata_bytes": 28798,
+        "objects": 34
+      },
+      "part": {
+        "data_bytes": 47008849,
+        "delete_bytes": 0,
+        "metadata_bytes": 9493,
+        "objects": 8
+      },
+      "partsupp": {
+        "data_bytes": 305032777,
+        "delete_bytes": 0,
+        "metadata_bytes": 8491,
+        "objects": 8
+      },
+      "region": {
+        "data_bytes": 1749,
+        "delete_bytes": 0,
+        "metadata_bytes": 7693,
+        "objects": 5
+      },
+      "supplier": {
+        "data_bytes": 6276330,
+        "delete_bytes": 0,
+        "metadata_bytes": 9156,
+        "objects": 8
+      }
+    },
+    "total_bytes": 2539929216
+  },
+  "tpch_sf10_v3": {
+    "tables": {
+      "customer": {
+        "data_bytes": 85686595,
+        "delete_bytes": 0,
+        "metadata_bytes": 9824,
+        "objects": 8
+      },
+      "lineitem": {
+        "data_bytes": 1659137240,
+        "delete_bytes": 15091972,
+        "metadata_bytes": 40630,
+        "objects": 29
+      },
+      "nation": {
+        "data_bytes": 3004,
+        "delete_bytes": 0,
+        "metadata_bytes": 8302,
+        "objects": 5
+      },
+      "orders": {
+        "data_bytes": 407539689,
+        "delete_bytes": 3808842,
+        "metadata_bytes": 33922,
+        "objects": 21
+      },
+      "part": {
+        "data_bytes": 47008849,
+        "delete_bytes": 0,
+        "metadata_bytes": 9884,
+        "objects": 8
+      },
+      "partsupp": {
+        "data_bytes": 305032777,
+        "delete_bytes": 0,
+        "metadata_bytes": 8892,
+        "objects": 8
+      },
+      "region": {
+        "data_bytes": 1749,
+        "delete_bytes": 0,
+        "metadata_bytes": 8097,
+        "objects": 5
+      },
+      "supplier": {
+        "data_bytes": 6276330,
+        "delete_bytes": 0,
+        "metadata_bytes": 9569,
+        "objects": 8
+      }
+    },
+    "total_bytes": 2529716167
+  }
+}

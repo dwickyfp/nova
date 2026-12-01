@@ -1,0 +1,35 @@
+[package]
+name = "nova-spike"
+description = "R1 spike: in-process and multi-process Ballista clusters and the G2-lite acceptance tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nova-iceberg = { path = "../../crates/nova-iceberg" }
+nova-iceberg-write = { path = "../../crates/nova-iceberg-write" }
+iceberg-catalog-rest = { workspace = true }
+datafusion = { workspace = true }
+datafusion-proto = { workspace = true }
+ballista = { workspace = true }
+ballista-core = { workspace = true }
+ballista-scheduler = { workspace = true }
+ballista-executor = { workspace = true }
+iceberg = { workspace = true }
+prost = { workspace = true }
+tonic = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+futures = { workspace = true }
+log = { workspace = true }
+# TPC-H harness (R2 benchmarks): data generator, S3 access for the reference reader.
+tpchgen = "4.0.0"
+tpchgen-arrow = "4.0.0"
+object_store = { version = "0.14.2", features = ["aws"] }
+url = "2"
+
+[lints]
+workspace = true

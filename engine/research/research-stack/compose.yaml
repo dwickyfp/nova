@@ -1,0 +1,94 @@
+# Track B research stack: Polaris (Iceberg REST catalog) and MinIO (S3).
+#
+# A separate Compose project for engine research only. It never touches the
+# Nova `docker` project. Ports bind to 127.0.0.1 and avoid the Nova stack.
+# Secrets come from ./.env (gitignored), created by ./init-env.sh.
+#
+#   ./init-env.sh && docker compose up -d && ./bootstrap.sh
+#   docker compose down -v        # tear down this project only
+#
+# Polaris keeps its metadata in memory: restarting it loses catalogs, and
+# ./bootstrap.sh recreates them. MinIO data lives in the project's volume.
+#
+# MinIO no longer publishes images to Docker Hub or Quay. The image below is a
+# mirror of the official RELEASE.2025-04-22T22-12-26Z build, pinned by digest.
+
+name: nova-engine-research
+
+services:
+  minio:
+    image: ghcr.io/teableio/minio@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run ./init-env.sh}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run ./init-env.sh}
+    ports:
+      - "127.0.0.1:29100:9000"
+      - "127.0.0.1:29101:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 512m
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    networks: [research]
+
+  # One-shot: bucket, policies and the per-role users.
+  minio-init:
+    image: ghcr.io/teableio/minio-mc@sha256:aead63c77f9db9107f1696fb08ecb0faeda23729cde94b0f663edf4fe09728e3
+    depends_on:
+      minio: { condition: service_healthy }
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      POLARIS_S3_ACCESS_KEY: ${POLARIS_S3_ACCESS_KEY}
+      POLARIS_S3_SECRET_KEY: ${POLARIS_S3_SECRET_KEY}
+      WRITER_S3_ACCESS_KEY: ${WRITER_S3_ACCESS_KEY}
+      WRITER_S3_SECRET_KEY: ${WRITER_S3_SECRET_KEY}
+      EXECUTOR_S3_ACCESS_KEY: ${EXECUTOR_S3_ACCESS_KEY}
+      EXECUTOR_S3_SECRET_KEY: ${EXECUTOR_S3_SECRET_KEY}
+    volumes:
+      - ./minio-init.sh:/minio-init.sh:ro
+    entrypoint: ["/bin/sh", "/minio-init.sh"]
+    networks: [research]
+
+  polaris:
+    image: apache/polaris@sha256:f2a9a03f4e6ef40045c629bbd0d83d404f638e5900759438f5f4b6711a93d61c
+    depends_on:
+      minio-init: { condition: service_completed_successfully }
+    environment:
+      POLARIS_BOOTSTRAP_CREDENTIALS: POLARIS,root,${POLARIS_ROOT_SECRET}
+      POLARIS_PERSISTENCE_TYPE: in-memory
+      polaris.realm-context.realms: POLARIS
+      quarkus.otel.sdk.disabled: "true"
+      # Polaris's own S3 access (metadata files). Engines use their own keys.
+      AWS_ACCESS_KEY_ID: ${POLARIS_S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${POLARIS_S3_SECRET_KEY}
+      AWS_REGION: us-east-1
+      JAVA_OPTS_APPEND: "-Xmx384m"
+    ports:
+      - "127.0.0.1:28181:8181"
+      - "127.0.0.1:28182:8182"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8182/q/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+    mem_limit: 768m
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    networks: [research]
+
+volumes:
+  minio-data:
+
+networks:
+  research:

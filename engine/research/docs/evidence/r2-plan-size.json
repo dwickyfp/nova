@@ -1,0 +1,30 @@
+[
+  {
+    "descriptor_bytes": 4709,
+    "ranges": 12,
+    "table": "ice001_large",
+    "target_split_bytes": 4194304,
+    "v1_estimate_bytes": 19029
+  },
+  {
+    "descriptor_bytes": 34512,
+    "ranges": 144,
+    "table": "ice001_large",
+    "target_split_bytes": 1,
+    "v1_estimate_bytes": 206352
+  },
+  {
+    "descriptor_bytes": 4729,
+    "ranges": 12,
+    "table": "ice005_evolve",
+    "target_split_bytes": 1,
+    "v1_estimate_bytes": 21897
+  },
+  {
+    "descriptor_bytes": 7553,
+    "ranges": 27,
+    "table": "ice003_dv",
+    "target_split_bytes": 1,
+    "v1_estimate_bytes": 39189
+  }
+]

@@ -1,0 +1,13 @@
+[package]
+name = "probe-m03-b55-df55-ice011-core"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+ballista = { version = "=55.0.0", default-features = false }
+datafusion = { version = "=55.3.0", default-features = false, features = ["parquet"] }
+iceberg = { version = "=0.11.0" }
+

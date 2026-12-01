@@ -1,0 +1,539 @@
+{
+  "conflicts": [
+    {
+      "case": "delete-mor vs concurrent delete-mor on the same file",
+      "error": "Unexpected => NOVA_WRITE_CONFLICT: transaction aborted: DataInvalid => NOVA_WRITE_CONFLICT: s3://nova-research/warehouse/writes/conflicts_v3/data/nova-txn-01a22bdf-0603-707d-9aee-b56665f8958d/append-00000.parquet gained a deletion vector concurrently",
+      "outcome": "aborted with conflict"
+    },
+    {
+      "case": "delete-cow vs concurrent delete-mor on the same file",
+      "error": "Unexpected => NOVA_WRITE_CONFLICT: transaction aborted: DataInvalid => NOVA_WRITE_CONFLICT: delete file s3://nova-research/warehouse/writes/conflicts_v3/data/nova-txn-01a22bdf-068c-749b-a89b-7509dc271087/dv-01a22bdf069b75aab39e970d1fabda1e.puffin#4 is no longer live",
+      "outcome": "aborted with conflict"
+    },
+    {
+      "attempts": 2,
+      "case": "delete-cow vs concurrent append",
+      "outcome": "both committed"
+    }
+  ],
+  "gate": "write spike: Nova writes read back identically in Iceberg Java 1.12 and Nova",
+  "java": {
+    "report": {
+      "reader": "Iceberg Java 1.12.0",
+      "tables": [
+        {
+          "format_version": 3,
+          "metadata_reparsed": true,
+          "next_row_id": 5818,
+          "snapshots": [
+            {
+              "added_rows": 1000,
+              "data_files": 1,
+              "delete_files": 0,
+              "dvs": 0,
+              "first_row_id": 0,
+              "lineage_file": "1278957933981983537.lineage.jsonl",
+              "nova_txn": "01a22bde-fb52-73dd-a56c-3a3d11a8c2f5",
+              "operation": "append",
+              "rows": 1000,
+              "rows_file": "1278957933981983537.rows.jsonl",
+              "sequence_number": 1,
+              "snapshot_id": 1278957933981983537
+            },
+            {
+              "added_rows": 1000,
+              "data_files": 2,
+              "delete_files": 0,
+              "dvs": 0,
+              "first_row_id": 1000,
+              "lineage_file": "4605109183599257721.lineage.jsonl",
+              "nova_txn": "01a22bde-fc94-7145-985f-9d9572332d3b",
+              "operation": "append",
+              "rows": 2000,
+              "rows_file": "4605109183599257721.rows.jsonl",
+              "sequence_number": 2,
+              "snapshot_id": 4605109183599257721
+            },
+            {
+              "added_rows": 0,
+              "data_files": 2,
+              "delete_files": 2,
+              "dvs": 2,
+              "first_row_id": 2000,
+              "lineage_file": "1156806063832754514.lineage.jsonl",
+              "nova_txn": "01a22bde-fcff-731e-933d-88f6e032336c",
+              "operation": "delete",
+              "rows": 1800,
+              "rows_file": "1156806063832754514.rows.jsonl",
+              "sequence_number": 3,
+              "snapshot_id": 1156806063832754514
+            },
+            {
+              "added_rows": 0,
+              "data_files": 2,
+              "delete_files": 2,
+              "dvs": 2,
+              "first_row_id": 2000,
+              "lineage_file": "1049764233905592610.lineage.jsonl",
+              "nova_txn": "01a22bde-fd7f-75d9-8695-d8153fbc84c0",
+              "operation": "delete",
+              "rows": 1543,
+              "rows_file": "1049764233905592610.rows.jsonl",
+              "sequence_number": 4,
+              "snapshot_id": 1049764233905592610
+            },
+            {
+              "added_rows": 119,
+              "data_files": 3,
+              "delete_files": 2,
+              "dvs": 2,
+              "first_row_id": 2000,
+              "lineage_file": "3113360794556568447.lineage.jsonl",
+              "nova_txn": "01a22bde-fe00-7043-8c35-8a2fd80660a7",
+              "operation": "overwrite",
+              "rows": 1543,
+              "rows_file": "3113360794556568447.rows.jsonl",
+              "sequence_number": 5,
+              "snapshot_id": 3113360794556568447
+            },
+            {
+              "added_rows": 724,
+              "data_files": 3,
+              "delete_files": 1,
+              "dvs": 1,
+              "first_row_id": 2119,
+              "lineage_file": "1746540642138604139.lineage.jsonl",
+              "nova_txn": "01a22bde-fe96-7104-bded-78a95bcea8b2",
+              "operation": "overwrite",
+              "rows": 1436,
+              "rows_file": "1746540642138604139.rows.jsonl",
+              "sequence_number": 6,
+              "snapshot_id": 1746540642138604139
+            },
+            {
+              "added_rows": 1436,
+              "data_files": 3,
+              "delete_files": 0,
+              "dvs": 0,
+              "first_row_id": 2843,
+              "lineage_file": "4104905019860805182.lineage.jsonl",
+              "nova_txn": "01a22bde-ff73-735b-bc3b-f733cb796b09",
+              "operation": "overwrite",
+              "rows": 1436,
+              "rows_file": "4104905019860805182.rows.jsonl",
+              "sequence_number": 7,
+              "snapshot_id": 4104905019860805182
+            },
+            {
+              "added_rows": 1436,
+              "data_files": 1,
+              "delete_files": 0,
+              "dvs": 0,
+              "first_row_id": 4279,
+              "lineage_file": "3299844478646211115.lineage.jsonl",
+              "nova_txn": "01a22bdf-0052-7386-b358-fc1c5dd84621",
+              "operation": "replace",
+              "rows": 1436,
+              "rows_file": "3299844478646211115.rows.jsonl",
+              "sequence_number": 8,
+              "snapshot_id": 3299844478646211115
+            },
+            {
+              "added_rows": 100,
+              "data_files": 2,
+              "delete_files": 0,
+              "dvs": 0,
+              "first_row_id": 5715,
+              "lineage_file": "2289964405275873343.lineage.jsonl",
+              "nova_txn": "01a22bdf-012f-73e5-b60d-a5e7a504a0ab",
+              "operation": "append",
+              "rows": 1536,
+              "rows_file": "2289964405275873343.rows.jsonl",
+              "sequence_number": 9,
+              "snapshot_id": 2289964405275873343
+            },
+            {
+              "added_rows": 3,
+              "data_files": 3,
+              "delete_files": 0,
+              "dvs": 0,
+              "first_row_id": 5815,
+              "lineage_file": "1676354435429891140.lineage.jsonl",
+              "nova_txn": null,
+              "operation": "append",
+              "rows": 1539,
+              "rows_file": "1676354435429891140.rows.jsonl",
+              "sequence_number": 10,
+              "snapshot_id": 1676354435429891140
+            }
+          ],
+          "table": "writes.actions_v3",
+          "violations": []
+        },
+        {
+          "format_version": 2,
+          "metadata_reparsed": true,
+          "next_row_id": 0,
+          "snapshots": [
+            {
+              "added_rows": null,
+              "data_files": 1,
+              "delete_files": 0,
+              "dvs": 0,
+              "first_row_id": null,
+              "lineage_file": null,
+              "nova_txn": "01a22bdf-01e3-750e-af29-99bd292142bd",
+              "operation": "append",
+              "rows": 800,
+              "rows_file": "2335143245764218978.rows.jsonl",
+              "sequence_number": 1,
+              "snapshot_id": 2335143245764218978
+            },
+            {
+              "added_rows": null,
+              "data_files": 1,
+              "delete_files": 1,
+              "dvs": 0,
+              "first_row_id": null,
+              "lineage_file": null,
+              "nova_txn": "01a22bdf-0244-71f4-8b15-50f29e403727",
+              "operation": "delete",
+              "rows": 400,
+              "rows_file": "2441002498000728103.rows.jsonl",
+              "sequence_number": 2,
+              "snapshot_id": 2441002498000728103
+            },
+            {
+              "added_rows": null,
+              "data_files": 1,
+              "delete_files": 2,
+              "dvs": 0,
+              "first_row_id": null,
+              "lineage_file": null,
+              "nova_txn": "01a22bdf-02a4-763c-92ac-8f4b910c1161",
+              "operation": "delete",
+              "rows": 355,
+              "rows_file": "216717351912157507.rows.jsonl",
+              "sequence_number": 3,
+              "snapshot_id": 216717351912157507
+            },
+            {
+              "added_rows": null,
+              "data_files": 2,
+              "delete_files": 3,
+              "dvs": 0,
+              "first_row_id": null,
+              "lineage_file": null,
+              "nova_txn": "01a22bdf-0305-7631-aa07-041e3f40c3dc",
+              "operation": "overwrite",
+              "rows": 355,
+              "rows_file": "1434445231132465799.rows.jsonl",
+              "sequence_number": 4,
+              "snapshot_id": 1434445231132465799
+            },
+            {
+              "added_rows": null,
+              "data_files": 2,
+              "delete_files": 0,
+              "dvs": 0,
+              "first_row_id": null,
+              "lineage_file": null,
+              "nova_txn": "01a22bdf-037a-742f-899e-6bda0e5d74ef",
+              "operation": "overwrite",
+              "rows": 222,
+              "rows_file": "388295085836084550.rows.jsonl",
+              "sequence_number": 5,
+              "snapshot_id": 388295085836084550
+            },
+            {
+              "added_rows": null,
+              "data_files": 2,
+              "delete_files": 0,
+              "dvs": 0,
+              "first_row_id": null,
+              "lineage_file": null,
+              "nova_txn": "01a22bdf-03fd-7466-9e63-87e665a4052c",
+              "operation": "overwrite",
+              "rows": 222,
+              "rows_file": "244817928038633927.rows.jsonl",
+              "sequence_number": 6,
+              "snapshot_id": 244817928038633927
+            },
+            {
+              "added_rows": null,
+              "data_files": 1,
+              "delete_files": 0,
+              "dvs": 0,
+              "first_row_id": null,
+              "lineage_file": null,
+              "nova_txn": "01a22bdf-048f-73ec-8b47-9ea9b0299f63",
+              "operation": "replace",
+              "rows": 222,
+              "rows_file": "2758762482481042683.rows.jsonl",
+              "sequence_number": 7,
+              "snapshot_id": 2758762482481042683
+            },
+            {
+              "added_rows": null,
+              "data_files": 1,
+              "delete_files": 0,
+              "dvs": 0,
+              "first_row_id": null,
+              "lineage_file": null,
+              "nova_txn": "01a22bdf-0529-7035-93f2-6d53ad9c65b5",
+              "operation": "overwrite",
+              "rows": 300,
+              "rows_file": "1146603838523092578.rows.jsonl",
+              "sequence_number": 8,
+              "snapshot_id": 1146603838523092578
+            }
+          ],
+          "table": "writes.actions_v2",
+          "violations": []
+        },
+        {
+          "format_version": 3,
+          "metadata_reparsed": true,
+          "next_row_id": 1879,
+          "snapshots": [
+            {
+              "added_rows": 1000,
+              "data_files": 1,
+              "delete_files": 0,
+              "dvs": 0,
+              "first_row_id": 0,
+              "lineage_file": "2136302024743843633.lineage.jsonl",
+              "nova_txn": "01a22bdf-0603-707d-9aee-b56665f8958d",
+              "operation": "append",
+              "rows": 1000,
+              "rows_file": "2136302024743843633.rows.jsonl",
+              "sequence_number": 1,
+              "snapshot_id": 2136302024743843633
+            },
+            {
+              "added_rows": 0,
+              "data_files": 1,
+              "delete_files": 1,
+              "dvs": 1,
+              "first_row_id": 1000,
+              "lineage_file": "1256411623590953294.lineage.jsonl",
+              "nova_txn": "01a22bdf-068c-749b-a89b-7509dc271087",
+              "operation": "delete",
+              "rows": 909,
+              "rows_file": "1256411623590953294.rows.jsonl",
+              "sequence_number": 2,
+              "snapshot_id": 1256411623590953294
+            },
+            {
+              "added_rows": 0,
+              "data_files": 1,
+              "delete_files": 1,
+              "dvs": 1,
+              "first_row_id": 1000,
+              "lineage_file": "2530891796754062847.lineage.jsonl",
+              "nova_txn": "01a22bdf-0752-72e1-babf-8d04dab57d5d",
+              "operation": "delete",
+              "rows": 861,
+              "rows_file": "2530891796754062847.rows.jsonl",
+              "sequence_number": 3,
+              "snapshot_id": 2530891796754062847
+            },
+            {
+              "added_rows": 50,
+              "data_files": 2,
+              "delete_files": 1,
+              "dvs": 1,
+              "first_row_id": 1000,
+              "lineage_file": "2708236364757024521.lineage.jsonl",
+              "nova_txn": "01a22bdf-085a-740c-a684-7ed1a0895674",
+              "operation": "append",
+              "rows": 911,
+              "rows_file": "2708236364757024521.rows.jsonl",
+              "sequence_number": 4,
+              "snapshot_id": 2708236364757024521
+            },
+            {
+              "added_rows": 829,
+              "data_files": 2,
+              "delete_files": 0,
+              "dvs": 0,
+              "first_row_id": 1050,
+              "lineage_file": "4406826575865946340.lineage.jsonl",
+              "nova_txn": "01a22bdf-07f4-7266-9972-f0c7d6dbebca",
+              "operation": "overwrite",
+              "rows": 879,
+              "rows_file": "4406826575865946340.rows.jsonl",
+              "sequence_number": 5,
+              "snapshot_id": 4406826575865946340
+            }
+          ],
+          "table": "writes.conflicts_v3",
+          "violations": []
+        }
+      ]
+    },
+    "snapshots_compared": 23
+  },
+  "v2_steps": [
+    {
+      "rows": 800,
+      "step": "append"
+    },
+    {
+      "rows": 400,
+      "step": "delete-mor-pos"
+    },
+    {
+      "rows": 355,
+      "step": "delete-mor-pos-again"
+    },
+    {
+      "rows": 355,
+      "step": "update-mor-pos"
+    },
+    {
+      "rows": 222,
+      "step": "delete-cow"
+    },
+    {
+      "rows": 222,
+      "step": "update-cow"
+    },
+    {
+      "rows": 222,
+      "step": "compact"
+    },
+    {
+      "rows": 300,
+      "step": "insert-overwrite"
+    }
+  ],
+  "v3_steps": [
+    {
+      "commit": {
+        "attempts": 1,
+        "orphans_removed": 0,
+        "snapshot_id": 1278957933981983537,
+        "state": "DONE"
+      },
+      "kept": 0,
+      "new": 1000,
+      "rows": 1000,
+      "sequence_number": 1,
+      "step": "append-1",
+      "updated": 0
+    },
+    {
+      "commit": {
+        "attempts": 1,
+        "orphans_removed": 0,
+        "snapshot_id": 4605109183599257721,
+        "state": "DONE"
+      },
+      "kept": 1000,
+      "new": 1000,
+      "rows": 2000,
+      "sequence_number": 2,
+      "step": "append-2",
+      "updated": 0
+    },
+    {
+      "commit": {
+        "attempts": 1,
+        "orphans_removed": 0,
+        "snapshot_id": 1156806063832754514,
+        "state": "DONE"
+      },
+      "kept": 1800,
+      "new": 0,
+      "rows": 1800,
+      "sequence_number": 3,
+      "step": "delete-mor (new DVs)",
+      "updated": 0
+    },
+    {
+      "commit": {
+        "attempts": 1,
+        "orphans_removed": 0,
+        "snapshot_id": 1049764233905592610,
+        "state": "DONE"
+      },
+      "kept": 1543,
+      "new": 0,
+      "rows": 1543,
+      "sequence_number": 4,
+      "step": "delete-mor (DVs merged)",
+      "updated": 0
+    },
+    {
+      "commit": {
+        "attempts": 1,
+        "orphans_removed": 0,
+        "snapshot_id": 3113360794556568447,
+        "state": "DONE"
+      },
+      "kept": 1424,
+      "new": 0,
+      "rows": 1543,
+      "sequence_number": 5,
+      "step": "update-mor",
+      "updated": 119
+    },
+    {
+      "commit": {
+        "attempts": 1,
+        "orphans_removed": 0,
+        "snapshot_id": 1746540642138604139,
+        "state": "DONE"
+      },
+      "kept": 1436,
+      "new": 0,
+      "rows": 1436,
+      "sequence_number": 6,
+      "step": "delete-cow",
+      "updated": 0
+    },
+    {
+      "commit": {
+        "attempts": 1,
+        "orphans_removed": 0,
+        "snapshot_id": 4104905019860805182,
+        "state": "DONE"
+      },
+      "kept": 1359,
+      "new": 0,
+      "rows": 1436,
+      "sequence_number": 7,
+      "step": "update-cow",
+      "updated": 77
+    },
+    {
+      "commit": {
+        "attempts": 1,
+        "orphans_removed": 0,
+        "snapshot_id": 3299844478646211115,
+        "state": "DONE"
+      },
+      "kept": 1436,
+      "new": 0,
+      "rows": 1436,
+      "sequence_number": 8,
+      "step": "compact",
+      "updated": 0
+    },
+    {
+      "commit": {
+        "attempts": 1,
+        "orphans_removed": 0,
+        "snapshot_id": 2289964405275873343,
+        "state": "DONE"
+      },
+      "kept": 1436,
+      "new": 100,
+      "rows": 1536,
+      "sequence_number": 9,
+      "step": "append-after-compact",
+      "updated": 0
+    }
+  ]
+}

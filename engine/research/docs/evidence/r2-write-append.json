@@ -1,0 +1,195 @@
+{
+  "cases": [
+    {
+      "case": "append",
+      "report": {
+        "attempts": [
+          {
+            "metadata_files": [
+              "s3://nova-research/warehouse/writes/append_v3/metadata/eac600b7-c99d-43d5-a7f3-ee52625ad009-a1-m0.avro",
+              "s3://nova-research/warehouse/writes/append_v3/metadata/snap-4272561138120080678-1-eac600b7-c99d-43d5-a7f3-ee52625ad009.avro"
+            ],
+            "number": 1,
+            "outcome": "COMMITTED",
+            "parent_snapshot_id": null,
+            "snapshot_id": 4272561138120080678
+          }
+        ],
+        "orphans_removed": 0,
+        "snapshot_id": 4272561138120080678,
+        "state": "DONE",
+        "txn_id": "01a22bd7-a1c5-7056-89d3-5173a864a108"
+      }
+    },
+    {
+      "case": "lost-response",
+      "report": {
+        "attempts": [
+          {
+            "metadata_files": [
+              "s3://nova-research/warehouse/writes/append_v3/metadata/631d8584-23ce-4fe7-8bfb-d29d1da1d70f-a1-m0.avro",
+              "s3://nova-research/warehouse/writes/append_v3/metadata/snap-1738367719247295644-1-631d8584-23ce-4fe7-8bfb-d29d1da1d70f.avro"
+            ],
+            "number": 1,
+            "outcome": "UNKNOWN injected: response lost",
+            "parent_snapshot_id": 4272561138120080678,
+            "snapshot_id": 1738367719247295644
+          }
+        ],
+        "orphans_removed": 0,
+        "snapshot_id": 1738367719247295644,
+        "state": "DONE",
+        "txn_id": "01a22bd7-a22a-70a1-98d6-b68e2b2298ac"
+      }
+    },
+    {
+      "case": "dropped-request",
+      "report": {
+        "attempts": [
+          {
+            "metadata_files": [
+              "s3://nova-research/warehouse/writes/append_v3/metadata/db2bcb43-f4c5-405b-8704-1c485aa0efe5-a1-m0.avro",
+              "s3://nova-research/warehouse/writes/append_v3/metadata/snap-1106366462872944052-1-db2bcb43-f4c5-405b-8704-1c485aa0efe5.avro"
+            ],
+            "number": 1,
+            "outcome": "UNKNOWN injected: request dropped",
+            "parent_snapshot_id": 1738367719247295644,
+            "snapshot_id": 1106366462872944052
+          },
+          {
+            "metadata_files": [
+              "s3://nova-research/warehouse/writes/append_v3/metadata/db2bcb43-f4c5-405b-8704-1c485aa0efe5-a2-m0.avro",
+              "s3://nova-research/warehouse/writes/append_v3/metadata/snap-1904268958467268033-2-db2bcb43-f4c5-405b-8704-1c485aa0efe5.avro"
+            ],
+            "number": 2,
+            "outcome": "COMMITTED",
+            "parent_snapshot_id": 1738367719247295644,
+            "snapshot_id": 1904268958467268033
+          }
+        ],
+        "orphans_removed": 2,
+        "snapshot_id": 1904268958467268033,
+        "state": "DONE",
+        "txn_id": "01a22bd7-a29d-7780-b577-f7a745ab0e41"
+      }
+    },
+    {
+      "case": "concurrent-409",
+      "report": {
+        "attempts": [
+          {
+            "metadata_files": [
+              "s3://nova-research/warehouse/writes/append_v3/metadata/974a5654-d932-4c92-88b4-91a67ad65f97-a1-m0.avro",
+              "s3://nova-research/warehouse/writes/append_v3/metadata/snap-637691249777410888-1-974a5654-d932-4c92-88b4-91a67ad65f97.avro"
+            ],
+            "number": 1,
+            "outcome": "CONFLICT HTTP 409: {\"error\":{\"message\":\"Requirement failed: branch main has changed: expected id 1904268958467268033 != 155972743",
+            "parent_snapshot_id": 1904268958467268033,
+            "snapshot_id": 637691249777410888
+          },
+          {
+            "metadata_files": [
+              "s3://nova-research/warehouse/writes/append_v3/metadata/974a5654-d932-4c92-88b4-91a67ad65f97-a2-m0.avro",
+              "s3://nova-research/warehouse/writes/append_v3/metadata/snap-369093169068814664-2-974a5654-d932-4c92-88b4-91a67ad65f97.avro"
+            ],
+            "number": 2,
+            "outcome": "COMMITTED",
+            "parent_snapshot_id": 1559727433369585873,
+            "snapshot_id": 369093169068814664
+          }
+        ],
+        "orphans_removed": 2,
+        "snapshot_id": 369093169068814664,
+        "state": "DONE",
+        "txn_id": "01a22bd7-a35c-7332-b595-6ff4ba9f6542"
+      }
+    },
+    {
+      "case": "crash-recover LandThenHang",
+      "report": {
+        "attempts": [
+          {
+            "metadata_files": [
+              "s3://nova-research/warehouse/writes/append_v3/metadata/faa3c42f-691b-4f5f-bf57-5267e218d69d-a1-m0.avro",
+              "s3://nova-research/warehouse/writes/append_v3/metadata/snap-2496052049543229795-1-faa3c42f-691b-4f5f-bf57-5267e218d69d.avro"
+            ],
+            "number": 1,
+            "outcome": "SENT",
+            "parent_snapshot_id": 369093169068814664,
+            "snapshot_id": 2496052049543229795
+          }
+        ],
+        "orphans_removed": 0,
+        "snapshot_id": 2496052049543229795,
+        "state": "DONE",
+        "txn_id": "01a22bd7-a4c4-73f3-9a10-414e76bc383d"
+      }
+    },
+    {
+      "case": "crash-recover HangBeforeSend",
+      "report": {
+        "attempts": [
+          {
+            "metadata_files": [
+              "s3://nova-research/warehouse/writes/append_v3/metadata/9becd952-c503-48f0-ab15-3086beb367ec-a1-m0.avro",
+              "s3://nova-research/warehouse/writes/append_v3/metadata/snap-2534708939457940792-1-9becd952-c503-48f0-ab15-3086beb367ec.avro"
+            ],
+            "number": 1,
+            "outcome": "SENT",
+            "parent_snapshot_id": 2496052049543229795,
+            "snapshot_id": 2534708939457940792
+          },
+          {
+            "metadata_files": [
+              "s3://nova-research/warehouse/writes/append_v3/metadata/bce4b7e2-243e-4064-baca-42e36afdc36e-a2-m0.avro",
+              "s3://nova-research/warehouse/writes/append_v3/metadata/snap-1518997284855287253-2-bce4b7e2-243e-4064-baca-42e36afdc36e.avro"
+            ],
+            "number": 2,
+            "outcome": "COMMITTED",
+            "parent_snapshot_id": 2496052049543229795,
+            "snapshot_id": 1518997284855287253
+          }
+        ],
+        "orphans_removed": 2,
+        "snapshot_id": 1518997284855287253,
+        "state": "DONE",
+        "txn_id": "01a22bd7-cc4d-713c-acc0-ee4e6de31f48"
+      }
+    },
+    {
+      "case": "orphan-cleanup",
+      "report": {
+        "attempts": [
+          {
+            "metadata_files": [
+              "s3://nova-research/warehouse/writes/append_v3/metadata/7ee5b23f-01ea-4b69-86b7-b0f6a7276e8f-a1-m0.avro",
+              "s3://nova-research/warehouse/writes/append_v3/metadata/snap-3961357227161764492-1-7ee5b23f-01ea-4b69-86b7-b0f6a7276e8f.avro"
+            ],
+            "number": 1,
+            "outcome": "COMMITTED",
+            "parent_snapshot_id": 1518997284855287253,
+            "snapshot_id": 3961357227161764492
+          }
+        ],
+        "orphans_removed": 1,
+        "snapshot_id": 3961357227161764492,
+        "state": "DONE",
+        "txn_id": "01a22bd7-f43f-7110-a779-49c2710f5c82"
+      }
+    }
+  ],
+  "port_calls": [
+    "None -> Ok(Committed)",
+    "lost response of Committed",
+    "Some(LoseResponse) -> Ok(Unknown(\"injected: response lost\"))",
+    "Some(DropRequest) -> Ok(Unknown(\"injected: request dropped\"))",
+    "None -> Ok(Committed)",
+    "Some(RaceBefore) -> Ok(Conflict(\"HTTP 409: {\\\"error\\\":{\\\"message\\\":\\\"Requirement failed: branch main has changed: expected id 1904268958467268033 != 1559727433369585873\\\",\\\"type\\\":\\\"CommitFailedException\\\",\\\"code\\\":409}}\"))",
+    "None -> Ok(Committed)",
+    "landed Ok(Committed), then hung",
+    "hung before send",
+    "None -> Ok(Committed)"
+  ],
+  "rows": 2400,
+  "table": "writes.append_v3"
+}
