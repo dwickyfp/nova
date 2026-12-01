@@ -2,8 +2,8 @@
 # Fails when an integration test would silently not compile: in a crate with
 # `autotests = false`, a file directly under tests/ is not a test target, and
 # a file beside a test binary's main.rs runs only if main.rs declares it.
-# Run from engine/.
 set -eu
+cd "$(dirname "$0")/.."
 status=0
 for manifest in crates/*/Cargo.toml; do
   grep -Eq '^autotests *= *false' "$manifest" || continue
