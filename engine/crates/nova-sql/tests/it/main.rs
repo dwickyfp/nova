@@ -12,6 +12,7 @@ mod errors;
 mod frontend;
 mod listing;
 mod parameters;
+mod plan_shape;
 mod planner;
 mod policy;
 mod schemas;
