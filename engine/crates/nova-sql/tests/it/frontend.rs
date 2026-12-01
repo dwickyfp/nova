@@ -632,6 +632,24 @@ fn nsql_strm_007_alter_stream_mode() {
     rejects("alter stream s set mode = all", ErrorCode::InvalidProperty);
 }
 
+/// NSQL-TASK-004 (frontend half): graph edges and the finalizer are distinct
+/// triggers. The gateway validates object identity and cycles in PostgreSQL.
+#[test]
+fn nsql_task_004_graph_triggers() {
+    ok("create task child after db.s.lhs, db.s.rhs as select 1");
+    ok("create task finish finalizer_of = db.s.root as select 1");
+    ok("alter task child add after db.s.other");
+    ok("alter task child remove after db.s.other");
+    rejects(
+        "create task t after a finalizer_of = r as select 1",
+        ErrorCode::InvalidProperty,
+    );
+    rejects(
+        "create task t finalizer_of = r schedule = every 1 day as select 1",
+        ErrorCode::InvalidProperty,
+    );
+}
+
 /// NSQL-TASK-006 (frontend half): `EXECUTE TASK` is a Nova statement, never a
 /// prepared-statement execution.
 #[test]

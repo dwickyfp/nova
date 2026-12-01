@@ -161,7 +161,10 @@ in one JSON file, kept outside Git with the deployment's other files:
   A static role needs `create task` on the schema. A privilege entry with
   `"kind": "task"` grants `ownership`, `operate`, or `monitor` on a named
   task. A governance script uses `GRANT CREATE TASK ON SCHEMA` and
-  `GRANT OPERATE ON TASK`. See the [task grammar](../docs/architecture/native-engine/grammar/pipelines.md#5-task-v1-graphs-and-python-v1x).
+  `GRANT OPERATE ON TASK`. Migration 0020 adds `AFTER` and `FINALIZER_OF`.
+  Start a graph through its root. Child tasks wait for their predecessors,
+  and the finalizer runs after successful completion. Predecessors and the
+  finalizer root appear in `DESCRIBE TASK`. See the [task grammar](../docs/architecture/native-engine/grammar/pipelines.md#5-task-v1-python-v1x).
 - Table maintenance (`ALTER TABLE t OPTIMIZE | EXPIRE SNAPSHOTS | REMOVE
   ORPHAN FILES | REWRITE MANIFESTS [DRY RUN]` and `SHOW TABLE HEALTH`) needs
   `maintenance_credential`, the catalog principal maintenance commits as,

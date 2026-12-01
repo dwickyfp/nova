@@ -149,7 +149,7 @@ NSQL-STRM-007	v1	pass	tests/it/frontend.rs	-
 NSQL-TASK-001	v1.x	pending	-	A-W4
 NSQL-TASK-002	v1	pass	tests/it/schedule.rs	-
 NSQL-TASK-003	v1.x	pending	-	A-W4
-NSQL-TASK-004	v1.x	pending	-	A-W4
+NSQL-TASK-004	v1	frontend	tests/it/frontend.rs	B-W5
 NSQL-TASK-005	v1.x	pending	-	A-W4
 NSQL-TASK-006	v1.x	frontend	tests/it/frontend.rs	A-W4
 NSQL-TASK-007	v1.x	pending	-	A-W4

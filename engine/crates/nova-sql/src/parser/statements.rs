@@ -776,6 +776,13 @@ fn parse_create_task(p: &mut Parser, ctx: &mut Ctx) -> Result<CreateTask> {
     let python = properties
         .iter()
         .any(|pr| pr.key == "LANGUAGE" && pr.value.to_string() == "PYTHON");
+    if has("FINALIZER_OF") && (!after.is_empty() || has("SCHEDULE")) {
+        return Err(NovaError::new(
+            ErrorCode::InvalidProperty,
+            "a finalizer has neither AFTER nor SCHEDULE",
+        )
+        .at(location(&at)));
+    }
     if !after.is_empty() && has("SCHEDULE") {
         return Err(NovaError::new(
             ErrorCode::InvalidProperty,
@@ -783,7 +790,7 @@ fn parse_create_task(p: &mut Parser, ctx: &mut Ctx) -> Result<CreateTask> {
         )
         .at(location(&at)));
     }
-    if after.is_empty() && !has("SCHEDULE") && when.is_none() {
+    if after.is_empty() && !has("FINALIZER_OF") && !has("SCHEDULE") && when.is_none() {
         return Err(NovaError::new(
             ErrorCode::InvalidProperty,
             "a root task needs SCHEDULE, WHEN or both",
