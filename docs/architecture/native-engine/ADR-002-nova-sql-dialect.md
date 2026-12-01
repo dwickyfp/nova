@@ -8,6 +8,12 @@
   `CURRENT_ROLE()`), but policies are evaluated by the Nova policy engine in
   the planner, not compiled to Ranger. Wherever this ADR says "compiled to
   Ranger", read "enforced by the Nova policy engine".
+- Amended 2026-12-01 (M4-009): table maintenance (`ALTER TABLE ... OPTIMIZE`,
+  `EXPIRE SNAPSHOTS`, `REMOVE ORPHAN FILES`, `REWRITE MANIFESTS`, `DRY RUN`)
+  and `SHOW TABLE HEALTH` move from v1.x to v1. The owner lists `ALTER TABLE
+  OPTIMIZE` and `EXPIRE SNAPSHOTS` as part of the Nova dialect, and the engine
+  ships its maintenance (M4) with v1; the statements run as maintenance jobs
+  behind the `OPERATE` privilege. Approved by the coordinator.
 - Date: 2026-11-30.
 - Scope: the public SQL language of the Rust SQL frontend decided in
   [ADR-001](ADR-001-engine-strategy.md) (Q4, Q12, Q13): lexical rules,
@@ -941,8 +947,8 @@ engine is ADR-001 Q7 and is not assumed here.
 
 | Phase | Gate | Content |
 |---|---|---|
-| v1 | M0–M3 | Lexical rules and names; common forms for database, schema, table, view, stage, role and user; `SHOW`/`DESCRIBE`/`USE`/session/`EXPLAIN`; full v1 query grammar including `AT/BEFORE` and `SAMPLE`; `INSERT [OVERWRITE]`, `UPDATE ... FROM`, `DELETE ... USING`, `MERGE`; one-table transactions; all types except geo; `GRANT`/`REVOKE`. |
-| v1.x | M5 | Stream, task, dynamic table, pipe, `COPY INTO`, `UNDROP`, `CHANGES`, connection and linked database, model, row access and masking policies, maintenance. |
+| v1 | M0–M3 | Lexical rules and names; common forms for database, schema, table, view, stage, role and user; `SHOW`/`DESCRIBE`/`USE`/session/`EXPLAIN`; full v1 query grammar including `AT/BEFORE` and `SAMPLE`; `INSERT [OVERWRITE]`, `UPDATE ... FROM`, `DELETE ... USING`, `MERGE`; one-table transactions; all types except geo; `GRANT`/`REVOKE`; table maintenance and `SHOW TABLE HEALTH` (moved from v1.x on 2026-12-01). |
+| v1.x | M5 | Stream, task, dynamic table, pipe, `COPY INTO`, `UNDROP`, `CHANGES`, connection and linked database, model, row access and masking policies. |
 | Phase 2 | — | `PIVOT`/`UNPIVOT`, `ASOF JOIN`, `CREATE OR ALTER`, `CLONE` (after OBJ-004), `SWAP WITH`, secure view, tags (Q6), semantic view SQL, named file format, `INSERT ALL/FIRST`, `MERGE ... NOT MATCHED BY SOURCE`. |
 | Phase 3 | — | `MATCH_RECOGNIZE`, `GEOMETRY`/`GEOGRAPHY`. |
 
