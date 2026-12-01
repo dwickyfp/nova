@@ -175,6 +175,11 @@ instead of silently changing its result type.
   views too. `OR REPLACE`, `SECURE`, column comments, views of another
   database or of `information_schema`, and `AT`/`BEFORE` in a view are
   `NOVA_FEATURE_UNSUPPORTED`.
+- Known limits: `UNDROP TABLE` restores the table only; views that `DROP
+  ... CASCADE` dropped with it stay dropped and must be created again. An
+  invalid view is reported as `NOVA_TYPE_MISMATCH` (or
+  `NOVA_OBJECT_NOT_FOUND` for a dropped source); a dedicated error code is
+  a follow-up.
 
 ## 5. Connection `[v1.x]`
 
