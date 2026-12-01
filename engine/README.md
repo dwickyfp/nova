@@ -351,10 +351,20 @@ nova-dr discard --stack-dir catalog-stack --name d1
 - `discard` drops a drill's scratch databases and nothing else.
 
 Exit status: 0 for `VERIFIED`, 2 for any other result, 1 for a refusal or
-error. The manifest and report hold no credentials. The drill verifies
-objects in place. Full site-loss recovery still requires independent object
-copies, retained encryption keys where applicable, and a tested restore from
-that failure domain.
+error. The manifest and report hold no credentials. The operator tool verifies objects in place.
+
+The Linux catalog-stack test `independent_copy::restores_checkpoint_and_warehouse_objects_from_an_independent_copy`
+copies both dumps, the manifest and its digest, the inventory, and every
+inventoried object for one table. It removes the original checkpoint from
+tmpfs and deletes those objects from MinIO. A fresh restore process checks
+the copy on a separate runner filesystem. A damaged Parquet transfer must
+produce `SAFE_HOLD`. After repair from the copy, restore must return
+`VERIFIED` and a native SQL scan must return all 80 expected orders.
+
+This exercises loss of the checkpoint directory and the fixture table’s
+objects on one runner. PostgreSQL, Polaris, MinIO and the reader credentials
+remain available. Off-host backup retention, loss of the host or a service,
+and recovery of historical encryption keys require separate evidence.
 
 ## Build and check
 
