@@ -445,7 +445,9 @@ jobs:
           ./bootstrap.sh
 
       - name: Ignored gates (fixtures and stacks)
-        run: cargo test --workspace --locked -- --ignored --test-threads=1
+        # policy_store:: needs the metadata PG17 fixture and runs in the
+        # "Engine policy store (PostgreSQL 17)" job.
+        run: "cargo test --workspace --locked -- --ignored --test-threads=1 --skip policy_store::"
 
       # A stack that never started has no .env; there is nothing to remove.
       - name: Tear down the test stack
