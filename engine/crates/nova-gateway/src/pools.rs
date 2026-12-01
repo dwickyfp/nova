@@ -149,10 +149,12 @@ impl Pool {
                     self.queue_full.fetch_add(1, Ordering::Relaxed);
                     return Err(busy(&self.name, "its queue is full"));
                 }
+                // Leaves the queue however the wait ends, including the
+                // caller giving up (its future dropped).
+                let _queued = Queued(&self.waiting);
                 let waited =
                     tokio::time::timeout(self.queue_timeout, self.slots.clone().acquire_owned())
                         .await;
-                self.waiting.fetch_sub(1, Ordering::SeqCst);
                 match waited {
                     Ok(Ok(permit)) => permit,
                     Ok(Err(_)) => return Err(busy(&self.name, "it is closed")),
@@ -169,6 +171,15 @@ impl Pool {
             running: self.running.clone(),
             timeouts: self.timeouts.clone(),
         })
+    }
+}
+
+/// A statement's place in its pool's queue, left when dropped.
+struct Queued<'a>(&'a AtomicUsize);
+
+impl Drop for Queued<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -449,6 +460,19 @@ mod tests {
         assert_eq!(p.running.load(Ordering::SeqCst), 0);
         assert_eq!(p.waiting.load(Ordering::SeqCst), 0);
         assert_eq!(p.queue_full.load(Ordering::Relaxed), 1);
+    }
+
+    /// A caller that gives up while queued leaves the queue.
+    #[tokio::test]
+    async fn giving_up_in_the_queue_leaves_it() {
+        let p = pool(1, 1, 5_000);
+        let _first = p.admit().await.unwrap();
+        for _ in 0..3 {
+            let gave_up = tokio::time::timeout(Duration::from_millis(20), p.admit()).await;
+            assert!(gave_up.is_err());
+            assert_eq!(p.waiting.load(Ordering::SeqCst), 0);
+        }
+        assert_eq!(p.queue_full.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test]
