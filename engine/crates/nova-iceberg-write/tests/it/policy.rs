@@ -17,7 +17,7 @@
 //! - An unreadable policy source is an error, never a fallback.
 //! - The resolved expiry options drive snapshot expiry.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test policy -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored policy::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::collections::{BTreeMap, HashMap};

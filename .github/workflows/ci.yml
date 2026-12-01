@@ -322,6 +322,9 @@ jobs:
         with:
           tool: cargo-deny@0.20.2,cargo-cyclonedx@0.5.9
 
+      - name: Integration test layout
+        run: scripts/check-test-layout.sh
+
       - name: rustfmt
         run: cargo fmt --all --check
 
