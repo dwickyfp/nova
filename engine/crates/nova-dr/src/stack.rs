@@ -76,6 +76,11 @@ impl Stack {
             .ok_or_else(|| fail(format!("{key} is missing from the stack's env files")))
     }
 
+    /// Running PostgreSQL container used by this drill.
+    pub fn database_container(&self) -> &str {
+        &self.container
+    }
+
     /// The engine database's name.
     pub fn engine_db(&self) -> String {
         self.env
@@ -124,6 +129,27 @@ impl Stack {
     /// A read connection to the live catalog database as its owner.
     pub(crate) async fn polaris_owner(&self) -> Result<tokio_postgres::Client> {
         connect(&self.settings(POLARIS_DB, "polaris_owner", "POLARIS_OWNER_PASSWORD")?).await
+    }
+
+    /// Credential references used by this checkpoint. The catalog stack
+    /// uses vended S3 credentials and has no KMS key versions to record.
+    pub(crate) fn key_inventory(&self) -> serde_json::Value {
+        let references = [
+            "NOVA_ENGINE_DB_OWNER_PASSWORD",
+            "POLARIS_OWNER_PASSWORD",
+            "NOVA_PLANNER_CLIENT_ID",
+            "NOVA_PLANNER_CLIENT_SECRET",
+            "POLARIS_TOKEN_KEY",
+            "POLARIS_S3_ACCESS_KEY",
+            "POLARIS_S3_SECRET_KEY",
+        ];
+        serde_json::json!({
+            "credential_references": references.into_iter()
+                .filter(|key| self.env.get(*key).is_some_and(|v| !v.is_empty()))
+                .collect::<Vec<_>>(),
+            "storage_access": "polaris-vended",
+            "kms_key_versions": [],
+        })
     }
 
     /// The catalog as the principal that reads every table.

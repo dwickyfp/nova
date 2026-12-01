@@ -55,6 +55,15 @@ async fn run() -> Result<(), String> {
     let text = std::fs::read_to_string(&path)
         .map_err(|_| "the configuration file cannot be read".to_owned())?;
     let config = GatewayConfig::parse(&text)?;
+    // DR-007: no engine database with migrations this build does not know.
+    for db in config.coordinator.iter().map(|c| c.db.as_str()).chain(
+        config
+            .databases
+            .iter()
+            .filter_map(|d| d.iceberg.engine_db.as_deref()),
+    ) {
+        nova_gateway::schema_version::check(db, "nova_engine").await?;
+    }
     let built = build(&config, &text).await?;
     let pools = Arc::new(nova_gateway::pools::Pools::from_config(&config)?);
     let sessions = Arc::new(Sessions::with_pools(
