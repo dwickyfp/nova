@@ -60,6 +60,31 @@ pub struct GatewayConfig {
     /// key. Without them, assertion sign-in is refused.
     #[serde(default)]
     pub assertion_keys: BTreeMap<String, String>,
+    /// The Nova policy store (POLICY_STORE.md): object ownership. With it,
+    /// the gateway grants each new object's owner there and runs the
+    /// ownership reconciler over the object catalog.
+    #[serde(default)]
+    pub policy_store: Option<PolicyStoreConfig>,
+}
+
+/// The policy store in the Nova metadata database, reached as the
+/// ownership service.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyStoreConfig {
+    /// libpq `key=value` settings for the `nova_meta_maintenance` login,
+    /// with `sslmode=verify-full` and `sslrootcert`. Never printed.
+    pub db: String,
+    /// The metadata epoch this deployment activated; the store refuses
+    /// every other.
+    pub epoch: String,
+    /// Seconds between ownership reconciler passes; the first runs at start.
+    #[serde(default = "default_reconcile_secs")]
+    pub reconcile_secs: u64,
+}
+
+fn default_reconcile_secs() -> u64 {
+    60
 }
 
 fn default_ttl() -> u64 {
@@ -294,6 +319,29 @@ impl GatewayConfig {
                 ));
             }
         }
+        if let Some(store) = &self.policy_store {
+            if uuid::Uuid::parse_str(store.epoch.trim()).is_err()
+                || !(5..=86_400).contains(&store.reconcile_secs)
+            {
+                return Err(
+                    "policy_store needs the deployment's epoch (a UUID) and reconcile_secs from 5 to 86400"
+                        .into(),
+                );
+            }
+            // One object catalog: the reconciler retires the owner of every
+            // object it does not find, so it must see all of them.
+            let catalogs: BTreeSet<&str> = self
+                .databases
+                .iter()
+                .filter_map(|d| d.iceberg.engine_db.as_deref())
+                .collect();
+            if catalogs.len() > 1 {
+                return Err(
+                    "policy_store needs every database's engine_db to be the same object catalog"
+                        .into(),
+                );
+            }
+        }
         let mut tables = BTreeSet::new();
         for t in &self.tables {
             let parts: Vec<&str> = t.name.split('.').collect();
@@ -489,6 +537,44 @@ mod tests {
                 GatewayConfig::parse(&c.replacen(from, to, 1)).is_err(),
                 "{to}"
             );
+        }
+    }
+
+    /// The policy store needs an epoch, a sane interval and one object
+    /// catalog across databases.
+    #[test]
+    fn the_policy_store_needs_one_object_catalog() {
+        let database = |name: &str, db: &str| {
+            format!(
+                r#"{{"name": "{name}", "iceberg": {{
+                     "uri": "http://127.0.0.1:1/api/catalog", "warehouse": "w",
+                     "credential": "id:secret", "lake_root": "s3://b/w",
+                     "ddl_credential": "wid:wsecret", "engine_db": "{db}"}}}}"#
+            )
+        };
+        let store = |extra: &str| {
+            format!(
+                r#""policy_store": {{"db": "host=meta sslmode=verify-full", "epoch": "0190a0b1-0000-7000-8000-000000000001"{extra}}}"#
+            )
+        };
+        let file = |databases: &[String], store: &str| {
+            config(
+                "127.0.0.1:0",
+                &format!(r#", "databases": [{}], {store}"#, databases.join(", ")),
+            )
+        };
+        let one = [database("lake", "host=db"), database("sea", "host=db")];
+        let c = GatewayConfig::parse(&file(&one, &store(""))).unwrap();
+        assert_eq!(c.policy_store.unwrap().reconcile_secs, 60);
+        let two = [database("lake", "host=db"), database("sea", "host=other")];
+        let e = GatewayConfig::parse(&file(&two, &store(""))).err().unwrap();
+        assert!(e.contains("same object catalog"), "{e}");
+        for bad in [
+            store(r#", "reconcile_secs": 0"#),
+            r#""policy_store": {"db": "host=meta", "epoch": " "}"#.to_owned(),
+            store(r#", "enabled": false"#),
+        ] {
+            assert!(GatewayConfig::parse(&file(&one, &bad)).is_err(), "{bad}");
         }
     }
 

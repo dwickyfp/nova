@@ -70,6 +70,10 @@ async fn run() -> Result<(), String> {
         service = service.with_assertions(Arc::new(verifier));
     }
 
+    // Kept for the life of the process; the task ends with the runtime.
+    let _reconciler =
+        nova_gateway::ownership::start(&config, built.ownership.clone(), service.metrics()).await?;
+
     if let Some(address) = config.metrics_listen {
         let listener = tokio::net::TcpListener::bind(address)
             .await
