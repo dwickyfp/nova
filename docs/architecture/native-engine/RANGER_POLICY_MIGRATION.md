@@ -30,6 +30,14 @@ Mask types map as in the grammar: `MASK_NONE` to the value, `MASK_NULL` to
 `MASK_DATE_SHOW_YEAR` to `MASK_YEAR`. A `CUSTOM` mask becomes its expression,
 with `{col}` replaced by the argument.
 
+`MASK_HASH` on a column whose Nova type is not text (`VARCHAR`, `CHAR`,
+`STRING`, `TEXT`) becomes `NULL` (decided 2026-12-01). StarRocks casts the
+128-digit hash text back to the column's type, which overflows, so users
+read `NULL` there today. `NULL` also keeps the column's type, which Nova's
+text hash would change. Each such branch is listed in the report's `info`
+entries (`mask_hash_as_null`). Info entries need no decision and do not
+change the exit status.
+
 Each role with object grants in a database also gets `USAGE` on that database
 and its schema, because Ranger table access implies seeing the database. The
 plan's notes say so.
@@ -125,8 +133,8 @@ uv run python -m app.integrations.ranger.migrate --out ../tmp/ranger-migration \
 It reads Ranger with the deployment's existing Ranger client settings and
 writes:
 - `nova_grants.sql`: the statements in apply order;
-- `report.json`: the summary, notes and reported policies, and under
-  `source` the Ranger service and when it was read.
+- `report.json`: the summary, notes, reported policies, `info` entries,
+  and under `source` the Ranger service and when it was read.
 
 ## Snapshots
 
@@ -265,7 +273,7 @@ kept on purpose:
 
 | Mask | Difference |
 |---|---|
-| `MASK_HASH` | Nova's `MASK_HASH` is the canonical lower-case hex SHA-256 (64 characters). StarRocks' Ranger `MASK_HASH` is the upper-case hex of that hex text (128 characters). Both hide the value and keep equal values equal. |
+| `MASK_HASH` on text | Nova's `MASK_HASH` is the canonical lower-case hex SHA-256 (64 characters). StarRocks' Ranger `MASK_HASH` is the upper-case hex of that hex text (128 characters). Both hide the value and keep equal values equal. On other types both read `NULL` (see the mask mapping above), and the check expects `NULL` there. |
 
 Locally (a JDK 17 on the path; the first run downloads Maven and the Ranger
 jars into `engine/.tools`):

@@ -8,7 +8,9 @@ writes files. Nothing is applied to any engine or to Ranger.
 
 * ``DIR/nova_grants.sql``: Nova statements in apply order.
 * ``DIR/report.json``: the summary, notes, every policy that was not
-  translated with its item and reason, and the source the plan was made from.
+  translated with its item and reason, information entries (translations
+  to know about that need no decision, such as ``mask_hash_as_null``), and
+  the source the plan was made from.
 
 ``--snapshot FILE`` also writes what was read from Ranger to ``FILE``, so the
 plan can be made again offline and the equivalence check (ADR-003 D1.7) tests
@@ -166,6 +168,7 @@ def main(argv: list[str] | None = None) -> int:
         "summary": plan.summary(),
         "notes": plan.notes,
         "reported": [entry.as_dict() for entry in plan.report],
+        "info": [entry.as_dict() for entry in plan.info],
     }
     (args.out / "report.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"

@@ -40,6 +40,8 @@ def test_mask_descriptors_meet_on_both_sides():
     shape = {"type": "MASK", "expr": "cast(regexp_replace(c, '([0-9])', '0') as INT)"}
     assert ranger_mask(shape, "c") == nova_mask("nova$mask_shape(CAST(c AS INTEGER))") == "shape"
     assert ranger_mask({"type": "MASK_HASH", "expr": "x"}, "c") == "hash"
+    # On a column that is not text StarRocks reads NULL (the cast overflows).
+    assert ranger_mask({"type": "MASK_HASH", "expr": "x"}, "c", text=False) == "null"
     assert nova_mask("encode(sha256(CAST(CAST(c AS VARCHAR) AS VARCHAR)), 'hex')") == "hash"
     assert ranger_mask({"type": "MASK_DATE_SHOW_YEAR", "expr": "x"}, "c") == "year"
     assert nova_mask("nova$mask_year(CAST(c AS DATE))") == "year"

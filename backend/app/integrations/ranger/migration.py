@@ -73,6 +73,16 @@ MEMBER_ROLE_DETAIL = (
     "decides at cutover"
 )
 
+#: Nova types MASK_HASH keeps; on any other type it is translated to NULL.
+TEXT_TYPES = ("VARCHAR", "CHAR", "STRING", "TEXT")
+
+#: Why MASK_HASH on a column that is not text becomes NULL.
+MASK_HASH_AS_NULL_DETAIL = (
+    "MASK_HASH on {column} ({nova_type}) is translated to NULL. StarRocks casts the "
+    "128-digit hash text back to the column's type, which overflows to NULL, so users "
+    "read NULL today; NULL also keeps the column's type, which Nova's text hash would not"
+)
+
 #: Table privileges with the same meaning in both systems.
 TABLE_PRIVILEGES = {"select": "SELECT", "insert": "INSERT", "update": "UPDATE", "delete": "DELETE"}
 VIEW_PRIVILEGES = {"select": "SELECT"}
@@ -119,6 +129,8 @@ class MigrationPlan:
     policies: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     report: list[ReportEntry] = field(default_factory=list)
+    #: Translations an owner should see that need no decision.
+    info: list[ReportEntry] = field(default_factory=list)
 
     @property
     def statements(self) -> list[str]:
@@ -137,6 +149,7 @@ class MigrationPlan:
             "reported_objects": len({(e.kind, e.name, e.object_id) for e in self.report}),
             "reasons": dict(sorted(reasons.items())),
             "notes": len(self.notes),
+            "info": len(self.info),
         }
 
 
@@ -690,10 +703,21 @@ class Translator:
         table = (_values(resources, "table") or [""])[0]
         column = (_values(resources, "column") or [""])[0]
         argument = "val"
+        nova_type: str | None = None
+        type_refusal: _Refused | None = None
+        try:
+            nova_type = self._type(key, "policy")
+        except _Refused as refusal:
+            type_refusal = refusal
+        is_text = nova_type is not None and nova_type.upper().startswith(TEXT_TYPES)
+        as_null: list[str] = []
 
         def branch(item: Mapping[str, Any], label: str) -> tuple[str, list[str]]:
             info = item.get("dataMaskInfo") or {}
             mask_type = str(info.get("dataMaskType") or "")
+            if mask_type == "MASK_HASH" and nova_type is not None and not is_text:
+                as_null.append(label)
+                return "NULL", []
             if mask_type in MASK_BRANCHES:
                 return MASK_BRANCHES[mask_type].format(arg=argument), []
             if mask_type == "CUSTOM":
@@ -710,15 +734,19 @@ class Translator:
             )
 
         branches, _, refusals = self._branches(policy, "dataMaskPolicyItems", branch)
-        try:
-            nova_type = self._type(key, "policy")
-        except _Refused as refusal:
-            refusals.append(refusal)
+        if type_refusal is not None:
+            refusals.append(type_refusal)
         if not branches and not refusals:
             refusals.append(_Refused("policy", "no_items", "The policy has no items"))
         if refusals:
             self._report("data_mask", policy, refusals)
             return
+        for label in as_null:
+            self.plan.info.append(ReportEntry(
+                kind="data_mask", name=str(policy.get("name", "")),
+                object_id=policy.get("id"), item=label, reason="mask_hash_as_null",
+                detail=MASK_HASH_AS_NULL_DETAIL.format(column=key, nova_type=nova_type),
+            ))
         policy_name = f"{self.namespace.schema_of(database)}.{_ident(f'mask_{table}_{column}')}"
         cases = "\n".join(
             f"       WHEN CURRENT_ROLE() IN ({', '.join(_role(r) for r in roles)}) "

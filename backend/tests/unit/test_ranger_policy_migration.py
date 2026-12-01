@@ -296,6 +296,48 @@ def test_every_exact_mask_type_and_custom_expressions():
         assert branch in body
 
 
+@pytest.mark.parametrize(("column", "nova_type", "hashed"), [
+    ("email", "VARCHAR", True),
+    ("code", "CHAR(4)", True),
+    ("score", "INT", False),
+    ("amount", "DECIMAL(10,2)", False),
+    ("birth_date", "DATE", False),
+])
+def test_mask_hash_on_a_column_that_is_not_text_is_null(column, nova_type, hashed):
+    # StarRocks casts the 128-digit hash back to the column type: a number or
+    # a date overflows to NULL. NULL keeps the type; Nova's hash is text.
+    plan = translate(
+        [], [mask(7, [(["AUDIT"], "MASK_HASH", None), (["OPS"], "MASK_NULL", None)],
+                  column=column)],
+        column_types={f"sales.customers.{column}": nova_type},
+    )
+    assert plan.report == []
+    body = plan.policies[0]
+    assert ("THEN MASK_HASH(val)" in body) is hashed
+    assert f"ON (val {nova_type})" in body
+    if hashed:
+        assert plan.info == []
+    else:
+        assert "IN (audit) THEN NULL" in body
+        assert [(e.item, e.reason) for e in plan.info] == [("item 1", "mask_hash_as_null")]
+        assert f"sales.customers.{column} ({nova_type})" in plan.info[0].detail
+        assert plan.summary()["info"] == 1
+
+
+def test_info_entries_are_in_the_report_and_do_not_fail_the_command(tmp_path, monkeypatch):
+    async def read():
+        return [], [mask(7, [(["AUDIT"], "MASK_HASH", None)], column="score")]
+
+    monkeypatch.setattr(migrate, "_read_ranger", read)
+    monkeypatch.setattr(migrate, "_service", lambda: "nova")
+    types = tmp_path / "types.json"
+    types.write_text(json.dumps({"sales.customers.score": "INT"}))
+    assert migrate.main(["--out", str(tmp_path / "out"), "--column-types", str(types)]) == 0
+    report = json.loads((tmp_path / "out" / "report.json").read_text())
+    assert [e["reason"] for e in report["info"]] == ["mask_hash_as_null"]
+    assert report["reported"] == []
+
+
 @pytest.mark.parametrize(("items", "reason"), [
     ([(["A"], "MASK_SHOW_LAST_4", None)], "unmapped_mask_type"),
     ([(["A"], "CUSTOM", "concat({col}, 'x')")], "function_call"),
