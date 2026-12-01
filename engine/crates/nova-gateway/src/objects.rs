@@ -1572,8 +1572,9 @@ impl ObjectCatalog {
                 }
                 let mut dropped = Vec::with_capacity(held.len() + 1);
                 for o in &held {
-                    if o.kind==Kind::DynamicTable {
-                        return Err(NovaError::new(ErrorCode::DependentObjects,format!("drop dynamic table {} before dropping its schema",o.name)));
+                    if o.kind == Kind::DynamicTable {
+                        let message = format!("drop dynamic table {} before dropping its schema", o.name);
+                        return Err(NovaError::new(ErrorCode::DependentObjects, message));
                     }
                     dynamic::reject_live_readers(tx, &namespace, &o.id).await?;
                     let location = match o.kind {

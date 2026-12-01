@@ -214,7 +214,18 @@ impl IcebergDdl {
         let (sources, expected) = self.refresh_bindings(&new.sources).await?;
         crate::dynamic_refresh::prepare(session, &new.query, &expected).await?;
         let physical = creation(writer, &ident, ident.name(), &new.table)?;
-        let columns=serde_json::Value::Array(new.table.columns.iter().map(|c|serde_json::json!({"name":c.name,"type":c.data_type.to_string(),"nullable":c.nullable})).collect());
+        let columns = new
+            .table
+            .columns
+            .iter()
+            .map(|column| {
+                serde_json::json!({
+                    "name": column.name,
+                    "type": column.data_type.to_string(),
+                    "nullable": column.nullable,
+                })
+            })
+            .collect();
         let target_template = serde_json::to_value(TargetTemplate {
             schema: physical.schema,
             partition_spec: physical.partition_spec,
@@ -426,18 +437,13 @@ impl IcebergDdl {
             .await
             .map_err(engine_error)?;
         let rows = stream.map(|batch| {
-            let err = || {
-                iceberg::Error::new(
-                    iceberg::ErrorKind::DataInvalid,
-                    "the refresh input or its authorization changed",
-                )
-            };
-            if session.refresh_context().map_err(|_| err())? != ctx {
-                return Err(err());
+            let invalid = |reason| iceberg::Error::new(iceberg::ErrorKind::DataInvalid, reason);
+            if session.refresh_context().ok().as_ref() != Some(&ctx) {
+                return Err(invalid("refresh policy changed during execution"));
             }
-            let batch = batch.map_err(|_| err())?;
+            let batch = batch.map_err(|_| invalid("refresh source stream failed"))?;
             arrow::record_batch::RecordBatch::try_new(output.clone(), batch.columns().to_vec())
-                .map_err(|_| err())
+                .map_err(|_| invalid("refresh result batch did not match target schema"))
         });
         let occurrence = uuid::Uuid::parse_str(&claim.id).map_err(|_| unverifiable())?;
         let report = nova_iceberg_write::actions::refresh_overwrite(

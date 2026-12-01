@@ -178,21 +178,33 @@ impl ObjectCatalog {
     pub async fn reserve_dynamic_drop(&self, object: &Object) -> Result<Option<String>> {
         let schema = self.schema.clone();
         let object = object.clone();
-        self.serializable(|tx|{
-            let (schema,object)=(schema.clone(),object.clone());
-            Box::pin(async move{
-                let current=locked_live(tx,&format!("{schema}.engine_objects"),&object.id).await?;
-                if current.kind!=Kind::DynamicTable || current.revision!=object.revision{return Err(conflict());}
-                let sql=format!("SELECT 1 FROM {schema}.engine_dynamic_sources s JOIN {schema}.engine_objects o ON o.object_id=s.object_id
-                      WHERE s.source_id=$1::text::uuid AND o.dropped_at IS NULL
-                    UNION ALL SELECT 1 FROM {schema}.engine_view_dependencies v JOIN {schema}.engine_objects o ON o.object_id=v.view_id WHERE v.source_id=$1::text::uuid AND o.dropped_at IS NULL LIMIT 1");
-                if tx.query_opt(&sql,&[&object.id]).await.map_err(pg)?.is_some(){return Err(NovaError::new(ErrorCode::DependentObjects,"another object reads the dynamic table"));}
-                let sql=format!("UPDATE {schema}.engine_dynamic_tables d SET lifecycle='dropping',suspended=true,next_check_at=NULL WHERE object_id=$1::text::uuid
-                     AND NOT EXISTS(SELECT 1 FROM {schema}.engine_dynamic_refreshes r WHERE r.object_id=d.object_id AND r.state IN ('running','reconciling')) RETURNING target_uuid::text");
-                let uuid=tx.query_opt(&sql,&[&object.id]).await.map_err(pg)?.ok_or_else(conflict)?.get(0);
-                let cancel=format!("UPDATE {schema}.engine_dynamic_refreshes SET state='cancelled',finished_at=clock_timestamp() WHERE object_id=$1::text::uuid AND state='pending'");
+        self.serializable(|tx| {
+            let schema=schema.clone();
+            let object=object.clone();
+            Box::pin(async move {
+                let objects=format!("{schema}.engine_objects");
+                let current=locked_live(tx,&objects,&object.id).await?;
+                if current.kind != Kind::DynamicTable || current.revision != object.revision {
+                    return Err(conflict());
+                }
+                reject_live_readers(tx,&schema,&object.id).await?;
+                let views=format!("SELECT 1 FROM {schema}.engine_view_dependencies dep
+                    JOIN {objects} o ON o.object_id=dep.view_id
+                    WHERE dep.source_id=$1::text::uuid AND o.dropped_at IS NULL LIMIT 1");
+                if tx.query_opt(&views,&[&object.id]).await.map_err(pg)?.is_some() {
+                    return Err(NovaError::new(ErrorCode::DependentObjects,"a view still reads this dynamic table"));
+                }
+                let runs=format!("{schema}.engine_dynamic_refreshes");
+                let reserve=format!("UPDATE {schema}.engine_dynamic_tables d
+                    SET lifecycle='dropping',suspended=true,next_check_at=NULL
+                    WHERE object_id=$1::text::uuid AND NOT EXISTS (
+                        SELECT 1 FROM {runs} r WHERE r.object_id=d.object_id AND r.state IN ('running','reconciling'))
+                    RETURNING target_uuid::text");
+                let row=tx.query_opt(&reserve,&[&object.id]).await.map_err(pg)?.ok_or_else(conflict)?;
+                let cancel=format!("UPDATE {runs} SET state='cancelled',finished_at=clock_timestamp()
+                    WHERE object_id=$1::text::uuid AND state='pending'");
                 tx.execute(&cancel,&[&object.id]).await.map_err(pg)?;
-                Ok(uuid)
+                Ok(row.get(0))
             })
         }).await
     }
