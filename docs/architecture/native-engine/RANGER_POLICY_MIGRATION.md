@@ -164,6 +164,14 @@ How the engine applies the plan:
   active role, and the next query reads the branches of the new role's set.
 - **Masks.** A masked value replaces the column wherever the query reads it,
   in filters as well as in output.
+- **DDL.** Every DDL check needs `USAGE` on the database and the schema.
+  `CREATE TABLE` needs `CREATE TABLE` (or `ALL`) on the schema, or its
+  ownership. `ALTER TABLE` and `DROP TABLE` need ownership of the table. The
+  same inherited role set as reads applies. `GRANT OWNERSHIP` gives an object
+  one owner, and a later grant transfers it. `DROP CURRENT GRANTS` and
+  ownership of all tables in a schema are refused at load. The plan from
+  Ranger grants no ownership, so migrated roles run no DDL until an owner is
+  granted.
 
 Role names are folded to lowercase (decided 2026-12-01; ADR-002 Q1 stores
 unquoted names in lowercase, and there is no case-preserving form):

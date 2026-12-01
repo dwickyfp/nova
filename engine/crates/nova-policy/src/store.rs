@@ -25,6 +25,9 @@ use sqlparser::ast::{Ident, ObjectName, ObjectNamePart};
 /// script, and has no privilege that is not granted to it.
 pub const ACCOUNTADMIN: &str = "accountadmin";
 
+/// The privilege an owner holds on its object: it may alter and drop it.
+pub const OWNERSHIP: &str = "OWNERSHIP";
+
 /// A table's full name: database, schema, table.
 pub type TableName = (String, String, String);
 
@@ -265,9 +268,29 @@ impl Governance {
                 }
                 Ok(())
             }
-            Grant::Ownership { .. } => Err(refused(
-                "GRANT OWNERSHIP is not loaded until object ownership is served",
-            )),
+            Grant::Ownership {
+                target,
+                role,
+                current_grants,
+            } => {
+                let role = self.role(role)?;
+                let object = object(target)?;
+                if matches!(object, Object::TablesIn(..)) {
+                    return Err(refused("ownership is granted on one object at a time"));
+                }
+                if *current_grants == Some(false) {
+                    return Err(refused(
+                        "DROP CURRENT GRANTS is not loaded; revoke the grants instead",
+                    ));
+                }
+                // An object has one owner: the grant transfers it.
+                let owned = (OWNERSHIP.to_owned(), object);
+                for held in self.privileges.values_mut() {
+                    held.remove(&owned);
+                }
+                self.privileges.entry(role).or_default().insert(owned);
+                Ok(())
+            }
         }
     }
 
@@ -375,6 +398,33 @@ impl Governance {
                     || held.contains(&("ALL".to_owned(), object.clone()))
             })
         })
+    }
+
+    /// Whether `role` may run DDL that needs `privilege` on `object`, through
+    /// itself or what it inherits (the role set its reads use). Every case
+    /// needs `USAGE` on the database and the schema. `CREATE` is asked on a
+    /// schema and needs `CREATE TABLE` (or `ALL`) on it, or its ownership;
+    /// `ALTER`, `DROP` and `OWNERSHIP` are asked on a table and need its
+    /// ownership. Anything else is refused.
+    pub fn may_ddl(&self, role: &str, privilege: &str, object: &Object) -> bool {
+        let (d, s) = match object {
+            Object::Schema(d, s) => (d, s),
+            Object::Table((d, s, _)) => (d, s),
+            _ => return false,
+        };
+        let usage = self.has_privilege(role, "USAGE", &Object::Database(d.clone()))
+            && self.has_privilege(role, "USAGE", &Object::Schema(d.clone(), s.clone()));
+        usage
+            && match (privilege, object) {
+                ("CREATE", Object::Schema(..)) => {
+                    self.has_privilege(role, "CREATE TABLE", object)
+                        || self.has_privilege(role, OWNERSHIP, object)
+                }
+                ("ALTER" | "DROP" | OWNERSHIP, Object::Table(_)) => {
+                    self.has_privilege(role, OWNERSHIP, object)
+                }
+                _ => false,
+            }
     }
 
     /// Whether `role` may read `table`: `USAGE` on its database and schema,

@@ -35,10 +35,10 @@ use datafusion::logical_expr::{Expr, LogicalPlan};
 use nova_sql::ast::CreatePolicy;
 use nova_sql::error::{ErrorCode, NovaError, Result};
 use nova_sql::plan::NovaSession;
-use nova_sql::plan::policy::{PolicyProvider, TablePolicy};
+use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 use nova_sql::{ValidationContext, validate};
 
-use crate::store::{Binding, Governance, Policy, TableName};
+use crate::store::{Binding, Governance, Object, Policy, TableName};
 
 /// The subquery alias the compiled policy reads its parameters from.
 const PARAMS: &str = "nova$policy";
@@ -389,5 +389,18 @@ impl PolicyProvider for NovaPolicy {
 
     fn revision(&self) -> Result<String> {
         Ok(self.governance.revision().to_owned())
+    }
+
+    fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
+        let object = match object {
+            Securable::Schema { database, schema } => {
+                Object::Schema(database.clone(), schema.clone())
+            }
+            Securable::Table(table) => match full_name(table) {
+                Some(name) => Object::Table(name),
+                None => return Ok(false),
+            },
+        };
+        Ok(self.governance.may_ddl(role, privilege.as_str(), &object))
     }
 }

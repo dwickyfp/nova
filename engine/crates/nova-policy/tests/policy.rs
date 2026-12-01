@@ -485,3 +485,78 @@ fn quoted_names_keep_their_case() {
     assert!(g.may_activate("u", "Analyst"));
     assert!(!g.may_activate("u", "analyst"));
 }
+
+#[test]
+fn ddl_needs_usage_and_create_on_the_schema_or_ownership_of_the_table() {
+    use datafusion::common::TableReference;
+    use nova_sql::plan::policy::{Privilege, Securable};
+    let script = "
+        CREATE ROLE builder;
+        CREATE ROLE owner;
+        CREATE ROLE heir;
+        CREATE ROLE stranger;
+        GRANT USAGE ON DATABASE sales TO ROLE builder;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE builder;
+        GRANT CREATE TABLE ON SCHEMA sales.public TO ROLE builder;
+        GRANT CREATE TABLE ON SCHEMA sales.public TO ROLE stranger;
+        GRANT USAGE ON DATABASE sales TO ROLE owner;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE owner;
+        GRANT OWNERSHIP ON TABLE sales.public.orders TO ROLE owner;
+        GRANT ROLE owner TO ROLE heir;";
+    let policy = block_on(async move { compiled(script).await.unwrap() });
+    let schema = Securable::Schema {
+        database: "sales".into(),
+        schema: "public".into(),
+    };
+    let orders = Securable::Table(TableReference::full("sales", "public", "orders"));
+    let customers = Securable::Table(TableReference::full("sales", "public", "customers"));
+    let may = |role: &str, p: Privilege, o: &Securable| policy.may(role, p, o).unwrap();
+    assert!(may("builder", Privilege::Create, &schema));
+    assert!(
+        !may("stranger", Privilege::Create, &schema),
+        "CREATE TABLE without USAGE on the database and schema"
+    );
+    assert!(!may("owner", Privilege::Create, &schema));
+    for p in [Privilege::Alter, Privilege::Drop, Privilege::Ownership] {
+        assert!(may("owner", p, &orders), "{p:?}");
+        assert!(may("heir", p, &orders), "{p:?} through inheritance");
+        assert!(
+            !may("owner", p, &customers),
+            "{p:?} on a table it does not own"
+        );
+        assert!(!may("builder", p, &orders), "{p:?} by CREATE on the schema");
+    }
+    assert!(
+        !may("owner", Privilege::Create, &orders),
+        "CREATE on a table"
+    );
+    assert!(!may("nobody", Privilege::Create, &schema));
+}
+
+#[test]
+fn ownership_has_one_holder() {
+    let script = "
+        CREATE ROLE a;
+        CREATE ROLE b;
+        GRANT OWNERSHIP ON TABLE sales.public.orders TO ROLE a;
+        GRANT OWNERSHIP ON TABLE sales.public.orders TO ROLE b KEEP CURRENT GRANTS;";
+    let g = Governance::load(script).unwrap();
+    let orders = Object::Table(("sales".into(), "public".into(), "orders".into()));
+    assert!(
+        !g.has_privilege("a", "OWNERSHIP", &orders),
+        "transferred away"
+    );
+    assert!(g.has_privilege("b", "OWNERSHIP", &orders));
+    for refused in [
+        "CREATE ROLE a; GRANT OWNERSHIP ON TABLE sales.public.orders TO ROLE a DROP CURRENT GRANTS;",
+        "CREATE ROLE a; GRANT OWNERSHIP ON ALL TABLES IN SCHEMA sales.public TO ROLE a;",
+    ] {
+        let e = Governance::load(refused).unwrap_err();
+        assert_eq!(
+            e.code,
+            ErrorCode::FeatureUnsupported,
+            "{refused}: {}",
+            e.message
+        );
+    }
+}
