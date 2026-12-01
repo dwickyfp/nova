@@ -284,6 +284,7 @@ scope      ::= ACCOUNT | DATABASE database_name | SCHEMA schema_name
 describe_stmt ::= DESCRIBE kind object_name
                 | DESCRIBE SESSION
                 | DESCRIBE QUERY string_literal          -- by query ID
+cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
 ```
 
 - `SHOW <kinds>` returns exactly the rows of the matching
@@ -304,6 +305,22 @@ describe_stmt ::= DESCRIBE kind object_name
 - `DESCRIBE SESSION` returns the principal, the single active role, the
   current database and schema, the session parameters and the policy revision.
 - `DESC` is not an abbreviation of `DESCRIBE` (`NOVA_SYNONYM_NOT_ALLOWED`).
+- Query inspector (M6-004). `SHOW QUERIES` lists statement records newest
+  first, with columns `query_id`, `user_name`, `role_name`, `pool`, `kind`
+  (`read` or `write`), `state` (`running`, `succeeded`, `failed`,
+  `cancelled`, `interrupted`), `error_code`, `reason`, `started_at` and
+  `finished_at`; never a statement's text. Without `IN` it lists the
+  user's own statements, or every statement under the active role
+  `ACCOUNTADMIN`. `IN USER user_name` names one user (another user only
+  for `ACCOUNTADMIN`), `IN ACCOUNT` every user (`ACCOUNTADMIN` only); other
+  scopes and `LIKE` are `NOVA_FEATURE_UNSUPPORTED`. `DESCRIBE QUERY` returns
+  the same columns for one statement. `CANCEL QUERY` stops a running
+  statement whose rows are kept or being read and returns one row,
+  `status` = `cancelled`: the user's own from any of their sessions, any
+  statement under `ACCOUNTADMIN` (audited with reason `accountadmin`). A
+  statement that does not exist, is not visible or is no longer running is
+  `NOVA_OBJECT_NOT_FOUND`, so an ID reveals nothing. These run beside the
+  workload pool's places, so they work while the pool is full.
 
 ## 8. USE and session `[v1]`
 

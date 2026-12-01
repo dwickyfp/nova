@@ -92,27 +92,41 @@ fn config(dir: &Path, listen: &str, row_filter: &str) -> PathBuf {
 
 /// A started gateway. Dropping it kills and reaps the process, so a test
 /// that fails part-way never leaves a gateway holding the stack's locks.
-struct Gateway(Child);
+struct Gateway {
+    child: Child,
+    stderr: Option<std::thread::JoinHandle<std::io::Result<String>>>,
+}
+
+impl Gateway {
+    /// Read after the child exits. The reader drains audit output during
+    /// execution so a full OS pipe cannot block a query or shutdown.
+    fn take_stderr(&mut self) -> String {
+        self.stderr.take().unwrap().join().unwrap().unwrap()
+    }
+}
 
 impl std::ops::Deref for Gateway {
     type Target = Child;
     fn deref(&self) -> &Child {
-        &self.0
+        &self.child
     }
 }
 
 impl std::ops::DerefMut for Gateway {
     fn deref_mut(&mut self) -> &mut Child {
-        &mut self.0
+        &mut self.child
     }
 }
 
 impl Drop for Gateway {
     fn drop(&mut self) {
-        if matches!(self.0.try_wait(), Ok(None)) {
-            self.0.kill().ok();
+        if matches!(self.child.try_wait(), Ok(None)) {
+            self.child.kill().ok();
         }
-        self.0.wait().ok();
+        self.child.wait().ok();
+        if let Some(reader) = self.stderr.take() {
+            let _ = reader.join();
+        }
     }
 }
 
@@ -125,15 +139,18 @@ fn start(config: &Path) -> (Gateway, String) {
 /// Starts the binary; returns it, the address it listens on and the lines
 /// it printed before that one.
 fn start_lines(config: &Path) -> (Gateway, String, Vec<String>) {
-    let mut child = Gateway(
-        Command::new(env!("CARGO_BIN_EXE_nova-gateway"))
-            .arg("--config")
-            .arg(config)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
+    let mut process = Command::new(env!("CARGO_BIN_EXE_nova-gateway"))
+        .arg("--config")
+        .arg(config)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stderr = process.stderr.take().unwrap();
+    let mut child = Gateway {
+        child: process,
+        stderr: Some(std::thread::spawn(move || std::io::read_to_string(stderr))),
+    };
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let mut before = vec![];
     loop {
@@ -802,8 +819,7 @@ mod asserted {
                 .success()
         );
         assert!(exited(&mut child).success());
-        let mut audit = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut audit).unwrap();
+        let audit = child.take_stderr();
         let refusals: Vec<serde_json::Value> = audit
             .lines()
             .filter_map(|l| l.strip_prefix("nova-gateway audit: "))
@@ -2204,8 +2220,7 @@ mod iceberg_stack {
 
         child.kill().ok();
         child.wait().ok();
-        let mut logs = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut logs).unwrap();
+        let logs = child.take_stderr();
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
@@ -2614,8 +2629,7 @@ mod iceberg_stack {
 
         child.kill().ok();
         child.wait().ok();
-        let mut logs = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut logs).unwrap();
+        let logs = child.take_stderr();
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
@@ -2861,8 +2875,232 @@ mod iceberg_stack {
 
         child.kill().ok();
         child.wait().ok();
-        let mut logs = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut logs).unwrap();
+        let logs = child.take_stderr();
+        for (key, value) in stack.secrets() {
+            assert!(!logs.contains(&value), "the gateway's output carries {key}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+    /// An `INSERT` that reads a stream consumes the range it read
+    /// (NSQL-STRM-002, NOVA-CDC-001): `SELECT` never moves the offset, a
+    /// committed `INSERT` moves it once to the snapshot it read up to, a
+    /// failed one leaves it, a filtered one consumes the whole range, and two
+    /// statements racing on one stream copy each event once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn a_consuming_insert_moves_the_stream_offset_once() {
+        let stack = CatalogStack::load();
+        let writer = catalog::connect(&stack.catalog_config(WRITER))
+            .await
+            .unwrap();
+        let c = Coordinator {
+            port: Arc::new(
+                RestCommitPort::connect(&stack.catalog_config(WRITER))
+                    .await
+                    .unwrap(),
+            ),
+            store: IntentStore::postgres(&stack.engine_db_config())
+                .await
+                .unwrap(),
+            profiles: StorageProfiles::new()
+                .with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None)),
+            profile: LAKE_WRITE.into(),
+        };
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let base = format!("consume_{}", uuid::Uuid::now_v7().simple());
+        let (src_name, dst_name, feed_name) = (
+            format!("{base}_src"),
+            format!("{base}_dst"),
+            format!("{base}_feed"),
+        );
+        let src_ident = fresh_table(&writer, &src_name, FormatVersion::V3).await;
+        let dst_ident = fresh_table(&writer, &dst_name, FormatVersion::V3).await;
+        let table = format!("{WRITE_NS}.{src_name}");
+        let (src, dst, feed) = (
+            format!("lake.{WRITE_NS}.{src_name}"),
+            format!("lake.{WRITE_NS}.{dst_name}"),
+            format!("lake.{WRITE_NS}.{feed_name}"),
+        );
+
+        let dir = dir();
+        let read = stack.catalog_config(PLANNER);
+        let write = stack.catalog_config(WRITER);
+        let upkeep = stack.catalog_config(MAINTENANCE);
+        let text = serde_json::json!({
+            "listen": "127.0.0.1:0",
+            "databases": [{"name": "lake", "iceberg": {
+                "uri": read.uri, "warehouse": read.warehouse,
+                "credential": read.credential, "scope": read.scope,
+                "lake_root": stack.lake_root(),
+                "storage": {"s3.region": "us-east-1", "s3.path-style-access": "true"},
+                "ddl_credential": write.credential,
+                "maintenance_credential": upkeep.credential,
+                "engine_db": stack.engine_db_config()}}],
+            "users": [
+                {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
+                 "default_role": "analyst", "roles": ["analyst"]},
+                {"name": "cy", "salt": "0e0f", "password_sha256": password_hash("0e0f", "cy-pw"),
+                 "default_role": "builder", "roles": ["builder"]}
+            ],
+            "roles": [
+                {"name": "analyst",
+                 "grants": [{"table": src, "row_filter": "region = 'north'", "masks": {"qty": "NULL"}},
+                            {"table": feed}, {"table": dst}],
+                 "privileges": [{"privilege": "insert", "on": dst}]},
+                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}],
+                 "privileges": [{"privilege": "create", "on": format!("lake.{WRITE_NS}")},
+                                {"privilege": "ownership", "on": src},
+                                {"privilege": "ownership", "on": feed},
+                                {"privilege": "insert", "on": dst},
+                                {"privilege": "delete", "on": dst}]}
+            ]
+        });
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, text.to_string()).unwrap();
+        let (mut child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut cy = FlightSqlServiceClient::new(channel.clone());
+        cy.handshake("cy", "cy-pw").await.unwrap();
+        let mut cy2 = FlightSqlServiceClient::new(channel.clone());
+        cy2.handshake("cy", "cy-pw").await.unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let objects = ObjectCatalog::connect(&stack.engine_db_config())
+            .await
+            .unwrap();
+        let offset = || async {
+            let o = objects
+                .get(&ObjectName::new("lake", WRITE_NS, &feed_name))
+                .await
+                .unwrap()
+                .unwrap();
+            objects
+                .stream(&o.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .offset_snapshot_id
+        };
+        let head = |ident: ::iceberg::TableIdent| {
+            let writer = &writer;
+            async move {
+                writer
+                    .load_table(&ident)
+                    .await
+                    .unwrap()
+                    .metadata()
+                    .current_snapshot_id()
+            }
+        };
+        let dst_snapshots = || async {
+            writer
+                .load_table(&dst_ident)
+                .await
+                .unwrap()
+                .metadata()
+                .snapshots()
+                .count()
+        };
+        let events = format!("select id from {feed} order by id");
+        let consume = format!("insert into {dst} select id, region, qty from {feed}");
+
+        query(&mut cy, &format!("create stream {feed} on table {src}"))
+            .await
+            .unwrap();
+        append(&c, &table, 0..4).await;
+
+        // CDC-001: reading twice moves nothing.
+        let four: Vec<String> = (0..4).map(|i| i.to_string()).collect();
+        assert_eq!(query(&mut cy, &events).await, Ok(four.clone()));
+        assert_eq!(query(&mut cy, &events).await, Ok(four));
+        let start_at = offset().await;
+
+        // A committed consuming INSERT moves the offset to the snapshot it
+        // read up to, once; its snapshot names the batch.
+        assert_eq!(query(&mut cy, &consume).await, Ok(vec!["4".into()]));
+        assert_ne!(offset().await, start_at);
+        assert_eq!(offset().await, head(src_ident.clone()).await);
+        assert_eq!(query(&mut cy, &events).await, Ok(vec![]));
+        let t = writer.load_table(&dst_ident).await.unwrap();
+        let summary = t.metadata().current_snapshot().unwrap().summary().clone();
+        assert!(
+            summary
+                .additional_properties
+                .contains_key(nova_gateway::consume::MARKER),
+            "{summary:?}"
+        );
+
+        // A failed one moves nothing and writes nothing.
+        append(&c, &table, 4..8).await;
+        let moved_to = offset().await;
+        let bad = format!(
+            "insert into {dst} select case when id = 5 then null else id end, region, qty from {feed}"
+        );
+        assert_eq!(nova_code(&mut cy, &bad).await, "NOVA_CONSTRAINT_VIOLATION");
+        let overwrite = format!("insert overwrite into {dst} select id, region, qty from {feed}");
+        assert_eq!(
+            nova_code(&mut cy, &overwrite).await,
+            "NOVA_FEATURE_UNSUPPORTED"
+        );
+        assert_eq!(offset().await, moved_to);
+        assert_eq!(dst_snapshots().await, 1);
+        assert_eq!(query(&mut cy, &events).await.unwrap().len(), 4);
+
+        // Under the source's policy alice copies the north row (4), masked;
+        // the whole range is consumed.
+        assert_eq!(query(&mut alice, &consume).await, Ok(vec!["1".into()]));
+        assert_eq!(
+            query(&mut cy, &format!("select id, qty from {dst} where id >= 4")).await,
+            Ok(vec!["4|NULL".into()])
+        );
+        assert_eq!(query(&mut cy, &events).await, Ok(vec![]));
+        // A range with nothing alice may see is consumed without a commit.
+        append(&c, &table, 9..10).await;
+        assert_eq!(query(&mut alice, &consume).await, Ok(vec!["0".into()]));
+        assert_eq!(offset().await, head(src_ident.clone()).await);
+        assert_eq!(dst_snapshots().await, 2);
+        assert_eq!(query(&mut cy, &events).await, Ok(vec![]));
+
+        // Two statements race on one stream: each event is copied once. A
+        // loser is refused and, run again, consumes what is left (nothing).
+        append(&c, &table, 10..20).await;
+        let (a, b) = tokio::join!(query(&mut cy, &consume), query(&mut cy2, &consume));
+        let copied: i64 = [&a, &b]
+            .iter()
+            .filter_map(|r| r.as_ref().ok())
+            .map(|rows| rows[0].parse::<i64>().unwrap())
+            .sum();
+        for r in [&a, &b] {
+            if r.is_err() {
+                assert_eq!(query(&mut cy, &consume).await, Ok(vec!["0".into()]));
+            }
+        }
+        let total = query(
+            &mut cy,
+            &format!("select count(*) from {dst} where id >= 10"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(total, vec!["10".to_owned()]);
+        assert!(copied == 10 || copied == 0, "{a:?} {b:?}");
+        assert_eq!(query(&mut cy, &events).await, Ok(vec![]));
+
+        query(&mut cy, &format!("drop stream {feed}"))
+            .await
+            .unwrap();
+        child.kill().ok();
+        child.wait().ok();
+        let logs = child.take_stderr();
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
@@ -2973,8 +3211,7 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
     drop(rt);
     child.kill().unwrap();
     child.wait().unwrap();
-    let mut stderr = String::new();
-    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+    let stderr = child.take_stderr();
     let records: Vec<serde_json::Value> = stderr
         .lines()
         .filter_map(|l| l.strip_prefix("nova-gateway audit: "))
@@ -3049,9 +3286,8 @@ fn terminate(child: &Child) {
 }
 
 /// The audit records a stopped gateway printed.
-fn audit(child: &mut Child) -> Vec<serde_json::Value> {
-    let mut stderr = String::new();
-    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+fn audit(child: &mut Gateway) -> Vec<serde_json::Value> {
+    let stderr = child.take_stderr();
     stderr
         .lines()
         .filter_map(|l| l.strip_prefix("nova-gateway audit: "))
@@ -3311,5 +3547,78 @@ fn a_restart_closes_what_a_killed_gateway_left_open_and_fences_it() {
         states
     });
     assert_eq!(states, ["fenced", "fenced", "stopped"]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// `CANCEL QUERY` by `accountadmin` of another user's statement is audited
+/// `cancelled` with reason `accountadmin`, and counted.
+#[test]
+fn accountadmin_cancel_query_is_audited() {
+    let dir = dir();
+    let path = config(&dir, "127.0.0.1:0", "dept = 'eng'");
+    let mut text: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    text["metrics_listen"] = "127.0.0.1:0".into();
+    text["users"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "name": "root", "salt": "0e0f", "password_sha256": password_hash("0e0f", "root-pw"),
+            "default_role": "accountadmin", "roles": ["accountadmin"]
+        }));
+    text["roles"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"name": "accountadmin", "grants": []}));
+    std::fs::write(&path, text.to_string()).unwrap();
+    let (mut child, address, before) = start_lines(&path);
+    let metrics = before
+        .iter()
+        .find_map(|l| l.strip_prefix("nova-gateway metrics on http://"))
+        .and_then(|l| l.strip_suffix("/metrics"))
+        .unwrap()
+        .to_owned();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let query_id = rt.block_on(async {
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let mut root = FlightSqlServiceClient::new(channel);
+        root.handshake("root", "root-pw").await.unwrap();
+        let kept = alice
+            .execute("select name from emp".into(), None)
+            .await
+            .unwrap();
+        let id = String::from_utf8(kept.app_metadata.to_vec()).unwrap();
+        assert_eq!(
+            query(&mut root, &format!("cancel query '{id}'")).await,
+            Ok(vec!["cancelled".into()])
+        );
+        id
+    });
+    let (_, body) = http_get(&metrics, "/metrics");
+    assert!(
+        body.lines()
+            .any(|l| l == "nova_gateway_statements_cancelled_total{reason=\"accountadmin\"} 1"),
+        "{body}"
+    );
+    drop(rt);
+    terminate(&child);
+    assert!(exited(&mut child).success());
+    let records = audit(&mut child);
+    let cancelled = records
+        .iter()
+        .find(|r| r["outcome"] == "cancelled")
+        .unwrap_or_else(|| panic!("{records:?}"));
+    assert_eq!(cancelled["query_id"], query_id.as_str());
+    assert_eq!(cancelled["principal"], "alice");
+    assert_eq!(cancelled["reason"], "accountadmin");
     std::fs::remove_dir_all(&dir).ok();
 }

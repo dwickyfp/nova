@@ -60,8 +60,8 @@ features! {
     "ddl.column_masking_policy", V1x, "WITH MASKING POLICY", None;
     // Query (query.md)
     "query.changes", V1x, "CHANGES", None;
-    "query.pivot", P2, "PIVOT", None;
-    "query.unpivot", P2, "UNPIVOT", None;
+    "query.pivot", V1, "PIVOT", None;
+    "query.unpivot", V1, "UNPIVOT", None;
     "query.asof_join", P2, "ASOF JOIN", None;
     "query.semantic_view", P2, "SEMANTIC_VIEW(...)", None;
     "query.match_recognize", P3, "MATCH_RECOGNIZE", None;

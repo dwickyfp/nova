@@ -143,6 +143,16 @@ fn parse_statement_inner(p: &mut Parser, ctx: &mut Ctx) -> Result<Statement> {
                 Statement::Remove(files)
             })
         }
+        "CANCEL" => {
+            p.next_token();
+            let at = p.peek_token();
+            if eat(p, "QUERY") {
+                Ok(Statement::CancelQuery(parse_string(p)?))
+            } else {
+                Err(syntax_at(&at, "only CANCEL QUERY is a Nova statement")
+                    .with_hint("write CANCEL QUERY '<query id>'"))
+            }
+        }
         "COMMENT" => Err(syntax_at(&tok, "COMMENT ON is not a Nova statement")
             .with_hint("use ALTER <kind> <name> SET COMMENT = '...'")),
         "TRUNCATE" => Err(syntax_at(&tok, "TRUNCATE is not a Nova statement")

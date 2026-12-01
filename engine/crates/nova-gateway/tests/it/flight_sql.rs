@@ -41,6 +41,7 @@ impl Authenticator for Users {
         let role = match (user, password) {
             ("alice", "alice-pw") => "analyst",
             ("bob", "bob-pw") => "reader",
+            ("root", "root-pw") => "accountadmin",
             _ => return None,
         };
         Some(Principal {
@@ -660,7 +661,7 @@ fn a_prepared_session_statement_runs_as_an_update() {
 fn pooled(p: PoolConfig) -> Arc<Sessions> {
     let pools = Pools::new(
         &[builtin_default(), p],
-        ["alice", "bob"].map(|u| (u.to_owned(), "p".to_owned())),
+        ["alice", "bob", "root"].map(|u| (u.to_owned(), "p".to_owned())),
     )
     .unwrap();
     Arc::new(Sessions::with_pools(
@@ -1017,5 +1018,50 @@ fn a_client_that_gives_up_in_the_queue_leaves_it() {
         assert!(queued(1));
         assert_eq!(rows(&read(&mut alice, &held).await), ["1", "2", "3"]);
         waiting.await.unwrap().unwrap();
+    });
+}
+
+/// `CANCEL QUERY` stops a kept result of the caller's own from any of
+/// their sessions, even while that result holds the pool's only place; it
+/// is not found for another user, and `accountadmin` may stop anyone's.
+/// Without query records, `SHOW QUERIES` is unsupported.
+#[test]
+fn cancel_query_by_sql_runs_beside_a_full_pool() {
+    with_gateway_on(pooled(pool(1, 0, 0)), factory, |channel| async move {
+        let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+        let mut alice_too = signed_in(&channel, "alice", "alice-pw").await;
+        let bob = signed_in(&channel, "bob", "bob-pw").await;
+        let mut root = signed_in(&channel, "root", "root-pw").await;
+        let cancel = |info: &FlightInfo| {
+            format!(
+                "cancel query '{}'",
+                String::from_utf8(info.app_metadata.to_vec()).unwrap()
+            )
+        };
+
+        // The kept result holds the pool's only place.
+        let kept = alice.execute("select v from t".into(), None).await.unwrap();
+        let e = raw_info(&channel, bob.token().map(String::as_str), &cancel(&kept))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), Code::NotFound);
+        assert_eq!(nova_code(&e), "NOVA_OBJECT_NOT_FOUND");
+        assert_eq!(query(&mut alice_too, &cancel(&kept)).await, ["cancelled"]);
+        let ticket = kept.endpoint[0].ticket.clone().unwrap();
+        assert!(alice.do_get(ticket).await.is_err());
+        // Its place is free again; a second cancel finds nothing running.
+        let again = raw_info(&channel, alice.token().map(String::as_str), &cancel(&kept))
+            .await
+            .unwrap_err();
+        assert_eq!(again.code(), Code::NotFound);
+
+        let kept = alice.execute("select v from t".into(), None).await.unwrap();
+        assert_eq!(query(&mut root, &cancel(&kept)).await, ["cancelled"]);
+        assert_eq!(query(&mut alice, "select v from t").await, ["1", "2", "3"]);
+
+        let e = raw_info(&channel, bob.token().map(String::as_str), "show queries")
+            .await
+            .unwrap_err();
+        assert_eq!(nova_code(&e), "NOVA_FEATURE_UNSUPPORTED");
     });
 }

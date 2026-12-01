@@ -71,9 +71,10 @@ use uuid::Uuid;
 
 use crate::assertion::{AssertedIdentity, AssertionVerifier};
 use crate::audit::AuditRecord;
-use crate::auth::Authenticator;
+use crate::auth::{Authenticator, Principal};
 use crate::cancel::{self, Cancel};
 use crate::coordinator::{Coordinator, Open};
+use crate::inspector::Inspector;
 use crate::metrics::Metrics;
 use crate::pools::{Admission, End};
 use crate::queries::{Begin, Kind, Outcome};
@@ -89,6 +90,7 @@ pub struct FlightSqlGateway {
     sessions: Arc<Sessions>,
     metrics: Arc<Metrics>,
     coordinator: Arc<Coordinator>,
+    inspector: Arc<Inspector>,
 }
 
 /// The audit record of `session`: who, under which role, and the context of
@@ -159,7 +161,12 @@ async fn in_pool<T>(
             e.with_query_id(statement.id.to_string())
         }
     };
-    let admission = session.pool.admit().await.map_err(tagged)?;
+    let admission = if statement.control {
+        session.pool.admit_control()
+    } else {
+        session.pool.admit().await
+    }
+    .map_err(tagged)?;
     let open = coordinator
         .begin(&Begin {
             query_id: statement.id,
@@ -199,22 +206,24 @@ async fn in_pool<T>(
 struct Chosen {
     id: Uuid,
     kind: Kind,
+    /// A query inspector statement: admitted beside the pool's places.
+    control: bool,
 }
 
 impl Chosen {
     fn new(nova: &NovaSession, sql: &str) -> Self {
         let id = Uuid::now_v7();
         nova.set_next_query_id(id);
-        Chosen {
-            id,
-            kind: kind_of(sql),
-        }
+        let (kind, control) = classify(sql);
+        Chosen { id, kind, control }
     }
 }
 
-/// Whether `sql` only reads. Anything not parsed as a read counts as a
-/// write: after a crash its outcome is left to its own recovery.
-fn kind_of(sql: &str) -> Kind {
+/// Whether `sql` only reads, and whether it is a query inspector statement
+/// (`SHOW QUERIES`, `DESCRIBE QUERY`, `CANCEL QUERY`). Anything not parsed
+/// as a read counts as a write: after a crash its outcome is left to its
+/// own recovery.
+fn classify(sql: &str) -> (Kind, bool) {
     fn reads(s: &Statement) -> bool {
         match s {
             Statement::Query(_)
@@ -227,10 +236,20 @@ fn kind_of(sql: &str) -> Kind {
             _ => false,
         }
     }
-    match NovaParser::new().parse_one(sql) {
-        Ok(s) if reads(&s.statement) => Kind::Read,
-        _ => Kind::Write,
-    }
+    let Ok(s) = NovaParser::new().parse_one(sql) else {
+        return (Kind::Write, false);
+    };
+    let control = match &s.statement {
+        Statement::Show(show) => show.kind == ["QUERIES"],
+        Statement::Describe(nova_sql::ast::Describe::Query(_)) | Statement::CancelQuery(_) => true,
+        _ => false,
+    };
+    let kind = if reads(&s.statement) {
+        Kind::Read
+    } else {
+        Kind::Write
+    };
+    (kind, control)
 }
 
 /// The active role of a Nova session, for metrics and audit.
@@ -250,21 +269,31 @@ impl FlightSqlGateway {
         factory: Arc<SessionFactory>,
         sessions: Arc<Sessions>,
     ) -> Self {
+        let coordinator = Coordinator::without_records();
         FlightSqlGateway {
             auth,
             assertions: None,
             factory,
+            inspector: Inspector::new(&sessions, coordinator.clone()),
             sessions,
             metrics: Arc::new(Metrics::default()),
-            coordinator: Coordinator::without_records(),
+            coordinator,
         }
     }
 
     /// Records statements, answers readiness and drains through
     /// `coordinator`.
     pub fn with_coordinator(mut self, coordinator: Arc<Coordinator>) -> Self {
+        self.inspector = Inspector::new(&self.sessions, coordinator.clone());
         self.coordinator = coordinator;
         self
+    }
+
+    /// A new Nova session for `principal`, with the query inspector.
+    fn nova_session(&self, principal: &Principal) -> NovaSession {
+        let mut session = (self.factory)(principal);
+        session.set_query_inspector(self.inspector.clone());
+        session
     }
 
     /// The gateway's counters, for the metrics endpoint.
@@ -303,7 +332,7 @@ impl FlightSqlGateway {
             .unwrap_or(0);
         match verifier.verify(token, now) {
             Ok(identity) => {
-                let session = (self.factory)(&identity.principal);
+                let session = self.nova_session(&identity.principal);
                 let token = self.sessions.open_asserted(identity, session);
                 self.signed_in("assertion", &token);
                 Ok(token)
@@ -640,7 +669,7 @@ impl FlightSqlService for FlightSqlGateway {
                     .emit();
                     return Err(unauthenticated());
                 };
-                let session = (self.factory)(&principal);
+                let session = self.nova_session(&principal);
                 let token = self.sessions.open(principal, session);
                 self.signed_in("basic", &token);
                 token
@@ -1108,7 +1137,7 @@ mod tests {
             "explain insert into t values (1)",
             "explain analyze select 1",
         ] {
-            assert_eq!(kind_of(sql), Kind::Read, "{sql}");
+            assert_eq!(classify(sql).0, Kind::Read, "{sql}");
         }
         for sql in [
             "insert into t values (1)",
@@ -1118,7 +1147,26 @@ mod tests {
             "select from where",
             "",
         ] {
-            assert_eq!(kind_of(sql), Kind::Write, "{sql}");
+            assert_eq!(classify(sql).0, Kind::Write, "{sql}");
         }
+    }
+
+    /// The query inspector's statements take a control place, not the
+    /// pool's; nothing else does.
+    #[test]
+    fn inspector_statements_are_control_statements() {
+        for (sql, control) in [
+            ("show queries", true),
+            ("show queries in account limit 5", true),
+            ("describe query 'x'", true),
+            ("cancel query 'x'", true),
+            ("show tables", false),
+            ("describe session", false),
+            ("select 1", false),
+            ("cancel query", false),
+        ] {
+            assert_eq!(classify(sql).1, control, "{sql}");
+        }
+        assert_eq!(classify("cancel query 'x'").0, Kind::Write);
     }
 }

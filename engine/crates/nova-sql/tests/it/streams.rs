@@ -8,7 +8,9 @@
 //! `DESCRIBE STREAM` reach the hook with the right properties and grants,
 //! reading never moves the offset, every event is filtered and masked by the
 //! source's policy, and a stale stream or one whose source was dropped is
-//! `NOVA_STREAM_STALE`.
+//! `NOVA_STREAM_STALE`. An `INSERT` that reads a stream hands the hook the
+//! range it read (the session half of NSQL-STRM-002); the hook here moves
+//! the offset as the gateway's does, only once the rows are written.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -17,22 +19,28 @@ use arrow::array::{ArrayRef, BooleanArray, Int32Array, Int64Array, RecordBatch, 
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::util::display::{ArrayFormatter, FormatOptions};
 use async_trait::async_trait;
-use datafusion::catalog::TableProvider;
 use datafusion::common::{ScalarValue, TableReference};
 use datafusion::datasource::MemTable;
+use datafusion::execution::SendableRecordBatchStream;
 use datafusion::prelude::{col, lit};
+use futures::StreamExt;
 use nova_sql::ErrorCode;
 use nova_sql::error::{NovaError, Result};
 use nova_sql::plan::NovaSession;
 use nova_sql::plan::ddl::{Created, NewTable, TableChange, TableDdl};
+use nova_sql::plan::dml::{InsertColumn, TableWrite};
 use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
-use nova_sql::plan::streams::{NewStream, StreamDefinition, StreamMode, StreamStatus};
+use nova_sql::plan::streams::{
+    ConsumedStream, NewStream, StreamDefinition, StreamMode, StreamRows, StreamStatus,
+};
 use nova_sql::plan::travel::TravelPoint;
 
 const EMP: &str = "nova.public.emp";
+const SINK: &str = "nova.public.sink";
 
-/// `owner` reads everything and may create, alter and drop; `analyst`
-/// reads `emp` through a row filter and a mask, and the streams;
+/// `owner` reads everything and may create, alter, drop, insert and
+/// delete; `analyst` may insert, and reads `emp` through a row filter and
+/// a mask, and the streams;
 /// `nostream` reads `emp` but no stream; `nosource` reads the streams but
 /// not `emp`; `masked` has a mask on a stream.
 #[derive(Debug)]
@@ -73,11 +81,11 @@ impl PolicyProvider for Grants {
     }
 
     fn may(&self, role: &str, privilege: Privilege, _: &Securable) -> Result<bool> {
-        Ok(role == "owner"
-            && matches!(
-                privilege,
-                Privilege::Create | Privilege::Alter | Privilege::Drop | Privilege::Ownership
-            ))
+        Ok(match role {
+            "owner" => true,
+            "analyst" => privilege == Privilege::Insert,
+            _ => false,
+        })
     }
 }
 
@@ -101,6 +109,7 @@ struct StoredStream {
     /// The source's object ID; `None` once it was dropped.
     source: Option<String>,
     offset: i64,
+    revision: i64,
 }
 
 /// The object catalog and `emp`'s history, in memory.
@@ -119,7 +128,14 @@ struct Catalog {
     oldest: i64,
     /// `stream_rows` calls, to show reads call nothing else.
     reads: usize,
+    /// The rows written to `sink`, `|`-joined.
+    sink: Vec<String>,
+    /// The ranges each `INSERT` consumed.
+    consumed: Vec<Consumed>,
 }
+
+/// The ranges one `INSERT` consumed: stream ID, offset, through.
+type Consumed = Vec<(String, Option<i64>, Option<i64>)>;
 
 #[derive(Debug, Default)]
 struct Store(Mutex<Catalog>);
@@ -204,6 +220,14 @@ impl Store {
 
     fn reads(&self) -> usize {
         self.0.lock().unwrap().reads
+    }
+
+    fn consumed(&self) -> Vec<Consumed> {
+        self.0.lock().unwrap().consumed.clone()
+    }
+
+    fn sink(&self) -> Vec<String> {
+        self.0.lock().unwrap().sink.clone()
     }
 }
 
@@ -305,6 +329,7 @@ impl TableDdl for Store {
                 new: new.clone(),
                 source: Some(source),
                 offset,
+                revision: 1,
             },
         );
         Ok(())
@@ -328,10 +353,11 @@ impl TableDdl for Store {
             mode: s.new.mode,
             initial_rows: s.new.initial_rows,
             offset: Some(s.offset),
+            revision: s.revision,
         }))
     }
 
-    async fn stream_rows(&self, stream: &StreamDefinition) -> Result<Arc<dyn TableProvider>> {
+    async fn stream_rows(&self, stream: &StreamDefinition) -> Result<StreamRows> {
         let mut c = self.0.lock().unwrap();
         c.reads += 1;
         let offset = stream.offset.unwrap();
@@ -349,7 +375,10 @@ impl TableDdl for Store {
         if stream.mode == StreamMode::AppendOnly {
             events.retain(|e| e.action == "INSERT" && !e.is_update);
         }
-        Ok(events_table(&events))
+        Ok(StreamRows {
+            rows: events_table(&events),
+            through: Some(c.head),
+        })
     }
 
     async fn stream_status(
@@ -412,6 +441,83 @@ impl TableDdl for Store {
     }
 }
 
+/// `sink (dept VARCHAR NOT NULL, name VARCHAR, salary INT)`. A write that
+/// fails moves no offset; one that succeeds, or writes nothing, moves each
+/// consumed stream's offset to the end of its range, as a compare-and-swap
+/// on the revision it was read at.
+#[async_trait]
+impl TableWrite for Store {
+    async fn insert_target(&self, table: &TableReference) -> Result<Option<Vec<InsertColumn>>> {
+        if table.to_string() != SINK {
+            return Ok(None);
+        }
+        let column = |name: &str, data_type, nullable| InsertColumn {
+            name: name.into(),
+            data_type,
+            nullable,
+            has_default: false,
+        };
+        Ok(Some(vec![
+            column("dept", DataType::Utf8, false),
+            column("name", DataType::Utf8, true),
+            column("salary", DataType::Int32, true),
+        ]))
+    }
+
+    async fn insert(
+        &self,
+        _: &TableReference,
+        overwrite: bool,
+        mut rows: SendableRecordBatchStream,
+        consumes: &[ConsumedStream],
+    ) -> Result<u64> {
+        assert!(!overwrite || consumes.is_empty());
+        let mut written = vec![];
+        while let Some(b) = rows.next().await {
+            let b = b.map_err(|e| NovaError::new(ErrorCode::ConstraintViolation, e.to_string()))?;
+            let options = FormatOptions::default().with_null("NULL");
+            let fmts: Vec<_> = b
+                .columns()
+                .iter()
+                .map(|c| ArrayFormatter::try_new(c.as_ref(), &options).unwrap())
+                .collect();
+            for r in 0..b.num_rows() {
+                written.push(
+                    fmts.iter()
+                        .map(|f| f.value(r).to_string())
+                        .collect::<Vec<_>>()
+                        .join("|"),
+                );
+            }
+        }
+        let mut c = self.0.lock().unwrap();
+        for consumed in consumes {
+            let s = c
+                .streams
+                .values_mut()
+                .find(|s| s.id == consumed.stream.id)
+                .unwrap();
+            if s.revision != consumed.stream.revision {
+                return Err(NovaError::new(ErrorCode::CatalogConflict, "consumed"));
+            }
+            s.offset = consumed.through.unwrap();
+            s.revision += 1;
+        }
+        c.consumed.push(
+            consumes
+                .iter()
+                .map(|s| (s.stream.id.clone(), s.stream.offset, s.through))
+                .collect(),
+        );
+        let n = written.len() as u64;
+        if overwrite {
+            c.sink.clear();
+        }
+        c.sink.extend(written);
+        Ok(n)
+    }
+}
+
 /// `emp` as the session's table: its rows at snapshot 1.
 fn emp() -> Arc<MemTable> {
     let schema = Arc::new(Schema::new(vec![
@@ -445,7 +551,8 @@ fn run(store: &Arc<Store>, role: &str, sql: &str) -> Result<Vec<String>> {
             s.context().register_table("emp", emp()).unwrap();
             s.set_policy_provider(Arc::new(Grants));
             s.set_role(&role);
-            s.set_table_ddl(store);
+            s.set_table_ddl(store.clone());
+            s.set_table_write(store);
             let batches = rt.block_on(s.execute(&sql))?;
             let options = FormatOptions::default().with_null("NULL");
             let mut rows = vec![];
@@ -813,4 +920,117 @@ fn alter_sets_only_the_comment_and_drop_removes_the_stream() {
         code(run(&store, "owner", "select * from s")),
         ErrorCode::ObjectNotFound
     );
+}
+
+/// NSQL-STRM-002 (the session half): an `INSERT` that reads a stream hands
+/// the hook the range it read, after the offset through the snapshot it
+/// read up to, and the hook moves the offset there once the rows are
+/// written. A `SELECT` consumes nothing, and the next read returns only
+/// newer changes.
+#[test]
+fn an_insert_that_reads_a_stream_consumes_the_range_it_read() {
+    let store = with_stream("");
+    ok(&store, "owner", EVENTS);
+    assert!(store.consumed().is_empty());
+    assert_eq!(
+        ok(
+            &store,
+            "owner",
+            "insert into sink select dept, name, salary from s \
+             where \"nova$action\" = 'INSERT' order by name"
+        ),
+        ["3"]
+    );
+    assert_eq!(store.sink(), ["eng|bo|250", "eng|dee|400", "ops|eve|500"]);
+    assert_eq!(
+        store.consumed(),
+        [vec![("s1".to_owned(), Some(1), Some(3))]]
+    );
+    assert_eq!(store.offset("nova.public.s"), 3);
+    assert_eq!(ok(&store, "owner", EVENTS), Vec::<String>::new());
+
+    // Under the source's policy: analyst copies the eng rows, masked. The
+    // whole range is consumed, the rows the filter left out included.
+    store.commit(vec![
+        event("eng", "fay", 600, "INSERT"),
+        event("ops", "gus", 700, "INSERT"),
+    ]);
+    assert_eq!(
+        ok(
+            &store,
+            "analyst",
+            "insert into sink select dept, name, salary from s"
+        ),
+        ["1"]
+    );
+    assert_eq!(store.sink()[3..], ["eng|fay|NULL"]);
+    assert_eq!(store.offset("nova.public.s"), 4);
+    // A query that returns nothing still consumes its range.
+    store.commit(vec![event("ops", "hal", 800, "INSERT")]);
+    assert_eq!(
+        ok(
+            &store,
+            "analyst",
+            "insert into sink select dept, name, salary from s"
+        ),
+        ["0"]
+    );
+    assert_eq!(store.offset("nova.public.s"), 5);
+    assert_eq!(store.sink().len(), 4);
+}
+
+/// A stream named twice in one `INSERT` is read once: one range, one
+/// offset move.
+#[test]
+fn a_stream_read_twice_in_one_insert_is_one_range() {
+    let store = with_stream("");
+    ok(
+        &store,
+        "owner",
+        "insert into sink select a.dept, a.name, a.salary from s a \
+         join public.s b on a.\"nova$row_id\" = b.\"nova$row_id\" \
+         and a.\"nova$action\" = b.\"nova$action\" where a.\"nova$action\" = 'INSERT'",
+    );
+    assert_eq!(
+        store.consumed(),
+        [vec![("s1".to_owned(), Some(1), Some(3))]]
+    );
+    assert_eq!(store.reads(), 1);
+    assert_eq!(store.offset("nova.public.s"), 3);
+}
+
+/// A consuming `INSERT` that fails moves no offset: a `NULL` in a
+/// `NOT NULL` column, a refused `INSERT OVERWRITE`, a role without the
+/// `INSERT` privilege.
+#[test]
+fn a_failed_consuming_insert_moves_no_offset() {
+    let store = with_stream("");
+    assert_eq!(
+        code(run(
+            &store,
+            "owner",
+            "insert into sink select case when name = 'eve' then null else dept end, name, salary from s"
+        )),
+        ErrorCode::ConstraintViolation
+    );
+    assert_eq!(
+        code(run(
+            &store,
+            "owner",
+            "insert overwrite into sink select dept, name, salary from s"
+        )),
+        ErrorCode::FeatureUnsupported
+    );
+    assert_eq!(
+        code(run(
+            &store,
+            "nostream",
+            "insert into sink select dept, name, salary from s"
+        )),
+        ErrorCode::PermissionDenied
+    );
+    assert!(store.consumed().is_empty());
+    assert!(store.sink().is_empty());
+    assert_eq!(store.offset("nova.public.s"), 1);
+    assert_eq!(ok(&store, "owner", EVENTS).len(), 5);
 }

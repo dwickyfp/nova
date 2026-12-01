@@ -64,7 +64,7 @@ NSQL-QRY-013	v1	pass	tests/it/frontend.rs	-
 NSQL-QRY-014	v1	pass	tests/it/planner.rs	-
 NSQL-QRY-015	v1	pass	tests/it/frontend.rs	-
 NSQL-QRY-016	P2	pending	-	A-P2
-NSQL-QRY-017	P2	pending	-	A-P2
+NSQL-QRY-017	v1	pass	tests/it/planner.rs	-
 NSQL-QRY-018	v1	pass	tests/it/frontend.rs	-
 NSQL-QRY-019	P2	pending	-	A-P2
 NSQL-TT-001	v1	pass	tests/it/travel.rs	-
@@ -140,7 +140,7 @@ NSQL-STG-006	v1.x	pending	-	B-W3
 NSQL-STG-007	v1.x	pending	-	B-W3
 NSQL-STG-008	v1	pass	tests/it/frontend.rs	-
 NSQL-STRM-001	v1	frontend	tests/it/streams.rs	B-W5
-NSQL-STRM-002	v1.x	pending	-	A-W4
+NSQL-STRM-002	v1.x	frontend	tests/it/streams.rs	B-W5
 NSQL-STRM-003	v1	frontend	tests/it/streams.rs	B-W5
 NSQL-STRM-004	v1	frontend	tests/it/streams.rs	B-W5
 NSQL-STRM-005	v1	frontend	tests/it/streams.rs	B-W5

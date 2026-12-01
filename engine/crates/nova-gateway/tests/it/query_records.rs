@@ -648,3 +648,90 @@ async fn a_dropped_connection_is_made_again() {
     })
     .await;
 }
+
+/// `SHOW QUERIES` and `DESCRIBE QUERY` read the records through the
+/// gateway: a user sees their own statements, newest first, and
+/// `accountadmin` sees everyone's; a failed statement shows its code.
+#[test]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+fn the_inspector_reads_the_records_through_the_gateway() {
+    use crate::flight_sql::{factory, on_large_stack, query, raw_info, serve, signed_in};
+    use nova_gateway::Sessions;
+
+    on_large_stack(|| {
+        with_schema(|stack, schema| async move {
+            let (log, _) = start(&stack, &schema, "gw").await;
+            let c = Coordinator::new(
+                Some(log),
+                Duration::from_secs(60),
+                Duration::from_secs(3600),
+            );
+            let channel = serve(
+                Arc::new(Sessions::new(Duration::from_secs(60))),
+                factory,
+                c.clone(),
+            )
+            .await;
+            let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+            let mut bob = signed_in(&channel, "bob", "bob-pw").await;
+            let mut root = signed_in(&channel, "root", "root-pw").await;
+
+            let ok = alice.execute("select v from t".into(), None).await.unwrap();
+            let ok = query_id_of(&ok).to_string();
+            let e = raw_info(
+                &channel,
+                alice.token().map(String::as_str),
+                "select v from nope",
+            )
+            .await
+            .unwrap_err();
+            let failed = e
+                .metadata()
+                .get("nova-query-id")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned();
+            query(&mut bob, "select v from t").await;
+
+            // query_id|user_name|role_name|pool|kind|state|error_code|...
+            let shown = query(&mut alice, "show queries").await;
+            let fields: Vec<Vec<&str>> = shown.iter().map(|l| l.split('|').collect()).collect();
+            // The SHOW itself is running while it reads; then the two others.
+            assert_eq!(fields.len(), 3, "{shown:?}");
+            assert_eq!(fields[0][5], "running");
+            assert_eq!(
+                &fields[1][..7],
+                [
+                    failed.as_str(),
+                    "alice",
+                    "analyst",
+                    "default",
+                    "read",
+                    "failed",
+                    "NOVA_OBJECT_NOT_FOUND"
+                ]
+            );
+            assert_eq!(fields[2][0], ok);
+            assert!(fields.iter().all(|f| f[1] == "alice"));
+
+            let all = query(&mut root, "show queries limit 10").await;
+            let users: std::collections::BTreeSet<&str> =
+                all.iter().map(|l| l.split('|').nth(1).unwrap()).collect();
+            assert_eq!(users, ["alice", "bob", "root"].into_iter().collect());
+
+            let described = query(&mut alice, &format!("describe query '{failed}'")).await;
+            assert_eq!(described.len(), 1);
+            assert!(described[0].starts_with(&format!("{failed}|alice|")));
+            let e = raw_info(
+                &channel,
+                bob.token().map(String::as_str),
+                &format!("describe query '{failed}'"),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(e.code(), tonic::Code::NotFound);
+            c.stop().await.unwrap();
+        })
+    });
+}

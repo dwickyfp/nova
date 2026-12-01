@@ -3,6 +3,7 @@
 
 mod assertion_vectors;
 mod binary;
+mod consume;
 mod create_ownership;
 mod flight_sql;
 mod objects;

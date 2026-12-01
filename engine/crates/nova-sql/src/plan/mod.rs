@@ -29,7 +29,9 @@ mod lower;
 pub mod maintenance;
 mod object;
 mod params;
+mod pivot;
 pub mod policy;
+pub mod queries;
 mod sample;
 pub mod schemas;
 mod semantics;
@@ -120,6 +122,7 @@ pub struct NovaSession {
     table_ddl: Option<Arc<dyn ddl::TableDdl>>,
     table_write: Option<Arc<dyn dml::TableWrite>>,
     table_maintenance: Option<Arc<dyn maintenance::TableMaintenance>>,
+    queries: Option<Arc<dyn queries::QueryInspector>>,
     /// The latest statement's notice, if it left one.
     notice: std::sync::Mutex<Option<String>>,
 }
@@ -197,6 +200,7 @@ impl NovaSession {
             table_ddl: None,
             table_write: None,
             table_maintenance: None,
+            queries: None,
             notice: std::sync::Mutex::new(None),
         }
     }
@@ -249,6 +253,12 @@ impl NovaSession {
     /// `NOVA_FEATURE_UNSUPPORTED`.
     pub fn set_table_maintenance(&mut self, m: Arc<dyn maintenance::TableMaintenance>) {
         self.table_maintenance = Some(m);
+    }
+
+    /// Serves `SHOW QUERIES`, `DESCRIBE QUERY` and `CANCEL QUERY`. Without
+    /// it, they are `NOVA_FEATURE_UNSUPPORTED`.
+    pub fn set_query_inspector(&mut self, inspector: Arc<dyn queries::QueryInspector>) {
+        self.queries = Some(inspector);
     }
 
     /// The notice the latest statement left, for example that `CREATE
@@ -366,6 +376,30 @@ impl NovaSession {
         stmt: &ParsedStatement,
         params: &Parameters,
     ) -> Result<LogicalPlan> {
+        Ok(self.plan_reading(stmt, params).await?.0)
+    }
+
+    /// Plans a validated query like [`Self::plan_with`], and returns the
+    /// range it reads of each stream: the source of a consuming `INSERT`.
+    pub(crate) async fn plan_consuming(
+        &self,
+        stmt: &ParsedStatement,
+        params: &Parameters,
+    ) -> Result<(LogicalPlan, Vec<streams::ConsumedStream>)> {
+        let (plan, read) = self.plan_reading(stmt, params).await?;
+        let (plan, _) = self.govern(plan)?;
+        let plan = self.in_session_zone(plan)?;
+        let plan =
+            params::bind_values(plan, params).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        Ok((plan, read))
+    }
+
+    /// [`Self::plan_ungoverned`], with the range read of each stream.
+    async fn plan_reading(
+        &self,
+        stmt: &ParsedStatement,
+        params: &Parameters,
+    ) -> Result<(LogicalPlan, Vec<streams::ConsumedStream>)> {
         let Statement::Query(query) = &stmt.statement else {
             return Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,
@@ -381,7 +415,7 @@ impl NovaSession {
         self.expand_views(&mut query)
             .await
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
-        let streams = match self.lower_streams(&mut query).await {
+        let (sources, read) = match self.lower_streams(&mut query).await {
             Ok(s) => s,
             Err(e) => {
                 streams::clear(&self.ctx);
@@ -390,7 +424,7 @@ impl NovaSession {
         };
         let planned = self.plan_without_streams(stmt, query, params).await;
         streams::clear(&self.ctx);
-        self.restore_stream_scans(planned, &streams)
+        Ok((self.restore_stream_scans(planned, &sources)?, read))
     }
 
     /// Plans a query whose views are expanded and streams registered.
@@ -602,6 +636,10 @@ impl NovaSession {
             flatten::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         lower::lower_expressions(&mut query, &stmt.type_refs)
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        if pivot::find(&query).is_some() {
+            // Boxed: most queries have no pivot and keep a small future.
+            query = Box::pin(self.lower_pivots(stmt, query)).await?;
+        }
         while let Some(probe) = lower::find_expansion(&query) {
             let columns = self.plan_query(probe).await?;
             lower::apply_expansion(&mut query, columns.schema())
@@ -610,6 +648,85 @@ impl NovaSession {
         let plan = self.plan_query(query).await?;
         let plan = sample::apply(plan, &samples).map_err(engine_error)?;
         flatten::apply(plan, flattens).map_err(engine_error)
+    }
+
+    /// Lowers every `PIVOT` and `UNPIVOT`, innermost first ([`pivot`]).
+    async fn lower_pivots(&self, stmt: &ParsedStatement, mut query: Query) -> Result<Query> {
+        while let Some(job) = pivot::find(&query) {
+            let job = job.map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+            let input = self.plan_query(job.probe).await?;
+            let values = match job.values {
+                Some(q) => Some(self.pivot_values(q, job.ordered).await?),
+                None => None,
+            };
+            pivot::apply(&mut query, input.schema(), values)
+                .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        }
+        Ok(query)
+    }
+
+    /// The values `PIVOT ... IN (ANY ...)` or a subquery gives: the first
+    /// column of `query`, run under the role's policies, without NULLs or
+    /// duplicates, in the query's order or else ascending.
+    async fn pivot_values(
+        &self,
+        query: Query,
+        ordered: bool,
+    ) -> Result<Vec<datafusion::common::ScalarValue>> {
+        use datafusion::common::ScalarValue;
+        let plan = self.plan_query(query).await?;
+        if !plan
+            .get_parameter_fields()
+            .map_err(engine_error)?
+            .is_empty()
+        {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                "PIVOT values from a query with parameters are not served yet",
+            )
+            .with_hint("list the values: PIVOT (... IN (v1, v2, ...))"));
+        }
+        if plan.schema().fields().len() != 1 {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                "a PIVOT values subquery returns one column",
+            ));
+        }
+        let (plan, _) = self.govern(plan)?;
+        let plan = self.in_session_zone(plan)?;
+        let batches = self
+            .ctx
+            .execute_logical_plan(plan)
+            .await
+            .map_err(engine_error)?
+            .collect()
+            .await
+            .map_err(engine_error)?;
+        let mut seen = std::collections::HashSet::new();
+        let mut values: Vec<ScalarValue> = vec![];
+        for batch in &batches {
+            for row in 0..batch.num_rows() {
+                let v = ScalarValue::try_from_array(batch.column(0), row).map_err(engine_error)?;
+                if v.is_null() || !seen.insert(v.clone()) {
+                    continue;
+                }
+                values.push(v);
+                if values.len() > pivot::MAX_VALUES {
+                    return Err(NovaError::new(
+                        ErrorCode::FeatureUnsupported,
+                        format!(
+                            "PIVOT takes at most {} values; the input has more",
+                            pivot::MAX_VALUES
+                        ),
+                    )
+                    .with_hint("list the values, or filter the input first"));
+                }
+            }
+        }
+        if !ordered {
+            values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        }
+        Ok(values)
     }
 
     /// Applies the active role's policies; returns the plan and the tables
@@ -891,6 +1008,27 @@ impl NovaSession {
             Statement::Describe(Describe::Object(crate::ast::ObjectKind::Stream, name)) => {
                 let batch = self
                     .describe_stream(name)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
+            Statement::Show(show) if show.kind == ["QUERIES"] => {
+                let batch = self
+                    .show_queries(show)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
+            Statement::Describe(Describe::Query(id)) => {
+                let batch = self
+                    .describe_query(id)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
+            Statement::CancelQuery(id) => {
+                let batch = self
+                    .cancel_query(id)
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
@@ -1518,6 +1656,109 @@ impl NovaSession {
 
     /// `SHOW TABLE HEALTH`: the readable tables in scope that the hook
     /// maintains.
+    /// The signed-in user and whether the active role sees and stops every
+    /// statement.
+    fn inspector_caller(&self) -> Result<(&str, bool)> {
+        let user = self.user.as_deref().ok_or_else(|| {
+            NovaError::new(
+                ErrorCode::PermissionDenied,
+                "the session has no signed-in user",
+            )
+        })?;
+        let admin = self
+            .role
+            .as_deref()
+            .is_some_and(|r| r.eq_ignore_ascii_case(queries::ACCOUNTADMIN));
+        Ok((user, admin))
+    }
+
+    /// `SHOW QUERIES [IN USER u | IN ACCOUNT] [LIMIT n]`: newest first. Without
+    /// `IN`, the user's own statements, or every statement under
+    /// `accountadmin`.
+    async fn show_queries(&self, show: &crate::ast::Show) -> Result<RecordBatch> {
+        let hook = self
+            .queries
+            .as_ref()
+            .ok_or_else(|| queries::unsupported("SHOW QUERIES"))?;
+        if show.like.is_some() {
+            return Err(
+                NovaError::new(ErrorCode::FeatureUnsupported, "SHOW QUERIES has no LIKE")
+                    .with_hint("narrow it with IN USER <name> or LIMIT"),
+            );
+        }
+        let (me, admin) = self.inspector_caller()?;
+        let whose = match &show.scope {
+            None if admin => queries::Whose::Everyone,
+            None => queries::Whose::User(me),
+            Some(crate::ast::Scope::Account) if admin => queries::Whose::Everyone,
+            Some(crate::ast::Scope::User(u)) if admin || u.value == me => {
+                queries::Whose::User(&u.value)
+            }
+            Some(crate::ast::Scope::Account) | Some(crate::ast::Scope::User(_)) => {
+                return Err(NovaError::new(
+                    ErrorCode::PermissionDenied,
+                    "only accountadmin sees other users' queries",
+                ));
+            }
+            Some(_) => {
+                return Err(NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    "SHOW QUERIES is IN USER <name> or IN ACCOUNT",
+                ));
+            }
+        };
+        let limit = show.limit.map_or(self.show_limit, |l| {
+            usize::try_from(l).map_or(self.show_limit, |l| l.min(self.show_limit))
+        });
+        // One more than the limit tells a cut result from a full one.
+        let mut rows = hook.queries(whose, limit.saturating_add(1)).await?;
+        if let queries::Whose::User(u) = whose {
+            rows.retain(|r| r.user == u);
+        }
+        discovery::limited(queries::batch(rows)?, show.limit, self.show_limit)
+    }
+
+    /// `DESCRIBE QUERY '<id>'`: the statement's one row.
+    async fn describe_query(&self, id: &str) -> Result<RecordBatch> {
+        let hook = self
+            .queries
+            .as_ref()
+            .ok_or_else(|| queries::unsupported("DESCRIBE QUERY"))?;
+        let id = queries::query_id(id)?;
+        let (me, admin) = self.inspector_caller()?;
+        match hook.query(&id).await? {
+            Some(row) if admin || row.user == me => queries::batch(vec![row]),
+            _ => Err(queries::not_found()),
+        }
+    }
+
+    /// `CANCEL QUERY '<id>'`: stops a running statement of the user, or any
+    /// under `accountadmin`. Returns one row, `status` = `cancelled`.
+    async fn cancel_query(&self, id: &str) -> Result<RecordBatch> {
+        let hook = self
+            .queries
+            .as_ref()
+            .ok_or_else(|| queries::unsupported("CANCEL QUERY"))?;
+        let id = queries::query_id(id)?;
+        let (me, admin) = self.inspector_caller()?;
+        let whose = if admin {
+            queries::Whose::Everyone
+        } else {
+            queries::Whose::User(me)
+        };
+        if !hook.cancel(&id, whose, me).await? {
+            return Err(queries::not_found());
+        }
+        let schema = Arc::new(arrow::datatypes::Schema::new(vec![
+            arrow::datatypes::Field::new("status", arrow::datatypes::DataType::Utf8, false),
+        ]));
+        RecordBatch::try_new(
+            schema,
+            vec![Arc::new(arrow::array::StringArray::from(vec!["cancelled"]))],
+        )
+        .map_err(|e| engine_error(e.into()))
+    }
+
     async fn show_table_health(&self, show: &crate::ast::Show) -> Result<RecordBatch> {
         let Some(hook) = &self.table_maintenance else {
             return Err(NovaError::new(

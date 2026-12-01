@@ -1,0 +1,36 @@
+[package]
+name = "nova-dr"
+description = "Nova engine recovery drills: quiesced checkpoint and verified restore of the single-host catalog stack (M6-005)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+# One integration-test binary (tests/it).
+autotests = false
+
+[dependencies]
+iceberg = { workspace = true }
+nova-iceberg = { path = "../nova-iceberg" }
+# Change-record artifacts a retained snapshot needs (changes::referenced_artifacts).
+nova-iceberg-write = { path = "../nova-iceberg-write" }
+futures = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tokio-postgres = { workspace = true }
+uuid = { workspace = true }
+
+[[bin]]
+name = "nova-dr"
+path = "src/main.rs"
+
+[dev-dependencies]
+nova-testkit = { path = "../nova-testkit" }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

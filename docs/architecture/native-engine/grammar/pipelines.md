@@ -86,8 +86,20 @@ Semantics:
 - A stream records an offset on its source table: the last snapshot it has
   returned. `SELECT` from a stream returns the changes after the offset and
   does **not** move it; reading again returns the same events plus newer
-  ones. `[v1.x]` A DML statement that reads the stream and commits moves the
-  offset in the same commit as its write (NSQL-STRM-002).
+  ones. An `INSERT` whose query reads the stream consumes it
+  (NSQL-STRM-002): once its write is verified committed, the offset moves
+  to the snapshot the statement read up to. A failed `INSERT` moves
+  nothing, and one whose commit outcome is unknown holds the stream until
+  that outcome is resolved (`NOVA_COMMIT_OUTCOME_UNKNOWN`); the next
+  statement on the stream resolves it from the write's transaction, never
+  writing it twice and never skipping its range. The whole range read is
+  consumed, also events a filter or the source's row policy left out, and
+  an `INSERT` whose query returns no rows still consumes it. Two
+  statements never consume the same range: the second is refused
+  (`NOVA_CATALOG_CONFLICT`) and, run again, reads after the new offset. A
+  stream read twice in one statement is one range. Not yet: `INSERT
+  OVERWRITE` that reads a stream, `UPDATE`, `DELETE` and `MERGE` that read
+  one, and an `INSERT` into a table of another database than the stream.
 - The offset starts at the source's current snapshot, or at the snapshot an
   `AT` point names. `CREATE STREAM` turns on change tracking on the source
   (table property `nova.change-tracking`); commits before that are not
