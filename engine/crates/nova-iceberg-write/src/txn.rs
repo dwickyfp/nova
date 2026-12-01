@@ -134,6 +134,42 @@ fn marked_snapshot(table: &Table, intent: &Intent) -> Option<i64> {
     }
 }
 
+// A legacy intent can acquire an identity only from its bound change or
+// from its own retained transaction marker.
+fn restore_bound_identity(intent: &mut Intent) -> Result<()> {
+    if intent.table_uuid.is_none()
+        && let Some(json) = &intent.change_json
+    {
+        let stored: StoredChange = serde_json::from_str(json).map_err(|_| unresolved_target())?;
+        intent.table_uuid = stored.write_base.map(|base| base.table_uuid);
+    }
+    Ok(())
+}
+
+fn original_table(table: &Table, intent: &mut Intent, dispatched: bool) -> bool {
+    let uuid = table.metadata().uuid().to_string();
+    if intent.table_uuid.is_none() && dispatched && marked_snapshot(table, intent).is_some() {
+        intent.table_uuid = Some(uuid.clone());
+    }
+    intent.table_uuid.as_ref() == Some(&uuid)
+}
+
+fn committed_snapshot(table: &Table, intent: &Intent) -> Result<i64> {
+    // After expiry an accepted attempt on the bound table still proves
+    // the committed snapshot, even though time travel can no longer open it.
+    marked_snapshot(table, intent)
+        .or_else(|| {
+            intent.committed_snapshot_id.filter(|id| {
+                table.metadata().snapshot_by_id(*id).is_none()
+                    && intent
+                        .attempts
+                        .iter()
+                        .any(|a| a.snapshot_id == *id && a.outcome == "COMMITTED")
+            })
+        })
+        .ok_or_else(unresolved_target)
+}
+
 impl Coordinator {
     /// Storage access to `location`, a file of `table` (`namespace.name`): the
     /// profile's key, or the table's credential vended to this process.
@@ -187,14 +223,7 @@ impl Coordinator {
             .reload(ident)
             .await
             .map_err(|e| if dispatched { unresolved_target() } else { e })?;
-        let uuid = table.metadata().uuid().to_string();
-        if intent.table_uuid.as_ref() == Some(&uuid) {
-            return Ok(table);
-        }
-        // Older unbound appends have no stored UUID. Only a retained snapshot
-        // carrying this transaction's marker can tie them to the loaded table.
-        if intent.table_uuid.is_none() && dispatched && marked_snapshot(&table, intent).is_some() {
-            intent.table_uuid = Some(uuid);
+        if original_table(&table, intent, dispatched) {
             return Ok(table);
         }
         if dispatched {
@@ -546,34 +575,49 @@ impl Coordinator {
 
     /// Observes an interrupted MERGE without resending its change. A snapshot
     /// carrying this intent's unique marker is sufficient to finish cleanup.
-    pub async fn observe_merge(&self, table_uuid: &str, txn_id: &str) -> Result<Option<bool>> {
+    pub async fn observe_merge(
+        &self,
+        table_uuid: &str,
+        txn_id: &str,
+    ) -> Result<Option<CommitReport>> {
         let mut intent = self.store.get(txn_id).await?;
+        if !matches!(intent.operation.as_str(), "merge-mor" | "merge-cow") {
+            return Ok(None);
+        }
+        restore_bound_identity(&mut intent)?;
+        let table = self.load(&parse_ident(&intent.table)?).await?;
+        let dispatched = matches!(
+            intent.state,
+            TxnState::Committing | TxnState::Unknown | TxnState::Committed | TxnState::Done
+        );
+        if table.metadata().uuid().to_string() != table_uuid
+            || !original_table(&table, &mut intent, dispatched)
+        {
+            return Ok(None);
+        }
         match intent.state {
             TxnState::Open => {
-                // The receipt exists, but the writer never fixed its change.
-                // The intent CAS prevents a concurrent COMMITTING transition.
                 self.abort_intent(&mut intent, "the original MERGE stopped before commit")
                     .await?;
             }
             TxnState::Committing | TxnState::Unknown => {
-                let table = self.load(&parse_ident(&intent.table)?).await?;
-                if table.metadata().uuid().to_string() != table_uuid {
+                let Some(snapshot) = marked_snapshot(&table, &intent) else {
                     return Ok(None);
-                }
-                if let Some(snapshot) = find_txn_snapshot(&table, txn_id) {
-                    self.mark_committed(&mut intent, snapshot, "verified for the original query")
-                        .await?;
-                } else {
-                    return Ok(None);
-                }
+                };
+                self.mark_committed(&mut intent, snapshot, "verified for the original query")
+                    .await?;
             }
             TxnState::Committed => {
+                intent.committed_snapshot_id = Some(committed_snapshot(&table, &intent)?);
                 self.finish(&mut intent).await?;
             }
-            TxnState::Done | TxnState::Aborted => {}
+            TxnState::Done => {
+                intent.committed_snapshot_id = Some(committed_snapshot(&table, &intent)?);
+            }
+            TxnState::Aborted => {}
         }
         self.store.release_terminal(&intent.table, txn_id).await?;
-        Ok(Some(intent.state == TxnState::Done))
+        Ok(Some(report(&intent, 0)))
     }
 
     /// Resumes a transaction from its intent alone (after a coordinator crash).
@@ -608,26 +652,10 @@ impl Coordinator {
             }
             TxnState::Committed => {
                 let legacy = intent.table_uuid.is_none();
-                if legacy && let Some(json) = intent.change_json.as_deref() {
-                    let stored: StoredChange =
-                        serde_json::from_str(json).map_err(|_| unresolved_target())?;
-                    intent.table_uuid = stored.write_base.map(|base| base.table_uuid);
-                }
+                restore_bound_identity(&mut intent)?;
                 let table = self.reload_intent(&ident, &mut intent).await?;
                 if legacy {
-                    // After expiry, an accepted attempt on the bound table
-                    // still proves its exact committed snapshot.
-                    let accepted = intent.committed_snapshot_id.filter(|id| {
-                        table.metadata().snapshot_by_id(*id).is_none()
-                            && intent
-                                .attempts
-                                .iter()
-                                .any(|a| a.snapshot_id == *id && a.outcome == "COMMITTED")
-                    });
-                    let id = marked_snapshot(&table, &intent)
-                        .or(accepted)
-                        .ok_or_else(unresolved_target)?;
-                    intent.committed_snapshot_id = Some(id);
+                    intent.committed_snapshot_id = Some(committed_snapshot(&table, &intent)?);
                 }
                 self.finish(&mut intent).await
             }

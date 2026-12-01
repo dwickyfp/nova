@@ -171,7 +171,9 @@ in one JSON file, kept outside Git with the deployment's other files:
   the original query ID. Use `DESCRIBE QUERY '<query-id>'` to check that
   intent after a lost reply or a restart.
   A verified commit appears as `succeeded`. An unresolved write remains
-  `interrupted`. Looking up the query again never submits a new MERGE.
+  `interrupted`. Query-ID time travel also checks interrupted writes. When a
+  commit is verified, its original source snapshots and committed target snapshot
+  become visible together under the original query ID.
 - The writable gateway runs SQL tasks from migration 0019. A root task can
   run a query or an `INSERT`, including a consuming insert from a stream.
   Each statement in a `BEGIN ... END` body commits separately. The gateway

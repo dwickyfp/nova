@@ -31,10 +31,11 @@ impl Progress {
         matches!(*self.stage(), Stage::Committing(_))
     }
 
-    pub(crate) fn stopped(&self, reason: &'static str) -> Outcome {
+    pub(crate) fn stopped(&self, reason: &'static str, snapshots_captured: bool) -> Outcome {
         match &*self.stage() {
             Stage::Committing(_) => Outcome::Interrupted(reason),
-            Stage::Committed => Outcome::Succeeded,
+            Stage::Committed if snapshots_captured => Outcome::Succeeded,
+            Stage::Committed => Outcome::Interrupted(reason),
             Stage::Preparing => Outcome::Cancelled(reason),
         }
     }

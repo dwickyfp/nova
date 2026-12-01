@@ -33,6 +33,15 @@ tokio::task_local! {
     static RECEIPTS: RefCell<Receipts>;
 }
 
+pub(crate) fn pinned_sources() -> Result<Receipts> {
+    RECEIPTS.try_with(|r| r.borrow().clone()).map_err(|_| {
+        NovaError::new(
+            ErrorCode::Internal,
+            "the MERGE statement has no snapshot capture scope",
+        )
+    })
+}
+
 pub(crate) async fn capture<T>(
     coordinator: &Arc<Coordinator>,
     work: impl Future<Output = T>,

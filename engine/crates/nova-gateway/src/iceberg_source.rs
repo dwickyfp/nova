@@ -79,7 +79,7 @@ use nova_sql::plan::ddl::{
     Created, NewColumn, NewSchema, NewTable, ObjectInfo, Partition, PropertyChanges, RecordKind,
     TableChange, TableDdl,
 };
-use nova_sql::plan::dml::{InsertColumn, TableWrite};
+use nova_sql::plan::dml::{InsertColumn, MergeOutcome, TableWrite};
 use nova_sql::plan::engine_error;
 use nova_sql::plan::maintenance::{
     HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy, TableMaintenance,
@@ -3139,12 +3139,29 @@ impl TableWrite for IcebergDdl {
         catalog: &str,
         table_uuid: &str,
         txn_id: &str,
-    ) -> NovaResult<Option<bool>> {
-        self.database_writer(catalog)?
+    ) -> NovaResult<Option<MergeOutcome>> {
+        use nova_iceberg_write::intent::TxnState;
+        let report = self
+            .database_writer(catalog)?
             .coordinator
             .observe_merge(table_uuid, txn_id)
             .await
-            .map_err(|_| unavailable("verify the original MERGE intent"))
+            .map_err(|_| unavailable("verify the original MERGE intent"))?;
+        let Some(report) = report else {
+            return Ok(None);
+        };
+        if report.table_uuid.as_deref() != Some(table_uuid) || report.txn_id != txn_id {
+            return Ok(None);
+        }
+        Ok(match (report.state, report.snapshot_id) {
+            (TxnState::Done, Some(snapshot_id)) => Some(MergeOutcome::Committed {
+                table_uuid: table_uuid.into(),
+                snapshot_id,
+                txn_id: report.txn_id,
+            }),
+            (TxnState::Aborted, _) => Some(MergeOutcome::Aborted),
+            _ => None,
+        })
     }
 
     async fn merge_target(&self, table: &TableReference) -> NovaResult<Option<MergeTarget>> {

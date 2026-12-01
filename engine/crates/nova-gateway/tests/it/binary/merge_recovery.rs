@@ -149,7 +149,31 @@ async fn running_receipt(pg: &tokio_postgres::Client, gateway: &str) -> (String,
     .expect("MERGE receipt was visible before dispatch")
 }
 
-pub(super) async fn verify(path: &Path, writer: &Coordinator, dst: &str) {
+async fn recovered_history(
+    owner: &mut FlightSqlServiceClient<Channel>,
+    id: &str,
+    src: &str,
+    dst: &str,
+    source_rows: i64,
+    qty: i64,
+) {
+    for (point, delta) in [("at", 0), ("before", 1)] {
+        for (sql, expected) in [
+            (
+                format!("select count(*) from {src} {point} (query => '{id}')"),
+                source_rows - delta,
+            ),
+            (
+                format!("select qty from {dst} {point} (query => '{id}') where id=4"),
+                qty - delta,
+            ),
+        ] {
+            assert_eq!(query(owner, &sql).await.unwrap(), [expected.to_string()]);
+        }
+    }
+}
+
+pub(super) async fn verify(path: &Path, writer: &Coordinator, src: &str, dst: &str) {
     let dir = path.parent().unwrap();
     let mut config: serde_json::Value =
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -175,6 +199,7 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, dst: &str) {
     let mut pg = engine_db().await;
     let mut owner = client(&address, "cy").await;
     let dst_name = dst.rsplit('.').next().unwrap();
+    let source = src.split_once('.').unwrap().1;
     let target = dst.split_once('.').unwrap().1;
     let ident = nova_iceberg_write::txn::parse_ident(target).unwrap();
     let count = || async {
@@ -190,7 +215,7 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, dst: &str) {
     let current = format!("select qty from {dst} where id=4");
     assert_eq!(query(&mut owner, &current).await.unwrap(), ["1004"]);
     let merge = format!(
-        "merge into {dst} d using (select id, qty + cast(1 as int) as qty from {dst} where id=4) s on d.id=s.id when matched then update set qty=s.qty"
+        "merge into {dst} d using (select b.id, t.qty + cast(1 as int) as qty from {src} b join {dst} t on b.id=t.id where b.id=4) s on d.id=s.id when matched then update set qty=s.qty"
     );
 
     // Stop the binder, then stop the writer's OPEN insert after binding.
@@ -266,11 +291,19 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, dst: &str) {
             .unwrap(),
         Some(txn.clone())
     );
+    let staged = pg.query_one(
+        "SELECT q.snapshots::text, (SELECT count(*) FROM jsonb_object_keys(r.source_snapshots)) FROM nova_engine.gateway_queries q
+         JOIN nova_engine.merge_query_receipts r USING (query_id) WHERE q.query_id=$1::text::uuid",
+        &[&uncertain],
+    ).await.unwrap();
+    assert_eq!(staged.get::<_, String>(0), "{}");
+    assert_eq!(staged.get::<_, i64>(1), 2);
     assert_eq!(count().await, before + 2);
     gateway.kill().unwrap();
     gateway.wait().unwrap();
     relay.release();
-    let (_restarted, address) = start(path);
+    super::iceberg_stack::append(writer, source, 21..22).await;
+    let (restarted, address) = start(path);
     let mut owner = client(&address, "cy").await;
     let describe = format!("describe query '{uncertain}'");
     let unobserved = writer.store.get(&txn).await.unwrap();
@@ -287,6 +320,16 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, dst: &str) {
                 .unwrap();
         }
         assert_eq!(query(&mut viewer, &describe).await, Err(Code::NotFound));
+        if denied == "bob" {
+            assert_eq!(
+                query(
+                    &mut viewer,
+                    &format!("select qty from {dst} at (query => '{uncertain}')")
+                )
+                .await,
+                Err(Code::NotFound)
+            );
+        }
         assert_eq!(writer.store.get(&txn).await.unwrap(), unobserved);
     }
     let accepted = writer
@@ -296,6 +339,12 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, dst: &str) {
         .metadata()
         .current_snapshot_id()
         .unwrap();
+    let mut second = client(&address, "cy").await;
+    let ((), observed) = tokio::join!(
+        recovered_history(&mut owner, &uncertain, src, dst, 11, 1005),
+        query(&mut second, &describe)
+    );
+    assert!(observed.unwrap()[0].contains("|write|succeeded|"));
     for _ in 0..2 {
         assert!(query(&mut owner, &describe).await.unwrap()[0].contains("|write|succeeded|"));
         let retry = writer.recover(&txn).await.unwrap();
@@ -311,7 +360,7 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, dst: &str) {
     let next = merge.clone();
     let call = tokio::spawn(async move { owner.execute(next, None).await });
     relay.reached().await;
-    let (interrupted, _) = running_receipt(&pg, &name).await;
+    let (interrupted, disconnect_txn) = running_receipt(&pg, &name).await;
     call.abort();
     let _ = call.await;
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -325,8 +374,10 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, dst: &str) {
         }
     }).await.expect("dropping the RPC interrupted the original statement");
     relay.release();
+    super::iceberg_stack::append(writer, source, 22..23).await;
     let mut admin = client(&address, "admin").await;
     let mut owner = client(&address, "cy").await;
+    recovered_history(&mut owner, &interrupted, src, dst, 12, 1006).await;
     assert!(
         query(&mut admin, &format!("describe query '{interrupted}'"))
             .await
@@ -336,11 +387,175 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, dst: &str) {
     assert_eq!(query(&mut owner, &current).await.unwrap(), ["1006"]);
     assert_eq!(count().await, before + 3);
 
+    assert_eq!(
+        writer
+            .store
+            .get(&disconnect_txn)
+            .await
+            .unwrap()
+            .attempts
+            .len(),
+        1
+    );
+    drop(restarted);
+    let cleanup = CleanupFixture {
+        path,
+        writer,
+        dst,
+        target,
+        merge: &merge,
+        name: &name,
+    };
+    cleanup.replacement_during_cleanup(false).await;
+    cleanup.replacement_during_cleanup(true).await;
+
     config.as_object_mut().unwrap().remove("coordinator");
     std::fs::write(path, config.to_string()).unwrap();
     let (_unrecorded, address) = start(path);
     let mut owner = client(&address, "cy").await;
-    assert_eq!(query(&mut owner, &current).await.unwrap(), ["1006"]);
+    assert_eq!(query(&mut owner, &current).await.unwrap(), ["1007"]);
     refused_merge(&mut owner, &merge, "0A000", "none").await;
-    assert_eq!(count().await, before + 3);
+    assert_eq!(count().await, before + 4);
+}
+
+struct CleanupFixture<'a> {
+    path: &'a Path,
+    writer: &'a Coordinator,
+    dst: &'a str,
+    target: &'a str,
+    merge: &'a str,
+    name: &'a str,
+}
+
+impl CleanupFixture<'_> {
+    async fn replacement_during_cleanup(&self, committed: bool) {
+        use ::iceberg::Catalog;
+        use ::iceberg::spec::FormatVersion;
+        use nova_iceberg_write::intent::TxnState;
+        use nova_testkit::catalog_stack::{CatalogStack, WRITER};
+        use nova_testkit::write_support::fresh_table;
+
+        let catalog = nova_iceberg::catalog::connect(&CatalogStack::load().catalog_config(WRITER))
+            .await
+            .unwrap();
+        let ident = nova_iceberg_write::txn::parse_ident(self.target).unwrap();
+        let (gateway, address) = start(self.path);
+        let mut owner = client(&address, "cy").await;
+        let pg = engine_db().await;
+        let gate = if committed {
+            None
+        } else {
+            Some(
+                self.writer
+                    .store
+                    .acquire_gate(self.target, "cleanup-fixture")
+                    .await
+                    .unwrap(),
+            )
+        };
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let func = format!("nova_engine.hold_done_{suffix}");
+        let trigger = format!("hold_done_{suffix}");
+        let lock = i64::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..8].try_into().unwrap());
+        if committed {
+            pg.query_one("SELECT pg_advisory_lock($1)", &[&lock])
+                .await
+                .unwrap();
+            // The writer has durably committed by the time it tries to close the
+            // intent. Even if its connection survives the crash, DONE rolls back.
+            pg.batch_execute(&format!("CREATE FUNCTION {func}() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN PERFORM pg_advisory_xact_lock({lock}::bigint); RAISE EXCEPTION 'held DONE checkpoint'; END $$;
+                CREATE TRIGGER {trigger} BEFORE UPDATE ON nova_engine.write_intents FOR EACH ROW
+                WHEN (NEW.table_name = '{}' AND NEW.state = 'DONE') EXECUTE FUNCTION {func}()", self.target)).await.unwrap();
+        }
+        let merge = self.merge.to_owned();
+        let call = tokio::spawn(async move { owner.execute(merge, None).await });
+        let (query_id, txn) = running_receipt(&pg, self.name).await;
+        let state = if committed {
+            TxnState::Committed
+        } else {
+            TxnState::Open
+        };
+        tokio::time::timeout(Duration::from_secs(6), async {
+            while self.writer.store.get(&txn).await.unwrap().state != state {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("writer reached the cleanup checkpoint");
+        drop(gateway);
+        let _ = call.await;
+        if let Some(gate) = gate {
+            self.writer.store.release(self.target, gate).await.unwrap();
+        } else {
+            pg.query_one("SELECT pg_advisory_unlock($1)", &[&lock])
+                .await
+                .unwrap();
+            pg.batch_execute(&format!(
+                "DROP TRIGGER {trigger} ON nova_engine.write_intents; DROP FUNCTION {func}()"
+            ))
+            .await
+            .unwrap();
+        }
+        let pending = self.writer.store.get(&txn).await.unwrap();
+        assert_eq!(pending.state, state);
+        let original = catalog.load_table(&ident).await.unwrap();
+        let original_location = original.metadata_location_result().unwrap().to_owned();
+        let spare = fresh_table(&catalog, &format!("cleanup_{suffix}"), FormatVersion::V3).await;
+        let spare_name = format!("{}.{}", spare.namespace().join("."), spare.name());
+        let sentinel = super::iceberg_stack::append(self.writer, &spare_name, 97..98).await;
+        let replacement = catalog.load_table(&spare).await.unwrap();
+        assert_ne!(original.metadata().uuid(), replacement.metadata().uuid());
+        catalog.drop_table(&spare).await.unwrap();
+        catalog.drop_table(&ident).await.unwrap();
+        catalog
+            .register_table(
+                &ident,
+                replacement.metadata_location_result().unwrap().to_owned(),
+            )
+            .await
+            .unwrap();
+        let (_restarted, address) = start(self.path);
+        let mut owner = client(&address, "cy").await;
+        let describe = format!("describe query '{query_id}'");
+        assert!(query(&mut owner, &describe).await.unwrap()[0].contains("|interrupted|"));
+        assert_eq!(self.writer.store.get(&txn).await.unwrap(), pending);
+        let actual = catalog.load_table(&ident).await.unwrap();
+        assert_eq!(actual.metadata_location(), replacement.metadata_location());
+        assert_eq!(actual.metadata().current_snapshot_id(), Some(sentinel));
+        assert_eq!(
+            query(&mut owner, &format!("select id from {}", self.dst))
+                .await
+                .unwrap(),
+            ["97"]
+        );
+        catalog.drop_table(&ident).await.unwrap();
+        catalog
+            .register_table(&ident, original_location)
+            .await
+            .unwrap();
+        let resolved = if committed { "|succeeded|" } else { "|failed|" };
+        for _ in 0..2 {
+            assert!(query(&mut owner, &describe).await.unwrap()[0].contains(resolved));
+        }
+        let terminal = self.writer.store.get(&txn).await.unwrap();
+        assert_eq!(
+            terminal.state,
+            if committed {
+                TxnState::Done
+            } else {
+                TxnState::Aborted
+            }
+        );
+        assert_eq!(terminal.attempts.len(), usize::from(committed));
+        assert_eq!(
+            catalog
+                .load_table(&ident)
+                .await
+                .unwrap()
+                .metadata()
+                .current_snapshot_id(),
+            original.metadata().current_snapshot_id()
+        );
+    }
 }
