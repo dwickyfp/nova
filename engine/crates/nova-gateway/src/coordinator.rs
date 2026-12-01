@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use nova_sql::error::{ErrorCode, NovaError, Result};
+use nova_sql::plan::queries::QueryRow;
 use tokio::sync::{Notify, mpsc, oneshot};
 use uuid::Uuid;
 
@@ -93,6 +94,14 @@ impl std::fmt::Debug for Coordinator {
             .field("ready", &self.ready)
             .finish_non_exhaustive()
     }
+}
+
+fn no_records() -> NovaError {
+    NovaError::new(
+        ErrorCode::FeatureUnsupported,
+        "this gateway keeps no query records",
+    )
+    .with_hint("query records need the gateway's coordinator setting")
 }
 
 fn draining() -> NovaError {
@@ -249,6 +258,21 @@ impl Coordinator {
         if let Some(w) = &self.writes {
             let _ = w.send(Write::Finish(query_id, outcome));
         }
+    }
+
+    /// The newest `limit` records, of `user` when given; the ends recorded
+    /// so far are written first. `NOVA_FEATURE_UNSUPPORTED` without records.
+    pub async fn records(&self, user: Option<&str>, limit: usize) -> Result<Vec<QueryRow>> {
+        let log = self.log.as_ref().ok_or_else(no_records)?;
+        self.flush().await;
+        log.list(user, limit).await
+    }
+
+    /// The record of `query_id`, if there is one.
+    pub async fn record(&self, query_id: Uuid) -> Result<Option<QueryRow>> {
+        let log = self.log.as_ref().ok_or_else(no_records)?;
+        self.flush().await;
+        log.get(query_id).await
     }
 
     /// Waits until every end recorded so far is written.

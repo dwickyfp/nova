@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nova_sql::error::{ErrorCode, NovaError, Result};
+use nova_sql::plan::queries::QueryRow;
 use tokio_postgres::{Client, IsolationLevel};
 use uuid::Uuid;
 
@@ -96,6 +97,27 @@ async fn connect(settings: &str) -> Result<Client> {
         }
     });
     Ok(client)
+}
+
+/// The columns [`record`] reads.
+const RECORD: &str = "query_id::text, principal, role, pool, kind, state, error_code, reason,
+     (extract(epoch FROM started_at) * 1000)::int8,
+     (extract(epoch FROM finished_at) * 1000)::int8";
+
+fn record(r: &tokio_postgres::Row) -> Result<QueryRow> {
+    let bad = |_| unavailable();
+    Ok(QueryRow {
+        query_id: r.try_get(0).map_err(bad)?,
+        user: r.try_get(1).map_err(bad)?,
+        role: r.try_get(2).map_err(bad)?,
+        pool: r.try_get(3).map_err(bad)?,
+        kind: r.try_get(4).map_err(bad)?,
+        state: r.try_get(5).map_err(bad)?,
+        error_code: r.try_get(6).map_err(bad)?,
+        reason: r.try_get(7).map_err(bad)?,
+        started_at_ms: r.try_get(8).map_err(bad)?,
+        finished_at_ms: r.try_get(9).map_err(bad)?,
+    })
 }
 
 fn unavailable() -> NovaError {
@@ -427,6 +449,42 @@ impl QueryLog {
             .await
             .map_err(|_| unavailable())?;
         rows.iter().map(closed).collect()
+    }
+
+    /// The newest `limit` records, of `user` only when given, newest first.
+    pub async fn list(&self, user: Option<&str>, limit: usize) -> Result<Vec<QueryRow>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = self
+            .client()
+            .await?
+            .query(
+                &format!(
+                    "SELECT {RECORD} FROM {} WHERE ($1::text IS NULL OR principal = $1)
+                     ORDER BY started_at DESC, query_id DESC LIMIT $2",
+                    self.queries()
+                ),
+                &[&user, &limit],
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        rows.iter().map(record).collect()
+    }
+
+    /// The record of `query_id` (a UUID), if there is one.
+    pub async fn get(&self, query_id: Uuid) -> Result<Option<QueryRow>> {
+        let row = self
+            .client()
+            .await?
+            .query_opt(
+                &format!(
+                    "SELECT {RECORD} FROM {} WHERE query_id = $1::text::uuid",
+                    self.queries()
+                ),
+                &[&query_id.to_string()],
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        row.as_ref().map(record).transpose()
     }
 
     /// Removes records finished more than `age` ago, and stopped or fenced

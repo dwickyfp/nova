@@ -16,6 +16,7 @@ mod parameters;
 mod plan_shape;
 mod planner;
 mod policy;
+mod queries;
 mod schemas;
 mod session;
 mod streams;

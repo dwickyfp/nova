@@ -60,6 +60,8 @@ pub enum Statement {
     Copy(Box<Copy>),
     List(StageFiles),
     Remove(StageFiles),
+    /// `CANCEL QUERY '<query id>'`.
+    CancelQuery(String),
 }
 
 impl Statement {
@@ -107,6 +109,7 @@ impl Statement {
             Statement::Copy(_) => "copy into".into(),
             Statement::List(_) => "list".into(),
             Statement::Remove(_) => "remove".into(),
+            Statement::CancelQuery(_) => "cancel query".into(),
         }
     }
 }
@@ -1219,6 +1222,7 @@ impl fmt::Display for Statement {
                 }
                 Ok(())
             }
+            Statement::CancelQuery(id) => write!(f, "CANCEL QUERY {}", quote_string(id)),
         }
     }
 }

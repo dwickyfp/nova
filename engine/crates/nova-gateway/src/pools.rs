@@ -69,7 +69,15 @@ pub struct Pool {
     queue_full: AtomicU64,
     queue_timeouts: AtomicU64,
     timeouts: Arc<AtomicU64>,
+    /// Places for the query inspector's statements, apart from the pool's
+    /// own, so they run while the pool is full.
+    control: Arc<Semaphore>,
+    control_running: Arc<AtomicUsize>,
 }
+
+/// How many query inspector statements (`SHOW QUERIES`, `DESCRIBE QUERY`,
+/// `CANCEL QUERY`) of one pool run at once, beside its own places.
+pub const CONTROL_PLACES: usize = 4;
 
 impl std::fmt::Debug for Pool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -116,6 +124,26 @@ impl Pool {
             queue_full: AtomicU64::new(0),
             queue_timeouts: AtomicU64::new(0),
             timeouts: Arc::new(AtomicU64::new(0)),
+            control: Arc::new(Semaphore::new(CONTROL_PLACES)),
+            control_running: Arc::new(AtomicUsize::new(0)),
+        })
+    }
+
+    /// A place for a query inspector statement: one of [`CONTROL_PLACES`],
+    /// not the pool's own, never queued. They read records or stop
+    /// statements, so an operator can still look and cancel while the pool
+    /// is full.
+    pub fn admit_control(&self) -> Result<Admission> {
+        let permit = self
+            .control
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| busy(&self.name, "too many query inspector statements"))?;
+        self.control_running.fetch_add(1, Ordering::SeqCst);
+        Ok(Admission {
+            _permit: permit,
+            running: self.control_running.clone(),
+            timeouts: self.timeouts.clone(),
         })
     }
 

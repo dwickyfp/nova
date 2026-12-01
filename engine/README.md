@@ -212,8 +212,9 @@ in one JSON file, kept outside Git with the deployment's other files:
   statements, and a client that goes away while its statement waits,
   plans or streams stops it too. Each is audited as `statement` /
   `cancelled` and counted, with the reason `client`, `session_closed`,
-  `timeout`, `evicted` (a session keeping more than 8 unread results) or
-  `disconnected`.
+  `timeout`, `evicted` (a session keeping more than 8 unread results),
+  `disconnected`, `shutdown` (drain) or `accountadmin` (`CANCEL QUERY` by
+  `accountadmin` of another user's statement).
 - `coordinator` (optional) records each statement in the engine database
   (`nova_engine.gateway_queries`, migration 0018) as the application login
   `db`: its query ID (the one clients see), session, principal, role, pool,
@@ -234,6 +235,15 @@ in one JSON file, kept outside Git with the deployment's other files:
   (1 to 3650) are removed. A dropped connection to the records is made
   again on the next use. This is one host's instance slot, not
   replication or failover between hosts.
+- Query inspector: `SHOW QUERIES`, `DESCRIBE QUERY '<id>'` and `CANCEL
+  QUERY '<id>'` (grammar in `docs/architecture/native-engine/grammar/ddl.md`
+  section 7). The first two read the query records, so they need
+  `coordinator`. `CANCEL QUERY` stops a statement whose rows are kept or
+  being read through the same path as `CancelFlightInfo`: a user's own from
+  any of their sessions (reason `client`), any statement under the active
+  role `accountadmin` (reason `accountadmin`). Each pool gives these
+  statements 4 places of their own, never queued, so they run while the
+  pool is full.
 - `GET /ready` on `metrics_listen` answers `200 ready` once the gateway
   listens, or `503 not ready: <why>` while it is draining or fenced, when
   the last heartbeat could not reach the query records, or when the last

@@ -238,7 +238,8 @@ impl Validator<'_> {
             | Statement::Revoke(_)
             | Statement::ExecuteTask(_)
             | Statement::List(_)
-            | Statement::Remove(_) => Ok(()),
+            | Statement::Remove(_)
+            | Statement::CancelQuery(_) => Ok(()),
         }
     }
 
