@@ -14,6 +14,7 @@ use nova_policy::ownership::{
     CatalogObject, CatalogObjects, OwnershipStore, Reconciler, RepairSink,
 };
 use nova_sql::error::{NovaError, Result};
+use nova_sql::plan::policy::{OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy};
 
 use crate::audit::AuditRecord;
 use crate::config::GatewayConfig;
@@ -85,6 +86,136 @@ impl CatalogObjects for ObjectCatalog {
     }
 }
 
+/// Owners from the policy store, by the object catalog's live object of
+/// each name: resolved again for every statement, so a dropped or replaced
+/// object's owner never passes to the object that now has its name.
+pub struct StoreOwners {
+    catalog: Arc<dyn LiveObjects>,
+    store: Arc<dyn OwnershipStore>,
+}
+
+/// The object catalog's live object of a name, by its object ID.
+#[async_trait]
+pub trait LiveObjects: Send + Sync {
+    /// The object ID of the live `object`; `None` when there is none, or
+    /// for a database, which is not a catalog object.
+    async fn live(&self, object: &Securable) -> Result<Option<String>>;
+}
+
+#[async_trait]
+impl LiveObjects for ObjectCatalog {
+    async fn live(&self, object: &Securable) -> Result<Option<String>> {
+        let live = match object {
+            Securable::Database(_) => return Ok(None),
+            Securable::Schema { database, schema } => self.schema(database, schema).await?,
+            Securable::Table(t) => {
+                let (Some(database), Some(schema)) = (t.catalog(), t.schema()) else {
+                    return Ok(None);
+                };
+                self.get(&crate::objects::ObjectName::new(
+                    database,
+                    schema,
+                    t.table(),
+                ))
+                .await?
+            }
+        };
+        Ok(live.map(|o| o.id))
+    }
+}
+
+impl std::fmt::Debug for StoreOwners {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoreOwners").finish_non_exhaustive()
+    }
+}
+
+impl StoreOwners {
+    pub fn new(catalog: Arc<dyn LiveObjects>, store: Arc<dyn OwnershipStore>) -> Self {
+        StoreOwners { catalog, store }
+    }
+}
+
+#[async_trait]
+impl OwnerLookup for StoreOwners {
+    async fn owner(&self, object: &Securable) -> Result<Option<String>> {
+        let Some(id) = self.catalog.live(object).await? else {
+            return Ok(None);
+        };
+        Ok(self
+            .store
+            .owners(std::slice::from_ref(&id))
+            .await?
+            .into_iter()
+            .find(|(owned, _)| *owned == id)
+            .map(|(_, role)| role))
+    }
+}
+
+/// A policy provider whose answers stand, with the policy store's owners
+/// added ([`PolicyProvider::owners`]).
+#[derive(Debug)]
+struct WithOwners {
+    inner: Arc<dyn PolicyProvider>,
+    owners: Arc<dyn OwnerLookup>,
+}
+
+impl PolicyProvider for WithOwners {
+    fn table_policy(
+        &self,
+        table: &datafusion::common::TableReference,
+        role: &str,
+    ) -> Result<TablePolicy> {
+        self.inner.table_policy(table, role)
+    }
+
+    fn may_activate(&self, user: &str, role: &str) -> Result<bool> {
+        self.inner.may_activate(user, role)
+    }
+
+    fn revision(&self) -> Result<String> {
+        self.inner.revision()
+    }
+
+    fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
+        self.inner.may(role, privilege, object)
+    }
+
+    fn owners(&self) -> Option<Arc<dyn OwnerLookup>> {
+        Some(self.owners.clone())
+    }
+
+    fn bound_columns(&self, table: &datafusion::common::TableReference) -> Result<Vec<String>> {
+        self.inner.bound_columns(table)
+    }
+}
+
+/// `provider` with the policy store's owners, over the configured object
+/// catalog. Without an object catalog no object has a recorded owner, so
+/// the provider stands as it is. A catalog that cannot be reached fails the
+/// start.
+pub async fn with_store_owners(
+    provider: Arc<dyn PolicyProvider>,
+    store: Arc<dyn OwnershipStore>,
+    config: &GatewayConfig,
+) -> std::result::Result<Arc<dyn PolicyProvider>, String> {
+    // GatewayConfig::check allows one object catalog with a policy store.
+    let Some(db) = config
+        .databases
+        .iter()
+        .find_map(|d| d.iceberg.engine_db.as_deref())
+    else {
+        return Ok(provider);
+    };
+    let catalog = ObjectCatalog::connect(db)
+        .await
+        .map_err(|_| "the object catalog cannot be reached for ownership".to_owned())?;
+    Ok(Arc::new(WithOwners {
+        inner: provider,
+        owners: Arc::new(StoreOwners::new(Arc::new(catalog), store)),
+    }))
+}
+
 /// Reports each reconciler repair as an `ownership_repair` audit record
 /// and in `nova_gateway_ownership_repairs_total`.
 pub struct AuditedRepairs {
@@ -138,6 +269,57 @@ impl RepairSink for AuditedRepairs {
 mod tests {
     use super::*;
     use nova_sql::error::ErrorCode;
+
+    #[derive(Debug)]
+    struct Janitor;
+
+    impl PolicyProvider for Janitor {
+        fn table_policy(
+            &self,
+            _: &datafusion::common::TableReference,
+            _: &str,
+        ) -> Result<TablePolicy> {
+            Ok(TablePolicy::default())
+        }
+
+        fn may_activate(&self, user: &str, role: &str) -> Result<bool> {
+            Ok(user == "jan" && role == "JANITOR")
+        }
+
+        fn revision(&self) -> Result<String> {
+            Ok("r7".into())
+        }
+
+        fn may(&self, role: &str, privilege: Privilege, _: &Securable) -> Result<bool> {
+            Ok(role == "JANITOR" && privilege == Privilege::Drop)
+        }
+    }
+
+    #[derive(Debug)]
+    struct NoOwners;
+
+    #[async_trait]
+    impl OwnerLookup for NoOwners {
+        async fn owner(&self, _: &Securable) -> Result<Option<String>> {
+            Ok(None)
+        }
+    }
+
+    /// The store's owners are added; every other answer is the policy's.
+    #[test]
+    fn owners_are_added_to_what_the_policy_answers() {
+        let wrapped = WithOwners {
+            inner: Arc::new(Janitor),
+            owners: Arc::new(NoOwners),
+        };
+        let db = Securable::Database("lake".into());
+        assert!(wrapped.may("JANITOR", Privilege::Drop, &db).unwrap());
+        assert!(!wrapped.may("JANITOR", Privilege::Alter, &db).unwrap());
+        assert!(wrapped.may_activate("jan", "JANITOR").unwrap());
+        assert_eq!(wrapped.revision().unwrap(), "r7");
+        assert!(wrapped.owners().is_some());
+        assert!(Janitor.owners().is_none());
+    }
 
     #[test]
     fn every_repair_is_counted_by_action() {

@@ -75,6 +75,18 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   not replayed: the next reconciler pass reads the store again.
   Its PostgreSQL 17 tests (`nova-gateway` `tests/it/policy_store.rs`) run
   through `engine/scripts/policy-store-pg17.py` on a disposable deployment.
+- **Privilege checks.** With `policy_store`, the owner recorded here holds
+  `OWNERSHIP` on the object, and with it `ALTER`, `DROP` and `OPERATE`, in
+  addition to what the governance script or the static privileges grant
+  (until W5 both apply). `CREATE` is only granted, never implied by owning
+  the schema. Each DDL statement resolves the live object of the name in
+  the object catalog to its object ID and reads that object's owner; no
+  object ID or owner is cached across statements, so a transfer applies to
+  the next statement and a dropped or replaced object's owner never passes
+  to the object that now has its name. A database has no owner here. A
+  store that cannot be answered fails the statement
+  (`NOVA_STORAGE_UNAVAILABLE`); it never grants. Owners are matched to the
+  active role only: the role hierarchy arrives with the rest of D1.1.
 - The gateway runs the reconciler when `policy_store` is configured
   (engine README), at start and on an interval. Each repair is an
   `ownership_repair` audit record and a

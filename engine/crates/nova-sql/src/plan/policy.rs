@@ -104,6 +104,15 @@ pub trait PolicyProvider: Send + Sync + Debug {
         Ok(false)
     }
 
+    /// Who owns each object, when ownership lives outside this provider
+    /// (the Nova policy store, POLICY_STORE.md). The planner asks it only
+    /// when [`may`](Self::may) refuses a privilege other than `CREATE`: the
+    /// object's owner holds `OWNERSHIP`, and with it `ALTER`, `DROP` and
+    /// `OPERATE`. `None`: ownership is only what `may` answers.
+    fn owners(&self) -> Option<Arc<dyn OwnerLookup>> {
+        None
+    }
+
     /// The columns of `table` any row access or masking policy reads, under
     /// every role. `ALTER TABLE` refuses to rename, drop or retype them
     /// until the policy is unset.
@@ -111,6 +120,17 @@ pub trait PolicyProvider: Send + Sync + Debug {
         let _ = table;
         Ok(vec![])
     }
+}
+
+/// The owner of each object, by name; the store keys owners by the object
+/// catalog's object ID, so a dropped object's owner never passes to a new
+/// object of the same name.
+#[async_trait::async_trait]
+pub trait OwnerLookup: Send + Sync + Debug {
+    /// The role that owns the live `object`, `None` when it has no owner
+    /// (or no record). An error fails the statement: an unreachable store
+    /// grants nothing.
+    async fn owner(&self, object: &Securable) -> Result<Option<String>>;
 }
 
 /// A privilege DDL needs.

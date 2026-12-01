@@ -62,7 +62,8 @@ impl NovaSession {
         self.authorize(
             policy::Privilege::Create,
             &policy::Securable::Database(database.clone()),
-        )?;
+        )
+        .await?;
         let new = ddl::NewSchema {
             owner_role: self.role.clone(),
             ..ddl::schema_properties(properties)?
@@ -96,7 +97,8 @@ impl NovaSession {
                 database: database.clone(),
                 schema: schema.clone(),
             },
-        )?;
+        )
+        .await?;
         if schema == PUBLIC {
             return Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,

@@ -1145,9 +1145,14 @@ impl NovaSession {
     }
 
     /// Whether the active role holds `privilege` (or `OWNERSHIP`) on
-    /// `object`; `NOVA_PERMISSION_DENIED` otherwise. A session without a
-    /// policy provider is not governed.
-    fn authorize(&self, privilege: policy::Privilege, object: &policy::Securable) -> Result<()> {
+    /// `object`, granted or as the object's owner in the provider's
+    /// [`owners`](policy::PolicyProvider::owners); `NOVA_PERMISSION_DENIED`
+    /// otherwise. A session without a policy provider is not governed.
+    async fn authorize(
+        &self,
+        privilege: policy::Privilege,
+        object: &policy::Securable,
+    ) -> Result<()> {
         let Some(provider) = &self.policy else {
             return Ok(());
         };
@@ -1161,6 +1166,12 @@ impl NovaSession {
         if provider.may(role, privilege, object)?
             || (privilege != policy::Privilege::Create
                 && provider.may(role, policy::Privilege::Ownership, object)?)
+        {
+            return Ok(());
+        }
+        if privilege != policy::Privilege::Create
+            && let Some(owners) = provider.owners()
+            && owners.owner(object).await?.as_deref() == Some(role)
         {
             return Ok(());
         }
@@ -1181,7 +1192,8 @@ impl NovaSession {
         self.authorize(
             policy::Privilege::Alter,
             &policy::Securable::Table(reference.clone()),
-        )?;
+        )
+        .await?;
         self.refuse_moving_a_policy(&reference, &a.action)?;
         let current = match &a.action {
             crate::ast::AlterAction::Table(crate::ast::TableAction::AlterColumn {
@@ -1265,7 +1277,8 @@ impl NovaSession {
         self.authorize(
             maintenance::privilege(m),
             &policy::Securable::Table(reference.clone()),
-        )?;
+        )
+        .await?;
         let (action, dry_run) = maintenance::plan(m)?;
         let Some(hook) = &self.table_maintenance else {
             return Err(NovaError::new(
@@ -1316,21 +1329,30 @@ impl NovaSession {
     async fn run_table_ddl(&self, name: &ObjectName, planned: ddl::Planned) -> Result<()> {
         let reference = self.full_name(name)?;
         match &planned {
-            ddl::Planned::Create { .. } => self.authorize(
-                policy::Privilege::Create,
-                &policy::Securable::Schema {
-                    database: reference.catalog().unwrap_or_default().to_owned(),
-                    schema: reference.schema().unwrap_or_default().to_owned(),
-                },
-            )?,
-            ddl::Planned::Alter { .. } => self.authorize(
-                policy::Privilege::Alter,
-                &policy::Securable::Table(reference.clone()),
-            )?,
-            ddl::Planned::Drop { .. } => self.authorize(
-                policy::Privilege::Drop,
-                &policy::Securable::Table(reference.clone()),
-            )?,
+            ddl::Planned::Create { .. } => {
+                self.authorize(
+                    policy::Privilege::Create,
+                    &policy::Securable::Schema {
+                        database: reference.catalog().unwrap_or_default().to_owned(),
+                        schema: reference.schema().unwrap_or_default().to_owned(),
+                    },
+                )
+                .await?
+            }
+            ddl::Planned::Alter { .. } => {
+                self.authorize(
+                    policy::Privilege::Alter,
+                    &policy::Securable::Table(reference.clone()),
+                )
+                .await?
+            }
+            ddl::Planned::Drop { .. } => {
+                self.authorize(
+                    policy::Privilege::Drop,
+                    &policy::Securable::Table(reference.clone()),
+                )
+                .await?
+            }
         }
         let Some(hook) = &self.table_ddl else {
             return Err(NovaError::new(
@@ -1351,7 +1373,8 @@ impl NovaSession {
             self.authorize(
                 policy::Privilege::Ownership,
                 &policy::Securable::Table(reference.clone()),
-            )?;
+            )
+            .await?;
             if let Some(provider) = &self.policy
                 && !provider.bound_columns(&reference)?.is_empty()
             {
@@ -1453,7 +1476,8 @@ impl NovaSession {
                 database: target.catalog().unwrap_or_default().to_owned(),
                 schema: target.schema().unwrap_or_default().to_owned(),
             },
-        )?;
+        )
+        .await?;
         let Some(hook) = &self.table_ddl else {
             return Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,
