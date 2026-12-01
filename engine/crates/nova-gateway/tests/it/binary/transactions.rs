@@ -176,12 +176,23 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     query(&mut writer, &insert(4)).await.unwrap();
     // A SELECT can still fail while the client fetches its rows. COMMIT cannot
     // publish the pending write while that earlier statement remains incomplete.
-    let _unread = writer.execute(read.clone(), None).await.unwrap();
+    let unread = writer.execute(read.clone(), None).await.unwrap();
+    let ticket = unread.endpoint[0].ticket.clone().unwrap();
+    let mut foreign = client(&address).await;
+    foreign.set_token(writer.token().unwrap().clone());
+    assert_eq!(
+        code(foreign.do_get(ticket.clone()).await.unwrap_err()),
+        Code::NotFound
+    );
     assert_eq!(
         sql_error(&mut writer, "COMMIT").await,
         "NOVA_TRANSACTION_ABORTED"
     );
     assert_eq!(snapshot().await, Some(after));
+    assert_eq!(
+        code(writer.do_get(ticket).await.unwrap_err()),
+        Code::NotFound
+    );
     query(&mut writer, "BEGIN").await.unwrap();
     query(&mut writer, &insert(4)).await.unwrap();
     assert_eq!(
@@ -285,6 +296,110 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
             .parent_snapshot_id(),
         parent
     );
+    let pivot = format!("SELECT * FROM {target} PIVOT (COUNT(v) FOR id IN (ANY ORDER BY id))");
+    query(&mut resumed, "BEGIN").await.unwrap();
+    query(&mut resumed, &insert(8)).await.unwrap();
+    assert_eq!(query(&mut resumed, &pivot).await.unwrap(), ["1|1|1|1|1"]);
+    assert_eq!(query(&mut observer, &pivot).await.unwrap(), ["1|1|1|1"]);
+    let mut foreign = client(&address).await;
+    foreign.set_token(resumed.token().unwrap().clone());
+    assert_eq!(
+        code(foreign.prepare(pivot.clone(), None).await.err().unwrap()),
+        Code::FailedPrecondition
+    );
+    let prepared = resumed.prepare(pivot.clone(), None).await.unwrap();
+    assert_eq!(prepared.dataset_schema().unwrap().fields().len(), 5);
+    prepared.close().await.unwrap();
+    query(&mut resumed, "COMMIT").await.unwrap();
+    for reader in [&mut resumed, &mut observer] {
+        assert_eq!(query(reader, &pivot).await.unwrap(), ["1|1|1|1|1"]);
+    }
+    let settled = snapshot().await;
+    query(&mut resumed, "BEGIN").await.unwrap();
+    query(&mut resumed, &insert(9)).await.unwrap();
+    let mut bad = resumed.prepare(insert(10), None).await.unwrap();
+    let batch = RecordBatch::try_from_iter([(
+        "v",
+        Arc::new(Int32Array::from(vec![1, 2])) as arrow::array::ArrayRef,
+    )])
+    .unwrap();
+    bad.set_parameters(batch).unwrap();
+    assert_eq!(
+        code(bad.execute_update().await.unwrap_err()),
+        Code::InvalidArgument
+    );
+    assert_eq!(
+        sql_error(&mut resumed, "COMMIT").await,
+        "NOVA_TRANSACTION_ABORTED"
+    );
+    assert_eq!(snapshot().await, settled);
+    bad.close().await.unwrap();
+
+    query(&mut resumed, "BEGIN").await.unwrap();
+    query(&mut resumed, &insert(9)).await.unwrap();
+    // Leave the client window full while ROLLBACK invalidates a DoGet already in progress.
+    let nums = (0..256)
+        .map(|n| format!("({n})"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let streamed = format!(
+        "SELECT t.id, '{}', a.n, b.n FROM {target} t CROSS JOIN (VALUES {nums}) a(n)
+        CROSS JOIN (VALUES {nums}) b(n) WHERE t.id=9",
+        "x".repeat(2048)
+    );
+    let info = resumed.execute(streamed, None).await.unwrap();
+    let mut flight = resumed
+        .do_get(info.endpoint[0].ticket.clone().unwrap())
+        .await
+        .unwrap();
+    let first = flight.try_next().await.unwrap().unwrap();
+    assert!(first.num_rows() > 0);
+    query(&mut resumed, "ROLLBACK").await.unwrap();
+    let end = flight
+        .try_for_each(|_| futures::future::ready(Ok(())))
+        .await
+        .unwrap_err();
+    assert_eq!(code(end), Code::FailedPrecondition);
+    assert_eq!(snapshot().await, settled);
+
+    query(&mut resumed, "BEGIN").await.unwrap();
+    query(&mut resumed, &insert(9)).await.unwrap();
+    let uuid = table.metadata().uuid();
+    let trigger = format!("reject_receipt_{suffix}");
+    pg.batch_execute(&format!(
+        "CREATE FUNCTION nova_engine.{trigger}() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'injected receipt failure'; END $$;
+        CREATE TRIGGER {trigger} BEFORE INSERT ON nova_engine.merge_query_receipts FOR EACH ROW
+        WHEN (NEW.table_uuid = '{uuid}'::uuid) EXECUTE FUNCTION nova_engine.{trigger}()"
+    ))
+    .await
+    .unwrap();
+    let posts = || {
+        std::fs::read_to_string(dir.join("table-posts"))
+            .unwrap()
+            .lines()
+            .filter(|t| *t == ident.name())
+            .count()
+    };
+    let before_posts = posts();
+    let refused = sql_status(&mut resumed, "COMMIT").await;
+    assert_eq!(
+        refused.metadata().get("nova-code").unwrap(),
+        "NOVA_STORAGE_UNAVAILABLE"
+    );
+    let id = refused
+        .metadata()
+        .get("nova-query-id")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    let row = pg.query_one("SELECT i.state, jsonb_array_length(i.body->'attempts') FROM nova_engine.write_intents i
+            JOIN nova_engine.request_idempotency k USING (txn_id) WHERE k.idempotency_key=$1", &[&format!("explicit-append/query/{id}")]).await.unwrap();
+    assert_eq!(row.get::<_, String>(0), "ABORTED");
+    assert_eq!(row.get::<_, i32>(1), 0);
+    assert_eq!(posts(), before_posts);
+    assert_eq!(snapshot().await, settled);
+    pg.batch_execute(&format!("DROP TRIGGER {trigger} ON nova_engine.merge_query_receipts; DROP FUNCTION nova_engine.{trigger}()")).await.unwrap();
     for t in [&other, &target] {
         query(&mut observer, &format!("DROP TABLE {t}"))
             .await

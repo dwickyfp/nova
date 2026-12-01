@@ -10,7 +10,8 @@ use datafusion::common::tree_node::Transformed;
 use datafusion::datasource::{MemTable, ViewTable, provider_as_source, source_as_provider};
 use datafusion::execution::SendableRecordBatchStream;
 use datafusion::logical_expr::{LogicalPlan, LogicalPlanBuilder};
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
+use tokio::sync::watch;
 
 use super::merge::{MergeBase, MergeTarget};
 use super::{NovaSession, engine_error, policy};
@@ -40,6 +41,7 @@ pub trait TransactionalAppend: Send + Sync {
 pub(super) struct Transaction {
     pub(super) state: Arc<StatementState>,
     staged: Option<Staged>,
+    ended: watch::Sender<bool>,
 }
 
 #[derive(Default)]
@@ -109,6 +111,48 @@ impl Drop for ActiveStatement {
     }
 }
 
+/// Invalidates outstanding reads when their SQL transaction ends.
+#[derive(Clone, Debug)]
+pub struct TransactionRead(watch::Receiver<bool>);
+
+impl TransactionRead {
+    pub(super) fn error() -> NovaError {
+        NovaError::new(
+            ErrorCode::TransactionAborted,
+            "the transaction owning this result has ended",
+        )
+    }
+
+    pub fn ended(&self) -> bool {
+        *self.0.borrow()
+    }
+
+    pub fn guard<T, E>(
+        self,
+        stream: impl Stream<Item = std::result::Result<T, E>>,
+        error: fn() -> E,
+    ) -> impl Stream<Item = std::result::Result<T, E>> {
+        let stream = Box::pin(stream);
+        futures::stream::try_unfold((self.0, stream), move |(mut ended, mut rows)| async move {
+            let item = tokio::select! {
+                biased;
+                _ = ended.wait_for(|v| *v) => return Err(error()),
+                item = rows.next() => item,
+            };
+            if *ended.borrow() {
+                return Err(error());
+            }
+            Ok(item.transpose()?.map(|row| (row, (ended, rows))))
+        })
+    }
+}
+
+impl Drop for Transaction {
+    fn drop(&mut self) {
+        self.ended.send_replace(true);
+    }
+}
+
 struct Staged {
     table: TableReference,
     base: MergeBase,
@@ -122,6 +166,7 @@ impl Transaction {
         Self {
             state: Arc::default(),
             staged: None,
+            ended: watch::Sender::new(false),
         }
     }
     pub(super) async fn stage(
@@ -191,6 +236,12 @@ impl NovaSession {
     pub fn active_statement(&self) -> Option<ActiveStatement> {
         self.transaction.as_ref().map(ActiveStatement::new)
     }
+    pub fn transaction_read(&self) -> Option<TransactionRead> {
+        self.transaction
+            .as_ref()
+            .map(|t| TransactionRead(t.ended.subscribe()))
+    }
+
     fn append_store(&self) -> Result<&dyn TransactionalAppend> {
         self.table_write
             .as_ref()
@@ -203,7 +254,7 @@ impl NovaSession {
             })
     }
     pub(super) async fn commit_staged(&mut self) -> Result<()> {
-        let Some(staged) = self.transaction.take().and_then(|t| t.staged) else {
+        let Some(staged) = self.transaction.take().and_then(|mut t| t.staged.take()) else {
             return Ok(());
         };
         if self.refresh_context()? != staged.context {

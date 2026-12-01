@@ -259,7 +259,9 @@ fn classify(sql: &str) -> (Kind, bool) {
     };
     let control = match &s.statement {
         Statement::Show(show) => show.kind == ["QUERIES"],
-        Statement::Describe(nova_sql::ast::Describe::Query(_)) | Statement::CancelQuery(_) => true,
+        Statement::Describe(nova_sql::ast::Describe::Query(_))
+        | Statement::CancelQuery(_)
+        | Statement::Rollback => true,
         _ => false,
     };
     let kind = if reads(&s.statement) {
@@ -490,6 +492,7 @@ impl<'a> Pending<'a> {
 
 impl Drop for Pending<'_> {
     fn drop(&mut self) {
+        self.session.discard_ended_results();
         if !self.done {
             cancelled(
                 self.metrics,
@@ -513,7 +516,7 @@ async fn run(
     connection: Option<crate::connection::Connection>,
 ) -> Result<FlightInfo, Status> {
     let started = Instant::now();
-    let (output, query_id, notice, role) = {
+    let (output, query_id, notice, role, owner) = {
         let mut nova = session.sql_session(connection.as_ref(), sql).await?;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
         let mut pending = Pending::new(metrics, session, &role);
@@ -535,6 +538,10 @@ async fn run(
             query_id,
             nova.notice(),
             role.clone(),
+            connection
+                .as_ref()
+                .map(|c| c.id())
+                .zip(nova.transaction_read()),
         )
     };
     let (output, admission, deadline, open) = output;
@@ -578,7 +585,7 @@ async fn run(
             )
         }
     };
-    session.keep(query_id.clone(), schema.clone(), rows);
+    session.keep_for(query_id.clone(), schema.clone(), rows, owner);
     let ticket = TicketStatementQuery {
         statement_handle: query_id.clone().into(),
     };
@@ -777,6 +784,11 @@ impl FlightSqlService for FlightSqlGateway {
         request: Request<Action>,
     ) -> Result<ActionCreatePreparedStatementResult, Status> {
         let session = self.session(request.metadata())?;
+        let connection = crate::connection::Connection::from_request(&request);
+        let nova = session
+            .sql_session(connection.as_ref(), &query.query)
+            .await?;
+        let mut active = nova.active_statement();
         let stmt = NovaParser::new()
             .parse_one(&query.query)
             .map_err(|e| status(&e))?;
@@ -784,17 +796,15 @@ impl FlightSqlService for FlightSqlGateway {
             &stmt,
             &ValidationContext {
                 release: Phase::V1,
-                in_transaction: false,
+                in_transaction: nova.in_transaction(),
             },
         )
         .map_err(|e| status(&e))?;
         let (dataset, parameters) = match &stmt.statement {
-            Statement::Query(_) => {
-                let nova = session.nova.lock().await;
-                nova.describe(&stmt, &Parameters::default())
-                    .await
-                    .map_err(|e| status(&e))?
-            }
+            Statement::Query(_) => nova
+                .describe(&stmt, &Parameters::default())
+                .await
+                .map_err(|e| status(&e))?,
             _ => (Arc::new(Schema::empty()), vec![]),
         };
         // An open type takes text, which converts where the statement uses it.
@@ -812,11 +822,15 @@ impl FlightSqlService for FlightSqlGateway {
                 .collect::<Vec<_>>(),
         );
         let handle = session.prepare(query.query);
-        Ok(ActionCreatePreparedStatementResult {
+        let reply = ActionCreatePreparedStatementResult {
             prepared_statement_handle: handle.into(),
             dataset_schema: ipc_schema(&dataset)?,
             parameter_schema: ipc_schema(&parameter_schema)?,
-        })
+        };
+        if let Some(active) = &mut active {
+            active.finish();
+        }
+        Ok(reply)
     }
 
     async fn do_put_prepared_statement_query(
@@ -826,9 +840,15 @@ impl FlightSqlService for FlightSqlGateway {
     ) -> Result<DoPutPreparedStatementResult, Status> {
         let session = self.session(request.metadata())?;
         let handle = handle_text(&query.prepared_statement_handle)?;
+        let connection = crate::connection::Connection::from_request(&request);
+        let nova = session.sql_session(connection.as_ref(), "").await?;
+        let mut active = nova.active_statement();
         let parameters = bound_values(request.into_inner()).await?;
         if !session.bind(&handle, parameters) {
             return Err(no_statement());
+        }
+        if let Some(active) = &mut active {
+            active.finish();
         }
         Ok(DoPutPreparedStatementResult {
             prepared_statement_handle: Some(query.prepared_statement_handle),
@@ -843,10 +863,6 @@ impl FlightSqlService for FlightSqlGateway {
         let session = self.session(request.metadata())?;
         let mut prepared = prepared(&session, &query.prepared_statement_handle)?;
         let connection = crate::connection::Connection::from_request(&request);
-        let values = bound_values(request.into_inner()).await?;
-        if !values.values.is_empty() {
-            prepared.parameters = values;
-        }
         let started = Instant::now();
         let mut nova = session
             .sql_session(connection.as_ref(), &prepared.sql)
@@ -854,6 +870,10 @@ impl FlightSqlService for FlightSqlGateway {
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
         let mut pending = Pending::new(&self.metrics, &session, &role);
         let mut chosen = Chosen::new(&nova, &prepared.sql);
+        let values = bound_values(request.into_inner()).await?;
+        if !values.values.is_empty() {
+            prepared.parameters = values;
+        }
         let work = nova.execute_with(&prepared.sql, &prepared.parameters);
         let result = in_pool(&session, &self.coordinator, &mut chosen, &role, work)
             .await
@@ -893,15 +913,24 @@ impl FlightSqlService for FlightSqlGateway {
         let session = self.session(request.metadata())?;
         let handle = String::from_utf8(ticket.statement_handle.to_vec())
             .map_err(|_| Status::invalid_argument("the ticket is not a Nova statement"))?;
-        let (schema, rows) = session.take(&handle).ok_or_else(|| {
-            Status::not_found("the result was already read, or belongs to another session")
-        })?;
-        let rows = rows.map_err(|e| FlightError::Tonic(Box::new(status(&e))));
+        let connection = crate::connection::Connection::from_request(&request);
+        let kept = session
+            .take_for(&handle, connection.map(|c| c.id()))
+            .ok_or_else(|| Status::not_found("no result available for this ticket"))?;
+        let rows = kept
+            .rows
+            .map_err(|e| FlightError::Tonic(Box::new(status(&e))));
         let stream = FlightDataEncoderBuilder::new()
-            .with_schema(schema)
+            .with_schema(kept.schema)
             .build(rows)
             .map_err(Status::from);
-        Ok(Response::new(Box::pin(stream)))
+        let stream: BoxStream<arrow_flight::FlightData> = match kept.owner {
+            Some((_, read)) => Box::pin(read.guard(stream, || {
+                Status::failed_precondition("the transaction owning this result has ended")
+            })),
+            None => Box::pin(stream),
+        };
+        Ok(Response::new(stream))
     }
 
     async fn do_put_statement_update(

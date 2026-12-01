@@ -787,7 +787,7 @@ impl NovaSession {
         ordered: bool,
     ) -> Result<Vec<datafusion::common::ScalarValue>> {
         use datafusion::common::ScalarValue;
-        let plan = self.plan_query(query).await?;
+        let plan = self.own_writes(self.plan_query(query).await?)?;
         if !plan
             .get_parameter_fields()
             .map_err(engine_error)?
@@ -908,9 +908,10 @@ impl NovaSession {
             .execute_logical_plan(self.pin_read_inputs(plan)?)
             .await
             .map_err(engine_error)?;
-        match access {
-            Some(access) => materialized::guarded_frame(self, frame, access).await,
-            None => Ok(frame),
+        if access.is_some() || self.in_transaction() {
+            materialized::guarded_frame(self, frame, access, self.transaction_read()).await
+        } else {
+            Ok(frame)
         }
     }
 
@@ -1039,10 +1040,13 @@ impl NovaSession {
         let Some(mut active) = self.active_statement() else {
             return self.run_statement(sql, params).await;
         };
+        let read = self.transaction_read().expect("active transaction");
         match self.run_statement(sql, params).await? {
             Output::Rows { schema, stream } => Ok(Output::Rows {
                 schema,
-                stream: active.rows(stream),
+                stream: active.rows(Box::pin(
+                    read.guard(stream, transactions::TransactionRead::error),
+                )),
             }),
             Output::Done => {
                 active.finish();

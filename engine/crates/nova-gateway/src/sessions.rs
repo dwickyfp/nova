@@ -41,12 +41,19 @@ pub struct GatewaySession {
     transaction_connection: Mutex<Option<uuid::Uuid>>,
     /// The workload pool the session's statements run in.
     pub pool: Arc<Pool>,
-    results: Mutex<VecDeque<(String, SchemaRef, RowStream)>>,
+    results: Mutex<VecDeque<KeptRows>>,
     /// The cancellation of each statement whose rows are kept or being
     /// read, by handle; gone once its rows are.
     running: Mutex<HashMap<String, Weak<Cancel>>>,
     prepared: Mutex<HashMap<String, Prepared>>,
     expires: Instant,
+}
+
+pub(crate) struct KeptRows {
+    handle: String,
+    pub(crate) schema: SchemaRef,
+    pub(crate) rows: RowStream,
+    pub(crate) owner: Option<(uuid::Uuid, nova_sql::plan::transactions::TransactionRead)>,
 }
 
 /// A prepared statement: its text and the values bound to it last.
@@ -104,30 +111,62 @@ impl GatewaySession {
     /// Keeps a query's rows until they are read; beyond
     /// [`MAX_KEPT_RESULTS`], the oldest unread result is dropped.
     pub fn keep(&self, handle: String, schema: SchemaRef, rows: RowStream) {
+        self.keep_for(handle, schema, rows, None);
+    }
+
+    pub(crate) fn keep_for(
+        &self,
+        handle: String,
+        schema: SchemaRef,
+        rows: RowStream,
+        owner: Option<(uuid::Uuid, nova_sql::plan::transactions::TransactionRead)>,
+    ) {
         let evicted = {
             let Ok(mut r) = self.results.lock() else {
                 return;
             };
+            if owner.as_ref().is_some_and(|(_, t)| t.ended()) {
+                return;
+            }
             let mut out = Vec::new();
-            if let Some(at) = r.iter().position(|(h, _, _)| *h == handle) {
+            if let Some(at) = r.iter().position(|r| r.handle == handle) {
                 out.extend(r.remove(at));
             }
             while r.len() >= MAX_KEPT_RESULTS {
                 out.extend(r.pop_front());
             }
-            r.push_back((handle.clone(), schema, rows));
+            r.push_back(KeptRows {
+                handle: handle.clone(),
+                schema,
+                rows,
+                owner,
+            });
             out
         };
         // Dropped outside the lock: dropping rows reports their stop.
-        for (h, _, rows) in evicted {
+        for result in evicted {
             // A result replaced under its own handle is not evicted.
-            if h != handle
-                && let Some(c) = self.cancel_of(&h)
+            if result.handle != handle
+                && let Some(c) = self.cancel_of(&result.handle)
             {
                 c.cancel(cancel::EVICTED);
             }
-            drop(rows);
+            drop(result);
         }
+    }
+
+    pub(crate) fn discard_ended_results(&self) {
+        let ended = {
+            let Ok(mut kept) = self.results.lock() else {
+                return;
+            };
+            let (ended, live): (Vec<_>, _) = kept
+                .drain(..)
+                .partition(|r| r.owner.as_ref().is_some_and(|(_, t)| t.ended()));
+            *kept = live;
+            ended
+        };
+        drop(ended);
     }
 
     /// Tracks the cancellation of the statement of `handle`.
@@ -150,7 +189,11 @@ impl GatewaySession {
         };
         c.cancel(reason);
         // Kept rows are dropped at once, which frees their place.
-        drop(self.take(handle));
+        let kept = self.results.lock().ok().and_then(|mut r| {
+            let at = r.iter().position(|r| r.handle == handle)?;
+            r.remove(at)
+        });
+        drop(kept);
         true
     }
 
@@ -207,9 +250,26 @@ impl GatewaySession {
 
     /// Takes a result; a handle can be read once.
     pub fn take(&self, handle: &str) -> Option<(SchemaRef, RowStream)> {
+        self.take_for(handle, None).map(|r| (r.schema, r.rows))
+    }
+
+    pub(crate) fn take_for(
+        &self,
+        handle: &str,
+        connection: Option<uuid::Uuid>,
+    ) -> Option<KeptRows> {
         let mut r = self.results.lock().ok()?;
-        let at = r.iter().position(|(h, _, _)| h == handle)?;
-        r.remove(at).map(|(_, schema, rows)| (schema, rows))
+        let at = r.iter().position(|r| r.handle == handle)?;
+        if let Some((owner, _)) = &r[at].owner
+            && Some(*owner) != connection
+        {
+            return None;
+        }
+        let result = r.remove(at)?;
+        if result.owner.as_ref().is_some_and(|(_, t)| t.ended()) {
+            return None;
+        }
+        Some(result)
     }
 }
 

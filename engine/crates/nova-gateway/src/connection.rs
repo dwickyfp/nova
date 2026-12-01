@@ -20,6 +20,9 @@ struct Inner {
 }
 
 impl Connection {
+    pub(crate) fn id(&self) -> Uuid {
+        self.0.id
+    }
     pub(crate) fn from_request<T>(r: &Request<T>) -> Option<Self> {
         r.extensions().get::<Self>().cloned().or_else(|| {
             r.extensions()

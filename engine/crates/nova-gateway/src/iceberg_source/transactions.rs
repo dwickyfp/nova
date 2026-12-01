@@ -103,7 +103,18 @@ impl TransactionalAppend for IcebergDdl {
                 committed(table, report)
             }
             Err(error) => match c.store.get(&txn.intent.txn_id).await {
-                Ok(intent) if intent.state == TxnState::Open => Err(write_failed(&error)),
+                Ok(intent)
+                    if intent.state == TxnState::Open || intent.state == TxnState::Aborted =>
+                {
+                    if error
+                        .to_string()
+                        .contains(nova_iceberg_write::producer::CONFLICT)
+                    {
+                        Err(conflict())
+                    } else {
+                        Err(write_failed(&error))
+                    }
+                }
                 Ok(intent) => verified_intent(intent),
                 Err(_) => outcome(None),
             },
