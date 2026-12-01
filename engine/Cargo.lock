@@ -3518,6 +3518,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-dr"
+version = "0.0.0"
+dependencies = [
+ "futures",
+ "iceberg",
+ "nova-iceberg",
+ "nova-iceberg-write",
+ "nova-testkit",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-postgres",
+ "uuid",
+]
+
+[[package]]
 name = "nova-gateway"
 version = "0.0.0"
 dependencies = [
