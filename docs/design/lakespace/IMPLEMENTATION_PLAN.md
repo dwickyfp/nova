@@ -543,3 +543,48 @@ them. A status report goes to the owner at the end of each stage.
 | ID | Decision | Date |
 | --- | --- | --- |
 | D8 | Three light token values fail the AA gate: `status/danger` `#DC2626` on its soft background (4.38:1), and `chart/2` `#F59E0B` (2.15:1) and `chart/4` `#0EA5B7` (2.96:1) on white. Option A: nudge them to the nearest passing colour of the same hue (`#D12121`, `#D97706`, `#0E9AAB`) and record them in DESIGN.md 2.7 for the designer. The gate stays as it is. Owner's decision (final): option A, recorded in DESIGN.md 2.7 as a design disagreement for the designer. | 2026-12-01 |
+
+---
+
+## Status when paused (2026-12-01)
+
+The owner paused the design work after stage 2 to focus on the Rust engine.
+Nothing is half-done: stage 3 had not started.
+
+**Done**
+
+- Stage 1: this plan, approved with D1–D7 final.
+- `e29f71ae`: the owner's SPEC commit (`71c03f1e`). `SPEC.md` / `spec.json`
+  are a source of truth after `tokens.json`.
+- Stage 2 Foundation (`4649341b`, merged with `origin/main` in `05668083`):
+  - LakeSpace light/dark tokens in `theme.css` under the existing role names.
+  - Radius by role from SPEC, and the D8 contrast nudge (owner decision, DESIGN.md 2.7).
+  - Geist / Geist Mono 400/500 self-hosted; the old fonts removed.
+  - Flat canvas shell: white active pill, Lake focus outline.
+  - SPEC nav item and status badge.
+  - Lint gate A4 with no baseline.
+  - Every frontend gate passed (lint, build, coverage, perf); the one test fixed afterwards was rerun on its own (4/4).
+
+**Next, in plan order**
+
+1. Stage 3: base components to `SPEC.md` (button, input, select, tabs, menus, dialog radius 14, table, list rows, tooltip, toast, callout).
+2. Stage 4a: shell (LakeSpace logo and favicon, top bar, nav groups, content surface).
+3. Stage 4b: rebrand text, with `/docs`.
+4. Stages 5a–5h and 5j: pages.
+5. Stage 5i: LakeStudio.
+6. Stage 6: Responsive.
+7. Stage 7: Final.
+
+**Open items**
+
+- Remaining gradient and blur in `index.css` (`.nova-shimmer`, `.nova-mode-switch`, `faded-bottom`). Stage 3/4a.
+- Dashboards pinned to `.light` (D7). Stage 5i.
+- Backend Astro persona (D3). Stage 4b, with agent gates.
+- `index.html` title/meta and every visible "Nova"/"Neva"/"Studio" label are unchanged until 4b.
+- Sign in (00) and Home (01) do not match their frames yet; the stage 2 screenshots in the gitignored `.lakespace-shots/` show the gap.
+
+**Mock vs real stack**
+
+- In the `docker` project only the metadata database and the sandbox server run. StarRocks FE/BE, Redis, Ranger and MinIO are stopped.
+- The worker may not start them, so stage 2 screenshots used a Playwright harness with a mocked `/api/v1`.
+- Real-data verification of each page needs the owner to start the stack. Until then, each page report must say it was checked against mocks.
