@@ -427,6 +427,20 @@ impl Governance {
             }
     }
 
+    /// The tables with a row access policy or a masking policy.
+    pub fn governed_tables(&self) -> BTreeSet<TableName> {
+        self.row_access
+            .keys()
+            .chain(self.masks.keys())
+            .cloned()
+            .collect()
+    }
+
+    /// Whether any role may read `table`.
+    pub fn readable_by_any_role(&self, table: &TableName) -> bool {
+        self.roles.iter().any(|role| self.may_read(role, table))
+    }
+
     /// Whether `role` may read `table`: `USAGE` on its database and schema,
     /// and `SELECT` on the table or on all tables of its schema.
     pub fn may_read(&self, role: &str, table: &TableName) -> bool {

@@ -12,6 +12,7 @@ iceberg = { workspace = true }
 iceberg-catalog-rest = { workspace = true }
 nova-iceberg = { path = "../nova-iceberg" }
 nova-iceberg-write = { path = "../nova-iceberg-write" }
+nova-policy = { path = "../nova-policy" }
 nova-sql = { path = "../nova-sql" }
 arrow = { workspace = true }
 datafusion = { workspace = true }
