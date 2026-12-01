@@ -1329,8 +1329,118 @@ impl NovaSession {
             },
             _ => None,
         };
-        let planned = ddl::plan_alter(a, current.as_ref())?;
+        let mut planned = ddl::plan_alter(a, current.as_ref())?;
+        if let (
+            crate::ast::AlterAction::Table(crate::ast::TableAction::AddColumn { column, .. }),
+            ddl::Planned::Alter {
+                change: ddl::TableChange::AddColumn(added),
+                ..
+            },
+        ) = (&a.action, &mut planned)
+            && let Some(default) = &column.default
+        {
+            added.default = self.constant_default(default, &column.data_type).await?;
+        }
         self.run_table_ddl(&a.name, planned).await
+    }
+
+    /// The value of the `DEFAULT` expression `e` of a column of type `ty`:
+    /// a constant, cast to the column's type. A `DEFAULT` that reads a
+    /// table, takes a parameter or calls a function whose result can change
+    /// (`random()`, `now()`) is `NOVA_FEATURE_UNSUPPORTED`: every row written
+    /// before the column existed reads this one value. `DEFAULT NULL` is no
+    /// default.
+    async fn constant_default(
+        &self,
+        e: &sqlparser::ast::Expr,
+        ty: &crate::types::NovaType,
+    ) -> Result<Option<datafusion::common::ScalarValue>> {
+        use datafusion::common::tree_node::{TreeNode, TreeNodeRecursion};
+        use datafusion::logical_expr::{Expr, Volatility};
+        let not_constant = || {
+            NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("DEFAULT {e} is not a constant"),
+            )
+            .with_hint("use a literal or an expression of literals")
+        };
+        let sql = format!("select cast(({e}) as {ty})");
+        let stmt = crate::parser::parse(&sql)
+            .ok()
+            .and_then(|mut s| (s.len() == 1).then(|| s.remove(0)))
+            .ok_or_else(not_constant)?;
+        validate(
+            &stmt,
+            &ValidationContext {
+                release: Phase::V1,
+                in_transaction: false,
+            },
+        )
+        .map_err(|_| not_constant())?;
+        // A column or table the expression names does not exist here.
+        let plan = self.plan(&stmt).await.map_err(|e| {
+            if matches!(
+                e.code,
+                ErrorCode::ColumnNotFound | ErrorCode::ObjectNotFound
+            ) {
+                not_constant()
+            } else {
+                e
+            }
+        })?;
+        let mut constant = true;
+        plan.apply_with_subqueries(|node| {
+            if !matches!(
+                node,
+                LogicalPlan::Projection(_) | LogicalPlan::EmptyRelation(_)
+            ) {
+                constant = false;
+                return Ok(TreeNodeRecursion::Stop);
+            }
+            for expr in node.expressions() {
+                expr.apply(|x| {
+                    let fixed = match x {
+                        Expr::ScalarFunction(f) => {
+                            f.func.signature().volatility == Volatility::Immutable
+                        }
+                        Expr::Placeholder(_)
+                        | Expr::Column(_)
+                        | Expr::ScalarSubquery(_)
+                        | Expr::Exists(_)
+                        | Expr::InSubquery(_)
+                        | Expr::AggregateFunction(_)
+                        | Expr::WindowFunction(_) => false,
+                        _ => true,
+                    };
+                    if fixed {
+                        Ok(TreeNodeRecursion::Continue)
+                    } else {
+                        constant = false;
+                        Ok(TreeNodeRecursion::Stop)
+                    }
+                })?;
+            }
+            Ok(TreeNodeRecursion::Continue)
+        })
+        .map_err(engine_error)?;
+        if !constant {
+            return Err(not_constant());
+        }
+        let batches = self
+            .ctx
+            .execute_logical_plan(plan)
+            .await
+            .map_err(engine_error)?
+            .collect()
+            .await
+            .map_err(engine_error)?;
+        let column = match batches.as_slice() {
+            [b] if b.num_rows() == 1 && b.num_columns() == 1 => b.column(0).clone(),
+            _ => return Err(not_constant()),
+        };
+        let value =
+            datafusion::common::ScalarValue::try_from_array(&column, 0).map_err(engine_error)?;
+        Ok((!value.is_null()).then_some(value))
     }
 
     /// Refuses renaming, dropping or retyping a column a row access or

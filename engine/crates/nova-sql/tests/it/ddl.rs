@@ -262,24 +262,28 @@ fn create_table_reaches_the_hook_in_its_checked_form() {
                 data_type: NovaType::BigInt,
                 nullable: false,
                 comment: None,
+                default: None,
             },
             NewColumn {
                 name: "at".into(),
                 data_type: NovaType::TimestampTz { nanos: false },
                 nullable: true,
                 comment: None,
+                default: None,
             },
             NewColumn {
                 name: "kind".into(),
                 data_type: NovaType::Varchar(None),
                 nullable: true,
                 comment: Some("what happened".into()),
+                default: None,
             },
             NewColumn {
                 name: "tags".into(),
                 data_type: NovaType::Array(Box::new(NovaType::Varchar(None))),
                 nullable: true,
                 comment: None,
+                default: None,
             },
         ],
         partition_by: vec![
@@ -362,6 +366,7 @@ fn alter_table_changes_reach_the_hook() {
                 data_type: NovaType::Varchar(None),
                 nullable: true,
                 comment: None,
+                default: None,
             }),
         ),
         (
@@ -1106,4 +1111,83 @@ fn an_unreachable_policy_store_grants_nothing() {
     // A role the policy grants is not held up by the store.
     let granted: Arc<dyn PolicyProvider> = Arc::new(Grants);
     run_as(granted, "janitor", "drop table t").0.unwrap();
+}
+
+/// NSQL-DDL-013 (session half): `ADD COLUMN ... DEFAULT` reaches the hook
+/// with the default evaluated to one constant of the column's type, which
+/// the table records as the column's `initial-default` (what rows written
+/// before the column read) and `write-default`. A default that is not a
+/// constant is refused before the hook is asked; `DEFAULT NULL` is no
+/// default.
+#[test]
+fn nsql_ddl_013_add_column_default_is_one_constant() {
+    use datafusion::common::ScalarValue;
+    let added = |sql: &str| {
+        let (out, _, calls) = run("operator", sql);
+        out.unwrap_or_else(|e| panic!("{sql}: {e}"));
+        assert_eq!(calls.len(), 1, "{sql}: {calls:?}");
+        calls[0].clone()
+    };
+    for (sql, value) in [
+        (
+            "alter table t add column qty INT DEFAULT 1 + 2",
+            ScalarValue::Int32(Some(3)),
+        ),
+        (
+            "alter table t add column delta BIGINT DEFAULT -5",
+            ScalarValue::Int64(Some(-5)),
+        ),
+        (
+            "alter table t add column on_day DATE DEFAULT DATE '2026-01-02'",
+            ScalarValue::Date32(Some(20455)),
+        ),
+        (
+            "alter table t add column ok BOOLEAN DEFAULT true",
+            ScalarValue::Boolean(Some(true)),
+        ),
+        (
+            "alter table t add column price DECIMAL(10, 2) DEFAULT 1.5",
+            ScalarValue::Decimal128(Some(150), 10, 2),
+        ),
+    ] {
+        let call = added(sql);
+        assert!(
+            call.contains(&format!("default: Some({value:?})")),
+            "{sql}: {call}"
+        );
+    }
+    let call = added("alter table t add column region VARCHAR DEFAULT 'nor' || 'th'");
+    assert!(call.contains(r#""north""#), "{call}");
+    let call = added("alter table t add column gone INT DEFAULT NULL");
+    assert!(call.contains("default: None"), "{call}");
+
+    for sql in [
+        "alter table t add column r DOUBLE DEFAULT random()",
+        "alter table t add column at TIMESTAMPTZ DEFAULT current_timestamp",
+        "alter table t add column m INT DEFAULT (select max(n) from t)",
+        "alter table t add column m INT DEFAULT n",
+    ] {
+        let (out, _, calls) = run("operator", sql);
+        let e = out.unwrap_err();
+        assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{sql}: {e}");
+        assert!(e.message.contains("not a constant"), "{sql}: {e}");
+        assert!(calls.is_empty(), "{sql}: {calls:?}");
+    }
+    // A value the column's type cannot hold, and NOT NULL, are refused
+    // before the hook is asked.
+    for (sql, code) in [
+        (
+            "alter table t add column m INT DEFAULT 'many'",
+            "NOVA_INVALID_CAST",
+        ),
+        (
+            "alter table t add column m INT NOT NULL DEFAULT 1",
+            "NOVA_FEATURE_UNSUPPORTED",
+        ),
+    ] {
+        let (out, _, calls) = run("operator", sql);
+        let err = out.expect_err(sql).to_string();
+        assert!(err.starts_with(code), "{sql}: {err}");
+        assert!(calls.is_empty(), "{sql}: {calls:?}");
+    }
 }

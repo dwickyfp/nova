@@ -1148,6 +1148,64 @@ mod iceberg_stack {
             query(cy, &format!("select count(extra) from {m}")).await,
             Ok(vec!["0".into()])
         );
+        // DDL-013: ADD COLUMN ... DEFAULT records the constant as the
+        // column's initial-default and write-default; rows written before
+        // the column read it.
+        query(
+            cy,
+            &format!("alter table {m} add column region VARCHAR DEFAULT 'nor' || 'th'"),
+        )
+        .await
+        .unwrap();
+        query(
+            cy,
+            &format!("alter table {m} add column since DATE DEFAULT DATE '2026-01-02'"),
+        )
+        .await
+        .unwrap();
+        let defaulted = writer.load_table(&ident(m)).await.unwrap();
+        let schema = defaulted.metadata().current_schema();
+        let region = schema.field_by_name("region").unwrap();
+        assert_eq!(
+            (region.initial_default.clone(), region.write_default.clone()),
+            (
+                Some(::iceberg::spec::Literal::string("north")),
+                Some(::iceberg::spec::Literal::string("north"))
+            )
+        );
+        assert_eq!(
+            query(
+                cy,
+                &format!("select id, region, since from {m} order by id")
+            )
+            .await,
+            Ok(vec![
+                "1|north|2026-01-02".into(),
+                "2|north|2026-01-02".into()
+            ])
+        );
+        assert_eq!(
+            query(
+                cy,
+                &format!("select count(*) from {m} where region = 'north'")
+            )
+            .await,
+            Ok(vec!["2".into()])
+        );
+        // A default that is not a constant changes nothing.
+        assert_eq!(
+            nova_code(
+                cy,
+                &format!("alter table {m} add column r DOUBLE DEFAULT random()")
+            )
+            .await,
+            "NOVA_FEATURE_UNSUPPORTED"
+        );
+        for column in ["region", "since"] {
+            query(cy, &format!("alter table {m} drop column {column}"))
+                .await
+                .unwrap();
+        }
         query(cy, &format!("alter table {m} drop column note"))
             .await
             .unwrap();
@@ -2016,6 +2074,7 @@ mod iceberg_stack {
                 name: "note".into(),
                 ty: ::iceberg::spec::PrimitiveType::String,
                 doc: None,
+                default: None,
             }],
         )
         .await
