@@ -457,3 +457,57 @@ async fn controllers_race_within_quotas() {
         );
     }
 }
+
+/// A process that stalls while it holds a pool's row (a claim in progress)
+/// blocks no other scheduler for long: a quota that is already set is left
+/// alone without the lock, and a change or a claim gives up after the
+/// session's `lock_timeout` as retryable instead of queueing behind it.
+#[tokio::test]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn a_stalled_pool_holder_does_not_block_other_schedulers() {
+    let stack = CatalogStack::load();
+    let s = scheduler(&stack).await;
+    let pool = unique("pool");
+    s.set_pool(&pool, 1).await.unwrap();
+
+    let (mut holder, connection) =
+        tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+            .await
+            .unwrap();
+    let connection = tokio::spawn(connection);
+    let tx = holder.transaction().await.unwrap();
+    tx.query_one(
+        "SELECT max_running FROM nova_engine.maintenance_pools WHERE pool = $1 FOR UPDATE",
+        &[&pool],
+    )
+    .await
+    .unwrap();
+
+    let started = std::time::Instant::now();
+    s.set_pool(&pool, 1).await.unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+
+    let bounded = Duration::from_secs(20);
+    let changed = tokio::time::timeout(bounded, s.set_pool(&pool, 2))
+        .await
+        .expect("a quota change waited past its lock timeout")
+        .unwrap_err();
+    assert!(changed.retryable(), "{changed}");
+    assert!(has(&changed, "try again"), "{changed}");
+    let claimed = tokio::time::timeout(bounded, s.claim(&pool, "w-a"))
+        .await
+        .expect("a claim waited past its lock timeout")
+        .unwrap_err();
+    assert!(claimed.retryable(), "{claimed}");
+
+    // Once the holder lets go, the same scheduler goes on.
+    tx.rollback().await.unwrap();
+    s.set_pool(&pool, 2).await.unwrap();
+    assert!(s.claim(&pool, "w-a").await.unwrap().is_none());
+    drop(holder);
+    connection.await.ok();
+}
