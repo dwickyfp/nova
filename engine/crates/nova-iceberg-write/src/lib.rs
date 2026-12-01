@@ -17,6 +17,8 @@
 //!   files and files with many deletes (M4). All three are audited.
 //!   [`health`] measures a table and recommends the maintenance that would
 //!   do work.
+//!   [`policy`] resolves the maintenance a table's Polaris policies allow,
+//!   within Nova's safety floors.
 //!
 //! Not wired into the Nova product path yet (see `engine/AGENTS.md`). Writes
 //! use the default spec only (rewrites move rows into it).
@@ -35,6 +37,7 @@ pub mod manifests;
 pub mod merge;
 pub mod orphan;
 pub mod pins;
+pub mod policy;
 pub mod producer;
 pub mod rest;
 pub mod row_level;

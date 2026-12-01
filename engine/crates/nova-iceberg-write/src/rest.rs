@@ -328,3 +328,67 @@ impl<P: CommitPort> CommitPort for FaultyPort<P> {
         outcome
     }
 }
+
+#[derive(Deserialize)]
+struct ApplicablePolicies {
+    #[serde(rename = "applicable-policies", default)]
+    policies: Vec<crate::policy::AppliedPolicy>,
+    #[serde(rename = "next-page-token", default)]
+    next: Option<String>,
+}
+
+/// Polaris's policy API (`/polaris/v1/{prefix}/applicable-policies`), with
+/// this port's principal.
+#[async_trait]
+impl crate::policy::PolicySource for RestCommitPort {
+    async fn applicable_policies(
+        &self,
+        table: &TableIdent,
+    ) -> Result<Vec<crate::policy::AppliedPolicy>> {
+        let prefix = if self.prefix.is_empty() {
+            String::new()
+        } else {
+            format!("/{}", self.prefix)
+        };
+        let url = format!("{}/polaris/v1{prefix}/applicable-policies", self.config.uri);
+        let ns = table.namespace().join("\u{1f}");
+        let mut out = Vec::new();
+        let mut page: Option<String> = None;
+        loop {
+            let mut query = vec![
+                ("namespace", ns.clone()),
+                ("target-name", table.name().to_string()),
+            ];
+            if let Some(p) = &page {
+                query.push(("pageToken", p.clone()));
+            }
+            let token = self.token().await?;
+            let resp = self
+                .http
+                .get(&url)
+                .query(&query)
+                .bearer_auth(token)
+                .send()
+                .await
+                .map_err(|e| rest_err(format!("applicable policies: {}", e.without_url())))?;
+            let status = resp.status();
+            if !status.is_success() {
+                let text = resp.text().await.unwrap_or_default();
+                return Err(rest_err(format!(
+                    "applicable policies of {table}: HTTP {}: {}",
+                    status.as_u16(),
+                    text.chars().take(300).collect::<String>()
+                )));
+            }
+            let body: ApplicablePolicies = resp
+                .json()
+                .await
+                .map_err(|e| rest_err(format!("applicable policies: {}", e.without_url())))?;
+            out.extend(body.policies);
+            match body.next {
+                Some(n) if !n.is_empty() => page = Some(n),
+                _ => return Ok(out),
+            }
+        }
+    }
+}

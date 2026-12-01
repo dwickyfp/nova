@@ -119,6 +119,29 @@ check("planner lists tables", s == 200 and len(b["identifiers"]) == 2, f"HTTP {s
 s, _ = call("DELETE", f"{C}/namespaces/{ns}/tables/u", token=maint)
 check("maintenance cannot drop a table", s == 403, f"HTTP {s}")
 
+# ---- Maintenance policies (M4-002) ----
+padmin = principal("nova_policy_admin")
+P = C.replace("/api/catalog/v1/", "/api/catalog/polaris/v1/")
+policy = {"name": "expiry", "type": "system.snapshot-expiry", "content": json.dumps(
+    {"version": "2025-02-03", "enable": True, "config": {"min_snapshot_to_keep": 2}})}
+for who, tok in (("writer", writer), ("maintenance", maint)):
+    s, _ = call("POST", f"{P}/namespaces/{ns}/policies", token=tok, body=policy)
+    check(f"{who} cannot create a policy", s == 403, f"HTTP {s}")
+s, _ = call("POST", f"{P}/namespaces/{ns}/policies", token=padmin, body=policy)
+check("policy admin creates a policy", s == 200, f"HTTP {s}")
+s, _ = call("PUT", f"{P}/namespaces/{ns}/policies/expiry/mappings", token=maint,
+            body={"target": {"type": "table-like", "path": [ns, "t"]}})
+check("maintenance cannot attach a policy", s == 403, f"HTTP {s}")
+s, _ = call("PUT", f"{P}/namespaces/{ns}/policies/expiry/mappings", token=padmin,
+            body={"target": {"type": "table-like", "path": [ns, "t"]}})
+check("policy admin attaches it to a table", s == 204, f"HTTP {s}")
+s, b = call("GET", f"{P}/applicable-policies?namespace={ns}&target-name=t", token=maint)
+names = [p["name"] for p in (b or {}).get("applicable-policies", [])]
+check("maintenance reads the table's applicable policies", s == 200 and names == ["expiry"],
+      f"HTTP {s} {names}")
+s, _ = call("DELETE", f"{P}/namespaces/{ns}/policies/expiry?detach-all=true", token=padmin)
+check("policy admin drops it", s == 204, f"HTTP {s}")
+
 # ---- Vended credentials ----
 s, wc, t_loc = vended(writer, ns, "t")
 _, _, u_loc = vended(writer, ns, "u")
