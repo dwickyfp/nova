@@ -633,8 +633,12 @@ pub struct StoredChange {
     pub removed_deletes: Vec<String>,
     #[serde(default)]
     pub validate_deletes_after: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refresh_base: Option<crate::producer::RefreshBase>,
+    #[serde(
+        default,
+        rename = "refresh_base",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub write_base: Option<crate::producer::WriteBase>,
     #[serde(default)]
     pub rewrite_manifests: Option<crate::producer::ManifestRewrite>,
     #[serde(default)]
@@ -658,7 +662,7 @@ impl StoredChange {
                 .collect::<Result<_>>()?,
             removed_deletes: change.removed_deletes.iter().cloned().collect(),
             validate_deletes_after: change.validate_deletes_after,
-            refresh_base: change.refresh_base.clone(),
+            write_base: change.write_base.clone(),
             rewrite_manifests: change.rewrite_manifests.clone(),
             summary: change.summary.clone(),
         })
@@ -685,7 +689,7 @@ impl StoredChange {
                 .collect::<Result<_>>()?,
             removed_deletes: self.removed_deletes.iter().cloned().collect(),
             validate_deletes_after: self.validate_deletes_after,
-            refresh_base: self.refresh_base.clone(),
+            write_base: self.write_base.clone(),
             rewrite_manifests: self.rewrite_manifests.clone(),
             summary: self.summary.clone(),
         })

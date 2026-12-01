@@ -501,15 +501,24 @@ impl Coordinator {
                 .metadata()
                 .properties()
                 .contains_key(producer::DYNAMIC_OBJECT)
-                && change.refresh_base.is_none()
+                && (intent.operation != "dynamic-refresh" || change.write_base.is_none())
             {
                 return Err(err("a dynamic table requires a fenced refresh"));
             }
-            if let Some(base) = &change.refresh_base {
+            if let Some(base) = &change.write_base {
                 base.verify_table(&table)?;
             }
             if let Some(id) = find_txn_snapshot(&table, &intent.txn_id) {
                 return self.mark_committed(intent, id, "found on main").await;
+            }
+            // MERGE intents from before the target UUID was persisted can
+            // reconcile a landed attempt above, but cannot prove a safe replay.
+            if change.write_base.is_none()
+                && matches!(intent.operation.as_str(), "merge-cow" | "merge-mor")
+            {
+                return self
+                    .abort_if_safe(intent, &table, "legacy MERGE has no bound target identity")
+                    .await;
             }
             if table.metadata().current_schema_id() != intent.base_schema_id {
                 return self
@@ -583,7 +592,7 @@ impl Coordinator {
                     // Reconcile: the next loop iteration reloads and looks for the
                     // marker before producing anything new.
                     let t = self.reload(ident).await?;
-                    if let Some(base) = &change.refresh_base {
+                    if let Some(base) = &change.write_base {
                         base.verify_table(&t)?;
                     }
                     let landed = find_txn_snapshot(&t, &intent.txn_id);
@@ -600,7 +609,7 @@ impl Coordinator {
                     attempt.outcome = format!("REJECTED {e}");
                     // A rejected request was not applied.
                     let t = self.reload(ident).await?;
-                    if let Some(base) = &change.refresh_base {
+                    if let Some(base) = &change.write_base {
                         base.verify_table(&t)?;
                     }
                     return self.abort_if_safe(intent, &t, &e.to_string()).await;

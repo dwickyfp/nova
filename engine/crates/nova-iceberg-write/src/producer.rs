@@ -112,8 +112,8 @@ pub struct Change {
     /// that applies to a removed data file and is newer than this was added
     /// concurrently; committing would resurrect its rows, so it is a conflict.
     pub validate_deletes_after: Option<i64>,
-    /// Full refresh output is valid only for the target and parent it replaced.
-    pub refresh_base: Option<RefreshBase>,
+    /// A result computed against a bound target may commit only on that base.
+    pub write_base: Option<WriteBase>,
     /// Rewrite small manifests of the parent (M4-007). Applied to whatever
     /// parent the attempt is produced on, so concurrent commits never
     /// conflict with it.
@@ -127,18 +127,37 @@ pub struct Change {
 pub const DYNAMIC_OBJECT: &str = "nova.dynamic-table.object-id";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct RefreshBase {
+pub struct WriteBase {
     pub table_uuid: String,
     pub schema_id: i32,
     pub snapshot_id: Option<i64>,
 }
 
-impl RefreshBase {
+/// The base against which a dynamic refresh was evaluated.
+pub type RefreshBase = WriteBase;
+
+impl WriteBase {
+    pub fn from_table(table: &Table) -> Self {
+        let md = table.metadata();
+        Self {
+            table_uuid: md.uuid().to_string(),
+            schema_id: md.current_schema_id(),
+            snapshot_id: md.snapshot_for_ref(MAIN_BRANCH).map(|s| s.snapshot_id()),
+        }
+    }
+
+    pub(crate) fn verify(&self, table: &Table) -> Result<()> {
+        if self != &Self::from_table(table) {
+            return Err(conflict("the bound write target changed".into()));
+        }
+        Ok(())
+    }
+
     pub(crate) fn verify_table(&self, table: &Table) -> Result<()> {
         if self.table_uuid != table.metadata().uuid().to_string() {
             return Err(Error::new(
                 ErrorKind::DataInvalid,
-                "the refresh target was replaced",
+                "the bound write target was replaced",
             ));
         }
         Ok(())
@@ -247,14 +266,8 @@ pub async fn produce(
     let file_io = table.file_io();
     let parent = metadata.snapshot_for_ref(MAIN_BRANCH).cloned();
     let parent_id = parent.as_ref().map(|s| s.snapshot_id());
-    if let Some(base) = &change.refresh_base {
-        base.verify_table(table)?;
-        if base.schema_id != metadata.current_schema_id() {
-            return Err(conflict("the refresh target schema changed".to_owned()));
-        }
-        if base.snapshot_id != parent_id {
-            return Err(conflict("the refresh target advanced".to_owned()));
-        }
+    if let Some(base) = &change.write_base {
+        base.verify(table)?;
     }
     let snapshot_id = new_snapshot_id(table);
     let seq = metadata.next_sequence_number();
