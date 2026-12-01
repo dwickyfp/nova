@@ -607,3 +607,258 @@ fn ownership_has_one_holder() {
         );
     }
 }
+
+/// A table whose columns carry Iceberg field IDs, as the Iceberg source's
+/// do: `(name, field id, values)`.
+fn iceberg_table(columns: Vec<(&str, i32, ArrayRef)>) -> Arc<MemTable> {
+    use std::collections::HashMap;
+    let schema = Arc::new(Schema::new(
+        columns
+            .iter()
+            .map(|(n, id, a)| {
+                Field::new(*n, a.data_type().clone(), true).with_metadata(HashMap::from([(
+                    "PARQUET:field_id".to_owned(),
+                    id.to_string(),
+                )]))
+            })
+            .collect::<Vec<_>>(),
+    ));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        columns.into_iter().map(|(_, _, a)| a).collect(),
+    )
+    .unwrap();
+    Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap())
+}
+
+fn strings(values: &[&str]) -> ArrayRef {
+    Arc::new(StringArray::from(values.to_vec()))
+}
+
+/// The two governed tables as Iceberg tables: `orders(id #1, region #2)`
+/// and `customers(name #1, email #2)`.
+fn iceberg_orders() -> Arc<MemTable> {
+    iceberg_table(vec![
+        ("id", 1, Arc::new(Int64Array::from(vec![1, 2, 3]))),
+        ("region", 2, strings(&["north", "south", "north"])),
+    ])
+}
+
+fn iceberg_customers() -> Arc<MemTable> {
+    iceberg_table(vec![
+        ("name", 1, strings(&["ana"])),
+        ("email", 2, strings(&["ana@example.com"])),
+    ])
+}
+
+/// A session over `sales.public.orders` and `sales.public.customers`.
+fn session_with(orders: Arc<MemTable>, customers: Arc<MemTable>) -> NovaSession {
+    let session = NovaSession::new();
+    let catalog: Arc<dyn CatalogProvider> = Arc::new(MemoryCatalogProvider::new());
+    session.context().register_catalog("sales", catalog.clone());
+    let schema: Arc<dyn SchemaProvider> = Arc::new(MemorySchemaProvider::new());
+    catalog.register_schema("public", schema.clone()).unwrap();
+    schema.register_table("orders".into(), orders).unwrap();
+    schema
+        .register_table("customers".into(), customers)
+        .unwrap();
+    session
+}
+
+/// `sql` as `user` with `role`, on tables changed after the policy was
+/// compiled against [`iceberg_orders`] and [`iceberg_customers`].
+fn run_after_change(
+    script: &'static str,
+    orders: fn() -> Arc<MemTable>,
+    customers: fn() -> Arc<MemTable>,
+    user: &'static str,
+    role: &'static str,
+    sql: &'static str,
+) -> Result<Vec<String>> {
+    block_on(async move {
+        let governance = Governance::load(script)?;
+        let compiled_on = session_with(iceberg_orders(), iceberg_customers());
+        let policy = Arc::new(NovaPolicy::compile(governance, &compiled_on).await?);
+        let mut session = session_with(orders(), customers());
+        session.set_policy_provider(policy);
+        session.set_user(user);
+        session.set_role(role);
+        rows(session.collect(sql).await?)
+    })
+}
+
+fn rows(batches: Vec<RecordBatch>) -> Result<Vec<String>> {
+    let options = FormatOptions::default().with_null("NULL");
+    let mut rows = vec![];
+    for batch in &batches {
+        let formatters: Vec<_> = batch
+            .columns()
+            .iter()
+            .map(|c| ArrayFormatter::try_new(c.as_ref(), &options).unwrap())
+            .collect();
+        for row in 0..batch.num_rows() {
+            rows.push(
+                formatters
+                    .iter()
+                    .map(|f| f.value(row).to_string())
+                    .collect::<Vec<_>>()
+                    .join("|"),
+            );
+        }
+    }
+    Ok(rows)
+}
+
+#[test]
+fn a_mask_never_moves_onto_a_column_that_took_its_name() {
+    // RENAME COLUMN email TO email_x, then ADD COLUMN email: the masked
+    // data is now email_x (field 2); the new email (field 3) is empty.
+    fn renamed() -> Arc<MemTable> {
+        iceberg_table(vec![
+            ("name", 1, strings(&["ana"])),
+            ("email_x", 2, strings(&["ana@example.com"])),
+            ("email", 3, Arc::new(StringArray::from(vec![None::<&str>]))),
+        ])
+    }
+    let sql = "SELECT email_x FROM sales.public.customers";
+    let e = run_after_change(SCRIPT, iceberg_orders, renamed, "bob", "reader", sql).unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{}", e.message);
+    // Unchanged, the mask applies.
+    let sql = "SELECT email FROM sales.public.customers";
+    assert_eq!(
+        run_after_change(
+            SCRIPT,
+            iceberg_orders,
+            iceberg_customers,
+            "bob",
+            "reader",
+            sql
+        )
+        .unwrap(),
+        ["NULL"]
+    );
+}
+
+#[test]
+fn a_row_filter_never_moves_onto_a_column_that_took_its_name() {
+    // RENAME COLUMN region TO region_old, then ADD COLUMN region holding
+    // the value analyst's filter keeps.
+    fn renamed() -> Arc<MemTable> {
+        iceberg_table(vec![
+            ("id", 1, Arc::new(Int64Array::from(vec![1, 2, 3]))),
+            ("region_old", 2, strings(&["north", "south", "north"])),
+            ("region", 3, strings(&["north", "north", "north"])),
+        ])
+    }
+    let sql = "SELECT id FROM sales.public.orders ORDER BY id";
+    let e =
+        run_after_change(SCRIPT, renamed, iceberg_customers, "alice", "analyst", sql).unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{}", e.message);
+}
+
+#[test]
+fn a_column_changed_outside_nova_refuses_the_table() {
+    // Another writer dropped email and added a new email (field 9): the
+    // name is the same, the column is not.
+    fn replaced() -> Arc<MemTable> {
+        iceberg_table(vec![
+            ("name", 1, strings(&["ana"])),
+            ("email", 9, strings(&["ana@example.com"])),
+        ])
+    }
+    // Renamed with nothing in its place.
+    fn renamed_only() -> Arc<MemTable> {
+        iceberg_table(vec![
+            ("name", 1, strings(&["ana"])),
+            ("contact", 2, strings(&["ana@example.com"])),
+        ])
+    }
+    for customers in [replaced as fn() -> Arc<MemTable>, renamed_only] {
+        let sql = "SELECT name FROM sales.public.customers";
+        let e =
+            run_after_change(SCRIPT, iceberg_orders, customers, "bob", "reader", sql).unwrap_err();
+        assert_eq!(e.code, ErrorCode::PermissionDenied, "{}", e.message);
+    }
+}
+
+#[test]
+fn a_governed_table_follows_columns_its_policies_do_not_read() {
+    // ADD COLUMN phone and RENAME COLUMN name TO full_name: the policy still
+    // applies, and the table serves its current columns.
+    fn changed() -> Arc<MemTable> {
+        iceberg_table(vec![
+            ("full_name", 1, strings(&["ana"])),
+            ("email", 2, strings(&["ana@example.com"])),
+            ("phone", 3, strings(&["555"])),
+        ])
+    }
+    let sql = "SELECT full_name, email, phone FROM sales.public.customers";
+    assert_eq!(
+        run_after_change(SCRIPT, iceberg_orders, changed, "bob", "reader", sql).unwrap(),
+        ["ana|NULL|555"]
+    );
+}
+
+#[test]
+fn alter_table_refuses_moving_a_column_a_policy_reads() {
+    const OWNED: &str = "
+        CREATE ROLE IF NOT EXISTS analyst;
+        GRANT ROLE analyst TO USER alice;
+        GRANT USAGE ON DATABASE sales TO ROLE analyst;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE analyst;
+        GRANT OWNERSHIP ON TABLE sales.public.orders TO ROLE analyst;
+        GRANT OWNERSHIP ON TABLE sales.public.customers TO ROLE analyst;
+        CREATE ROW ACCESS POLICY sales.public.rap ON (region VARCHAR)
+          AS CASE WHEN CURRENT_ROLE() IN (analyst) THEN region = 'north' ELSE TRUE END;
+        ALTER TABLE sales.public.orders ADD ROW ACCESS POLICY sales.public.rap ON (region);
+        CREATE MASKING POLICY sales.public.m ON (val VARCHAR)
+          AS CASE WHEN CURRENT_ROLE() IN (analyst) THEN NULL ELSE val END;
+        ALTER TABLE sales.public.customers ALTER COLUMN email SET MASKING POLICY sales.public.m;";
+    let outcome = |sql: &'static str| {
+        block_on(async move {
+            let policy = Arc::new(
+                NovaPolicy::compile(
+                    Governance::load(OWNED).unwrap(),
+                    &session_with(iceberg_orders(), iceberg_customers()),
+                )
+                .await
+                .unwrap(),
+            );
+            let mut session = session_with(iceberg_orders(), iceberg_customers());
+            session.set_policy_provider(policy);
+            session.set_user("alice");
+            session.set_role("analyst");
+            session.execute(sql).await.map(|_| ())
+        })
+    };
+    for sql in [
+        "ALTER TABLE sales.public.customers RENAME COLUMN email TO contact",
+        "ALTER TABLE sales.public.customers DROP COLUMN email",
+        "ALTER TABLE sales.public.customers ALTER COLUMN email SET DATA TYPE VARCHAR",
+        "ALTER TABLE sales.public.orders RENAME COLUMN region TO area",
+        "ALTER TABLE sales.public.orders DROP COLUMN REGION",
+    ] {
+        let e = outcome(sql).unwrap_err();
+        assert_eq!(e.code, ErrorCode::DependentObjects, "{sql}: {}", e.message);
+        assert!(
+            e.hint.as_deref().unwrap_or("").contains("unset the policy"),
+            "{sql}"
+        );
+    }
+    // Columns no policy reads, and changes that leave a bound column where
+    // it is (including unsetting its masking policy), go on to the table's
+    // DDL, which this session does not have.
+    for sql in [
+        "ALTER TABLE sales.public.customers RENAME COLUMN name TO full_name",
+        "ALTER TABLE sales.public.orders DROP COLUMN id",
+        "ALTER TABLE sales.public.orders ADD COLUMN email VARCHAR",
+        "ALTER TABLE sales.public.customers ALTER COLUMN email DROP NOT NULL",
+        "ALTER TABLE sales.public.customers ALTER COLUMN email SET COMMENT = 'contact'",
+        "ALTER TABLE sales.public.customers ALTER COLUMN email UNSET MASKING POLICY",
+        "ALTER TABLE sales.public.orders ALTER COLUMN region DROP DEFAULT",
+    ] {
+        let e = outcome(sql).unwrap_err();
+        assert_ne!(e.code, ErrorCode::DependentObjects, "{sql}: {}", e.message);
+        assert_ne!(e.code, ErrorCode::SyntaxError, "{sql}: {}", e.message);
+    }
+}

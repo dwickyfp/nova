@@ -33,6 +33,7 @@ impl PolicyProvider for Grants {
             ("analyst", "nova.public.emp") => Ok(TablePolicy {
                 row_filter: None,
                 column_masks: vec![("salary".into(), lit(ScalarValue::Null))],
+                bound: vec![],
             }),
             ("analyst", "nova.hr.pay") => Ok(TablePolicy::default()),
             _ => Err(NovaError::new(

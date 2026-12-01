@@ -1159,6 +1159,7 @@ impl NovaSession {
             policy::Privilege::Alter,
             &policy::Securable::Table(reference.clone()),
         )?;
+        self.refuse_moving_a_policy(&reference, &a.action)?;
         let current = match &a.action {
             crate::ast::AlterAction::Table(crate::ast::TableAction::AlterColumn {
                 name,
@@ -1187,6 +1188,44 @@ impl NovaSession {
         };
         let planned = ddl::plan_alter(a, current.as_ref())?;
         self.run_table_ddl(&a.name, planned).await
+    }
+
+    /// Refuses renaming, dropping or retyping a column a row access or
+    /// masking policy reads: policies bind columns by name, so the policy
+    /// would stop applying to the column's data (or move onto a later
+    /// column of that name). The policy is unset first. Other column
+    /// changes (`NOT NULL`, `DEFAULT`, `COMMENT`, the masking policy itself)
+    /// leave the column where it is.
+    fn refuse_moving_a_policy(
+        &self,
+        table: &datafusion::common::TableReference,
+        action: &crate::ast::AlterAction,
+    ) -> Result<()> {
+        use crate::ast::{AlterAction, ColumnChange, TableAction};
+        let column = match action {
+            AlterAction::Table(
+                TableAction::RenameColumn { from: name, .. }
+                | TableAction::DropColumn { name, .. }
+                | TableAction::AlterColumn {
+                    name,
+                    change: ColumnChange::SetDataType(_),
+                },
+            ) => ddl::column_name(name),
+            _ => return Ok(()),
+        };
+        let Some(provider) = &self.policy else {
+            return Ok(());
+        };
+        if provider.bound_columns(table)?.contains(&column) {
+            return Err(NovaError::new(
+                ErrorCode::DependentObjects,
+                format!(
+                    "column {column} of table {table} is read by a row access or masking policy"
+                ),
+            )
+            .with_hint("unset the policy on the column first"));
+        }
+        Ok(())
     }
 
     /// A maintenance action on a table: its privilege first (`OPERATE` when
