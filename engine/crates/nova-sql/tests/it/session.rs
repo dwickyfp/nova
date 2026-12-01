@@ -328,6 +328,42 @@ fn current_query_id_names_the_statement() {
     assert_eq!(&ids[1][14..15], "7");
 }
 
+/// A caller may choose the next statement's query ID (to record it before
+/// it runs); it is used once, by the statement's result and its errors.
+#[test]
+fn a_chosen_query_id_names_the_next_statement_only() {
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let mut s = session();
+            let chosen = uuid::Uuid::now_v7();
+            s.set_next_query_id(chosen);
+            let b = rt.block_on(s.execute("select current_query_id()")).unwrap();
+            let shown = arrow::util::display::ArrayFormatter::try_new(
+                b[0].column(0).as_ref(),
+                &Default::default(),
+            )
+            .unwrap()
+            .value(0)
+            .to_string();
+            assert_eq!(shown, chosen.to_string());
+            assert_eq!(s.query_id().unwrap(), chosen.to_string());
+            let failing = uuid::Uuid::now_v7();
+            s.set_next_query_id(failing);
+            let e = rt.block_on(s.execute("select nope from t")).unwrap_err();
+            assert_eq!(e.query_id.as_deref(), Some(failing.to_string().as_str()));
+            rt.block_on(s.execute("select 1")).unwrap();
+            let next = s.query_id().unwrap();
+            assert!(next != chosen.to_string() && next != failing.to_string());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 /// NSQL-ERR-001: an error from a running statement carries its code,
 /// SQLSTATE, line and column, the statement's query ID and its retry class.
 #[test]

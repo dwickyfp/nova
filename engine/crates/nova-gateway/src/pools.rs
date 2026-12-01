@@ -211,22 +211,22 @@ impl Admission {
     }
 
     /// [`Admission::hold`], also stopped when `cancel` is cancelled.
-    /// `stopped` is called once with the reason (see [`crate::cancel`]) if
-    /// the rows stop before their end: cancelled, timed out, or dropped
-    /// unread.
+    /// `ended` is called once with how the rows ended: read to the end,
+    /// failed, or stopped before their end (cancelled, timed out, or dropped
+    /// unread) with the reason (see [`crate::cancel`]).
     pub fn hold_with(
         self,
         rows: RowStream,
         deadline: Option<tokio::time::Instant>,
         cancel: Arc<Cancel>,
-        stopped: impl FnOnce(&'static str) + Send + 'static,
+        ended: impl FnOnce(End) + Send + 'static,
     ) -> RowStream {
         Box::pin(Held {
             rows: Some(rows),
             admission: Some(self),
             deadline: deadline.map(|d| Box::pin(tokio::time::sleep_until(d))),
             cancel,
-            stopped: Some(Box::new(stopped)),
+            ended: Some(Box::new(ended)),
         })
     }
 }
@@ -238,23 +238,34 @@ fn timed_out() -> NovaError {
     )
 }
 
-type Stopped = Box<dyn FnOnce(&'static str) + Send>;
+/// How held rows ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// Read to the end.
+    Done,
+    /// Ended by an error with this code.
+    Failed(ErrorCode),
+    /// Stopped before the end, for this reason (see [`crate::cancel`]).
+    Stopped(&'static str),
+}
+
+type Ended = Box<dyn FnOnce(End) + Send>;
 
 struct Held {
     rows: Option<RowStream>,
     admission: Option<Admission>,
     deadline: Option<Pin<Box<tokio::time::Sleep>>>,
     cancel: Arc<Cancel>,
-    stopped: Option<Stopped>,
+    ended: Option<Ended>,
 }
 
 impl Held {
-    /// Stops the plan, frees the place and reports why.
-    fn stop(&mut self, reason: &'static str) {
+    /// Ends the plan, frees the place and reports how.
+    fn end(&mut self, end: End) {
         self.rows = None;
         self.admission = None;
-        if let Some(stopped) = self.stopped.take() {
-            stopped(reason);
+        if let Some(ended) = self.ended.take() {
+            ended(end);
         }
     }
 }
@@ -264,7 +275,7 @@ impl Drop for Held {
         // Dropped before the end: cancelled while kept, or the client left.
         if self.rows.is_some() {
             let reason = self.cancel.reason().unwrap_or(crate::cancel::DISCONNECTED);
-            self.stop(reason);
+            self.end(End::Stopped(reason));
         }
     }
 }
@@ -279,7 +290,7 @@ impl Stream for Held {
         // Cancellation and the deadline first, so a statement that keeps
         // producing rows is stopped too.
         if let Some(reason) = self.cancel.poll(cx) {
-            self.stop(reason);
+            self.end(End::Stopped(reason));
             return Poll::Ready(Some(Err(crate::cancel::cancelled())));
         }
         if let Some(deadline) = self.deadline.as_mut()
@@ -290,19 +301,19 @@ impl Stream for Held {
                 .admission
                 .as_ref()
                 .map_or_else(timed_out, |a| a.timed_out());
-            self.stop(crate::cancel::TIMEOUT);
+            self.end(End::Stopped(crate::cancel::TIMEOUT));
             return Poll::Ready(Some(Err(err)));
         }
         let Some(rows) = self.rows.as_mut() else {
             return Poll::Ready(None);
         };
         if let Poll::Ready(item) = rows.as_mut().poll_next(cx) {
-            if !matches!(item, Some(Ok(_))) {
+            match &item {
+                Some(Ok(_)) => {}
                 // Done or failed, which ends the statement: free the place
                 // and the plan at once.
-                self.rows = None;
-                self.admission = None;
-                self.stopped = None;
+                None => self.end(End::Done),
+                Some(Err(e)) => self.end(End::Failed(e.code)),
             }
             return Poll::Ready(item);
         }
@@ -368,6 +379,14 @@ impl Pools {
             .or_else(|| self.pools.get(DEFAULT_POOL))
             .cloned()
             .unwrap_or_else(|| unreachable!("Pools::new requires the default pool"))
+    }
+
+    /// Statements running or waiting in any pool.
+    pub fn busy(&self) -> usize {
+        self.pools
+            .values()
+            .map(|p| p.running.load(Ordering::SeqCst) + p.waiting.load(Ordering::SeqCst))
+            .sum()
     }
 
     /// The pools' gauges and counters in the Prometheus text format.
@@ -563,15 +582,21 @@ mod tests {
         p.admit().await.unwrap();
     }
 
-    /// Reasons reported by held rows, in order.
+    /// How held rows ended: the stop reason, or `done` / `failed`.
     fn recorder() -> (
         Arc<std::sync::Mutex<Vec<&'static str>>>,
-        impl FnOnce(&'static str) + Send + 'static,
+        impl FnOnce(End) + Send + 'static,
     ) {
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let record = {
             let seen = seen.clone();
-            move |r| seen.lock().unwrap().push(r)
+            move |end| {
+                seen.lock().unwrap().push(match end {
+                    End::Done => "done",
+                    End::Failed(_) => "failed",
+                    End::Stopped(r) => r,
+                })
+            }
         };
         (seen, record)
     }
@@ -586,7 +611,7 @@ mod tests {
 
     /// Cancelled rows end with `NOVA_QUERY_CANCELLED` at the next read, once,
     /// free the place and report the reason; rows read to the end or ending
-    /// in an error report nothing; rows dropped unread report why.
+    /// in an error say so; rows dropped unread report why.
     #[tokio::test]
     async fn held_rows_stop_and_say_why() {
         use crate::cancel::{CLIENT, DISCONNECTED, EVICTED, TIMEOUT};
@@ -667,7 +692,7 @@ mod tests {
         drop(held);
         assert_eq!(*seen.lock().unwrap(), [TIMEOUT]);
 
-        // Read to the end, or ended by an error: nothing to report.
+        // Read to the end, or ended by an error: said once, as such.
         let (seen, record) = recorder();
         let two: RowStream = Box::pin(futures::stream::iter([Ok(one_row()), Ok(one_row())]));
         let held = p
@@ -692,8 +717,8 @@ mod tests {
         assert!(held.next().await.unwrap().is_err());
         assert!(held.next().await.is_none(), "an error ends the rows");
         drop(held);
-        assert!(seen.lock().unwrap().is_empty());
-        assert!(failed_seen.lock().unwrap().is_empty());
+        assert_eq!(*seen.lock().unwrap(), ["done"]);
+        assert_eq!(*failed_seen.lock().unwrap(), ["failed"]);
         assert_eq!(p.running.load(Ordering::SeqCst), 0);
     }
 

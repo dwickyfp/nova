@@ -109,15 +109,14 @@ impl GatewaySession {
         true
     }
 
-    /// Cancels every statement of the session that has rows left.
-    pub fn cancel_all(&self, reason: &'static str) {
+    /// Cancels every statement of the session that has rows left; returns
+    /// how many.
+    pub fn cancel_all(&self, reason: &'static str) -> usize {
         let handles: Vec<String> = match self.running.lock() {
             Ok(r) => r.keys().cloned().collect(),
-            Err(_) => return,
+            Err(_) => return 0,
         };
-        for h in handles {
-            self.cancel(&h, reason);
-        }
+        handles.iter().filter(|h| self.cancel(h, reason)).count()
     }
 
     /// Keeps a prepared statement; returns its handle.
@@ -289,6 +288,16 @@ impl Sessions {
         Some(session)
     }
 
+    /// Cancels every statement with rows left in every open session, for
+    /// `reason`; returns how many.
+    pub fn cancel_everything(&self, reason: &'static str) -> usize {
+        let all: Vec<Arc<GatewaySession>> = match self.open.lock() {
+            Ok(open) => open.values().cloned().collect(),
+            Err(_) => return 0,
+        };
+        all.iter().map(|s| s.cancel_all(reason)).sum()
+    }
+
     /// Cancels the statement of `handle` in any open session of `user`;
     /// false if no such session has it with rows left.
     pub fn cancel(&self, user: &str, handle: &str) -> bool {
@@ -429,7 +438,11 @@ mod tests {
         let admission = futures::executor::block_on(s.pool.admit()).unwrap();
         let record = {
             let (seen, handle) = (seen.clone(), handle.to_owned());
-            move |r| seen.lock().unwrap().push((handle, r))
+            move |end| {
+                if let crate::pools::End::Stopped(r) = end {
+                    seen.lock().unwrap().push((handle, r))
+                }
+            }
         };
         let rows = admission.hold_with(Box::pin(futures::stream::pending()), None, cancel, record);
         s.keep(handle.to_owned(), Arc::new(Schema::empty()), rows);

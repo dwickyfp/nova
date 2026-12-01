@@ -35,6 +35,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
+use crate::coordinator::Coordinator;
 use crate::sessions::Sessions;
 
 /// Upper bounds of the latency histogram, in seconds.
@@ -211,15 +212,22 @@ fn escape(value: &str) -> String {
         .replace('\n', "\\n")
 }
 
-/// Serves `GET /metrics` on `listener` until the process stops. Every other
+/// Serves `GET /metrics`, and `GET /ready` (200 `ready`, or 503 `not
+/// ready: <why>`), on `listener` until the process stops. Every other
 /// request is 404; a request that does not arrive within five seconds, or
 /// is larger than 8 KiB, is dropped.
-pub async fn serve(listener: TcpListener, metrics: Arc<Metrics>, sessions: Arc<Sessions>) {
+pub async fn serve(
+    listener: TcpListener,
+    metrics: Arc<Metrics>,
+    sessions: Arc<Sessions>,
+    coordinator: Arc<Coordinator>,
+) {
     loop {
         let Ok((mut socket, _)) = listener.accept().await else {
             continue;
         };
-        let (metrics, sessions) = (metrics.clone(), sessions.clone());
+        let (metrics, sessions, coordinator) =
+            (metrics.clone(), sessions.clone(), coordinator.clone());
         tokio::spawn(async move {
             let mut request = Vec::new();
             let mut buf = [0u8; 1024];
@@ -247,6 +255,17 @@ pub async fn serve(listener: TcpListener, metrics: Arc<Metrics>, sessions: Arc<S
                     sessions.pools().render(&mut body);
                     format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: text/plain; version=0.0.4\r\n\
+                         content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                }
+                (Some(b"GET"), Some(b"/ready")) => {
+                    let (status, body) = match coordinator.ready() {
+                        Ok(()) => ("200 OK", "ready\n".to_owned()),
+                        Err(why) => ("503 Service Unavailable", format!("not ready: {why}\n")),
+                    };
+                    format!(
+                        "HTTP/1.1 {status}\r\ncontent-type: text/plain\r\n\
                          content-length: {}\r\nconnection: close\r\n\r\n{body}",
                         body.len()
                     )

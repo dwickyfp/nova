@@ -3,10 +3,12 @@
 //! Serves Flight SQL on the configured address, with TLS unless the address
 //! is loopback, and, when `metrics_listen` is set, Prometheus metrics at
 //! `GET /metrics` on that loopback address. Prints `nova-gateway listening on <address>` once it accepts
-//! connections, and stops on SIGINT or SIGTERM after in-flight calls end.
+//! connections. On SIGINT or SIGTERM it turns not ready, refuses new
+//! statements, gives running ones `drain_secs`, cancels the rest and stops.
 //! A configuration it cannot apply stops it before it listens, with exit
 //! status 2; the message names the setting, never a value from the file.
 
+use std::io::Write as _;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +16,9 @@ use std::time::Duration;
 use arrow_flight::flight_service_server::FlightServiceServer;
 use nova_gateway::assertion::AssertionVerifier;
 use nova_gateway::config::GatewayConfig;
+use nova_gateway::coordinator::{Coordinator, audit_closed};
 use nova_gateway::metrics;
+use nova_gateway::queries::QueryLog;
 use nova_gateway::static_policy::build;
 use nova_gateway::{FlightSqlGateway, Sessions};
 use tonic::transport::{Identity, Server, ServerTlsConfig};
@@ -57,7 +61,29 @@ async fn run() -> Result<(), String> {
         Duration::from_secs(config.session_ttl_secs),
         pools,
     ));
-    let mut service = FlightSqlGateway::new(built.auth, built.factory, sessions.clone());
+    let coordinator = match &config.coordinator {
+        Some(c) => {
+            // Fences every earlier instance of this name and closes what
+            // they left open, before this one takes a statement.
+            let (log, closed) = QueryLog::start(&c.db, "nova_engine", &c.name)
+                .await
+                .map_err(|_| "the query records cannot be reached".to_owned())?;
+            audit_closed(&closed, nova_gateway::queries::RESTARTED);
+            println!(
+                "nova-gateway instance epoch {}: {} statement(s) earlier instances left open were closed",
+                log.epoch(),
+                closed.len()
+            );
+            Coordinator::new(
+                Some(log),
+                Duration::from_secs(c.heartbeat_secs),
+                Duration::from_secs(c.retain_days * 24 * 3600),
+            )
+        }
+        None => Coordinator::without_records(),
+    };
+    let mut service = FlightSqlGateway::new(built.auth, built.factory, sessions.clone())
+        .with_coordinator(coordinator.clone());
     if !config.assertion_keys.is_empty() {
         // Assertions issued before this start are refused, so the replay
         // cache need not survive a restart.
@@ -75,8 +101,13 @@ async fn run() -> Result<(), String> {
     }
 
     // Kept for the life of the process; the task ends with the runtime.
-    let _reconciler =
-        nova_gateway::ownership::start(&config, built.ownership.clone(), service.metrics()).await?;
+    let _reconciler = nova_gateway::ownership::start(
+        &config,
+        built.ownership.clone(),
+        service.metrics(),
+        coordinator.clone(),
+    )
+    .await?;
 
     if let Some(address) = config.metrics_listen {
         let listener = tokio::net::TcpListener::bind(address)
@@ -86,7 +117,12 @@ async fn run() -> Result<(), String> {
             .local_addr()
             .map_err(|_| "the metrics address is unknown".to_owned())?;
         println!("nova-gateway metrics on http://{bound}/metrics");
-        tokio::spawn(metrics::serve(listener, service.metrics(), sessions));
+        tokio::spawn(metrics::serve(
+            listener,
+            service.metrics(),
+            sessions.clone(),
+            coordinator.clone(),
+        ));
     }
 
     let mut server = Server::builder();
@@ -105,15 +141,58 @@ async fn run() -> Result<(), String> {
         .local_addr()
         .map_err(|_| "the listen address is unknown".to_owned())?;
     println!("nova-gateway listening on {address}");
-    server
+    coordinator.listening();
+
+    // SIGINT or SIGTERM drains: not ready, no new statement, running ones
+    // get `drain_secs`, then the rest are cancelled. A newer instance
+    // fencing this one cancels at once. Either way the server then stops
+    // taking calls and gets SHUTDOWN_GRACE for those still open.
+    let shutdown_started = Arc::new(tokio::sync::Notify::new());
+    let shutdown = {
+        let (coordinator, sessions) = (coordinator.clone(), sessions.clone());
+        let started = shutdown_started.clone();
+        let drain = Duration::from_secs(config.drain_secs);
+        async move {
+            tokio::select! {
+                _ = stopped() => {
+                    // Whoever started the process may have stopped reading.
+                    let _ = writeln!(std::io::stdout(), "nova-gateway draining");
+                    coordinator.drain(&sessions, drain).await;
+                }
+                _ = coordinator.fenced() => {
+                    sessions.cancel_everything(nova_gateway::cancel::SHUTDOWN);
+                }
+            }
+            started.notify_one();
+        }
+    };
+    let serve = server
         .add_service(FlightServiceServer::new(service))
         .serve_with_incoming_shutdown(
             tokio_stream::wrappers::TcpListenerStream::new(listener),
-            stopped(),
-        )
-        .await
-        .map_err(|_| "the server stopped with an error".to_owned())
+            shutdown,
+        );
+    tokio::pin!(serve);
+    let served = tokio::select! {
+        r = &mut serve => r.map_err(|_| "the server stopped with an error".to_owned()),
+        _ = async {
+            shutdown_started.notified().await;
+            tokio::time::sleep(SHUTDOWN_GRACE).await;
+        } => Ok(()),
+    };
+    // Closes what is still open and records the instance stopped.
+    if coordinator.stop().await.is_err() {
+        eprintln!("nova-gateway: the query records could not be closed at stop");
+    }
+    if coordinator.is_fenced() {
+        return Err("a newer instance of this gateway's name fenced it".into());
+    }
+    served
 }
+
+/// How long calls still open after the drain may take before the process
+/// exits anyway.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
 /// Resolves on SIGINT or SIGTERM.
 async fn stopped() {

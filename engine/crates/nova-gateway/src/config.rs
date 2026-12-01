@@ -69,6 +69,53 @@ pub struct GatewayConfig {
     /// `default` pool; with them, one must be named `default`.
     #[serde(default)]
     pub pools: Vec<PoolConfig>,
+    /// Durable query records (M6-002): every statement is recorded in the
+    /// engine database before it runs, under this gateway's instance name.
+    #[serde(default)]
+    pub coordinator: Option<CoordinatorConfig>,
+    /// On SIGTERM, how long running statements get to finish before the
+    /// rest are cancelled (0 to 3600).
+    #[serde(default = "default_drain_secs")]
+    pub drain_secs: u64,
+}
+
+fn default_drain_secs() -> u64 {
+    30
+}
+
+/// Where and as what the gateway records its statements.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorConfig {
+    /// libpq `key=value` settings for the engine database's application
+    /// login. Never printed.
+    pub db: String,
+    /// This gateway's instance name (one host slot): lowercase letters,
+    /// digits, `_` and `-`. A start fences every live instance of it.
+    pub name: String,
+    /// How often the instance renews its heartbeat and checks it still
+    /// holds its name (1 to 60).
+    #[serde(default = "default_heartbeat_secs")]
+    pub heartbeat_secs: u64,
+    /// How long finished records are kept (1 to 3650 days).
+    #[serde(default = "default_retain_days")]
+    pub retain_days: u64,
+}
+
+impl std::fmt::Debug for CoordinatorConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CoordinatorConfig")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+fn default_heartbeat_secs() -> u64 {
+    5
+}
+
+fn default_retain_days() -> u64 {
+    7
 }
 
 /// A workload pool: how many statements of its users run at once, how many
@@ -390,6 +437,20 @@ impl GatewayConfig {
                 ));
             }
         }
+        if self.drain_secs > 3600 {
+            return Err("drain_secs must be at most 3600".into());
+        }
+        if let Some(c) = &self.coordinator
+            && (!crate::queries::valid_name(&c.name)
+                || !(1..=60).contains(&c.heartbeat_secs)
+                || !(1..=3650).contains(&c.retain_days))
+        {
+            return Err(
+                "coordinator: name must be lowercase letters, digits, _ and - (at most 64), \
+                 heartbeat_secs 1 to 60 and retain_days 1 to 3650"
+                    .into(),
+            );
+        }
         if let Some(store) = &self.policy_store {
             if uuid::Uuid::parse_str(store.epoch.trim()).is_err()
                 || !(5..=86_400).contains(&store.reconcile_secs)
@@ -608,6 +669,34 @@ mod tests {
                 GatewayConfig::parse(&c.replacen(from, to, 1)).is_err(),
                 "{to}"
             );
+        }
+    }
+
+    /// The coordinator needs a plain instance name and sane intervals; the
+    /// drain is at most an hour.
+    #[test]
+    fn the_coordinator_and_drain_are_checked() {
+        let with = |extra: &str| GatewayConfig::parse(&config("127.0.0.1:0", extra));
+        let c = with("").unwrap();
+        assert_eq!(c.drain_secs, 30);
+        assert!(c.coordinator.is_none());
+        let c =
+            with(r#", "coordinator": {"db": "host=db", "name": "gw-1"}, "drain_secs": 0"#).unwrap();
+        let k = c.coordinator.unwrap();
+        assert_eq!((k.heartbeat_secs, k.retain_days, c.drain_secs), (5, 7, 0));
+        assert!(
+            !format!("{k:?}").contains("host=db"),
+            "settings are never printed"
+        );
+        for bad in [
+            r#", "drain_secs": 3601"#,
+            r#", "coordinator": {"db": "host=db", "name": "GW"}"#,
+            r#", "coordinator": {"db": "host=db", "name": ""}"#,
+            r#", "coordinator": {"db": "host=db", "name": "gw", "heartbeat_secs": 0}"#,
+            r#", "coordinator": {"db": "host=db", "name": "gw", "retain_days": 0}"#,
+            r#", "coordinator": {"db": "host=db", "name": "gw", "replicas": 2}"#,
+        ] {
+            assert!(with(bad).is_err(), "{bad}");
         }
     }
 

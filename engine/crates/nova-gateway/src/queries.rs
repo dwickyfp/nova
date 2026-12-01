@@ -1,0 +1,489 @@
+//! The gateway's durable query records in the engine database (migration
+//! `0018_gateway_queries.sql`, M6-002).
+//!
+//! A gateway instance runs under a configured name. [`QueryLog::start`]
+//! fences every live instance of that name in one transaction: their open
+//! reads become `failed` and their open writes `interrupted`, both with the
+//! reason `gateway_restarted`, and they are `fenced`. A write's outcome is
+//! decided by its own intent recovery (nova-iceberg-write); nothing here
+//! replays a statement.
+//!
+//! Each admitted statement is recorded `running` before it runs
+//! ([`QueryLog::begin`]), which succeeds only while the instance is live, so
+//! a fenced instance can run nothing more. Its end is recorded once
+//! ([`QueryLog::finish`]); a record its instance's successor already closed
+//! keeps the successor's outcome.
+//!
+//! No statement text and no value read is recorded.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use nova_sql::error::{ErrorCode, NovaError, Result};
+use tokio_postgres::{Client, IsolationLevel};
+use uuid::Uuid;
+
+/// Whether a statement may change data (its outcome then belongs to its
+/// own recovery after a crash) or only reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Read,
+    Write,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Read => "read",
+            Kind::Write => "write",
+        }
+    }
+}
+
+/// How a statement ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Succeeded,
+    /// Failed with this Nova error code.
+    Failed(ErrorCode),
+    /// Stopped before its rows were read (see [`crate::cancel`]).
+    Cancelled(&'static str),
+}
+
+/// What a statement is recorded with.
+#[derive(Debug, Clone)]
+pub struct Begin<'a> {
+    pub query_id: Uuid,
+    pub session_id: &'a str,
+    pub principal: &'a str,
+    pub role: &'a str,
+    pub pool: &'a str,
+    pub kind: Kind,
+}
+
+/// A statement another instance left open, closed by a start or a stop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Closed {
+    pub query_id: Uuid,
+    pub session_id: String,
+    pub principal: String,
+    pub role: String,
+    pub pool: String,
+    pub kind: Kind,
+    /// `failed` for a read, `interrupted` for a write.
+    pub state: String,
+}
+
+/// Whether this instance still holds its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Liveness {
+    Live,
+    Fenced,
+}
+
+/// The reason recorded on statements a restart closed.
+pub const RESTARTED: &str = "gateway_restarted";
+/// The reason recorded on statements still open when the gateway stopped.
+pub const STOPPED: &str = "gateway_stopped";
+
+async fn connect(settings: &str) -> Result<Client> {
+    let (client, connection) = tokio_postgres::connect(settings, tokio_postgres::NoTls)
+        .await
+        .map_err(|_| unavailable())?;
+    tokio::spawn(async move {
+        if connection.await.is_err() {
+            log::warn!("query records connection closed");
+        }
+    });
+    Ok(client)
+}
+
+fn unavailable() -> NovaError {
+    NovaError::new(
+        ErrorCode::StorageUnavailable,
+        "the query records cannot be reached",
+    )
+}
+
+fn fenced() -> NovaError {
+    NovaError::new(
+        ErrorCode::ResourceExhausted,
+        "this gateway is stopping and takes no new statement",
+    )
+    .with_hint("try again; another gateway instance serves new statements")
+}
+
+/// One instance's query records.
+pub struct QueryLog {
+    /// Replaced when the connection drops (the database restarted): the
+    /// instance lives in its rows, not in the connection.
+    client: std::sync::RwLock<Arc<Client>>,
+    reconnecting: tokio::sync::Mutex<()>,
+    /// libpq settings with the password: never printed.
+    settings: String,
+    schema: String,
+    instance: Uuid,
+    name: String,
+    epoch: i64,
+}
+
+impl std::fmt::Debug for QueryLog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QueryLog")
+            .field("name", &self.name)
+            .field("epoch", &self.epoch)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Whether `name` is a valid instance name: lowercase letters, digits, `_`
+/// and `-`, at most 64, starting with a letter or digit.
+pub fn valid_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_lowercase() || c.is_ascii_digit())
+        && name.len() <= 64
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+fn plain_identifier(schema: &str) -> bool {
+    !schema.is_empty()
+        && schema
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+fn closed(row: &tokio_postgres::Row) -> Result<Closed> {
+    let get = |i: usize| -> Result<String> { row.try_get(i).map_err(|_| unavailable()) };
+    let kind = match get(5)?.as_str() {
+        "read" => Kind::Read,
+        _ => Kind::Write,
+    };
+    Ok(Closed {
+        query_id: get(0)?.parse().map_err(|_| unavailable())?,
+        session_id: get(1)?,
+        principal: get(2)?,
+        role: get(3)?,
+        pool: get(4)?,
+        kind,
+        state: get(6)?,
+    })
+}
+
+impl QueryLog {
+    /// Connects to the engine database (libpq `key=value` settings) as the
+    /// application login, in schema `schema` (`nova_engine`; another in
+    /// tests), fences every live instance named `name` and closes what
+    /// they left open, and registers this instance under the next epoch.
+    pub async fn start(settings: &str, schema: &str, name: &str) -> Result<(Self, Vec<Closed>)> {
+        if !plain_identifier(schema) || !valid_name(name) {
+            return Err(NovaError::new(
+                ErrorCode::Internal,
+                "the query records schema or instance name is not plain",
+            ));
+        }
+        let mut client = connect(settings).await?;
+        let instance = Uuid::now_v7();
+        let (instances, queries) = (
+            format!("{schema}.gateway_instances"),
+            format!("{schema}.gateway_queries"),
+        );
+        let tx = client
+            .build_transaction()
+            .isolation_level(IsolationLevel::ReadCommitted)
+            .start()
+            .await
+            .map_err(|_| unavailable())?;
+        // Starts of one name take turns; each fences what came before it.
+        tx.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended('nova-gateway-instance:' || $1, 0))",
+            &[&name],
+        )
+        .await
+        .map_err(|_| unavailable())?;
+        // Locking the live rows first: a statement being recorded under one
+        // of them (FOR SHARE in `begin`) is either committed before this
+        // closes the open records, or sees the instance fenced.
+        tx.execute(
+            &format!(
+                "SELECT 1 FROM {instances} WHERE name = $1 AND state IN ('running', 'draining')
+                 FOR UPDATE"
+            ),
+            &[&name],
+        )
+        .await
+        .map_err(|_| unavailable())?;
+        let rows = tx
+            .query(
+                &format!(
+                    "UPDATE {queries} q
+                     SET state = CASE q.kind WHEN 'read' THEN 'failed' ELSE 'interrupted' END,
+                         reason = $2, finished_at = now()
+                     FROM {instances} i
+                     WHERE q.instance_id = i.instance_id AND q.finished_at IS NULL
+                       AND i.name = $1 AND i.state IN ('running', 'draining')
+                     RETURNING q.query_id::text, q.session_id, q.principal, q.role, q.pool,
+                               q.kind, q.state"
+                ),
+                &[&name, &RESTARTED],
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        let recovered = rows.iter().map(closed).collect::<Result<Vec<_>>>()?;
+        tx.execute(
+            &format!(
+                "UPDATE {instances} SET state = 'fenced', stopped_at = now()
+                 WHERE name = $1 AND state IN ('running', 'draining')"
+            ),
+            &[&name],
+        )
+        .await
+        .map_err(|_| unavailable())?;
+        let row = tx
+            .query_one(
+                &format!(
+                    "INSERT INTO {instances} (instance_id, name, epoch, state)
+                     SELECT $1::text::uuid, $2, COALESCE(MAX(epoch), 0) + 1, 'running'
+                     FROM {instances} WHERE name = $2
+                     RETURNING epoch"
+                ),
+                &[&instance.to_string(), &name],
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        let epoch: i64 = row.try_get(0).map_err(|_| unavailable())?;
+        tx.commit().await.map_err(|_| unavailable())?;
+        Ok((
+            QueryLog {
+                client: std::sync::RwLock::new(Arc::new(client)),
+                reconnecting: tokio::sync::Mutex::new(()),
+                settings: settings.to_owned(),
+                schema: schema.to_owned(),
+                instance,
+                name: name.to_owned(),
+                epoch,
+            },
+            recovered,
+        ))
+    }
+
+    /// This instance's epoch: greater than every earlier one of its name.
+    pub fn epoch(&self) -> i64 {
+        self.epoch
+    }
+
+    /// This instance's ID.
+    pub fn instance(&self) -> Uuid {
+        self.instance
+    }
+
+    /// The connection, made again if it dropped.
+    async fn client(&self) -> Result<Arc<Client>> {
+        let current = || {
+            self.client
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        };
+        let c = current();
+        if !c.is_closed() {
+            return Ok(c);
+        }
+        let _one = self.reconnecting.lock().await;
+        let c = current();
+        if !c.is_closed() {
+            return Ok(c);
+        }
+        let fresh = Arc::new(connect(&self.settings).await?);
+        *self.client.write().unwrap_or_else(|e| e.into_inner()) = fresh.clone();
+        Ok(fresh)
+    }
+
+    fn instances(&self) -> String {
+        format!("{}.gateway_instances", self.schema)
+    }
+
+    fn queries(&self) -> String {
+        format!("{}.gateway_queries", self.schema)
+    }
+
+    /// Records a statement as running before it runs. Refused once this
+    /// instance is draining, stopped or fenced.
+    pub async fn begin(&self, b: &Begin<'_>) -> Result<()> {
+        let n = self
+            .client()
+            .await?
+            .execute(
+                &format!(
+                    "INSERT INTO {} (query_id, instance_id, session_id, principal, role, pool,
+                                     kind, state)
+                     SELECT $1::text::uuid, i.instance_id, $3, $4, $5, $6, $7, 'running'
+                     FROM {} i WHERE i.instance_id = $2::text::uuid AND i.state = 'running'
+                     FOR SHARE",
+                    self.queries(),
+                    self.instances()
+                ),
+                &[
+                    &b.query_id.to_string(),
+                    &self.instance.to_string(),
+                    &b.session_id,
+                    &b.principal,
+                    &b.role,
+                    &b.pool,
+                    &b.kind.as_str(),
+                ],
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        if n == 1 { Ok(()) } else { Err(fenced()) }
+    }
+
+    /// Records how a statement ended, once; a record already closed (by
+    /// this instance, or by a successor that fenced it) is left as it is.
+    pub async fn finish(&self, query_id: Uuid, outcome: Outcome) -> Result<()> {
+        let (state, code, reason) = match outcome {
+            Outcome::Succeeded => ("succeeded", None, None),
+            Outcome::Failed(code) => ("failed", Some(code.as_str()), None),
+            Outcome::Cancelled(reason) => ("cancelled", None, Some(reason)),
+        };
+        self.client()
+            .await?
+            .execute(
+                &format!(
+                    "UPDATE {} SET state = $2, error_code = $3, reason = $4, finished_at = now()
+                     WHERE query_id = $1::text::uuid AND finished_at IS NULL",
+                    self.queries()
+                ),
+                &[&query_id.to_string(), &state, &code, &reason],
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        Ok(())
+    }
+
+    /// Renews this instance's heartbeat; [`Liveness::Fenced`] once a
+    /// successor took its name.
+    pub async fn heartbeat(&self) -> Result<Liveness> {
+        let n = self
+            .client()
+            .await?
+            .execute(
+                &format!(
+                    "UPDATE {} SET heartbeat_at = now()
+                     WHERE instance_id = $1::text::uuid AND state IN ('running', 'draining')",
+                    self.instances()
+                ),
+                &[&self.instance.to_string()],
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        Ok(if n == 1 {
+            Liveness::Live
+        } else {
+            Liveness::Fenced
+        })
+    }
+
+    /// Marks this instance draining: it records no new statement.
+    pub async fn drain(&self) -> Result<()> {
+        self.client()
+            .await?
+            .execute(
+                &format!(
+                    "UPDATE {} SET state = 'draining'
+                     WHERE instance_id = $1::text::uuid AND state = 'running'",
+                    self.instances()
+                ),
+                &[&self.instance.to_string()],
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        Ok(())
+    }
+
+    /// Stops this instance: what it left open is closed (`failed` reads,
+    /// `interrupted` writes, reason `gateway_stopped`) and it is `stopped`.
+    pub async fn stop(&self) -> Result<Vec<Closed>> {
+        let rows = self
+            .client()
+            .await?
+            .query(
+                &format!(
+                    "WITH me AS (
+                       UPDATE {i} SET state = 'stopped', stopped_at = now()
+                       WHERE instance_id = $1::text::uuid AND state IN ('running', 'draining')
+                       RETURNING instance_id)
+                     UPDATE {q} q
+                     SET state = CASE q.kind WHEN 'read' THEN 'failed' ELSE 'interrupted' END,
+                         reason = $2, finished_at = now()
+                     WHERE q.instance_id = $1::text::uuid AND q.finished_at IS NULL
+                       AND EXISTS (SELECT 1 FROM me)
+                     RETURNING q.query_id::text, q.session_id, q.principal, q.role, q.pool,
+                               q.kind, q.state",
+                    i = self.instances(),
+                    q = self.queries()
+                ),
+                &[&self.instance.to_string(), &STOPPED],
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        rows.iter().map(closed).collect()
+    }
+
+    /// Removes records finished more than `age` ago, and stopped or fenced
+    /// instances with no record left; returns how many records went.
+    pub async fn purge(&self, age: Duration) -> Result<u64> {
+        let seconds = age.as_secs_f64();
+        let n = self
+            .client()
+            .await?
+            .execute(
+                &format!(
+                    "DELETE FROM {} WHERE finished_at < now() - make_interval(secs => $1)",
+                    self.queries()
+                ),
+                &[&seconds],
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        self.client()
+            .await?
+            .execute(
+                &format!(
+                    "DELETE FROM {i} i
+                     WHERE i.state IN ('stopped', 'fenced')
+                       AND i.stopped_at < now() - make_interval(secs => $1)
+                       AND NOT EXISTS (SELECT 1 FROM {q} q WHERE q.instance_id = i.instance_id)",
+                    i = self.instances(),
+                    q = self.queries()
+                ),
+                &[&seconds],
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_name;
+
+    #[test]
+    fn instance_names_are_plain() {
+        for ok in ["gateway", "gw-1", "a", "host_2-b", &"x".repeat(64)] {
+            assert!(valid_name(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "-gw",
+            "_gw",
+            "GW",
+            "gw 1",
+            "gw;1",
+            "gw.1",
+            &"x".repeat(65),
+        ] {
+            assert!(!valid_name(bad), "{bad}");
+        }
+    }
+}

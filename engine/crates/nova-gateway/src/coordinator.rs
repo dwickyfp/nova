@@ -1,0 +1,387 @@
+//! The gateway's statement coordinator on one host (M6-002): durable query
+//! records, readiness and the drain at shutdown.
+//!
+//! - **Records.** With `coordinator` configured, every admitted statement
+//!   is recorded in the engine database before it runs and closed when it
+//!   ends ([`crate::queries`]). A statement that cannot be recorded does
+//!   not run (`NOVA_STORAGE_UNAVAILABLE`, retryable). Ends are written in
+//!   order by one task, so recording never holds up a client.
+//! - **Fencing.** A newer instance of the same name fences this one; the
+//!   heartbeat notices, the gateway turns not ready, refuses statements
+//!   and stops ([`Coordinator::fenced`]).
+//! - **Readiness.** [`Coordinator::ready`] is what `GET /ready` answers:
+//!   listening, not draining or fenced, the query records reachable at the
+//!   last heartbeat and, with a policy store, its last reconciler pass
+//!   good.
+//! - **Drain.** On SIGTERM the gateway turns not ready and refuses new
+//!   statements; running ones get `drain` to finish, then the rest are
+//!   cancelled (reason `shutdown`) and the instance records `stopped`,
+//!   closing what is still open.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use nova_sql::error::{ErrorCode, NovaError, Result};
+use tokio::sync::{Notify, mpsc, oneshot};
+use uuid::Uuid;
+
+use crate::audit::AuditRecord;
+use crate::queries::{Begin, Closed, Liveness, Outcome, QueryLog};
+use crate::sessions::Sessions;
+
+/// How finished records older than this are removed, at start and daily.
+const PURGE_EVERY: Duration = Duration::from_secs(24 * 3600);
+
+enum Write {
+    Finish(Uuid, Outcome),
+    Flush(oneshot::Sender<()>),
+}
+
+/// Whether the gateway serves, and why not.
+#[derive(Debug, Default)]
+pub struct Readiness {
+    listening: AtomicBool,
+    draining: AtomicBool,
+    fenced: AtomicBool,
+    /// With query records: whether the last heartbeat reached them.
+    records: Option<AtomicBool>,
+    /// Whether a policy store reconciler runs, and whether its last pass
+    /// succeeded.
+    policy_store_expected: AtomicBool,
+    policy_store: AtomicBool,
+}
+
+impl Readiness {
+    /// Ready, or the first reason it is not.
+    pub fn check(&self) -> std::result::Result<(), &'static str> {
+        if !self.listening.load(Ordering::SeqCst) {
+            return Err("not listening yet");
+        }
+        if self.fenced.load(Ordering::SeqCst) {
+            return Err("fenced by a newer instance");
+        }
+        if self.draining.load(Ordering::SeqCst) {
+            return Err("draining");
+        }
+        if let Some(r) = &self.records
+            && !r.load(Ordering::SeqCst)
+        {
+            return Err("query records unreachable");
+        }
+        if self.policy_store_expected.load(Ordering::SeqCst)
+            && !self.policy_store.load(Ordering::SeqCst)
+        {
+            return Err("policy store unreachable");
+        }
+        Ok(())
+    }
+}
+
+/// Statements' records, readiness and the drain.
+pub struct Coordinator {
+    log: Option<Arc<QueryLog>>,
+    ready: Readiness,
+    writes: Option<mpsc::UnboundedSender<Write>>,
+    fenced: Notify,
+}
+
+impl std::fmt::Debug for Coordinator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Coordinator")
+            .field("log", &self.log)
+            .field("ready", &self.ready)
+            .finish_non_exhaustive()
+    }
+}
+
+fn draining() -> NovaError {
+    NovaError::new(
+        ErrorCode::ResourceExhausted,
+        "this gateway is stopping and takes no new statement",
+    )
+    .with_hint("try again; another gateway instance serves new statements")
+}
+
+/// Audits each statement a start or a stop closed.
+pub fn audit_closed(closed: &[Closed], reason: &str) {
+    for c in closed {
+        let id = c.query_id.to_string();
+        AuditRecord {
+            event: "statement",
+            outcome: &c.state,
+            principal: Some(&c.principal),
+            role: Some(&c.role),
+            session: Some(&c.session_id),
+            pool: Some(&c.pool),
+            query_id: Some(&id),
+            reason: Some(reason),
+            ..AuditRecord::default()
+        }
+        .emit();
+    }
+}
+
+impl Coordinator {
+    /// A coordinator without query records: readiness and drain only.
+    pub fn without_records() -> Arc<Self> {
+        Arc::new(Coordinator {
+            log: None,
+            ready: Readiness::default(),
+            writes: None,
+            fenced: Notify::new(),
+        })
+    }
+
+    /// A coordinator recording in `log`, renewing its heartbeat every
+    /// `heartbeat` and removing records finished more than `retain` ago.
+    pub fn new(log: Option<QueryLog>, heartbeat: Duration, retain: Duration) -> Arc<Self> {
+        let log = log.map(Arc::new);
+        let (writes, rx) = match &log {
+            Some(_) => {
+                let (tx, rx) = mpsc::unbounded_channel();
+                (Some(tx), Some(rx))
+            }
+            None => (None, None),
+        };
+        let coordinator = Arc::new(Coordinator {
+            ready: Readiness {
+                records: log.as_ref().map(|_| AtomicBool::new(true)),
+                ..Readiness::default()
+            },
+            log: log.clone(),
+            writes,
+            fenced: Notify::new(),
+        });
+        if let (Some(log), Some(rx)) = (log, rx) {
+            tokio::spawn(writer(log.clone(), rx));
+            let weak = Arc::downgrade(&coordinator);
+            tokio::spawn(async move {
+                let mut ticks = tokio::time::interval(heartbeat);
+                ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                let mut purged = tokio::time::Instant::now() - PURGE_EVERY;
+                loop {
+                    ticks.tick().await;
+                    let Some(c) = weak.upgrade() else { return };
+                    match log.heartbeat().await {
+                        Ok(Liveness::Live) => c.records_reachable(true),
+                        Ok(Liveness::Fenced) => {
+                            c.fence();
+                            return;
+                        }
+                        Err(_) => c.records_reachable(false),
+                    }
+                    if purged.elapsed() >= PURGE_EVERY && log.purge(retain).await.is_ok() {
+                        purged = tokio::time::Instant::now();
+                    }
+                }
+            });
+        }
+        coordinator
+    }
+
+    fn records_reachable(&self, ok: bool) {
+        if let Some(r) = &self.ready.records {
+            r.store(ok, Ordering::SeqCst);
+        }
+    }
+
+    fn fence(&self) {
+        self.ready.fenced.store(true, Ordering::SeqCst);
+        self.fenced.notify_waiters();
+        self.fenced.notify_one();
+    }
+
+    /// Whether the gateway is ready to serve, or why not.
+    pub fn ready(&self) -> std::result::Result<(), &'static str> {
+        self.ready.check()
+    }
+
+    /// The gateway accepts connections.
+    pub fn listening(&self) {
+        self.ready.listening.store(true, Ordering::SeqCst);
+    }
+
+    /// A policy store reconciler runs: readiness waits for its first good
+    /// pass.
+    pub fn expect_policy_store(&self) {
+        self.ready
+            .policy_store_expected
+            .store(true, Ordering::SeqCst);
+    }
+
+    /// The last ownership reconciler pass succeeded or failed.
+    pub fn policy_store_reachable(&self, ok: bool) {
+        self.ready.policy_store.store(ok, Ordering::SeqCst);
+    }
+
+    /// Whether a newer instance has fenced this one.
+    pub fn is_fenced(&self) -> bool {
+        self.ready.fenced.load(Ordering::SeqCst)
+    }
+
+    /// Resolves once a newer instance has fenced this one.
+    pub async fn fenced(&self) {
+        let notified = self.fenced.notified();
+        if self.ready.fenced.load(Ordering::SeqCst) {
+            return;
+        }
+        notified.await;
+    }
+
+    /// Records a statement as running before it runs. Refused while
+    /// draining or fenced, or when the record cannot be written.
+    pub async fn begin(self: &Arc<Self>, b: &Begin<'_>) -> Result<Open> {
+        if self.ready.draining.load(Ordering::SeqCst) || self.ready.fenced.load(Ordering::SeqCst) {
+            return Err(draining());
+        }
+        if let Some(log) = &self.log {
+            log.begin(b).await?;
+        }
+        Ok(Open {
+            coordinator: self.clone(),
+            query_id: b.query_id,
+            done: false,
+        })
+    }
+
+    fn finish(&self, query_id: Uuid, outcome: Outcome) {
+        if let Some(w) = &self.writes {
+            let _ = w.send(Write::Finish(query_id, outcome));
+        }
+    }
+
+    /// Waits until every end recorded so far is written.
+    pub async fn flush(&self) {
+        if let Some(w) = &self.writes {
+            let (tx, rx) = oneshot::channel();
+            if w.send(Write::Flush(tx)).is_ok() {
+                let _ = rx.await;
+            }
+        }
+    }
+
+    /// Stops taking statements and turns not ready; statements running in
+    /// `sessions`' pools get up to `drain` to finish; the rest are then
+    /// cancelled (reason `shutdown`). Returns how many were cancelled.
+    pub async fn drain(&self, sessions: &Sessions, drain: Duration) -> usize {
+        self.ready.draining.store(true, Ordering::SeqCst);
+        if let Some(log) = &self.log {
+            let _ = log.drain().await;
+        }
+        let until = tokio::time::Instant::now() + drain;
+        while sessions.pools().busy() > 0 && tokio::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let cancelled = sessions.cancel_everything(crate::cancel::SHUTDOWN);
+        self.flush().await;
+        cancelled
+    }
+
+    /// Records the instance stopped: what is still open is closed and
+    /// audited (`failed` reads, `interrupted` writes).
+    pub async fn stop(&self) -> Result<()> {
+        self.ready.draining.store(true, Ordering::SeqCst);
+        self.flush().await;
+        if let Some(log) = &self.log {
+            let closed = log.stop().await?;
+            audit_closed(&closed, crate::queries::STOPPED);
+        }
+        Ok(())
+    }
+}
+
+/// Writes ends in the order they came.
+async fn writer(log: Arc<QueryLog>, mut rx: mpsc::UnboundedReceiver<Write>) {
+    while let Some(w) = rx.recv().await {
+        match w {
+            Write::Finish(id, outcome) => {
+                // A record left open is closed by the next stop or start.
+                if log.finish(id, outcome).await.is_err() {
+                    log::warn!("a query record could not be closed");
+                }
+            }
+            Write::Flush(done) => {
+                let _ = done.send(());
+            }
+        }
+    }
+}
+
+/// A recorded statement, closed once with its outcome; dropped without
+/// one, it is recorded cancelled (`disconnected`): its call was dropped.
+#[derive(Debug)]
+pub struct Open {
+    coordinator: Arc<Coordinator>,
+    query_id: Uuid,
+    done: bool,
+}
+
+impl Open {
+    pub fn query_id(&self) -> Uuid {
+        self.query_id
+    }
+
+    /// Records how the statement ended.
+    pub fn finish(mut self, outcome: Outcome) {
+        self.done = true;
+        self.coordinator.finish(self.query_id, outcome);
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        if !self.done {
+            self.coordinator.finish(
+                self.query_id,
+                Outcome::Cancelled(crate::cancel::DISCONNECTED),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn begin(id: Uuid) -> Begin<'static> {
+        Begin {
+            query_id: id,
+            session_id: "s",
+            principal: "alice",
+            role: "analyst",
+            pool: "default",
+            kind: crate::queries::Kind::Read,
+        }
+    }
+
+    #[tokio::test]
+    async fn readiness_follows_listening_draining_fencing_and_the_policy_store() {
+        let c = Coordinator::new(None, Duration::from_secs(1), Duration::from_secs(1));
+        assert_eq!(c.ready(), Err("not listening yet"));
+        c.listening();
+        assert_eq!(c.ready(), Ok(()));
+        c.expect_policy_store();
+        assert_eq!(c.ready(), Err("policy store unreachable"));
+        c.policy_store_reachable(true);
+        assert_eq!(c.ready(), Ok(()));
+        c.begin(&begin(Uuid::now_v7()))
+            .await
+            .unwrap()
+            .finish(Outcome::Succeeded);
+        let sessions = Sessions::new(Duration::from_secs(60));
+        assert_eq!(c.drain(&sessions, Duration::ZERO).await, 0);
+        assert_eq!(c.ready(), Err("draining"));
+        let e = c.begin(&begin(Uuid::now_v7())).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::ResourceExhausted);
+        c.fence();
+        assert_eq!(c.ready(), Err("fenced by a newer instance"));
+        // Resolves at once once fenced.
+        tokio::time::timeout(Duration::from_secs(1), c.fenced())
+            .await
+            .unwrap();
+        let plain = Coordinator::without_records();
+        plain.listening();
+        assert_eq!(plain.ready(), Ok(()));
+    }
+}

@@ -62,18 +62,21 @@ use nova_sql::ast::Statement;
 use nova_sql::error::NovaError;
 use nova_sql::features::Phase;
 use nova_sql::parser::NovaParser;
-use nova_sql::plan::{ListedTable, Output, Parameters, RowStream};
+use nova_sql::plan::{ListedTable, NovaSession, Output, Parameters, RowStream};
 use nova_sql::validate::{ValidationContext, validate};
 use prost::Message;
 use tonic::metadata::MetadataMap;
 use tonic::{Request, Response, Status, Streaming};
+use uuid::Uuid;
 
 use crate::assertion::{AssertedIdentity, AssertionVerifier};
 use crate::audit::AuditRecord;
 use crate::auth::Authenticator;
 use crate::cancel::{self, Cancel};
+use crate::coordinator::{Coordinator, Open};
 use crate::metrics::Metrics;
-use crate::pools::Admission;
+use crate::pools::{Admission, End};
+use crate::queries::{Begin, Kind, Outcome};
 use crate::sessions::{GatewaySession, Prepared, SessionFactory, Sessions};
 use crate::status::{no_session, status, unauthenticated};
 
@@ -85,6 +88,7 @@ pub struct FlightSqlGateway {
     factory: Arc<SessionFactory>,
     sessions: Arc<Sessions>,
     metrics: Arc<Metrics>,
+    coordinator: Arc<Coordinator>,
 }
 
 /// The audit record of `session`: who, under which role, and the context of
@@ -137,24 +141,96 @@ fn statement_done(
 }
 
 /// Runs `work` in the workload pool of `session`: it waits for a place,
-/// then runs within the pool's statement timeout, counted from admission.
-/// Returns the place, to hold while rows are read, and the deadline.
+/// is recorded as running, then runs within the pool's statement timeout,
+/// counted from admission. Returns the place, to hold while rows are read,
+/// the deadline and the open record. A refusal carries `query_id`; a
+/// statement that fails is recorded so.
 async fn in_pool<T>(
     session: &GatewaySession,
+    coordinator: &Arc<Coordinator>,
+    statement: &Chosen,
+    role: &str,
     work: impl std::future::Future<Output = Result<T, NovaError>>,
-) -> Result<(T, Admission, Option<tokio::time::Instant>), NovaError> {
-    let admission = session.pool.admit().await?;
+) -> Result<(T, Admission, Option<tokio::time::Instant>, Open), NovaError> {
+    let tagged = |e: NovaError| {
+        if e.query_id.is_some() {
+            e
+        } else {
+            e.with_query_id(statement.id.to_string())
+        }
+    };
+    let admission = session.pool.admit().await.map_err(tagged)?;
+    let open = coordinator
+        .begin(&Begin {
+            query_id: statement.id,
+            session_id: &session.id,
+            principal: &session.principal.user,
+            role,
+            pool: &session.pool.name,
+            kind: statement.kind,
+        })
+        .await
+        .map_err(tagged)?;
     let deadline = session
         .pool
         .statement_timeout()
         .map(|t| tokio::time::Instant::now() + t);
     let out = match deadline {
-        Some(at) => tokio::time::timeout_at(at, work)
-            .await
-            .map_err(|_| admission.timed_out())?,
+        Some(at) => match tokio::time::timeout_at(at, work).await {
+            Ok(out) => out,
+            Err(_) => {
+                open.finish(Outcome::Cancelled(cancel::TIMEOUT));
+                return Err(tagged(admission.timed_out()));
+            }
+        },
         None => work.await,
-    }?;
-    Ok((out, admission, deadline))
+    };
+    match out {
+        Ok(out) => Ok((out, admission, deadline, open)),
+        Err(e) => {
+            open.finish(Outcome::Failed(e.code));
+            Err(e)
+        }
+    }
+}
+
+/// A statement's chosen query ID and kind, set on the Nova session before
+/// it runs so its record and its errors agree.
+struct Chosen {
+    id: Uuid,
+    kind: Kind,
+}
+
+impl Chosen {
+    fn new(nova: &NovaSession, sql: &str) -> Self {
+        let id = Uuid::now_v7();
+        nova.set_next_query_id(id);
+        Chosen {
+            id,
+            kind: kind_of(sql),
+        }
+    }
+}
+
+/// Whether `sql` only reads. Anything not parsed as a read counts as a
+/// write: after a crash its outcome is left to its own recovery.
+fn kind_of(sql: &str) -> Kind {
+    fn reads(s: &Statement) -> bool {
+        match s {
+            Statement::Query(_)
+            | Statement::Show(_)
+            | Statement::ShowGrants(_)
+            | Statement::Describe(_)
+            | Statement::Use(_)
+            | Statement::List(_) => true,
+            Statement::Explain(e) => !e.analyze || reads(&e.statement),
+            _ => false,
+        }
+    }
+    match NovaParser::new().parse_one(sql) {
+        Ok(s) if reads(&s.statement) => Kind::Read,
+        _ => Kind::Write,
+    }
 }
 
 /// The active role of a Nova session, for metrics and audit.
@@ -180,7 +256,15 @@ impl FlightSqlGateway {
             factory,
             sessions,
             metrics: Arc::new(Metrics::default()),
+            coordinator: Coordinator::without_records(),
         }
+    }
+
+    /// Records statements, answers readiness and drains through
+    /// `coordinator`.
+    pub fn with_coordinator(mut self, coordinator: Arc<Coordinator>) -> Self {
+        self.coordinator = coordinator;
+        self
     }
 
     /// The gateway's counters, for the metrics endpoint.
@@ -373,6 +457,7 @@ impl Drop for Pending<'_> {
 /// Runs a statement in `session` and keeps its rows for one `DoGet`.
 async fn run(
     metrics: &Arc<Metrics>,
+    coordinator: &Arc<Coordinator>,
     session: &Arc<GatewaySession>,
     sql: &str,
     parameters: &Parameters,
@@ -383,14 +468,16 @@ async fn run(
         let mut nova = session.nova.lock().await;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
         let mut pending = Pending::new(metrics, session, &role);
-        let output = in_pool(session, nova.execute_stream_with(sql, parameters)).await;
+        let chosen = Chosen::new(&nova, sql);
+        let work = nova.execute_stream_with(sql, parameters);
+        let output = in_pool(session, coordinator, &chosen, &role, work).await;
         pending.done();
-        let query_id = nova.query_id();
+        let query_id = chosen.id.to_string();
         statement_done(
             metrics,
             session,
             &role,
-            query_id.as_deref(),
+            Some(&query_id),
             started,
             output.as_ref().err(),
         );
@@ -401,25 +488,35 @@ async fn run(
             role.clone(),
         )
     };
-    let query_id = query_id.unwrap_or_default();
-    let (output, admission, deadline) = output;
+    let (output, admission, deadline, open) = output;
     let (schema, rows): (SchemaRef, RowStream) = match output {
         // The rows hold the statement's place until they are read, and
         // can be cancelled until then.
         Output::Rows { schema, stream } => {
             let cancel = Arc::new(Cancel::default());
             session.track(query_id.clone(), &cancel);
-            let stopped = {
+            let ended = {
                 let (metrics, session) = (metrics.clone(), session.clone());
                 let query_id = query_id.clone();
-                move |reason| cancelled(&metrics, &session, &role, Some(&query_id), reason)
+                move |end| {
+                    let outcome = match end {
+                        End::Done => Outcome::Succeeded,
+                        End::Failed(code) => Outcome::Failed(code),
+                        End::Stopped(reason) => {
+                            cancelled(&metrics, &session, &role, Some(&query_id), reason);
+                            Outcome::Cancelled(reason)
+                        }
+                    };
+                    open.finish(outcome);
+                }
             };
-            let rows = admission.hold_with(stream, deadline, cancel, stopped);
+            let rows = admission.hold_with(stream, deadline, cancel, ended);
             (schema, rows)
         }
         // A statement without rows carries its notice, if any, as a
         // warning in the result metadata.
         Output::Done => {
+            open.finish(Outcome::Succeeded);
             let metadata: std::collections::HashMap<String, String> = notice
                 .map(|n| (nova_sql::plan::discovery::WARNING.to_owned(), n))
                 .into_iter()
@@ -590,6 +687,7 @@ impl FlightSqlService for FlightSqlGateway {
         let session = self.session(request.metadata())?;
         let info = run(
             &self.metrics,
+            &self.coordinator,
             &session,
             &query.query,
             &Parameters::default(),
@@ -608,6 +706,7 @@ impl FlightSqlService for FlightSqlGateway {
         let prepared = prepared(&session, &query.prepared_statement_handle)?;
         let info = run(
             &self.metrics,
+            &self.coordinator,
             &session,
             &prepared.sql,
             &prepared.parameters,
@@ -696,19 +795,21 @@ impl FlightSqlService for FlightSqlGateway {
         let mut nova = session.nova.lock().await;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
         let mut pending = Pending::new(&self.metrics, &session, &role);
-        let result = in_pool(
-            &session,
-            nova.execute_with(&prepared.sql, &prepared.parameters),
-        )
-        .await
-        .map(|(batches, _, _)| batches);
+        let chosen = Chosen::new(&nova, &prepared.sql);
+        let work = nova.execute_with(&prepared.sql, &prepared.parameters);
+        let result = in_pool(&session, &self.coordinator, &chosen, &role, work)
+            .await
+            .map(|(batches, _, _, open)| {
+                open.finish(Outcome::Succeeded);
+                batches
+            });
         pending.done();
-        let query_id = nova.query_id();
+        let query_id = chosen.id.to_string();
         statement_done(
             &self.metrics,
             &session,
             &role,
-            query_id.as_deref(),
+            Some(&query_id),
             started,
             result.as_ref().err(),
         );
@@ -755,16 +856,21 @@ impl FlightSqlService for FlightSqlGateway {
         let mut nova = session.nova.lock().await;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
         let mut pending = Pending::new(&self.metrics, &session, &role);
-        let result = in_pool(&session, nova.execute(&update.query))
+        let chosen = Chosen::new(&nova, &update.query);
+        let work = nova.execute(&update.query);
+        let result = in_pool(&session, &self.coordinator, &chosen, &role, work)
             .await
-            .map(|(batches, _, _)| batches);
+            .map(|(batches, _, _, open)| {
+                open.finish(Outcome::Succeeded);
+                batches
+            });
         pending.done();
-        let query_id = nova.query_id();
+        let query_id = chosen.id.to_string();
         statement_done(
             &self.metrics,
             &session,
             &role,
-            query_id.as_deref(),
+            Some(&query_id),
             started,
             result.as_ref().err(),
         );
@@ -981,4 +1087,38 @@ fn update_count(batches: &[RecordBatch]) -> i64 {
         (a.len() == 1).then(|| a.value(0))
     });
     counted.unwrap_or_else(|| batches.iter().map(|b| b.num_rows() as i64).sum())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A statement that may change data, or is not understood, is a write:
+    /// after a crash it is never replayed as a read could be.
+    #[test]
+    fn only_statements_that_read_are_reads() {
+        for sql in [
+            "select 1",
+            "with a as (select 1) select * from a",
+            "show tables",
+            "describe table t",
+            "describe session",
+            "use role analyst",
+            "explain select 1",
+            "explain insert into t values (1)",
+            "explain analyze select 1",
+        ] {
+            assert_eq!(kind_of(sql), Kind::Read, "{sql}");
+        }
+        for sql in [
+            "insert into t values (1)",
+            "create table t (v int)",
+            "drop table t",
+            "explain analyze insert into t values (1)",
+            "select from where",
+            "",
+        ] {
+            assert_eq!(kind_of(sql), Kind::Write, "{sql}");
+        }
+    }
 }

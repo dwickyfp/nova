@@ -43,6 +43,7 @@ pub async fn start(
     config: &GatewayConfig,
     store: Option<Arc<dyn OwnershipStore>>,
     metrics: Arc<Metrics>,
+    coordinator: Arc<crate::coordinator::Coordinator>,
 ) -> std::result::Result<Option<tokio::task::JoinHandle<()>>, String> {
     let (Some(settings), Some(store)) = (&config.policy_store, store) else {
         return Ok(None);
@@ -61,7 +62,7 @@ pub async fn start(
     let reconciler = Reconciler::new(
         store,
         Arc::new(catalog),
-        Arc::new(AuditedRepairs::new(metrics)),
+        Arc::new(AuditedRepairs::new(metrics).with_readiness(coordinator)),
     );
     Ok(Some(
         Arc::new(reconciler).spawn(Duration::from_secs(settings.reconcile_secs)),
@@ -220,11 +221,23 @@ pub async fn with_store_owners(
 /// and in `nova_gateway_ownership_repairs_total`.
 pub struct AuditedRepairs {
     metrics: Arc<Metrics>,
+    /// Told whether each pass reached the policy store, for readiness.
+    coordinator: Option<Arc<crate::coordinator::Coordinator>>,
 }
 
 impl AuditedRepairs {
     pub fn new(metrics: Arc<Metrics>) -> Self {
-        AuditedRepairs { metrics }
+        AuditedRepairs {
+            metrics,
+            coordinator: None,
+        }
+    }
+
+    /// Also reports each pass's outcome to `coordinator`'s readiness.
+    pub fn with_readiness(mut self, coordinator: Arc<crate::coordinator::Coordinator>) -> Self {
+        coordinator.expect_policy_store();
+        self.coordinator = Some(coordinator);
+        self
     }
 }
 
@@ -252,7 +265,16 @@ impl RepairSink for AuditedRepairs {
         .emit();
     }
 
+    fn passed(&self) {
+        if let Some(c) = &self.coordinator {
+            c.policy_store_reachable(true);
+        }
+    }
+
     fn failed(&self, error: &NovaError) {
+        if let Some(c) = &self.coordinator {
+            c.policy_store_reachable(false);
+        }
         self.metrics.ownership_repair("failed");
         // The code only: a message may name storage locations.
         AuditRecord {
