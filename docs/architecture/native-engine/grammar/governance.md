@@ -128,9 +128,12 @@ Decision Q5: a policy body is one top-level `CASE` whose branches test only
 - One row access policy per table in v1.x.
 - A policy stays on the columns it was attached to. Applies to row access
   and masking policies:
-  - `ALTER TABLE ... RENAME COLUMN`, `DROP COLUMN` or `ALTER COLUMN` on an
-    attached column fails with `NOVA_DEPENDENT_OBJECTS`. Detach the policy
-    first.
+  - `ALTER TABLE ... RENAME COLUMN`, `DROP COLUMN` or `ALTER COLUMN ... SET
+    DATA TYPE` on an attached column fails with `NOVA_DEPENDENT_OBJECTS`.
+    Detach the policy first. Other column changes (`NOT NULL`, `DEFAULT`,
+    `COMMENT`, setting or unsetting the masking policy) are not affected.
+  - A time-travel read (`AT` or `BEFORE`) of a snapshot that predates an
+    attached column is refused with `NOVA_PERMISSION_DENIED`.
   - The Nova policy engine records each attached column with its Iceberg
     field ID. If another writer changes the table so that the name no longer
     holds that column, reads of the table fail with

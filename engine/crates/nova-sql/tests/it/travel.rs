@@ -282,3 +282,93 @@ fn time_travel_is_governed_and_needs_a_history() {
         ErrorCode::ObjectNotFound
     );
 }
+
+/// A table read through a policy bound to column `y`, which the table
+/// gained after snapshot 1. `AT` snapshot 1 is refused: the policy cannot
+/// be applied to columns it was not compiled against (fail closed).
+#[test]
+fn a_snapshot_before_a_bound_column_is_refused() {
+    use nova_sql::plan::policy::BoundColumn;
+
+    /// Snapshot 1 has only `x`.
+    #[derive(Debug)]
+    struct Before;
+
+    #[async_trait]
+    impl TimeTravel for Before {
+        async fn at(
+            &self,
+            _: &TableReference,
+            _: Arc<dyn TableProvider>,
+            _: TravelPoint,
+            _: bool,
+        ) -> nova_sql::error::Result<Arc<dyn TableProvider>> {
+            Ok(table(1))
+        }
+    }
+
+    /// `steward` reads rows where `y` is not 0.
+    #[derive(Debug)]
+    struct Bound;
+
+    impl PolicyProvider for Bound {
+        fn table_policy(
+            &self,
+            _: &TableReference,
+            _: &str,
+        ) -> nova_sql::error::Result<TablePolicy> {
+            Ok(TablePolicy {
+                row_filter: Some(col("y").not_eq(lit(0))),
+                column_masks: vec![],
+                bound: vec![BoundColumn {
+                    name: "y".into(),
+                    field_id: None,
+                }],
+            })
+        }
+
+        fn may_activate(&self, _: &str, _: &str) -> nova_sql::error::Result<bool> {
+            Ok(false)
+        }
+
+        fn revision(&self) -> nova_sql::error::Result<String> {
+            Ok("r".into())
+        }
+    }
+
+    let run = |sql: &'static str| {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let schema = Arc::new(Schema::new(vec![
+                    Field::new("x", DataType::Int32, false),
+                    Field::new("y", DataType::Int32, false),
+                ]));
+                let batch = RecordBatch::try_new(
+                    schema.clone(),
+                    vec![
+                        Arc::new(Int32Array::from(vec![3])),
+                        Arc::new(Int32Array::from(vec![1])),
+                    ],
+                )
+                .unwrap();
+                let current = Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap());
+                let mut s = NovaSession::new();
+                s.context().register_table("t", current).unwrap();
+                s.set_policy_provider(Arc::new(Bound));
+                s.set_role("steward");
+                s.set_time_travel(Arc::new(Before));
+                rt.block_on(s.execute(sql)).map(|b| b.len())
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+    assert!(run("select x from t").is_ok());
+    let e = run("select x from t at(snapshot => 1)").unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{}", e.message);
+}

@@ -1174,21 +1174,26 @@ impl NovaSession {
         self.run_table_ddl(&a.name, planned).await
     }
 
-    /// Refuses renaming, dropping or changing a column a row access or
+    /// Refuses renaming, dropping or retyping a column a row access or
     /// masking policy reads: policies bind columns by name, so the policy
     /// would stop applying to the column's data (or move onto a later
-    /// column of that name). The policy is unset first.
+    /// column of that name). The policy is unset first. Other column
+    /// changes (`NOT NULL`, `DEFAULT`, `COMMENT`, the masking policy itself)
+    /// leave the column where it is.
     fn refuse_moving_a_policy(
         &self,
         table: &datafusion::common::TableReference,
         action: &crate::ast::AlterAction,
     ) -> Result<()> {
-        use crate::ast::{AlterAction, TableAction};
+        use crate::ast::{AlterAction, ColumnChange, TableAction};
         let column = match action {
             AlterAction::Table(
                 TableAction::RenameColumn { from: name, .. }
                 | TableAction::DropColumn { name, .. }
-                | TableAction::AlterColumn { name, .. },
+                | TableAction::AlterColumn {
+                    name,
+                    change: ColumnChange::SetDataType(_),
+                },
             ) => ddl::column_name(name),
             _ => return Ok(()),
         };
