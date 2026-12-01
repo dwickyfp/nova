@@ -3,7 +3,10 @@
 //! catalog database, bound by object ID.
 //!
 //! Every change runs in one SERIALIZABLE transaction and is a
-//! compare-and-swap on the object's `revision`. A lost race, a stale
+//! compare-and-swap on the object's `revision`. The same transaction bumps
+//! the catalog's change counter (`engine_object_clock`, migration
+//! `0014_object_clock.sql`), so a reader that sees a new
+//! [`change_counter`](ObjectCatalog::change_counter) also sees the change. A lost race, a stale
 //! revision or a serialization failure that persists after a few retries is
 //! `NOVA_CATALOG_CONFLICT` (retryable): nothing is overwritten. A database
 //! error is never quoted, since it may name the server or its login.
@@ -270,6 +273,10 @@ impl ObjectCatalog {
         format!("{}.engine_objects", self.schema)
     }
 
+    fn clock(&self) -> String {
+        format!("{}.engine_object_clock", self.schema)
+    }
+
     fn dependencies(&self) -> String {
         format!("{}.engine_view_dependencies", self.schema)
     }
@@ -297,7 +304,21 @@ impl ObjectCatalog {
                 .await
                 .map_err(pg)?;
             let out = match body(&tx).await {
-                Ok(out) => out,
+                Ok(out) => match tx
+                    .execute(&format!("UPDATE {} SET n = n + 1", self.clock()), &[])
+                    .await
+                    .map_err(pg)
+                {
+                    Ok(_) => out,
+                    Err(e) => {
+                        drop(tx);
+                        if is_serialization_failure(&e) {
+                            last = e;
+                            continue;
+                        }
+                        return Err(e);
+                    }
+                },
                 Err(e) => {
                     // Dropping the transaction rolls it back.
                     drop(tx);
@@ -348,6 +369,75 @@ impl ObjectCatalog {
             .await
             .map_err(pg)?;
         row.as_ref().map(read).transpose()
+    }
+
+    /// The catalog's change counter: it grows with every committed change
+    /// (create, update, drop, undrop) and never otherwise. A reader that
+    /// sees a value also sees every change it counts.
+    pub async fn change_counter(&self) -> Result<i64> {
+        let client = self.client.lock().await;
+        let row = client
+            .query_one(&format!("SELECT n FROM {}", self.clock()), &[])
+            .await
+            .map_err(pg)?;
+        Ok(row.get(0))
+    }
+
+    /// Every object, live or dropped, in `object_id` order after `after`
+    /// (from the first without it), at most `limit` (1 to 10000). Pass the
+    /// last ID returned to read the next page; an empty page is the end.
+    pub async fn scan(&self, after: Option<&str>, limit: i64) -> Result<Vec<Object>> {
+        if !(1..=10_000).contains(&limit) {
+            return Err(NovaError::new(
+                ErrorCode::Internal,
+                "an object catalog scan reads 1 to 10000 objects at a time",
+            ));
+        }
+        let client = self.client.lock().await;
+        let rows = client
+            .query(
+                &format!(
+                    "SELECT {COLUMNS} FROM {} \
+                     WHERE $1::text IS NULL OR object_id > $1::text::uuid \
+                     ORDER BY object_id LIMIT $2",
+                    self.objects()
+                ),
+                &[&after, &limit],
+            )
+            .await
+            .map_err(pg)?;
+        rows.iter().map(read).collect()
+    }
+
+    /// Those of `ids` that name no object, live or dropped, in the order
+    /// given: purged objects, or IDs that never existed. An ID that is not
+    /// a UUID names no object.
+    pub async fn missing(&self, ids: &[String]) -> Result<Vec<String>> {
+        let valid: Vec<String> = ids
+            .iter()
+            .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+            .cloned()
+            .collect();
+        let client = self.client.lock().await;
+        let rows = client
+            .query(
+                &format!(
+                    "SELECT object_id::text FROM {} WHERE object_id = ANY($1::text[]::uuid[])",
+                    self.objects()
+                ),
+                &[&valid],
+            )
+            .await
+            .map_err(pg)?;
+        let found: std::collections::HashSet<uuid::Uuid> = rows
+            .iter()
+            .filter_map(|r| uuid::Uuid::parse_str(r.get::<_, &str>(0)).ok())
+            .collect();
+        Ok(ids
+            .iter()
+            .filter(|id| !uuid::Uuid::parse_str(id).is_ok_and(|u| found.contains(&u)))
+            .cloned()
+            .collect())
     }
 
     /// The live objects of a database, or of one of its schemas, by name.

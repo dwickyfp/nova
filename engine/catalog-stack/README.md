@@ -123,6 +123,12 @@ compare-and-swap on `revision`. A name and an Iceberg table each belong to at
 most one live object. DROP marks the row dropped (a dropped table keeps its
 last metadata location) and refuses while live views read the object, unless
 CASCADE drops those views in the same transaction; UNDROP clears the mark.
+`engine_object_clock` holds one counter that every committed change to
+`engine_objects` raises by one in its own transaction, so a cache of the
+catalog (the policy store's name-to-object resolver) refreshes when it moves
+and never sees the counter ahead of the rows. The application login may read
+and bump it only. `ObjectCatalog::scan` pages through every object, live or
+dropped, by object ID, and `missing` names the IDs that no longer have a row.
 Its tests (`nova-gateway/tests/it/objects.rs`) run on a scratch schema,
 including a view created concurrently with the drop of its source.
 
