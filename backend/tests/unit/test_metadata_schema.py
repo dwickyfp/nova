@@ -1,10 +1,13 @@
+import re
 from pathlib import Path
 
 import pytest
 
 from app.core.metadata_schema import (
+    MIGRATION_DIRECTORY,
     SchemaManifestError,
     load_migrations,
+    load_reversal,
     verify_applied_migrations,
 )
 
@@ -51,3 +54,38 @@ def test_ledger_requires_exact_order_name_and_bytes(tmp_path):
     path.write_text(path.read_text() + "\n")
     with pytest.raises(SchemaManifestError):
         verify_applied_migrations(load_migrations(tmp_path), [row])
+
+
+def test_a_reversal_ships_beside_its_migration_and_is_checked_like_one(tmp_path):
+    (tmp_path / "0001_first.sql").write_text("SELECT 1;")
+    migration = load_migrations(tmp_path)[0]
+    with pytest.raises(SchemaManifestError):
+        load_reversal(migration, tmp_path)  # none shipped
+    (tmp_path / "rollback").mkdir()
+    reversal = tmp_path / "rollback" / "0001_first.sql"
+    for content in (b" ", b"\xff", b"$nova_schema_revision$", b"SELECT 1;\x00"):
+        reversal.write_bytes(content)
+        with pytest.raises(SchemaManifestError):
+            load_reversal(migration, tmp_path)
+    reversal.unlink()
+    (tmp_path / "elsewhere").mkdir()
+    outside = tmp_path / "elsewhere" / "outside.sql"
+    outside.write_text("DROP TABLE nova_meta.anything;")
+    reversal.symlink_to(outside)
+    with pytest.raises(SchemaManifestError):
+        load_reversal(migration, tmp_path)
+    reversal.unlink()
+    reversal.write_text("DROP TABLE nova_meta.first;")
+    assert load_reversal(migration, tmp_path) == "DROP TABLE nova_meta.first;"
+    # A reversal is never read as a migration of its own.
+    assert len(load_migrations(tmp_path)) == 1
+
+
+def test_the_user_store_reversal_drops_everything_its_migration_creates():
+    migration = next(m for m in load_migrations() if m.name == "0065_nova_users.sql")
+    reversal = load_reversal(migration)
+    created = set(re.findall(
+        r"CREATE (?:CONSTRAINT )?(?:TABLE|FUNCTION) (nova_meta\.[a-z_]+)", migration.statement))
+    dropped = set(re.findall(r"DROP (?:TABLE|FUNCTION) (nova_meta\.[a-z_]+)", reversal))
+    assert created and created == dropped
+    assert (MIGRATION_DIRECTORY / "rollback").is_dir()

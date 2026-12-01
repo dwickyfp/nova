@@ -8,7 +8,9 @@ Paths below are repository-relative; local Python commands run from `backend/`.
 
 ## Security ownership
 
-- StarRocks authenticates principals and owns role-marker assignments/defaults.
+- StarRocks authenticates principals and owns role-marker assignments/defaults
+  until the W5 cutover. The prepared replacement is the Nova PG user store
+  ([USER_STORE.md](../../../../docs/architecture/native-engine/USER_STORE.md)).
   User-data authorization is principal + exactly one active role
   + Ranger policy, including row filters and masks in the patched FE.
 - `SecurityContext` owns validated caller state. Role activation validates

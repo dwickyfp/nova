@@ -76,6 +76,22 @@ The later cutover procedure must validate the complete import, freeze all legacy
 writers and publish its epoch. It must not infer authority from an installed
 schema or a successful process exit.
 
+## Reverting the latest revision
+
+`python -m app.core.metadata_migrations --revert VERSION` undoes the latest
+applied revision with its reviewed reversal script,
+`backend/metadata_migrations/rollback/<revision name>`. Only revisions that ship
+such a script can be reverted (the first is `0065_nova_users.sql`). The command
+refuses unless the deployment is in maintenance, `VERSION` is the latest
+applied revision and its applied bytes match this release's file. It runs the
+reversal inside a DO block in one transaction with removal of the ledger row and
+`schema_version = VERSION - 1`, under the same deployment lock and owner checks
+as installation. It never publishes or clears an epoch. Data held by the
+dropped objects is gone. Audit rows they wrote stay in `nova_meta.audit_log`.
+After a revert, deploy the release without that revision, or rerun the
+installer to apply it again. A reversal file never counts as a revision of its
+own.
+
 ## Verified boundaries
 
 The current local PG17 suite passed 31 tests without skips on the existing TLS
