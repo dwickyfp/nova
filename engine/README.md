@@ -33,6 +33,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   "listen": "127.0.0.1:32010",
   "tls": {"cert": "/run/nova/gateway.crt", "key": "/run/nova/gateway.key"},
   "session_ttl_secs": 3600,
+  "metrics_listen": "127.0.0.1:9464",
   "tables": [{"name": "nova.public.emp", "parquet": "/data/emp"}],
   "databases": [{"name": "lake", "iceberg": {
       "uri": "https://polaris:8181/api/catalog", "warehouse": "lake",
@@ -70,8 +71,26 @@ in one JSON file, kept outside Git with the deployment's other files:
   handshake's `authorization: Nova-Assertion <jws>` header, verified with
   the key its `kid` names in `assertion_keys`. The session's role is the
   asserted one and `USE ROLE` is refused. A refusal is always
-  `Unauthenticated` "invalid identity assertion"; the reason goes to a
-  `nova-gateway audit:` line on stderr without the token.
+  `Unauthenticated` "invalid identity assertion"; the reason goes to the
+  audit record.
+- Audit: one JSON object per line on stderr after `nova-gateway audit: `,
+  for each sign-in, statement and session close. Fields: `ts_ms`, `event`
+  (`sign_in`, `statement`, `session_closed`), `outcome`, and where they
+  apply `principal`, `role`, `session` (a random session ID, not the
+  token), `nova_session`, `scv` and `purpose` (from the assertion),
+  `method` (`basic` or `assertion`), `query_id`, `code` and `sqlstate` of a
+  failed statement, `duration_ms`, and `reason`, `kid` and `jti` of a
+  refused assertion. A record never holds a password, a token, an
+  assertion, a statement's text or a value it reads.
+- `metrics_listen` serves Prometheus metrics at `GET /metrics` (text format
+  0.0.4): `nova_gateway_statements_total{role,outcome}`,
+  `nova_gateway_statement_errors_total{role,code}`, the latency histogram
+  `nova_gateway_statement_seconds{role}` (until the result is ready to
+  read), `nova_gateway_sign_ins_total{method,outcome}` and
+  `nova_gateway_sessions_active`. Labels are roles, error codes, methods and
+  outcomes only. The endpoint has no authentication, so only a loopback
+  address is accepted; scrape it through the host. Without the setting, no
+  metrics endpoint listens.
 - `users` are the principals: `kind` is `user` (default) or `service`,
   `enabled` defaults to true, and a service names the `purposes` its
   assertions may carry. For tests a user may also have `salt`,

@@ -22,6 +22,9 @@ pub type SessionFactory = dyn Fn(&Principal) -> NovaSession + Send + Sync;
 
 /// One signed-in session.
 pub struct GatewaySession {
+    /// The session's ID for audit and logs: random, and unrelated to the
+    /// bearer token, so it cannot be used as one.
+    pub id: String,
     pub principal: Principal,
     /// The verified assertion the session was opened with, for audit:
     /// kind, security context version, Nova session and purpose.
@@ -144,6 +147,7 @@ impl Sessions {
         }
         let token = uuid::Uuid::new_v4().simple().to_string();
         let session = Arc::new(GatewaySession {
+            id: uuid::Uuid::new_v4().simple().to_string(),
             principal,
             asserted,
             nova: tokio::sync::Mutex::new(nova),
@@ -169,11 +173,19 @@ impl Sessions {
         Some(session)
     }
 
-    /// Closes a session; its unread results are dropped.
-    pub fn close(&self, token: &str) {
-        if let Ok(mut open) = self.open.lock() {
-            open.remove(token);
-        }
+    /// Closes a session; its unread results are dropped. Returns the
+    /// session that was open.
+    pub fn close(&self, token: &str) -> Option<Arc<GatewaySession>> {
+        self.open.lock().ok()?.remove(token)
+    }
+
+    /// How many sessions have not expired.
+    pub fn active(&self) -> usize {
+        let Ok(open) = self.open.lock() else {
+            return 0;
+        };
+        let now = Instant::now();
+        open.values().filter(|s| s.expires > now).count()
     }
 }
 
@@ -202,13 +214,19 @@ mod tests {
         let b = live.open(alice(), NovaSession::new());
         assert_ne!(a, b);
         assert_eq!(a.len(), 32);
-        assert_eq!(live.find(&a).unwrap().principal, alice());
-        live.close(&a);
+        let session = live.find(&a).unwrap();
+        assert_eq!(session.principal, alice());
+        assert_eq!(session.id.len(), 32);
+        assert_ne!(session.id, a, "the audit ID is not the token");
+        assert_eq!(live.active(), 2);
+        assert_eq!(live.close(&a).unwrap().id, session.id);
         assert!(live.find(&a).is_none());
         assert!(live.find(&b).is_some());
+        assert_eq!(live.active(), 1);
 
         let expired = Sessions::new(Duration::ZERO);
         let t = expired.open(alice(), NovaSession::new());
+        assert_eq!(expired.active(), 0);
         assert!(expired.find(&t).is_none());
     }
 

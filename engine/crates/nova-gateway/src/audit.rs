@@ -1,0 +1,78 @@
+//! Structured audit records: one JSON object per line on stderr, after the
+//! prefix `nova-gateway audit: `.
+//!
+//! Every record has `ts_ms` (Unix milliseconds), `event` and `outcome`; the
+//! other fields appear when they apply:
+//!
+//! | field | meaning |
+//! |---|---|
+//! | `principal`, `role` | the signed-in principal and its active role |
+//! | `session` | the gateway session ID: not the bearer token, and useless as one |
+//! | `nova_session`, `scv`, `purpose` | from the identity assertion (`sid`, security context version, service purpose) |
+//! | `method` | sign-in by `basic` or `assertion` |
+//! | `query_id` | the statement's Nova query ID |
+//! | `code`, `sqlstate` | the Nova error of a failed statement |
+//! | `reason`, `kid`, `jti` | why an assertion was refused, and which |
+//! | `duration_ms` | how long the statement took to be ready |
+//!
+//! Never in a record: a password, a token, an assertion, a statement's text
+//! or a value it reads. Events: `sign_in`, `statement`, `session_closed`.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+
+/// One audit record. Empty fields are left out.
+#[derive(Debug, Default, Serialize)]
+pub struct AuditRecord<'a> {
+    pub event: &'a str,
+    pub outcome: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub principal: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nova_session: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scv: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sqlstate: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kid: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jti: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+}
+
+impl AuditRecord<'_> {
+    /// The record as its JSON line, with the time.
+    pub fn line(&self) -> String {
+        let ts_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let mut value = serde_json::to_value(self).unwrap_or_default();
+        if let Some(map) = value.as_object_mut() {
+            map.insert("ts_ms".into(), ts_ms.into());
+        }
+        format!("nova-gateway audit: {value}")
+    }
+
+    /// Writes the record to stderr.
+    pub fn emit(&self) {
+        eprintln!("{}", self.line());
+    }
+}

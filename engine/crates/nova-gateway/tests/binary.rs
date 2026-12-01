@@ -90,6 +90,13 @@ fn config(dir: &Path, listen: &str, row_filter: &str) -> PathBuf {
 
 /// Starts the binary; returns it and the address it listens on.
 fn start(config: &Path) -> (Child, String) {
+    let (child, address, _) = start_lines(config);
+    (child, address)
+}
+
+/// Starts the binary; returns it, the address it listens on and the lines
+/// it printed before that one.
+fn start_lines(config: &Path) -> (Child, String, Vec<String>) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_nova-gateway"))
         .arg("--config")
         .arg(config)
@@ -97,16 +104,19 @@ fn start(config: &Path) -> (Child, String) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut line = String::new();
-    BufReader::new(child.stdout.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
-    let address = line
-        .trim()
-        .strip_prefix("nova-gateway listening on ")
-        .unwrap_or_else(|| panic!("unexpected first line: {line:?}"))
-        .to_owned();
-    (child, address)
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut before = vec![];
+    loop {
+        let mut line = String::new();
+        assert!(
+            stdout.read_line(&mut line).unwrap() > 0,
+            "it stopped: {before:?}"
+        );
+        match line.trim().strip_prefix("nova-gateway listening on ") {
+            Some(address) => return (child, address.to_owned(), before),
+            None => before.push(line.trim().to_owned()),
+        }
+    }
 }
 
 /// Waits up to 20 seconds for the process to exit; kills it and fails
@@ -413,6 +423,15 @@ fn a_configuration_it_cannot_apply_stops_it_before_it_listens() {
     let (code, err) = refused(&config(&dir, "127.0.0.1:0", "no_such_column = 1"));
     assert_eq!(code, Some(2));
     assert!(err.contains("row filter of role analyst"), "{err}");
+    // A metrics endpoint off loopback: it has no authentication.
+    let path = config(&dir, "127.0.0.1:0", "dept = 'eng'");
+    let mut text: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    text["metrics_listen"] = "0.0.0.0:9464".into();
+    std::fs::write(&path, text.to_string()).unwrap();
+    let (code, err) = refused(&path);
+    assert_eq!(code, Some(2));
+    assert!(err.contains("metrics_listen"), "{err}");
     // A missing file says so without echoing anything from it.
     let (code, err) = refused(&dir.join("missing.json"));
     assert_eq!(code, Some(2));
@@ -713,18 +732,46 @@ mod asserted {
         assert!(exited(&mut child).success());
         let mut audit = String::new();
         std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut audit).unwrap();
-        for (reason, rest) in [
-            ("replayed", "kid=k1 sub=alice jti=j-1 sid=s-1"),
-            ("role_not_granted", "kid=k1 sub=bob jti=j-3 sid=s-1"),
-            // Claims are not read from an assertion whose signature failed.
-            ("unknown_kid", "kid=k2 sub=- jti=- sid=-"),
-            ("bad_signature", "kid=k1 sub=- jti=- sid=-"),
-            ("unknown_principal", "kid=k1 sub=carol jti=j-6 sid=s-1"),
-        ] {
-            let line =
-                format!("nova-gateway audit: identity assertion refused reason={reason} {rest}");
-            assert!(audit.lines().any(|l| l == line), "{reason}: {audit}");
-        }
+        let refusals: Vec<serde_json::Value> = audit
+            .lines()
+            .filter_map(|l| l.strip_prefix("nova-gateway audit: "))
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .filter(|r| r["event"] == "sign_in" && r["outcome"] == "refused")
+            .map(|mut r| {
+                r.as_object_mut().unwrap().remove("ts_ms");
+                r
+            })
+            .collect();
+        let refused = |reason: &str, kid: &str, rest: serde_json::Value| {
+            let mut expected = serde_json::json!({
+                "event": "sign_in", "outcome": "refused", "method": "assertion",
+                "reason": reason, "kid": kid,
+            });
+            expected
+                .as_object_mut()
+                .unwrap()
+                .extend(rest.as_object().unwrap().clone());
+            assert!(refusals.contains(&expected), "{reason}: {audit}");
+        };
+        use serde_json::json;
+        refused(
+            "replayed",
+            "k1",
+            json!({"principal": "alice", "jti": "j-1", "nova_session": "s-1"}),
+        );
+        refused(
+            "role_not_granted",
+            "k1",
+            json!({"principal": "bob", "jti": "j-3", "nova_session": "s-1"}),
+        );
+        // Claims are not read from an assertion whose signature failed.
+        refused("unknown_kid", "k2", json!({}));
+        refused("bad_signature", "k1", json!({}));
+        refused(
+            "unknown_principal",
+            "k1",
+            json!({"principal": "carol", "jti": "j-6", "nova_session": "s-1"}),
+        );
         // The audit never carries a JWS (base64url JSON starts `eyJ`).
         assert!(!audit.contains("eyJ"), "{audit}");
         std::fs::remove_dir_all(&dir).ok();
@@ -1293,4 +1340,109 @@ mod iceberg_stack {
         }
         std::fs::remove_dir_all(&dir).ok();
     }
+}
+
+/// One HTTP/1.1 GET on loopback; returns the status line and the body.
+fn http_get(address: &str, path: &str) -> (String, String) {
+    use std::io::{Read, Write};
+    let mut socket = std::net::TcpStream::connect(address).unwrap();
+    write!(socket, "GET {path} HTTP/1.1\r\nhost: {address}\r\n\r\n").unwrap();
+    let mut response = String::new();
+    socket.read_to_string(&mut response).unwrap();
+    let (head, body) = response.split_once("\r\n\r\n").unwrap();
+    (head.lines().next().unwrap().to_owned(), body.to_owned())
+}
+
+#[test]
+fn serves_metrics_on_loopback_and_audits_as_json() {
+    let dir = dir();
+    let path = config(&dir, "127.0.0.1:0", "dept = 'eng'");
+    let mut text: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    text["metrics_listen"] = "127.0.0.1:0".into();
+    std::fs::write(&path, text.to_string()).unwrap();
+    let (mut child, address, before) = start_lines(&path);
+    let metrics = before
+        .iter()
+        .find_map(|l| l.strip_prefix("nova-gateway metrics on http://"))
+        .and_then(|l| l.strip_suffix("/metrics"))
+        .unwrap_or_else(|| panic!("no metrics address in {before:?}"))
+        .to_owned();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        query(&mut alice, "select name from emp").await.unwrap();
+        query(&mut alice, "select name from emp").await.unwrap();
+        assert!(query(&mut alice, "select nope from emp").await.is_err());
+        let mut bob = FlightSqlServiceClient::new(channel.clone());
+        bob.handshake("bob", "bob-pw").await.unwrap();
+        assert_eq!(
+            query(&mut bob, "select count(*) from emp").await,
+            Err(Code::PermissionDenied)
+        );
+        let mut eve = FlightSqlServiceClient::new(channel);
+        assert!(eve.handshake("alice", "wrong").await.is_err());
+    });
+
+    let (status, body) = http_get(&metrics, "/metrics");
+    assert_eq!(status, "HTTP/1.1 200 OK");
+    for line in [
+        "nova_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 2",
+        "nova_gateway_statements_total{role=\"analyst\",outcome=\"error\"} 1",
+        "nova_gateway_statements_total{role=\"reader\",outcome=\"error\"} 1",
+        "nova_gateway_statement_errors_total{role=\"reader\",code=\"NOVA_PERMISSION_DENIED\"} 1",
+        "nova_gateway_statement_seconds_count{role=\"analyst\"} 3",
+        "nova_gateway_statement_seconds_bucket{role=\"analyst\",le=\"+Inf\"} 3",
+        "nova_gateway_sign_ins_total{method=\"basic\",outcome=\"ok\"} 2",
+        "nova_gateway_sign_ins_total{method=\"basic\",outcome=\"refused\"} 1",
+        "nova_gateway_sessions_active 2",
+    ] {
+        assert!(body.lines().any(|l| l == line), "{line} not in:\n{body}");
+    }
+    assert!(
+        !body.contains("alice") && !body.contains("select"),
+        "{body}"
+    );
+    assert_eq!(http_get(&metrics, "/").0, "HTTP/1.1 404 Not Found");
+
+    drop(rt);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let mut stderr = String::new();
+    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+    let records: Vec<serde_json::Value> = stderr
+        .lines()
+        .filter_map(|l| l.strip_prefix("nova-gateway audit: "))
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let of = |event: &str, outcome: &str| {
+        records
+            .iter()
+            .filter(|r| r["event"] == event && r["outcome"] == outcome)
+            .count()
+    };
+    assert_eq!((of("sign_in", "ok"), of("sign_in", "refused")), (2, 1));
+    assert_eq!((of("statement", "ok"), of("statement", "error")), (2, 2));
+    let denied = records
+        .iter()
+        .find(|r| r["event"] == "statement" && r["principal"] == "bob")
+        .unwrap();
+    assert_eq!(denied["role"], "reader");
+    assert_eq!(denied["code"], "NOVA_PERMISSION_DENIED");
+    assert_eq!(denied["session"].as_str().unwrap().len(), 32);
+    assert!(denied["ts_ms"].as_u64().unwrap() > 0);
+    assert!(denied["duration_ms"].is_u64());
+    // Never a password, a token or a statement's text.
+    assert!(!stderr.contains("alice-pw") && !stderr.contains("wrong"));
+    assert!(!stderr.contains("select") && !stderr.contains("Bearer"));
+    std::fs::remove_dir_all(&dir).ok();
 }

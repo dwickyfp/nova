@@ -1,7 +1,8 @@
 //! `nova-gateway --config <file>`: the Nova engine gateway process.
 //!
 //! Serves Flight SQL on the configured address, with TLS unless the address
-//! is loopback. Prints `nova-gateway listening on <address>` once it accepts
+//! is loopback, and, when `metrics_listen` is set, Prometheus metrics at
+//! `GET /metrics` on that loopback address. Prints `nova-gateway listening on <address>` once it accepts
 //! connections, and stops on SIGINT or SIGTERM after in-flight calls end.
 //! A configuration it cannot apply stops it before it listens, with exit
 //! status 2; the message names the setting, never a value from the file.
@@ -13,6 +14,7 @@ use std::time::Duration;
 use arrow_flight::flight_service_server::FlightServiceServer;
 use nova_gateway::assertion::AssertionVerifier;
 use nova_gateway::config::GatewayConfig;
+use nova_gateway::metrics;
 use nova_gateway::static_policy::build;
 use nova_gateway::{FlightSqlGateway, Sessions};
 use tonic::transport::{Identity, Server, ServerTlsConfig};
@@ -51,7 +53,7 @@ async fn run() -> Result<(), String> {
     let config = GatewayConfig::parse(&text)?;
     let built = build(&config, &text).await?;
     let sessions = Arc::new(Sessions::new(Duration::from_secs(config.session_ttl_secs)));
-    let mut service = FlightSqlGateway::new(built.auth, built.factory, sessions);
+    let mut service = FlightSqlGateway::new(built.auth, built.factory, sessions.clone());
     if !config.assertion_keys.is_empty() {
         // Assertions issued before this start are refused, so the replay
         // cache need not survive a restart.
@@ -66,6 +68,17 @@ async fn run() -> Result<(), String> {
             built.policy.clone(),
         )?;
         service = service.with_assertions(Arc::new(verifier));
+    }
+
+    if let Some(address) = config.metrics_listen {
+        let listener = tokio::net::TcpListener::bind(address)
+            .await
+            .map_err(|_| format!("cannot listen on {address} for metrics"))?;
+        let bound = listener
+            .local_addr()
+            .map_err(|_| "the metrics address is unknown".to_owned())?;
+        println!("nova-gateway metrics on http://{bound}/metrics");
+        tokio::spawn(metrics::serve(listener, service.metrics(), sessions));
     }
 
     let mut server = Server::builder();
