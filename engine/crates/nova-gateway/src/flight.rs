@@ -843,7 +843,7 @@ impl FlightSqlService for FlightSqlGateway {
             result.as_ref().err(),
         );
         let batches = result.map_err(|e| status(&e))?;
-        Ok(batches.iter().map(|b| b.num_rows() as i64).sum())
+        Ok(update_count(&batches))
     }
 
     async fn do_action_close_prepared_statement(

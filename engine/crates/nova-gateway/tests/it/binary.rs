@@ -2854,32 +2854,69 @@ mod iceberg_stack {
         );
 
         let merge = format!(
-            "merge into {dst} d using {src} s on d.id = s.id when matched then update set qty = s.qty {insert}"
+            "merge into {dst} d using (select id, region, qty + cast(1000 as int) as qty from {src}) s on d.id = s.id when matched then update set qty = s.qty {insert}"
         );
-        assert_eq!(cy.execute_update(merge, None).await.unwrap(), 10);
+        let mut prepared = cy.prepare(merge, None).await.unwrap();
+        assert_eq!(prepared.execute_update().await.unwrap(), 10);
+        prepared.close().await.unwrap();
         assert_eq!(snapshots().await, 8);
         assert_eq!(
             query(
                 &mut cy,
-                &format!("select id from {dst} where id >= 8 order by id")
+                &format!("select id, qty from {dst} where id >= 8 order by id")
             )
             .await,
-            Ok(vec!["8".into(), "9".into()])
+            Ok(vec!["8|1008".into(), "9|1009".into()])
         );
+        let noop = format!("merge into {dst} d using {src} s on d.id = s.id {insert}");
+        assert_eq!(cy.execute_update(noop, None).await.unwrap(), 0);
         let rows_before = query(&mut cy, &all).await.unwrap();
+        let null_key = format!(
+            "merge into {dst} d using (select cast(null as bigint) as id, region, qty from {src}) s on d.id = s.id {insert}"
+        );
+        assert_eq!(
+            nova_code(&mut cy, &null_key).await,
+            "NOVA_CONSTRAINT_VIOLATION"
+        );
         let duplicate = format!(
             "merge into {dst} d using (select id from {src} union all select id from {src}) s on d.id = s.id when matched then delete"
         );
+        let Err(arrow_flight::error::FlightError::Tonic(status)) =
+            cy.execute(duplicate.clone(), None).await
+        else {
+            panic!("expected a cardinality refusal");
+        };
         assert_eq!(
-            nova_code(&mut cy, &duplicate).await,
+            status.metadata().get("nova-code").unwrap(),
             "NOVA_DML_NONDETERMINISTIC"
         );
+        assert_eq!(status.metadata().get("nova-sqlstate").unwrap(), "21000");
         assert_eq!(
             nova_code(&mut alice, &duplicate).await,
             "NOVA_PERMISSION_DENIED"
         );
         assert_eq!(snapshots().await, 8);
         assert_eq!(query(&mut cy, &all).await.unwrap(), rows_before);
+
+        cy.execute_update(
+            format!("insert into {dst} values (10, 'north', null)"),
+            None,
+        )
+        .await
+        .unwrap();
+        let nullable = format!(
+            "merge into {dst} d using (select id + 1 as id, region, qty from {dst} where id = 10) s on d.qty = s.qty {insert}"
+        );
+        assert_eq!(cy.execute_update(nullable, None).await.unwrap(), 1);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id from {dst} where qty is null order by id")
+            )
+            .await,
+            Ok(vec!["10".into(), "11".into()])
+        );
+        assert_eq!(snapshots().await, 10);
         query(&mut cy, &format!("drop stream {feed}"))
             .await
             .unwrap();
