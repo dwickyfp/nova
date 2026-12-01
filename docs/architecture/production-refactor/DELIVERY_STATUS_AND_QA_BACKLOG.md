@@ -73,7 +73,8 @@ resolving an uncertain outcome by query ID and mapping conflicts to SQLSTATE.
 
 W4/W5 below is the proposed integration and verification window. The
 [conformance registry](../../../engine/crates/nova-sql/conformance/registry.tsv)
-assigns closure of NSQL-DML-008/009/010 to B-W2 and NSQL-TT-004/008 to A-W3.
+tracks NSQL-DML-008/010 in B-W2 and query-ID travel in A-W3. NSQL-DML-009
+and NSQL-TT-008 have Flight SQL and Iceberg snapshot evidence.
 
 | Priority and integration window | Work and prerequisite | Delivery owner and exit |
 |---|---|---|

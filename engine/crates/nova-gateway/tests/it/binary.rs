@@ -2827,7 +2827,7 @@ mod iceberg_stack {
         );
         assert_eq!(query(&mut cy, &all).await, Ok(vec!["9|west|9".into()]));
 
-        // Bind the historical source after a newer snapshot has already landed.
+        // NSQL-TT-008: the historical source stays pinned after a newer snapshot lands.
         let src_ident = ::iceberg::TableIdent::new(ns.clone(), src_name.clone());
         let old = writer
             .load_table(&src_ident)
@@ -2878,6 +2878,7 @@ mod iceberg_stack {
             nova_code(&mut cy, &null_key).await,
             "NOVA_CONSTRAINT_VIOLATION"
         );
+        // NSQL-DML-009: many-to-one matching fails without a new snapshot.
         let duplicate = format!(
             "merge into {dst} d using (select id from {src} union all select id from {src}) s on d.id = s.id when matched then delete"
         );
