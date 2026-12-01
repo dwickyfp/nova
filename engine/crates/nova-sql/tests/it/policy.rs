@@ -181,6 +181,31 @@ fn policies_apply_wherever_the_table_is_read() {
     );
 }
 
+/// NSQL-QRY-017 (policy): PIVOT and UNPIVOT read the source under the
+/// role's row filter and masks, and so do the values `ANY` finds: a value
+/// the role cannot see never becomes a column name.
+#[test]
+fn pivot_and_unpivot_follow_the_role_policy() {
+    let any = "select * from emp pivot (sum(salary) for dept in (any)) order by name";
+    assert_eq!(
+        rows("admin", any),
+        ["ana|300|NULL", "bo|200|NULL", "cy|NULL|100"]
+    );
+    // The row filter leaves only 'eng', and its salaries are masked.
+    assert_eq!(rows("analyst", any), ["ana|NULL", "bo|NULL"]);
+    // Masked names are one value, not the real names.
+    assert_eq!(
+        rows(
+            "auditor",
+            "select * from emp pivot (max(salary) for name in (any)) order by dept"
+        ),
+        ["eng|300", "ops|100"]
+    );
+    let unpivot = "select count(*) from emp unpivot (v for k in (salary))";
+    assert_eq!(rows("admin", unpivot), ["3"]);
+    assert_eq!(rows("analyst", unpivot), ["0"]);
+}
+
 #[test]
 fn the_hook_fails_closed() {
     let err = |role: Option<&str>| execute(role, "select name from emp").unwrap_err();
