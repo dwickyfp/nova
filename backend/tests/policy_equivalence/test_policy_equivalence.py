@@ -126,7 +126,9 @@ def test_nova_policy_decides_as_ranger(tmp_path: Path) -> None:
                 case["role"] in corpus.inherited(held)
                 for held, users in corpus.members.items() if case["user"] in users
             )
-            cases.append({**case, "key": key, "inherits": inherited})
+            text_columns = {c for c, kind in corpus.tables[case["table"]] if kind.family == "text"}
+            cases.append({**case, "key": key, "inherits": inherited,
+                          "text_columns": text_columns})
             # StarRocks' SET ROLE: a role granted to the user directly.
             activation[key] = case["user"] in corpus.members[case["role"]]
 

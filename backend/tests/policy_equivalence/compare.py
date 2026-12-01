@@ -29,7 +29,8 @@ from typing import Any
 #: the values the mask produces differ.
 INTENDED = {
     "MASK_HASH": (
-        "Nova's MASK_HASH is the canonical lower-case hex SHA-256 of the value as text "
+        "On a text column, Nova's MASK_HASH is the canonical lower-case hex SHA-256 of the "
+        "value "
         "(64 characters). StarRocks' Ranger MASK_HASH is the upper-case hex of that hex "
         "text (128 characters). Both hide the value and keep equal values equal."
     ),
@@ -95,11 +96,17 @@ def normalize(sql: str | None) -> str | None:
     return re.sub(r" ?\band\b ?", " and ", text).strip()
 
 
-def ranger_mask(mask: dict[str, Any] | None, column: str) -> str | None:
-    """Ranger's mask as a descriptor; None for the value itself."""
+def ranger_mask(mask: dict[str, Any] | None, column: str, text: bool = True) -> str | None:
+    """Ranger's mask as a descriptor; None for the value itself.
+
+    `MASK_HASH` on a column that is not text reads NULL in StarRocks: the
+    128-digit hash text overflows when it is cast back to the column's type.
+    """
     if not mask:
         return None
     kind = mask["type"]
+    if kind == "MASK_HASH" and not text:
+        return "null"
     if kind in RANGER_MASKS:
         return RANGER_MASKS[kind]
     expr = normalize(mask.get("expr"))
@@ -154,7 +161,8 @@ def classify(case: dict[str, Any], ranger: dict[str, Any], nova: dict[str, Any],
                                      "nova": nova.get("row_filter")}))
     columns = set(ranger["masks"]) | set(nova.get("masks", {}))
     for column in sorted(columns):
-        left_mask = ranger_mask(ranger["masks"].get(column), column)
+        left_mask = ranger_mask(ranger["masks"].get(column), column,
+                                column in case.get("text_columns", (column,)))
         right_mask = nova_mask(nova.get("masks", {}).get(column))
         if left_mask != right_mask:
             found.append((
