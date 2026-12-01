@@ -754,6 +754,37 @@ impl IcebergDdl {
         IcebergDdl { sources }
     }
 
+    async fn bound_task(
+        &self,
+        task: &TableReference,
+        id: &str,
+    ) -> NovaResult<nova_objects::Object> {
+        let (writer, _) = self.writer(task)?;
+        writer
+            .objects
+            .get(&object_name(task))
+            .await?
+            .filter(|o| o.kind == Kind::Task && o.id == id)
+            .ok_or_else(|| {
+                NovaError::new(
+                    ErrorCode::ObjectNotFound,
+                    format!("task {task} does not exist"),
+                )
+            })
+    }
+
+    pub(crate) fn task_catalogs(&self) -> Vec<(String, Arc<ObjectCatalog>)> {
+        self.sources
+            .iter()
+            .filter_map(|(name, source)| {
+                source
+                    .writer
+                    .as_ref()
+                    .map(|w| (name.clone(), w.objects.clone()))
+            })
+            .collect()
+    }
+
     fn database_writer(&self, database: &str) -> NovaResult<&Writer> {
         self.sources
             .get(database)
@@ -2104,6 +2135,7 @@ impl TableDdl for IcebergDdl {
                     Kind::View => RecordKind::View,
                     Kind::Schema => RecordKind::Schema,
                     Kind::Stream => RecordKind::Stream,
+                    Kind::Task => RecordKind::Task,
                 },
                 schema: o.name.schema,
                 name: o.name.name,
@@ -2230,6 +2262,102 @@ impl TableDdl for IcebergDdl {
             }
         }
         Ok(())
+    }
+
+    async fn create_task(
+        &self,
+        task: &TableReference,
+        new: &nova_sql::plan::tasks::NewTask,
+        replace: Option<&str>,
+    ) -> NovaResult<()> {
+        let (writer, ident) = self.writer(task)?;
+        if !writer
+            .catalog
+            .namespace_exists(ident.namespace())
+            .await
+            .map_err(|_| unavailable("read the schema"))?
+        {
+            return Err(not_found(task));
+        }
+        if writer
+            .catalog
+            .table_exists(&ident)
+            .await
+            .map_err(|_| unavailable("check the task name"))?
+        {
+            return Err(NovaError::new(
+                ErrorCode::ObjectExists,
+                format!("{task} already exists"),
+            ));
+        }
+        let object = NewObject {
+            name: object_name(task),
+            kind: NewKind::Task(Box::new(new.clone())),
+            owner_role: Some(new.run_role.clone()),
+            comment: new.comment.clone(),
+            retention_days: None,
+            created_at: None,
+        };
+        let recorded = match replace {
+            Some(id) => {
+                let old = self.bound_task(task, id).await?;
+                writer.objects.replace_task(&old, new).await?
+            }
+            None => writer.objects.create(&object).await?,
+        };
+        writer
+            .grant_on_create(&recorded.id, recorded.owner_role.as_deref())
+            .await;
+        Ok(())
+    }
+
+    async fn task_status(
+        &self,
+        database: &str,
+        task: Option<&TableReference>,
+    ) -> NovaResult<Vec<nova_sql::plan::tasks::TaskStatus>> {
+        match self.sources.get(database).and_then(|s| s.writer.as_ref()) {
+            Some(w) => {
+                w.objects
+                    .task_status(database, task.map(object_name).as_ref())
+                    .await
+            }
+            None => Ok(vec![]),
+        }
+    }
+
+    async fn alter_task(
+        &self,
+        task: &TableReference,
+        id: &str,
+        change: &nova_sql::plan::tasks::TaskChange,
+    ) -> NovaResult<()> {
+        let (writer, _) = self.writer(task)?;
+        writer
+            .objects
+            .alter_task(&self.bound_task(task, id).await?, change)
+            .await
+    }
+
+    async fn drop_task(&self, task: &TableReference, id: &str) -> NovaResult<()> {
+        let (writer, _) = self.writer(task)?;
+        writer
+            .objects
+            .drop_task(&self.bound_task(task, id).await?)
+            .await
+    }
+
+    async fn execute_task(
+        &self,
+        task: &TableReference,
+        id: &str,
+        actor: &str,
+    ) -> NovaResult<String> {
+        let (writer, _) = self.writer(task)?;
+        writer
+            .objects
+            .execute_task(&self.bound_task(task, id).await?, actor)
+            .await
     }
 
     async fn stream(&self, name: &TableReference) -> NovaResult<Option<StreamDefinition>> {

@@ -313,8 +313,16 @@ pub struct RoleConfig {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrivilegeConfig {
+    /// Task grants have their own namespace in the policy.
+    pub kind: Option<PrivilegeKind>,
     pub privilege: String,
     pub on: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PrivilegeKind {
+    Task,
 }
 
 /// Read access to one table, with its policies as SQL expressions over the
@@ -534,17 +542,24 @@ impl GatewayConfig {
                     p.on.split('.')
                         .next()
                         .is_some_and(|d| databases.contains(d));
-                let fits = match p.privilege.as_str() {
-                    "create" => (parts == 1 || parts == 2) && in_database,
-                    "drop" | "ownership" => {
-                        (parts == 2 && in_database) || (parts == 3 && known_table(&p.on))
-                    }
-                    "alter" | "insert" | "delete" => parts == 3 && known_table(&p.on),
-                    _ => {
-                        return Err(format!(
-                            "role {}: privilege {} is not create, alter, drop, ownership, insert or delete",
-                            r.name, p.privilege
-                        ));
+                let fits = if p.kind.is_some() {
+                    matches!(p.privilege.as_str(), "operate" | "monitor" | "ownership")
+                        && parts == 3
+                        && in_database
+                } else {
+                    match p.privilege.as_str() {
+                        "create task" => parts == 2 && in_database,
+                        "create" => (parts == 1 || parts == 2) && in_database,
+                        "drop" | "ownership" => {
+                            (parts == 2 && in_database) || (parts == 3 && known_table(&p.on))
+                        }
+                        "alter" | "insert" | "delete" => parts == 3 && known_table(&p.on),
+                        _ => {
+                            return Err(format!(
+                                "role {}: privilege {} is not create, alter, drop, ownership, insert or delete",
+                                r.name, p.privilege
+                            ));
+                        }
                     }
                 };
                 if !fits || p.on.split('.').any(str::is_empty) {

@@ -147,7 +147,7 @@ Semantics:
   `offset_snapshot_id`, `current_snapshot_id`, `pending_commits` (source
   commits after the offset), `owner_role`, `created_at` and `comment`.
 
-## 5. Task `[v1.x]`
+## 5. Task `[v1; graphs and Python v1.x]`
 
 ```ebnf
 create_task ::= CREATE [ OR REPLACE ] TASK [ IF NOT EXISTS ] object_name
@@ -193,7 +193,17 @@ execute_task_stmt ::= EXECUTE TASK object_name
   `BEGIN`, `COMMIT` and `ROLLBACK` statements are rejected inside it in
   v1.x, so a block keyword is never confused with a transaction start. A
   task that needs an atomic write uses one statement (for example `MERGE`).
-- `EXECUTE TASK` runs the task once now, even when suspended.
+- `EXECUTE TASK` queues one run now, even when suspended, and returns its ID.
+- In the native gateway, `EVERY` uses elapsed time (at least 10 seconds).
+  Five-field `CRON` uses local time in the specified IANA zone or UTC.
+  When clocks move forward, a missing wall time fires at the end of the gap.
+  A repeated wall time fires at its first occurrence. After downtime the
+  gateway records one due occurrence and advances to the next future time.
+- The gateway serves SQL queries and inserts in task bodies. A task with only
+  a stream condition checks every minute. Each check reads as the task
+  owner. A false condition records a skipped run and preserves the cursor.
+  Only a consuming write advances it. A lost run lease records an interruption.
+  A known retryable failure before a write starts can use `RETRIES`.
 
 ## 6. Dynamic table `[v1.x]`
 

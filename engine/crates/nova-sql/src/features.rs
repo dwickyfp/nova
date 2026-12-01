@@ -72,7 +72,7 @@ features! {
     "pipeline.copy_into", V1x, "COPY INTO", None;
     "pipeline.pipe", V1x, "PIPE", None;
     "pipeline.stream", V1, "STREAM", None;
-    "pipeline.task", V1x, "TASK", None;
+    "pipeline.task", V1, "TASK", None;
     "pipeline.dynamic_table", V1x, "DYNAMIC TABLE", None;
     "pipeline.file_format_object", P2, "FILE FORMAT", Some("use FORMAT = (TYPE = ...)");
     // Governance (governance.md)

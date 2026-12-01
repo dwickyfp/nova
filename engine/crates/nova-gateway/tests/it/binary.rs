@@ -2809,6 +2809,173 @@ mod iceberg_stack {
         }
         std::fs::remove_dir_all(&dir).ok();
     }
+    async fn await_run(pg: &tokio_postgres::Client, id: &str) -> (String, Option<String>) {
+        tokio::time::timeout(std::time::Duration::from_secs(45), async {
+            loop {
+                let sql = "SELECT state, error_code FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid";
+                let row = pg.query_one(sql, &[&id]).await.unwrap();
+                let state: String = row.get(0);
+                if state != "pending" && state != "running" {
+                    return (state, row.get(1));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("task did not reach a terminal state")
+    }
+
+    /// All six TASK commands through Flight SQL, including a run submitted by
+    /// a different role and a scheduled run on the gateway's clock.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn task_lifecycle_uses_the_creators_role_and_gateway_runner() {
+        let stack = CatalogStack::load();
+        let db = format!("tasks_{}", uuid::Uuid::now_v7().simple());
+        let read = stack.catalog_config(PLANNER);
+        let write = stack.catalog_config(WRITER);
+        let writer = catalog::connect(&write).await.unwrap();
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let schema = format!("{db}.{WRITE_NS}");
+        let name = format!("{schema}.nightly");
+        let settings = serde_json::json!({
+            "listen":"127.0.0.1:0",
+            "databases":[{"name":db,"iceberg":{"uri":read.uri,"warehouse":read.warehouse,"credential":read.credential,
+                "scope":read.scope,"lake_root":stack.lake_root(),"storage":{"s3.region":"us-east-1","s3.path-style-access":"true"},
+                "ddl_credential":write.credential,"engine_db":stack.engine_db_config()}}],
+            "users":[{"name":"owner","salt":"0a0b","password_sha256":password_hash("0a0b","owner-pw"),"default_role":"builder","roles":["builder"]},
+                {"name":"operator","salt":"0e0f","password_sha256":password_hash("0e0f","operator-pw"),"default_role":"ops","roles":["ops"]}],
+            "roles":[{"name":"builder","grants":[],"privileges":[{"privilege":"create task","on":schema},{"kind":"task","privilege":"ownership","on":name}]},
+                {"name":"ops","grants":[],"privileges":[{"kind":"task","privilege":"operate","on":name}]}]
+        });
+        let dir = dir();
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, settings.to_string()).unwrap();
+        let (child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut owner = FlightSqlServiceClient::new(channel.clone());
+        owner.handshake("owner", "owner-pw").await.unwrap();
+        let mut operator = FlightSqlServiceClient::new(channel);
+        operator.handshake("operator", "operator-pw").await.unwrap();
+        query(&mut owner, &format!("CREATE TASK {name} SCHEDULE = EVERY 10 SECONDS AS BEGIN SELECT CAST(CASE WHEN CURRENT_USER() = 'owner' AND CURRENT_ROLE() = 'builder' THEN '1' ELSE 'wrong identity' END AS INT); SELECT 2; END")).await.unwrap();
+        let listed = query(
+            &mut operator,
+            &format!("SHOW TASKS LIKE 'night%' IN SCHEMA {schema}"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].contains("|SUSPENDED|EVERY 10 SECONDS|"));
+        let run = query(&mut operator, &format!("EXECUTE TASK {name}"))
+            .await
+            .unwrap();
+        let id = run[0].split('|').next_back().unwrap();
+        let (pg, connection) =
+            tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+                .await
+                .unwrap();
+        tokio::spawn(connection);
+        assert_eq!(await_run(&pg, id).await, ("succeeded".into(), None));
+        assert_eq!(
+            nova_code(&mut operator, &format!("ALTER TASK {name} SET RETRIES = 2")).await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        query(
+            &mut owner,
+            &format!(
+                "ALTER TASK {name} SET SCHEDULE = CRON '30 2 * * *' TIMEZONE 'America/New_York'"
+            ),
+        )
+        .await
+        .unwrap();
+        query(&mut operator, &format!("ALTER TASK {name} RESUME"))
+            .await
+            .unwrap();
+        let description = query(&mut owner, &format!("DESCRIBE TASK {name}"))
+            .await
+            .unwrap();
+        assert!(description[0].contains("|STARTED|CRON '30 2 * * *' TIMEZONE 'America/New_York'|"));
+        // Bring this fixture's one occurrence due without waiting for the next calendar day.
+        pg.execute("UPDATE nova_engine.engine_tasks SET next_run_at=clock_timestamp() WHERE task_id=(SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid)", &[&id]).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(45), async {
+            loop {
+                let done: bool = pg.query_one("SELECT EXISTS(SELECT 1 FROM nova_engine.engine_task_runs WHERE task_id=(SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid) AND trigger='schedule' AND state='succeeded')", &[&id]).await.unwrap().get(0);
+                if done {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap();
+        query(&mut operator, &format!("ALTER TASK {name} SUSPEND"))
+            .await
+            .unwrap();
+        query(&mut owner, &format!("CREATE OR REPLACE TASK {name} SCHEDULE = EVERY 1 DAY AS BEGIN SELECT 1; SELECT CAST('bad value' AS INT); SELECT 3; END")).await.unwrap();
+        let run = query(&mut operator, &format!("EXECUTE TASK {name}"))
+            .await
+            .unwrap();
+        let failed = run[0].split('|').next_back().unwrap();
+        assert_eq!(await_run(&pg, failed).await.0, "failed");
+        let position: i32 = pg.query_one("SELECT failed_statement FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid", &[&failed]).await.unwrap().get(0);
+        assert_eq!(position, 1);
+
+        // Restart with the creator's recorded role revoked. The operator can
+        // still submit the occurrence; the runner must reject its execution.
+        drop(child);
+        let mut revoked = settings.clone();
+        revoked["users"][0]["roles"] = serde_json::json!(["ops"]);
+        revoked["users"][0]["default_role"] = serde_json::json!("ops");
+        std::fs::write(&path, revoked.to_string()).unwrap();
+        let (child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut operator = FlightSqlServiceClient::new(channel);
+        operator.handshake("operator", "operator-pw").await.unwrap();
+        let run = query(&mut operator, &format!("EXECUTE TASK {name}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            await_run(&pg, run[0].split('|').next_back().unwrap()).await,
+            ("failed".into(), Some("NOVA_PERMISSION_DENIED".into()))
+        );
+        drop(child);
+
+        std::fs::write(&path, settings.to_string()).unwrap();
+        let (child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut owner = FlightSqlServiceClient::new(channel);
+        owner.handshake("owner", "owner-pw").await.unwrap();
+        query(&mut owner, &format!("DROP TASK {name}"))
+            .await
+            .unwrap();
+        assert!(
+            query(&mut owner, &format!("SHOW TASKS IN SCHEMA {schema}"))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        drop(child);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// An `INSERT` that reads a stream consumes the range it read
     /// (NSQL-STRM-002, NOVA-CDC-001): `SELECT` never moves the offset, a
     /// committed `INSERT` moves it once to the snapshot it read up to, a
@@ -2855,6 +3022,7 @@ mod iceberg_stack {
             format!("lake.{WRITE_NS}.{dst_name}"),
             format!("lake.{WRITE_NS}.{feed_name}"),
         );
+        let task = format!("lake.{WRITE_NS}.{base}_task");
 
         let dir = dir();
         let read = stack.catalog_config(PLANNER);
@@ -2885,6 +3053,8 @@ mod iceberg_stack {
                  "privileges": [{"privilege": "create", "on": format!("lake.{WRITE_NS}")},
                                 {"privilege": "ownership", "on": src},
                                 {"privilege": "ownership", "on": feed},
+                                {"privilege": "create task","on":format!("lake.{WRITE_NS}")},
+                                {"kind":"task","privilege":"ownership","on":task},
                                 {"privilege": "insert", "on": dst},
                                 {"privilege": "delete", "on": dst}]}
             ]
@@ -3022,6 +3192,30 @@ mod iceberg_stack {
         assert_eq!(total, vec!["10".to_owned()]);
         assert!(copied == 10 || copied == 0, "{a:?} {b:?}");
         assert_eq!(query(&mut cy, &events).await, Ok(vec![]));
+
+        let pg = engine_db().await;
+        query(&mut cy,&format!("CREATE TASK {task} WHEN STREAM {feed} HAS DATA SCHEDULE = EVERY 1 MINUTE AS {consume}")).await.unwrap();
+        let submit = format!("EXECUTE TASK {task}");
+        let empty = query(&mut cy, &submit).await.unwrap();
+        let id = empty[0].split('|').next_back().unwrap();
+        assert_eq!(await_run(&pg, id).await, ("skipped".into(), None));
+        let before = offset().await;
+        append(&c, &table, 20..22).await;
+        assert_eq!(before, offset().await);
+        let nonempty = query(&mut cy, &submit).await.unwrap();
+        let id = nonempty[0].split('|').next_back().unwrap();
+        assert_eq!(await_run(&pg, id).await, ("succeeded".into(), None));
+        assert_eq!(offset().await, head(src_ident.clone()).await);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("SELECT id FROM {dst} WHERE id >= 20 ORDER BY id")
+            )
+            .await
+            .unwrap(),
+            ["20", "21"]
+        );
+        query(&mut cy, &format!("DROP TASK {task}")).await.unwrap();
 
         query(&mut cy, &format!("drop stream {feed}"))
             .await

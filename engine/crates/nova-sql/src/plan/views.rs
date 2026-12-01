@@ -564,7 +564,7 @@ impl NovaSession {
 }
 
 /// A full name as an object name, each part quoted as stored.
-fn object_name(t: &TableReference) -> ObjectName {
+pub(super) fn object_name(t: &TableReference) -> ObjectName {
     let parts = [t.catalog(), t.schema(), Some(t.table())];
     ObjectName(
         parts

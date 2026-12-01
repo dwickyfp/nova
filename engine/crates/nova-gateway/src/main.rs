@@ -82,6 +82,9 @@ async fn run() -> Result<(), String> {
         }
         None => Coordinator::without_records(),
     };
+    let _task_workers =
+        nova_gateway::tasks::Runner::new(&built, sessions.clone(), coordinator.clone())
+            .start(built.task_catalogs.clone());
     let mut service = FlightSqlGateway::new(built.auth, built.factory, sessions.clone())
         .with_coordinator(coordinator.clone());
     if !config.assertion_keys.is_empty() {

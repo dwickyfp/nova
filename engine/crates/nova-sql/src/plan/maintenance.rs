@@ -116,7 +116,7 @@ fn invalid(msg: impl Into<String>) -> NovaError {
     NovaError::new(ErrorCode::InvalidProperty, msg)
 }
 
-fn seconds(d: &Duration, what: &str) -> Result<std::time::Duration> {
+pub(crate) fn seconds(d: &Duration, what: &str) -> Result<std::time::Duration> {
     if d.negative {
         return Err(invalid(format!("{what} takes a positive duration")));
     }

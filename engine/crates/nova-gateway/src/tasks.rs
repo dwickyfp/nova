@@ -1,0 +1,259 @@
+//! Runs durable task occurrences through an owner-bound Nova session.
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use datafusion::common::TableReference;
+use futures::TryStreamExt;
+use nova_sql::ast::Statement;
+use nova_sql::error::{CommitOutcome, ErrorCode, NovaError, Result, Retry};
+use nova_sql::plan::policy::PolicyProvider;
+use nova_sql::plan::tasks::render_statement;
+use nova_sql::plan::{NovaSession, Output};
+use tokio::task::{JoinHandle, JoinSet};
+
+use crate::assertion::{Kind, PrincipalStore};
+use crate::coordinator::Coordinator;
+use crate::objects::ObjectCatalog;
+use crate::objects::tasks::{RunOutcome, TaskRun};
+use crate::static_policy::Built;
+use crate::{Principal, SessionFactory, Sessions};
+
+const LEASE_SECONDS: i32 = 30;
+const MAX_IN_FLIGHT: usize = 8;
+
+#[derive(Clone)]
+pub struct Runner {
+    factory: Arc<SessionFactory>,
+    principals: Arc<dyn PrincipalStore>,
+    policy: Arc<dyn PolicyProvider>,
+    sessions: Arc<Sessions>,
+    coordinator: Arc<Coordinator>,
+}
+
+impl Runner {
+    pub fn new(built: &Built, sessions: Arc<Sessions>, coordinator: Arc<Coordinator>) -> Self {
+        Self {
+            factory: built.factory.clone(),
+            principals: built.principals.clone(),
+            policy: built.policy.clone(),
+            sessions,
+            coordinator,
+        }
+    }
+
+    pub fn start(&self, catalogs: Vec<(String, Arc<ObjectCatalog>)>) -> Vec<JoinHandle<()>> {
+        catalogs
+            .into_iter()
+            .map(|(database, store)| {
+                let runner = self.clone();
+                tokio::spawn(async move {
+                    let worker = uuid::Uuid::now_v7().to_string();
+                    let mut active = JoinSet::new();
+                    loop {
+                        while let Some(done) = active.try_join_next() {
+                            if done.is_err() {
+                                log::warn!("task execution stopped before recording its outcome");
+                            }
+                        }
+                        if runner.coordinator.ready().is_ok() {
+                            if let Err(e) = store.schedule_tasks(&database).await {
+                                log::warn!("task schedule: {}", e.code);
+                            }
+                            while active.len() < MAX_IN_FLIGHT {
+                                match store.claim_task(&database, &worker, LEASE_SECONDS).await {
+                                    Ok(Some(run)) => {
+                                        let (runner, store) = (runner.clone(), store.clone());
+                                        active.spawn(async move {
+                                            runner.run(&store, &run).await;
+                                        });
+                                    }
+                                    Ok(None) => break,
+                                    Err(e) => {
+                                        log::warn!("task claim: {}", e.code);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if runner.coordinator.is_fenced() {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                })
+            })
+            .collect()
+    }
+
+    fn check_identity(&self, run: &TaskRun) -> Result<()> {
+        if self.principals.principal(&run.owner).is_some_and(|p| {
+            p.enabled
+                && match (&run.service_purpose, p.kind) {
+                    (None, Kind::User) => true,
+                    (Some(purpose), Kind::Service) => p.purposes.contains(purpose),
+                    _ => false,
+                }
+        }) && self.policy.may_activate(&run.owner, &run.role)?
+        {
+            return Ok(());
+        }
+        Err(NovaError::new(
+            ErrorCode::PermissionDenied,
+            "the task owner or execution role is no longer active",
+        ))
+    }
+
+    async fn run(&self, store: &ObjectCatalog, run: &TaskRun) {
+        let timeout = async {
+            match run.timeout {
+                Some(limit) => tokio::time::sleep(limit).await,
+                None => std::future::pending().await,
+            }
+        };
+        let heartbeat = async {
+            loop {
+                tokio::time::sleep(Duration::from_secs(LEASE_SECONDS as u64 / 3)).await;
+                if self.coordinator.ready().is_err() {
+                    return Some(RunOutcome::Interrupted);
+                }
+                let renewed = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    store.renew_task(run, LEASE_SECONDS),
+                )
+                .await;
+                if !matches!(renewed, Ok(Ok(true))) {
+                    return None;
+                }
+            }
+        };
+        let outcome = tokio::select! {
+            biased;
+            _ = self.coordinator.fenced() => RunOutcome::Interrupted,
+            _ = timeout => RunOutcome::TimedOut,
+            lost = heartbeat => match lost { Some(outcome) => outcome, None => return },
+            done = self.execute(store,run) => done,
+        };
+        if !matches!(store.finish_task(run, outcome).await, Ok(true)) {
+            log::warn!("task completion lost its lease or database connection");
+        }
+    }
+
+    async fn execute(&self, store: &ObjectCatalog, run: &TaskRun) -> RunOutcome {
+        let mut dispatched_write = false;
+        let mut index = None;
+        let work: Result<bool> = async {
+            self.check_identity(run)?;
+            let principal = Principal {
+                user: run.owner.clone(),
+                role: run.role.clone(),
+            };
+            let mut session = (self.factory)(&principal);
+            if let Some(purpose) = &run.service_purpose {
+                session.set_service_purpose(purpose.clone());
+            }
+            let token = self.sessions.open_fixed_role(principal, session);
+            let guard = SessionGuard(&self.sessions, token);
+            let session = self.sessions.find(&guard.1).ok_or_else(|| {
+                NovaError::new(ErrorCode::Internal, "the task session could not be opened")
+            })?;
+            let admission = session.pool.admit().await?;
+            let mut nova = session.nova.lock().await;
+            nova.authorize_task_run(current_name(store, &run.task_id).await?)
+                .await?;
+            let statements = async {
+                let mut disjunction = false;
+                let mut conjunction = true;
+                for (i, id) in run.streams.iter().enumerate() {
+                    let name = current_name(store, id).await?;
+                    let sql = format!("SELECT 1 FROM {} LIMIT 1", name.to_quoted_string());
+                    let ready = discard_rows(&mut nova, &sql).await?;
+                    if i > 0 && run.connectives[i - 1] == "or" {
+                        disjunction |= conjunction;
+                        conjunction = ready;
+                    } else {
+                        conjunction &= ready;
+                    }
+                }
+                if !(disjunction || conjunction) {
+                    return Ok(false);
+                }
+                for (i, sql) in run.body.iter().enumerate() {
+                    index = Some(i as i32);
+                    self.check_identity(run)?;
+                    if !store.renew_task(run, LEASE_SECONDS).await? {
+                        return Err(NovaError::new(
+                            ErrorCode::CatalogConflict,
+                            "the task lease expired",
+                        ));
+                    }
+                    let mut names = HashMap::new();
+                    for (written, id) in &run.bindings {
+                        names.insert(written.clone(), current_name(store, id).await?);
+                    }
+                    let sql = render_statement(sql, &names)?;
+                    let is_write = !matches!(
+                        nova_sql::NovaParser::new().parse_one(&sql)?.statement,
+                        Statement::Query(_)
+                    );
+                    dispatched_write |= is_write;
+                    discard_rows(&mut nova, &sql).await?;
+                }
+                Ok(true)
+            };
+            match session.pool.statement_timeout() {
+                Some(limit) => tokio::time::timeout(limit, statements)
+                    .await
+                    .map_err(|_| admission.timed_out())?,
+                None => statements.await,
+            }
+        }
+        .await;
+        match work {
+            Ok(true) => RunOutcome::Succeeded,
+            Ok(false) => RunOutcome::Skipped,
+            Err(e) => RunOutcome::Failed {
+                code: e.code,
+                statement: index,
+                safe_to_retry: !dispatched_write
+                    && e.commit_outcome == CommitOutcome::None
+                    && e.retry() == Retry::Yes,
+            },
+        }
+    }
+}
+
+struct SessionGuard<'a>(&'a Sessions, String);
+impl Drop for SessionGuard<'_> {
+    fn drop(&mut self) {
+        self.0.close(&self.1);
+    }
+}
+
+async fn current_name(store: &ObjectCatalog, id: &str) -> Result<TableReference> {
+    let object = store
+        .by_id(id)
+        .await?
+        .filter(|o| o.dropped_at.is_none())
+        .ok_or_else(|| {
+            NovaError::new(
+                ErrorCode::ObjectNotFound,
+                "an object bound by the task was dropped",
+            )
+        })?;
+    Ok(TableReference::full(
+        object.name.database,
+        object.name.schema,
+        object.name.name,
+    ))
+}
+
+async fn discard_rows(nova: &mut NovaSession, sql: &str) -> Result<bool> {
+    let mut any = false;
+    if let Output::Rows { mut stream, .. } = nova.execute_stream(sql).await? {
+        while let Some(batch) = stream.try_next().await? {
+            any |= batch.num_rows() != 0;
+        }
+    }
+    Ok(any)
+}

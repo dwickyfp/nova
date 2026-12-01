@@ -38,6 +38,7 @@ pub enum Object {
     Schema(String, String),
     /// A table or a view.
     Table(TableName),
+    Task(TableName),
     /// `ALL TABLES IN SCHEMA` or `FUTURE TABLES IN SCHEMA`: every table of the
     /// schema, whenever it was created, as a Ranger table wildcard is.
     TablesIn(String, String),
@@ -412,13 +413,24 @@ impl Governance {
     pub fn may_ddl(&self, role: &str, privilege: &str, object: &Object) -> bool {
         let (d, s) = match object {
             Object::Schema(d, s) => (d, s),
-            Object::Table((d, s, _)) => (d, s),
+            Object::Table((d, s, _)) | Object::Task((d, s, _)) => (d, s),
             _ => return false,
         };
         let usage = self.has_privilege(role, "USAGE", &Object::Database(d.clone()))
             && self.has_privilege(role, "USAGE", &Object::Schema(d.clone(), s.clone()));
         usage
             && match (privilege, object) {
+                ("CREATE TASK", Object::Schema(..)) => {
+                    self.has_privilege(role, "CREATE TASK", object)
+                        || self.has_privilege(role, OWNERSHIP, object)
+                }
+                ("OPERATE" | "MONITOR", Object::Task(_)) => {
+                    self.has_privilege(role, privilege, object)
+                        || self.has_privilege(role, OWNERSHIP, object)
+                }
+                ("ALTER" | "DROP" | OWNERSHIP, Object::Task(_)) => {
+                    self.has_privilege(role, OWNERSHIP, object)
+                }
                 ("CREATE", Object::Schema(..)) => {
                     self.has_privilege(role, "CREATE TABLE", object)
                         || self.has_privilege(role, OWNERSHIP, object)
@@ -478,6 +490,7 @@ fn object(target: &GrantTarget) -> Result<Object> {
             let (d, s) = full_schema(name)?;
             Ok(Object::Schema(d, s))
         }
+        GrantTarget::Object(ObjectKind::Task, name) => Ok(Object::Task(full_table(name)?)),
         GrantTarget::Object(ObjectKind::Table | ObjectKind::View, name) => {
             Ok(Object::Table(full_table(name)?))
         }

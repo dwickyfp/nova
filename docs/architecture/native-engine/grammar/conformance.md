@@ -220,7 +220,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | ID | Phase | Case |
 |---|---|---|
 | NSQL-TASK-001 | v1.x | A new task is suspended; `RESUME` schedules it |
-| NSQL-TASK-002 | v1.x | `SCHEDULE = EVERY 5 MINUTES` and `CRON ... TIMEZONE` fire at the expected instants, including DST |
+| NSQL-TASK-002 | v1 | `SCHEDULE = EVERY 5 MINUTES` and `CRON ... TIMEZONE` fire at the expected instants, including DST |
 | NSQL-TASK-003 | v1.x | `WHEN STREAM s HAS DATA` skips runs without data |
 | NSQL-TASK-004 | v1.x | `AFTER` builds a graph; a cycle is rejected |
 | NSQL-TASK-005 | v1.x | The task runs as its owner and persisted role; a revoked role stops the run |

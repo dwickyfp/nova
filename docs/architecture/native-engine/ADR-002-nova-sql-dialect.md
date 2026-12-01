@@ -67,7 +67,7 @@ Isi dokumen:
 
 Fase: v1 (gate M0–M3) mencakup statement umum, query, DML, transaksi satu
 tabel, time travel `AT/BEFORE`, tipe tanpa geo, `GRANT/REVOKE` dan maintenance
-(dipindah ke v1 bersama M4-009). v1.x (M5) menambah stream, task, dynamic
+(dipindah ke v1 bersama M4-009). Root SQL task dan stream dilayani di v1. v1.x (M5) menambah task graph, dynamic
 table, pipe, `COPY INTO`, `UNDROP` dan policy. `PIVOT/UNPIVOT` dipindah ke v1
 pada 2026-12-01. Fase 2: `ASOF JOIN`, tag, secure view, `CLONE`,
 `CREATE OR ALTER`.
@@ -1021,7 +1021,7 @@ engine is ADR-001 Q7 and is not assumed here.
 | Phase | Gate | Content |
 |---|---|---|
 | v1 | M0–M3 | Lexical rules and names; common forms for database, schema, table, view, stage, role and user; `SHOW`/`DESCRIBE`/`USE`/session/`EXPLAIN`; full v1 query grammar including `AT/BEFORE` and `SAMPLE`; `INSERT [OVERWRITE]`, `UPDATE ... FROM`, `DELETE ... USING`, `MERGE`; one-table transactions; all types except geo; `GRANT`/`REVOKE`; table maintenance and `SHOW TABLE HEALTH` (moved from v1.x on 2026-12-01); `PIVOT`/`UNPIVOT` (moved from Phase 2 on 2026-12-01). |
-| v1.x | M5 | Stream, task, dynamic table, pipe, `COPY INTO`, `UNDROP`, `CHANGES`, connection and linked database, model, row access and masking policies. |
+| v1.x | M5 | Task graphs, dynamic table, pipe, `COPY INTO`, `UNDROP`, `CHANGES`, connection and linked database, model, row access and masking policies. |
 | Phase 2 | — | `ASOF JOIN`, `CREATE OR ALTER`, `CLONE` (after OBJ-004), `SWAP WITH`, secure view, tags (Q6), semantic view SQL, named file format, `INSERT ALL/FIRST`, `MERGE ... NOT MATCHED BY SOURCE`. |
 | Phase 3 | — | `MATCH_RECOGNIZE`, `GEOMETRY`/`GEOGRAPHY`. |
 

@@ -42,6 +42,7 @@ pub mod queries;
 pub mod sessions;
 pub mod static_policy;
 pub mod status;
+pub mod tasks;
 
 pub use auth::{Authenticator, Principal};
 pub use flight::FlightSqlGateway;
