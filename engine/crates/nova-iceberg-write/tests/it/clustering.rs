@@ -10,7 +10,7 @@
 //! - Sorting by a missing column, or by the order of a table without one,
 //!   is refused before anything is written.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test clustering -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored clustering::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::collections::BTreeMap;

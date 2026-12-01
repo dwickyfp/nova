@@ -14,7 +14,7 @@
 //!   change) fails the commit; the expiry recomputes, keeps the newly
 //!   tagged snapshot and expires the one the tag left.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test expire -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored expire::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::collections::BTreeSet;

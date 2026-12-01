@@ -19,7 +19,7 @@
 //!
 //! Writes go to the test stack (whose Polaris the Java read-back reaches);
 //! the maintenance audit is the catalog stack's PostgreSQL store. Run with
-//! `cargo test -p nova-iceberg-write --test stats -- --ignored` after setting
+//! `cargo test -p nova-iceberg-write --test it -- --ignored stats::` after setting
 //! up `engine/test-stack/` and `engine/catalog-stack/`.
 
 use std::sync::Arc;

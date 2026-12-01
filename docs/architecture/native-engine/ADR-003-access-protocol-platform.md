@@ -97,7 +97,7 @@ the Polaris side.
    (`file_io_for`, `list_prefix`) fail closed on it. Write tasks run as the
    writer principal through the profile their write binding names; the binding
    carries the table name, never a credential. The gate is
-   `nova-iceberg-write/tests/vended.rs` against the catalog stack: a
+   `nova-iceberg-write/tests/it/vended.rs` against the catalog stack: a
    distributed `INSERT ... SELECT` and scan on three executors, a scan of every
    plan and task payload for principal secrets, stack secrets, vended keys and
    credential property names, a cross-table read and a write with an

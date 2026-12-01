@@ -18,7 +18,7 @@
 //!   and the other three commit.
 //! - Every run is in the maintenance audit.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test compaction -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored compaction::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::collections::BTreeMap;

@@ -21,7 +21,7 @@
 //!   rewritten data file and s2's manifest list; every live file stays.
 //! - Every run is in the audit with its outcome.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test orphans -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored orphans::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::collections::BTreeSet;

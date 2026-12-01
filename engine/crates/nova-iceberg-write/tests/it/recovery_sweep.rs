@@ -11,7 +11,7 @@
 //! - A table frozen by a dispatch whose transaction is already terminal is
 //!   unfrozen by the sweep.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test recovery_sweep -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored recovery_sweep::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::sync::Arc;

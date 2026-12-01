@@ -10,7 +10,7 @@
 //!   reader either holds a pin on a snapshot that stays in the table, or is
 //!   refused; a long-held pinned snapshot is still readable after the expiry.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test reader_pins -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored reader_pins::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::collections::BTreeSet;

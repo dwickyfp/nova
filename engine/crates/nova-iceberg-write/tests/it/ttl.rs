@@ -12,7 +12,7 @@
 //!   changes nothing.
 //! - Every run is in the maintenance audit.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test ttl -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored ttl::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::collections::{BTreeMap, HashMap};

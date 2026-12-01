@@ -5,7 +5,7 @@
 //! forcing a 409, orphan cleanup and abort. Every case is read back through
 //! Nova's reader with read-only keys.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test write_append -- --ignored`.
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored write_append::`.
 
 use std::sync::Arc;
 use std::time::Duration;

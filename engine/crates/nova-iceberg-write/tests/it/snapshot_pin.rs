@@ -6,7 +6,7 @@
 //! pinned snapshot's rows; a new binding sees every commit; binding an older
 //! snapshot by id reads that snapshot (time travel by id).
 //!
-//! Run with `cargo test -p nova-iceberg-write --test snapshot_pin -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored snapshot_pin::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::sync::Arc;

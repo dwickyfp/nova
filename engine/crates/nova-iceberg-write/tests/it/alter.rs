@@ -16,7 +16,7 @@
 //!   current columns (an added column as NULL), and a table without a
 //!   snapshot reads empty.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test alter -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored alter::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::sync::Arc;

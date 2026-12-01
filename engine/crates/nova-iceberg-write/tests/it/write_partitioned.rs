@@ -11,7 +11,7 @@
 //!   finds each file in its recorded partition, re-reads every snapshot and
 //!   returns the rows Nova returns.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test write_partitioned -- --ignored`.
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored write_partitioned::`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

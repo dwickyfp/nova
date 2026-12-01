@@ -6,7 +6,7 @@
 //! `area`, and the table is unchanged; a batch that says `area` writes, and
 //! a batch that leaves out the nullable `qty` writes NULLs into it.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test write_columns -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored write_columns::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::collections::HashMap;

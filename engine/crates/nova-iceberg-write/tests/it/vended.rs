@@ -15,7 +15,7 @@
 //!   files and cannot write its own;
 //! - credentials are cached per table until shortly before they expire.
 //!
-//! Run with `cargo test -p nova-iceberg-write --test vended -- --ignored`
+//! Run with `cargo test -p nova-iceberg-write --test it -- --ignored vended::`
 //! after setting up `engine/catalog-stack/`.
 
 use std::collections::BTreeSet;
