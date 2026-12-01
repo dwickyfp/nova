@@ -893,10 +893,7 @@ fn nsql_val_003_time_travel_is_held() {
     ] {
         ok(sql);
     }
-    rejects(
-        "select * from t at (query => 'q')",
-        ErrorCode::FeatureUnsupported,
-    );
+    ok("select * from t at (query => 'q')");
     for sql in [
         "select * from t before (statement => 'q')",
         "select * from t at (offset => -3600)",

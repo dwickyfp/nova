@@ -34,8 +34,14 @@ use nova_sql::error::ErrorCode;
 use nova_testkit::catalog_stack::CatalogStack;
 use uuid::Uuid;
 
-const UP: &str = include_str!("../../migrations/0018_gateway_queries.sql");
-const DOWN: &str = include_str!("../../migrations/down/0018_gateway_queries.sql");
+const UP: &str = concat!(
+    include_str!("../../migrations/0018_gateway_queries.sql"),
+    include_str!("../../migrations/0021_query_snapshots.sql")
+);
+const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0021_query_snapshots.sql"),
+    include_str!("../../migrations/down/0018_gateway_queries.sql")
+);
 
 async fn connect(config: &str) -> tokio_postgres::Client {
     let (client, connection) = tokio_postgres::connect(config, tokio_postgres::NoTls)

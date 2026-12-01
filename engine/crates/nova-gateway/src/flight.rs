@@ -167,7 +167,7 @@ async fn in_pool<T>(
         session.pool.admit().await
     }
     .map_err(tagged)?;
-    let open = coordinator
+    let mut open = coordinator
         .begin(&Begin {
             query_id: statement.id,
             session_id: &session.id,
@@ -182,7 +182,8 @@ async fn in_pool<T>(
         .pool
         .statement_timeout()
         .map(|t| tokio::time::Instant::now() + t);
-    let out = match deadline {
+    let work = crate::query_history::capture(coordinator, work);
+    let (out, receipts) = match deadline {
         Some(at) => match tokio::time::timeout_at(at, work).await {
             Ok(out) => out,
             Err(_) => {
@@ -192,6 +193,7 @@ async fn in_pool<T>(
         },
         None => work.await,
     };
+    open.receipts = receipts;
     match out {
         Ok(out) => Ok((out, admission, deadline, open)),
         Err(e) => {

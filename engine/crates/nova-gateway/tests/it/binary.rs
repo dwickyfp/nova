@@ -902,6 +902,20 @@ mod iceberg_stack {
         }
     }
 
+    async fn recorded(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> (String, Vec<String>) {
+        let info = c.execute(sql.into(), None).await.unwrap();
+        let id = String::from_utf8(info.app_metadata.to_vec()).unwrap();
+        let ticket = info.endpoint[0].ticket.clone().unwrap();
+        let batches = c
+            .do_get(ticket)
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await
+            .unwrap();
+        (id, rows(&batches))
+    }
+
     /// A `TIMESTAMPTZ` literal for UTC milliseconds.
     fn tz(ms: i64) -> String {
         let t = arrow::temporal_conversions::timestamp_ms_to_datetime(ms).unwrap();
@@ -1847,6 +1861,7 @@ mod iceberg_stack {
         let text = serde_json::json!({
             "listen": "127.0.0.1:0",
             "metrics_listen": "127.0.0.1:0",
+            "coordinator": {"name": name, "db": stack.engine_db_config()},
             "databases": [{"name": "lake", "iceberg": {
                 "uri": read.uri, "warehouse": read.warehouse,
                 "credential": read.credential, "scope": read.scope,
@@ -1930,10 +1945,8 @@ mod iceberg_stack {
             Ok(vec!["25|0|north|north".into()])
         );
         assert_eq!(hits(), 0);
-        assert_eq!(
-            query(&mut alice, totals).await,
-            Ok(vec!["25|0|north|north".into()])
-        );
+        let (cached_read, result) = recorded(&mut alice, totals).await;
+        assert_eq!(result, ["25|0|north|north"]);
         assert_eq!(hits(), 1);
         // The next query binds the latest commit.
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -1982,6 +1995,43 @@ mod iceberg_stack {
             )
             .await,
             first
+        );
+        assert_eq!(
+            query(&mut alice, &at(format!("query => '{cached_read}'"))).await,
+            first
+        );
+        let (read_at_two, result) = recorded(&mut alice, &at(format!("snapshot => {s2}"))).await;
+        assert_eq!(result, ["50|0|north|north"]);
+        assert_eq!(
+            query(
+                &mut alice,
+                &at(format!("query => '{read_at_two}'")).replace(" at (", " before (")
+            )
+            .await,
+            first
+        );
+        assert_eq!(
+            nova_code(&mut bob, &at(format!("query => '{read_at_two}'"))).await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        let mut operator = FlightSqlServiceClient::new(channel.clone());
+        operator.handshake("dee", "dee-pw").await.unwrap();
+        assert_eq!(
+            nova_code(&mut operator, &at(format!("query => '{read_at_two}'"))).await,
+            "NOVA_OBJECT_NOT_FOUND"
+        );
+        assert_eq!(
+            nova_code(
+                &mut operator,
+                &at(format!("query => '{}'", uuid::Uuid::now_v7()))
+            )
+            .await,
+            "NOVA_OBJECT_NOT_FOUND"
+        );
+        let (two_points, _) = recorded(&mut alice, &format!("select count(*) from {t} at (snapshot => {s1}) a cross join {t} at (snapshot => {s2}) b")).await;
+        assert_eq!(
+            nova_code(&mut alice, &at(format!("query => '{two_points}'"))).await,
+            "NOVA_AMBIGUOUS_NAME"
         );
         let history = writer
             .load_table(&::iceberg::TableIdent::from_strs(table.split('.')).unwrap())
@@ -2643,6 +2693,7 @@ mod iceberg_stack {
         let north = |t: &str| serde_json::json!({"table": t, "row_filter": "region = 'north'", "masks": {"qty": "NULL"}});
         let text = serde_json::json!({
             "listen": "127.0.0.1:0",
+            "coordinator": {"name": base, "db": stack.engine_db_config()},
             "databases": [{"name": "lake", "iceberg": {
                 "uri": read.uri, "warehouse": read.warehouse,
                 "credential": read.credential, "scope": read.scope,
@@ -2698,14 +2749,12 @@ mod iceberg_stack {
         let all = format!("select id, region, qty from {dst} order by id");
 
         // DML-001: VALUES and SELECT each commit one snapshot.
-        assert_eq!(
-            query(
-                &mut cy,
-                &format!("insert into {dst} values (1, 'north', 5), (2, 'south', null)")
-            )
-            .await,
-            Ok(vec!["2".into()])
-        );
+        let (first_write, result) = recorded(
+            &mut cy,
+            &format!("insert into {dst} values (1, 'north', 5), (2, 'south', null)"),
+        )
+        .await;
+        assert_eq!(result, ["2"]);
         assert_eq!(snapshots().await, 1);
         assert_eq!(
             query(&mut cy, &all).await,
@@ -2722,6 +2771,31 @@ mod iceberg_stack {
             Ok(vec!["3".into()])
         );
         assert_eq!(snapshots().await, 2);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id from {dst} at (query => '{first_write}') order by id")
+            )
+            .await
+            .unwrap(),
+            ["1", "2"]
+        );
+        assert_eq!(
+            nova_code(
+                &mut cy,
+                &format!("select id from {src} at (query => '{first_write}')")
+            )
+            .await,
+            "NOVA_SNAPSHOT_EXPIRED"
+        );
+        assert_eq!(
+            nova_code(
+                &mut cy,
+                &format!("select id from {dst} before (query => '{first_write}')")
+            )
+            .await,
+            "NOVA_SNAPSHOT_EXPIRED"
+        );
         assert_eq!(
             query(
                 &mut cy,

@@ -12,7 +12,7 @@
 //! - `AT` reads the snapshot current at the point, `BEFORE` the one before.
 //! - The provider resolves the snapshot. A point it no longer holds is
 //!   `NOVA_SNAPSHOT_EXPIRED`; it never substitutes a newer snapshot.
-//! - `QUERY => id` needs a query log and is not served yet.
+//! - `QUERY => id` uses the snapshot recorded for the table by that query.
 
 use std::fmt::Debug;
 use std::ops::ControlFlow;
@@ -46,10 +46,46 @@ pub enum TravelPoint {
     Instant(i64),
 }
 
+impl super::NovaSession {
+    pub(super) fn pin_read_inputs(&self, plan: LogicalPlan) -> Result<LogicalPlan> {
+        let Some(history) = &self.time_travel else {
+            return Ok(plan);
+        };
+        let (db, schema) = self.current();
+        history.pin_reads(
+            plan,
+            (&db, &schema),
+            self.ctx.state().config().target_partitions(),
+        )
+    }
+}
+
 /// Reads tables at a point in their history. Implemented by the engine that
 /// owns the table format; errors fail the statement.
 #[async_trait]
 pub trait TimeTravel: Send + Sync + Debug {
+    /// Pin the Iceberg inputs used by a recorded statement, before result-cache lookup or execution.
+    fn pin_reads(
+        &self,
+        plan: LogicalPlan,
+        _current: (&str, &str),
+        _partitions: usize,
+    ) -> Result<LogicalPlan> {
+        Ok(plan)
+    }
+
+    /// Read the snapshot recorded by a visible query, under the current table grant.
+    async fn at_query(
+        &self,
+        _table: &TableReference,
+        _provider: Arc<dyn TableProvider>,
+        _query_id: &str,
+        _whose: super::queries::Whose<'_>,
+        _before: bool,
+    ) -> Result<Arc<dyn TableProvider>> {
+        Err(super::queries::unsupported("query-ID time travel"))
+    }
+
     /// `table` (its full name, as `provider` is registered under it) as of
     /// `point`: the snapshot current at it, or with `before` the one
     /// before. A point the table no longer holds is
@@ -73,7 +109,7 @@ pub(crate) fn point_of(version: &TableVersion) -> Result<(bool, Point)> {
         )
         .with_hint(
             "use AT or BEFORE with SNAPSHOT => n, TIMESTAMP => TIMESTAMPTZ '...', \
-             or OFFSET => -1 HOUR",
+             OFFSET => -1 HOUR or QUERY => 'id'",
         )
     };
     let TableVersion::Function(Expr::Function(f)) = version else {
@@ -115,13 +151,10 @@ pub(crate) fn point_of(version: &TableVersion) -> Result<(bool, Point)> {
                     .with_hint("write it like OFFSET => -1 HOUR"),
             );
         }
-        ("QUERY", Expr::Value(v)) if matches!(v.value, Value::SingleQuotedString(_)) => {
-            return Err(NovaError::new(
-                ErrorCode::FeatureUnsupported,
-                "time travel to a query ID is not served yet",
-            )
-            .with_hint("use SNAPSHOT, TIMESTAMP or OFFSET"));
-        }
+        ("QUERY", Expr::Value(v)) => match &v.value {
+            Value::SingleQuotedString(id) => Point::Query(id.clone()),
+            _ => return Err(refused()),
+        },
         _ => return Err(refused()),
     };
     Ok((before, point))

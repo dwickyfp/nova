@@ -39,6 +39,7 @@ pub mod pg_tls;
 pub mod policy_store;
 pub mod pools;
 pub mod queries;
+mod query_history;
 pub mod schema_version;
 pub mod sessions;
 pub mod static_policy;
@@ -57,6 +58,7 @@ pub const MIGRATIONS: &[&str] = &[
     "nova-gateway/0018_gateway_queries.sql",
     "nova-gateway/0019_tasks.sql",
     "nova-gateway/0020_task_graphs.sql",
+    "nova-gateway/0021_query_snapshots.sql",
 ];
 
 pub use auth::{Authenticator, Principal};

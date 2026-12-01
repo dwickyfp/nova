@@ -585,6 +585,13 @@ pub(crate) fn pin_for_result(
     provider: Arc<dyn TableProvider>,
     partitions: usize,
 ) -> Option<Arc<dyn TableProvider>> {
+    pinned_provider(provider, partitions).map(|p| p as Arc<dyn TableProvider>)
+}
+
+pub(crate) fn pinned_provider(
+    provider: Arc<dyn TableProvider>,
+    partitions: usize,
+) -> Option<Arc<NovaIcebergTableProvider>> {
     let pinned = if let Some(t) = provider.downcast_ref::<IcebergTable>() {
         &t.probe
     } else {
@@ -661,6 +668,36 @@ pub struct IcebergHistory;
 
 #[async_trait]
 impl TimeTravel for IcebergHistory {
+    fn pin_reads(
+        &self,
+        plan: datafusion::logical_expr::LogicalPlan,
+        current: (&str, &str),
+        partitions: usize,
+    ) -> NovaResult<datafusion::logical_expr::LogicalPlan> {
+        crate::query_history::pin_reads(plan, current, partitions)
+    }
+
+    async fn at_query(
+        &self,
+        table: &TableReference,
+        provider: Arc<dyn TableProvider>,
+        id: &str,
+        whose: nova_sql::plan::queries::Whose<'_>,
+        before: bool,
+    ) -> NovaResult<Arc<dyn TableProvider>> {
+        let snapshot = crate::query_history::lookup(table, id, whose).await?;
+        let iceberg = provider
+            .downcast_ref::<IcebergTable>()
+            .ok_or_else(expired)?;
+        iceberg
+            .at(
+                TravelPoint::Snapshot(snapshot.id),
+                before,
+                Some(&snapshot.proof),
+            )
+            .await
+    }
+
     async fn at(
         &self,
         table: &TableReference,
@@ -675,7 +712,7 @@ impl TimeTravel for IcebergHistory {
                 format!("table {table} has no history to travel in"),
             ));
         };
-        iceberg.at(point, before).await
+        iceberg.at(point, before, None).await
     }
 }
 
@@ -724,7 +761,12 @@ fn snapshot_at(
 
 impl IcebergTable {
     /// The table as of `point`, pinned to that snapshot.
-    async fn at(&self, point: TravelPoint, before: bool) -> NovaResult<Arc<dyn TableProvider>> {
+    async fn at(
+        &self,
+        point: TravelPoint,
+        before: bool,
+        proof: Option<&crate::query_history::Proof>,
+    ) -> NovaResult<Arc<dyn TableProvider>> {
         let ident = TableIdent::from_strs(self.ident.split('.'))
             .map_err(|_| NovaError::new(ErrorCode::ObjectNotFound, "no such table"))?;
         let loaded = self
@@ -739,7 +781,26 @@ impl IcebergTable {
                     "the table's history cannot be read from the catalog",
                 )
             })?;
-        let snapshot = snapshot_at(loaded.metadata(), point, before)?;
+        let md = loaded.metadata();
+        if let Some(proof) = proof {
+            use crate::query_history::Proof;
+            let valid = match (proof, point) {
+                (Proof::Table(uuid), _) => md.uuid().to_string() == *uuid,
+                (Proof::Transaction(txn), TravelPoint::Snapshot(id)) => {
+                    md.snapshot_by_id(id).is_some_and(|s| {
+                        s.summary()
+                            .additional_properties
+                            .get(nova_iceberg_write::producer::TXN_PROPERTY)
+                            == Some(txn)
+                    })
+                }
+                _ => false,
+            };
+            if !valid {
+                return Err(expired());
+            }
+        }
+        let snapshot = snapshot_at(md, point, before)?;
         let location = loaded
             .metadata_location()
             .ok_or_else(|| NovaError::new(ErrorCode::StorageUnavailable, "no table metadata"))?;
@@ -3051,7 +3112,12 @@ fn committed(
 ) -> NovaResult<()> {
     use nova_iceberg_write::intent::TxnState;
     match report.state {
-        TxnState::Done | TxnState::Committed => Ok(()),
+        TxnState::Done | TxnState::Committed => {
+            if let Some(id) = report.snapshot_id {
+                crate::query_history::wrote(table, id, report.txn_id);
+            }
+            Ok(())
+        }
         TxnState::Unknown | TxnState::Committing => Err(NovaError::new(
             ErrorCode::CommitOutcomeUnknown,
             format!("whether the write to {table} committed is not known yet"),

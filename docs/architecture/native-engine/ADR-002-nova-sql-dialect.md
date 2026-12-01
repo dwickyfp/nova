@@ -319,7 +319,10 @@ Rules:
   table no longer holds is `NOVA_SNAPSHOT_EXPIRED`, and no newer snapshot
   is read instead. On Iceberg tables the gateway resolves points from the
   table's snapshots and snapshot log (`BEFORE (SNAPSHOT => n)` reads `n`'s
-  parent). `QUERY => id` waits for the query log.
+  parent). For `QUERY => id`, the gateway looks up the exact snapshot of
+  the table in the caller-visible query record. Read receipts identify the
+  Iceberg table UUID. Write receipts identify the committed transaction.
+  [Query points and retention](grammar/query.md#21-time-travel-and-change-queries).
 - **Discovery** (NSQL-SHOW-001, -002, -003, -005): `information_schema`
   serves `databases`, `schemata`, `tables`, `views` and `columns`, and
   `SHOW DATABASES | SCHEMAS | TABLES | VIEWS | COLUMNS` returns the rows and

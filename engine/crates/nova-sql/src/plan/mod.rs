@@ -539,10 +539,28 @@ impl NovaSession {
                     format!("table {reference} has no history to travel in"),
                 ));
             };
-            let point = self.travel_point_at(&t.point, params, started).await?;
-            let at = time_travel
-                .at(&reference, provider, point, t.before)
-                .await?;
+            let at = if let crate::ast::Point::Query(id) = &t.point {
+                let (user, admin) = self.inspector_caller()?;
+                let whose = if admin {
+                    queries::Whose::Everyone
+                } else {
+                    queries::Whose::User(user)
+                };
+                time_travel
+                    .at_query(
+                        &reference,
+                        provider,
+                        &queries::query_id(id)?,
+                        whose,
+                        t.before,
+                    )
+                    .await?
+            } else {
+                let point = self.travel_point_at(&t.point, params, started).await?;
+                time_travel
+                    .at(&reference, provider, point, t.before)
+                    .await?
+            };
             schema
                 .register_table(format!("t{n}"), at)
                 .map_err(engine_error)?;
@@ -1210,6 +1228,7 @@ impl NovaSession {
                     None
                 };
                 let plan = self.plan_with(stmt, params).await?;
+                let plan = self.pin_read_inputs(plan)?;
                 let candidate = if before.is_some() {
                     self.candidate(&plan, before.as_deref(), &query.to_string())?
                 } else {
