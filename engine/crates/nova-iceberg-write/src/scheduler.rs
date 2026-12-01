@@ -282,9 +282,31 @@ fn invalid(msg: String) -> Error {
 }
 
 fn pg(e: tokio_postgres::Error) -> Error {
+    // A row another scheduler holds past `lock_timeout`, or a statement past
+    // `statement_timeout`: worth another try once the holder lets go.
+    if matches!(
+        e.code(),
+        Some(&SqlState::LOCK_NOT_AVAILABLE) | Some(&SqlState::QUERY_CANCELED)
+    ) {
+        return Error::new(
+            ErrorKind::Unexpected,
+            "maintenance scheduler: another scheduler holds the queue; try again",
+        )
+        .with_retryable(true);
+    }
     // Database errors name the statement and constraint, never the password.
     Error::new(ErrorKind::Unexpected, format!("maintenance scheduler: {e}"))
 }
+
+/// Limits on the scheduler's database session. A claim holds its pool's row
+/// `FOR UPDATE` across several round trips, so a process that stalls inside
+/// one would block every other scheduler on that pool: the server ends a
+/// transaction left idle for `idle_in_transaction_session_timeout` (and with
+/// it the stalled session), and a waiter gives up after `lock_timeout`
+/// instead of queueing behind it.
+pub const SESSION_LIMITS: &str = "SET lock_timeout = '5s'; \
+     SET statement_timeout = '60s'; \
+     SET idle_in_transaction_session_timeout = '30s'";
 
 fn fenced(lease: &JobLease) -> Error {
     invalid(format!(
@@ -347,6 +369,7 @@ impl MaintenanceScheduler {
                 log::warn!("maintenance scheduler connection closed: {e}");
             }
         });
+        client.batch_execute(SESSION_LIMITS).await.map_err(pg)?;
         Ok(Self {
             client: Mutex::new(client),
             schema: "nova_engine".into(),
@@ -371,21 +394,35 @@ impl MaintenanceScheduler {
 
     /// Creates or changes a pool's quota: how many of its jobs may hold a
     /// lease at once (0 pauses the pool).
+    ///
+    /// A quota that already has this value is left alone without taking its
+    /// row lock, so a process restarting with the same quota never waits on
+    /// a claim in progress. A change waits at most the session's
+    /// `lock_timeout` ([`SESSION_LIMITS`]) and then fails as retryable.
     pub async fn set_pool(&self, pool: &str, max_running: i32) -> Result<()> {
         let s = &self.schema;
-        self.client
-            .lock()
-            .await
-            .execute(
-                &format!(
-                    "INSERT INTO {s}.maintenance_pools (pool, max_running) VALUES ($1, $2) \
-                     ON CONFLICT (pool) DO UPDATE SET max_running = EXCLUDED.max_running, \
-                       updated_at = now()"
-                ),
-                &[&pool, &max_running],
+        let c = self.client.lock().await;
+        let current: Option<i32> = c
+            .query_opt(
+                &format!("SELECT max_running FROM {s}.maintenance_pools WHERE pool = $1"),
+                &[&pool],
             )
             .await
-            .map_err(pg)?;
+            .map_err(pg)?
+            .map(|r| r.get(0));
+        if current == Some(max_running) {
+            return Ok(());
+        }
+        c.execute(
+            &format!(
+                "INSERT INTO {s}.maintenance_pools (pool, max_running) VALUES ($1, $2) \
+                     ON CONFLICT (pool) DO UPDATE SET max_running = EXCLUDED.max_running, \
+                       updated_at = now()"
+            ),
+            &[&pool, &max_running],
+        )
+        .await
+        .map_err(pg)?;
         Ok(())
     }
 
