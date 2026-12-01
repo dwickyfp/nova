@@ -232,6 +232,21 @@ pub fn conflict() -> NovaError {
 }
 
 impl NovaSession {
+    pub(super) fn admit_transaction_read(&self) -> Result<()> {
+        if self
+            .transaction
+            .as_ref()
+            .is_some_and(|txn| txn.state.cannot_continue())
+        {
+            return Err(NovaError::new(
+                ErrorCode::TransactionAborted,
+                "the transaction is aborted; only ROLLBACK is accepted",
+            )
+            .with_hint("ROLLBACK, then run the transaction again"));
+        }
+        Ok(())
+    }
+
     /// Abort the open transaction if statement submission or execution is interrupted.
     pub fn active_statement(&self) -> Option<ActiveStatement> {
         self.transaction.as_ref().map(ActiveStatement::new)

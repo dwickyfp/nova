@@ -423,6 +423,7 @@ impl NovaSession {
         stmt: &ParsedStatement,
         params: &Parameters,
     ) -> Result<(LogicalPlan, Option<result_cache::Access>)> {
+        self.admit_transaction_read()?;
         let plan = self.plan_ungoverned(stmt, params).await?;
         self.guard_materialized_plan(plan)
     }
@@ -1013,9 +1014,7 @@ impl NovaSession {
     /// aborted transaction only `ROLLBACK` runs, and `COMMIT` rolls back
     /// and says so; any failure inside a transaction aborts it.
     async fn run_in_transaction(&mut self, sql: &str, params: &Parameters) -> Result<Output> {
-        if let Some(txn) = &self.transaction
-            && txn.state.cannot_continue()
-        {
+        if let Err(aborted) = self.admit_transaction_read() {
             let stmt = NovaParser::new().parse_one(sql)?;
             return match stmt.statement {
                 Statement::Rollback => {
@@ -1030,11 +1029,7 @@ impl NovaSession {
                     )
                     .with_hint("run the transaction again"))
                 }
-                _ => Err(NovaError::new(
-                    ErrorCode::TransactionAborted,
-                    "the transaction is aborted; only ROLLBACK is accepted",
-                )
-                .with_hint("ROLLBACK, then run the transaction again")),
+                _ => Err(aborted),
             };
         }
         let Some(mut active) = self.active_statement() else {

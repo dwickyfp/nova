@@ -32,6 +32,18 @@ async fn sql_error(client: &mut FlightSqlServiceClient<Channel>, sql: &str) -> S
         .to_owned()
 }
 
+async fn assert_prepare_aborted(client: &mut FlightSqlServiceClient<Channel>, query: &str) {
+    let Err(arrow_flight::error::FlightError::Tonic(status)) =
+        client.prepare(query.to_owned(), None).await
+    else {
+        panic!("preparing a query in an aborted transaction must fail");
+    };
+    assert_eq!(
+        status.metadata().get("nova-code").unwrap(),
+        "NOVA_TRANSACTION_ABORTED"
+    );
+}
+
 /// NSQL-TXN-001, NSQL-TXN-002, NSQL-TXN-005, NSQL-TXN-006, NSQL-TXN-007, NSQL-TXN-008 and NSQL-TXN-010.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs the catalog stack (engine/catalog-stack)"]
@@ -328,12 +340,28 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
         code(bad.execute_update().await.unwrap_err()),
         Code::InvalidArgument
     );
+    assert_prepare_aborted(&mut resumed, &pivot).await;
     assert_eq!(
         sql_error(&mut resumed, "COMMIT").await,
         "NOVA_TRANSACTION_ABORTED"
     );
     assert_eq!(snapshot().await, settled);
     bad.close().await.unwrap();
+    query(&mut resumed, "BEGIN").await.unwrap();
+    query(&mut resumed, &insert(9)).await.unwrap();
+    let unread = resumed.execute(read.clone(), None).await.unwrap();
+    assert_prepare_aborted(&mut resumed, &pivot).await;
+    query(&mut resumed, "ROLLBACK").await.unwrap();
+    assert_eq!(
+        code(
+            resumed
+                .do_get(unread.endpoint[0].ticket.clone().unwrap())
+                .await
+                .unwrap_err()
+        ),
+        Code::NotFound
+    );
+    assert_eq!(query(&mut resumed, &pivot).await.unwrap(), ["1|1|1|1|1"]);
 
     query(&mut resumed, "BEGIN").await.unwrap();
     query(&mut resumed, &insert(9)).await.unwrap();
