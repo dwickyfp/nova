@@ -90,7 +90,7 @@ pub fn source_id(name: &ObjectName) -> Option<String> {
 }
 
 /// The names of the CTEs a query defines, anywhere in it.
-fn cte_names(query: &Query) -> HashSet<String> {
+pub(crate) fn cte_names(query: &Query) -> HashSet<String> {
     struct Ctes(HashSet<String>);
     impl Visitor for Ctes {
         type Break = ();
@@ -108,7 +108,7 @@ fn cte_names(query: &Query) -> HashSet<String> {
     c.0
 }
 
-fn is_cte(name: &ObjectName, ctes: &HashSet<String>) -> bool {
+pub(crate) fn is_cte(name: &ObjectName, ctes: &HashSet<String>) -> bool {
     match name.0.as_slice() {
         [ObjectNamePart::Identifier(i)] => ctes.contains(&i.value.to_lowercase()),
         _ => false,
@@ -487,6 +487,9 @@ impl NovaSession {
             let full = self.full_name(&written)?;
             if full.catalog() != reference.catalog() {
                 return Err(unsupported("a view of another database"));
+            }
+            if hook.stream(&full).await?.is_some() {
+                return Err(unsupported("a view of a stream"));
             }
             sources.push((written, full));
         }

@@ -297,11 +297,25 @@ async fn expiry_keeps_refs_pins_and_consumers() {
 
     // A lost response: reconciled by reading the table, not resent.
     let s8 = append(&c, &table, 700..800).await;
-    maintenance.script([Some(Fault::LoseResponse)]);
     let keep_one = ExpireOptions {
         retain_last: Some(1),
         ..all_old()
     };
+    // A stream offset keeps every later snapshot of main too: the stream
+    // reads them all. Without the offset s5 and s7 would go here.
+    let r = expire_snapshots(
+        &m,
+        &pins,
+        &table,
+        &ExpireOptions {
+            consumer_snapshots: vec![s[4]],
+            ..keep_one.clone()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(r.expired.is_empty(), "{r:?}");
+    maintenance.script([Some(Fault::LoseResponse)]);
     let r = expire_snapshots(&m, &pins, &table, &keep_one)
         .await
         .unwrap();

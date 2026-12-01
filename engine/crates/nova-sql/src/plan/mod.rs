@@ -32,6 +32,7 @@ pub mod policy;
 mod sample;
 pub mod schemas;
 mod semantics;
+pub mod streams;
 pub mod travel;
 pub mod types;
 mod variant;
@@ -368,6 +369,25 @@ impl NovaSession {
         self.expand_views(&mut query)
             .await
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        let streams = match self.lower_streams(&mut query).await {
+            Ok(s) => s,
+            Err(e) => {
+                streams::clear(&self.ctx);
+                return Err(e.at_if_unset(Some(stmt.position)));
+            }
+        };
+        let planned = self.plan_without_streams(stmt, query, params).await;
+        streams::clear(&self.ctx);
+        self.restore_stream_scans(planned, &streams)
+    }
+
+    /// Plans a query whose views are expanded and streams registered.
+    async fn plan_without_streams(
+        &self,
+        stmt: &ParsedStatement,
+        mut query: Query,
+        params: &Parameters,
+    ) -> Result<LogicalPlan> {
         let infos = discovery::lower(&mut query, &self.current().0)
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         if infos.is_empty() {
@@ -451,36 +471,7 @@ impl NovaSession {
                     format!("table {reference} has no history to travel in"),
                 ));
             };
-            let point = match &t.point {
-                crate::ast::Point::Snapshot(id) => {
-                    travel::TravelPoint::Snapshot(i64::try_from(*id).map_err(|_| {
-                        NovaError::new(ErrorCode::SnapshotExpired, "no such snapshot")
-                    })?)
-                }
-                crate::ast::Point::Offset(d) => {
-                    let unit = match d.unit {
-                        crate::ast::DurationUnit::Second => 1_000,
-                        crate::ast::DurationUnit::Minute => 60_000,
-                        crate::ast::DurationUnit::Hour => 3_600_000,
-                        crate::ast::DurationUnit::Day => 86_400_000,
-                    };
-                    let ms = (d.amount as i64).saturating_mul(unit);
-                    travel::TravelPoint::Instant(if d.negative {
-                        started.saturating_sub(ms)
-                    } else {
-                        started.saturating_add(ms)
-                    })
-                }
-                crate::ast::Point::Timestamp(e) => {
-                    travel::TravelPoint::Instant(Box::pin(self.instant(e, params)).await?)
-                }
-                crate::ast::Point::Query(_) => {
-                    return Err(NovaError::new(
-                        ErrorCode::FeatureUnsupported,
-                        "time travel to a query ID is not served yet",
-                    ));
-                }
-            };
+            let point = self.travel_point_at(&t.point, params, started).await?;
             let at = time_travel
                 .at(&reference, provider, point, t.before)
                 .await?;
@@ -490,6 +481,59 @@ impl NovaSession {
             names.push(reference);
         }
         Ok(names)
+    }
+
+    /// The point in a table's history `point` names, for a statement that
+    /// started now.
+    pub(crate) async fn travel_point(
+        &self,
+        point: &crate::ast::Point,
+        params: &Parameters,
+    ) -> Result<travel::TravelPoint> {
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        self.travel_point_at(point, params, started).await
+    }
+
+    /// The point in a table's history `point` names, for a statement that
+    /// started at `started` (UTC milliseconds).
+    async fn travel_point_at(
+        &self,
+        point: &crate::ast::Point,
+        params: &Parameters,
+        started: i64,
+    ) -> Result<travel::TravelPoint> {
+        Ok(match point {
+            crate::ast::Point::Snapshot(id) => travel::TravelPoint::Snapshot(
+                i64::try_from(*id)
+                    .map_err(|_| NovaError::new(ErrorCode::SnapshotExpired, "no such snapshot"))?,
+            ),
+            crate::ast::Point::Offset(d) => {
+                let unit = match d.unit {
+                    crate::ast::DurationUnit::Second => 1_000,
+                    crate::ast::DurationUnit::Minute => 60_000,
+                    crate::ast::DurationUnit::Hour => 3_600_000,
+                    crate::ast::DurationUnit::Day => 86_400_000,
+                };
+                let ms = (d.amount as i64).saturating_mul(unit);
+                travel::TravelPoint::Instant(if d.negative {
+                    started.saturating_sub(ms)
+                } else {
+                    started.saturating_add(ms)
+                })
+            }
+            crate::ast::Point::Timestamp(e) => {
+                travel::TravelPoint::Instant(Box::pin(self.instant(e, params)).await?)
+            }
+            crate::ast::Point::Query(_) => {
+                return Err(NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    "time travel to a query ID is not served yet",
+                ));
+            }
+        })
     }
 
     /// The instant a `TIMESTAMP` point names, in UTC milliseconds. It must
@@ -815,6 +859,20 @@ impl NovaSession {
                     stream: Box::pin(futures::stream::iter([Ok(batch)])),
                 })
             }
+            Statement::Show(show) if show.kind == ["STREAMS"] => {
+                let batch = self
+                    .show_streams(show)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
+            Statement::Describe(Describe::Object(crate::ast::ObjectKind::Stream, name)) => {
+                let batch = self
+                    .describe_stream(name)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
             Statement::Show(show) if show.kind == ["TABLE", "HEALTH"] => {
                 let batch = self
                     .show_table_health(show)
@@ -854,6 +912,24 @@ impl NovaSession {
                 ) =>
             {
                 self.drop_schema(d)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Create(c) if matches!(c.body, crate::ast::CreateBody::Stream { .. }) => {
+                self.create_stream(c, params)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Drop(d) if d.kind == crate::ast::ObjectKind::Stream => {
+                self.drop_stream(d)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Alter(a) if a.kind == crate::ast::ObjectKind::Stream => {
+                self.alter_stream(a)
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)

@@ -2122,6 +2122,416 @@ mod iceberg_stack {
         }
         std::fs::remove_dir_all(&dir).ok();
     }
+    /// Streams through the gateway (grammar/pipelines.md §4): the engine
+    /// half of NSQL-STRM-001, NSQL-STRM-003, NSQL-STRM-004, NSQL-STRM-005 and
+    /// NSQL-STRM-006. `cy` (builder) owns the source and the streams;
+    /// `alice` (analyst) reads them through the source's row filter and
+    /// mask; `bob` (reader) holds a stream but not its source.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn streams_read_change_events_under_the_source_policy() {
+        use nova_iceberg_write::actions;
+        use nova_iceberg_write::expire::{ExpireOptions, expire_snapshots};
+        use nova_testkit::write_support::{pred, set};
+
+        let stack = CatalogStack::load();
+        let writer = catalog::connect(&stack.catalog_config(WRITER))
+            .await
+            .unwrap();
+        let store = IntentStore::postgres(&stack.engine_db_config())
+            .await
+            .unwrap();
+        let profiles =
+            StorageProfiles::new().with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None));
+        let c = Coordinator {
+            port: Arc::new(
+                RestCommitPort::connect(&stack.catalog_config(WRITER))
+                    .await
+                    .unwrap(),
+            ),
+            store: store.clone(),
+            profiles: profiles.clone(),
+            profile: LAKE_WRITE.into(),
+        };
+        let m = Coordinator {
+            port: Arc::new(
+                RestCommitPort::connect(&stack.catalog_config(MAINTENANCE))
+                    .await
+                    .unwrap(),
+            ),
+            store: store.clone(),
+            profiles,
+            profile: LAKE_WRITE.into(),
+        };
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let name = format!("stream_{}", uuid::Uuid::now_v7().simple());
+        let ident = fresh_table(&writer, &name, FormatVersion::V3).await;
+        let table = format!("{WRITE_NS}.{name}");
+        // Ids 0..8; north are 0 and 4.
+        let s0 = append(&c, &table, 0..8).await;
+
+        let src = format!("lake.{WRITE_NS}.{name}");
+        let back = format!("{src}_back");
+        let (sa, sp, si) = (
+            format!("{src}_all"),
+            format!("{src}_app"),
+            format!("{src}_init"),
+        );
+        let dir = dir();
+        let read = stack.catalog_config(PLANNER);
+        let write = stack.catalog_config(WRITER);
+        let upkeep = stack.catalog_config(MAINTENANCE);
+        let filtered = |t: &str| serde_json::json!({"table": t, "row_filter": "region = 'north'", "masks": {"qty": "NULL"}});
+        let text = serde_json::json!({
+            "listen": "127.0.0.1:0",
+            "databases": [{"name": "lake", "iceberg": {
+                "uri": read.uri, "warehouse": read.warehouse,
+                "credential": read.credential, "scope": read.scope,
+                "lake_root": stack.lake_root(),
+                "storage": {"s3.region": "us-east-1", "s3.path-style-access": "true"},
+                "ddl_credential": write.credential,
+                "maintenance_credential": upkeep.credential,
+                "engine_db": stack.engine_db_config()}}],
+            "users": [
+                {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
+                 "default_role": "analyst", "roles": ["analyst"]},
+                {"name": "bob", "salt": "0c0d", "password_sha256": password_hash("0c0d", "bob-pw"),
+                 "default_role": "reader", "roles": ["reader"]},
+                {"name": "cy", "salt": "0e0f", "password_sha256": password_hash("0e0f", "cy-pw"),
+                 "default_role": "builder", "roles": ["builder"]}
+            ],
+            "roles": [
+                {"name": "analyst", "grants": [filtered(&src), filtered(&back),
+                                               {"table": sa}, {"table": sp}, {"table": si}]},
+                {"name": "reader", "grants": [{"table": sa}]},
+                {"name": "builder", "grants": [{"table": src}, {"table": back}, {"table": sa},
+                                               {"table": sp}, {"table": si}],
+                 "privileges": [{"privilege": "create", "on": format!("lake.{WRITE_NS}")},
+                                {"privilege": "ownership", "on": src},
+                                {"privilege": "ownership", "on": back},
+                                {"privilege": "ownership", "on": sa},
+                                {"privilege": "ownership", "on": sp},
+                                {"privilege": "ownership", "on": si}]}
+            ]
+        });
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, text.to_string()).unwrap();
+        let (mut child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut cy = FlightSqlServiceClient::new(channel.clone());
+        cy.handshake("cy", "cy-pw").await.unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let mut bob = FlightSqlServiceClient::new(channel.clone());
+        bob.handshake("bob", "bob-pw").await.unwrap();
+        let objects = ObjectCatalog::connect(&stack.engine_db_config())
+            .await
+            .unwrap();
+        let object = |n: &str| {
+            let mut parts = n.splitn(3, '.');
+            ObjectName::new(
+                parts.next().unwrap(),
+                parts.next().unwrap(),
+                parts.next().unwrap(),
+            )
+        };
+
+        // CREATE STREAM needs CREATE on the schema, and turns on change
+        // tracking on the source.
+        let create = format!("create stream {sa} on table {src} comment = 'feed'");
+        assert_eq!(nova_code(&mut bob, &create).await, "NOVA_PERMISSION_DENIED");
+        query(&mut cy, &create).await.unwrap();
+        let tracked = writer.load_table(&ident).await.unwrap();
+        assert_eq!(
+            tracked
+                .metadata()
+                .properties()
+                .get("nova.change-tracking")
+                .map(String::as_str),
+            Some("true")
+        );
+        query(
+            &mut cy,
+            &format!("create stream {sp} on table {src} mode = append_only"),
+        )
+        .await
+        .unwrap();
+        query(
+            &mut cy,
+            &format!("create stream {si} on table {src} initial_rows = true"),
+        )
+        .await
+        .unwrap();
+        let rec = objects.get(&object(&sa)).await.unwrap().unwrap();
+        let recorded = objects.stream(&rec.id).await.unwrap().unwrap();
+        let start_at = recorded.offset_snapshot_id;
+        assert!(start_at.is_some_and(|o| o >= s0), "{recorded:?}");
+
+        let events = |s: &str| {
+            format!(
+                "select id, qty, \"nova$action\", \"nova$is_update\" from {s} \
+                 order by \"nova$commit_sequence\", id, \"nova$action\""
+            )
+        };
+        assert_eq!(query(&mut cy, &events(&sa)).await, Ok(vec![]));
+
+        // Three commits: inserts 8..12, delete 4, raise 0's qty by 10.
+        append(&c, &table, 8..12).await;
+        actions::delete(&c, &table, pred(|id, _| id == 4))
+            .await
+            .unwrap();
+        actions::update(&c, &table, pred(|id, _| id == 0), set(None, 10))
+            .await
+            .unwrap();
+
+        // STRM-003: every event, an update as a delete and an insert.
+        let all = [
+            "8|8|INSERT|false",
+            "9|9|INSERT|false",
+            "10|10|INSERT|false",
+            "11|11|INSERT|false",
+            "4|4|DELETE|false",
+            "0|0|DELETE|true",
+            "0|10|INSERT|true",
+        ];
+        assert_eq!(
+            query(&mut cy, &events(&sa)).await,
+            Ok(all.map(String::from).to_vec())
+        );
+        // STRM-001: reading again returns the same events; the offset stays.
+        assert_eq!(
+            query(&mut cy, &events(&sa)).await,
+            Ok(all.map(String::from).to_vec())
+        );
+        assert_eq!(
+            objects
+                .stream(&rec.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .offset_snapshot_id,
+            start_at
+        );
+        // STRM-004: inserts only.
+        assert_eq!(
+            query(&mut cy, &events(&sp)).await,
+            Ok(all[..4].iter().map(|r| r.to_string()).collect())
+        );
+        // STRM-005: the rows of the starting snapshot, then the events.
+        let initial = |cond: &str| format!("select count(*) from {si} where {cond}");
+        for (cond, n) in [
+            ("true", "15"),
+            (
+                "id < 8 and \"nova$action\" = 'INSERT' and not \"nova$is_update\"",
+                "8",
+            ),
+        ] {
+            assert_eq!(
+                query(&mut cy, &initial(cond)).await,
+                Ok(vec![n.into()]),
+                "{cond}"
+            );
+        }
+
+        // The source's filter and mask apply to every event, the before
+        // image of a delete included; a stream grant alone reads nothing.
+        assert_eq!(
+            query(&mut alice, &events(&sa)).await,
+            Ok(vec![
+                "8|NULL|INSERT|false".into(),
+                "4|NULL|DELETE|false".into(),
+                "0|NULL|DELETE|true".into(),
+                "0|NULL|INSERT|true".into(),
+            ])
+        );
+        assert_eq!(
+            nova_code(&mut bob, &events(&sa)).await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        assert_eq!(
+            nova_code(&mut bob, &events(&sp)).await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        assert_eq!(
+            nova_code(
+                &mut cy,
+                &format!("select * from {sa} at (snapshot => {s0})")
+            )
+            .await,
+            "NOVA_FEATURE_UNSUPPORTED"
+        );
+
+        // SHOW STREAMS and DESCRIBE STREAM: state, offset and lag.
+        let like = format!("show streams like '{name}%' in schema lake.{WRITE_NS}");
+        let shown = query(&mut cy, &like).await.unwrap();
+        assert_eq!(shown.len(), 3, "{shown:?}");
+        let row = shown
+            .iter()
+            .find(|r| r.starts_with(&format!("{name}_all|")))
+            .unwrap();
+        let f: Vec<&str> = row.split('|').collect();
+        assert_eq!(
+            (f[1], f[2], f[3], f[4], f[6], f[7], f[11], f[12], f[14]),
+            (
+                "lake",
+                WRITE_NS,
+                src.as_str(),
+                "ALL",
+                "ACTIVE",
+                "false",
+                "3",
+                "builder",
+                "feed"
+            ),
+            "{row}"
+        );
+        assert_eq!(f[9], start_at.unwrap().to_string());
+        assert_eq!(query(&mut bob, &like).await.map(|r| r.len()), Ok(1));
+        assert_eq!(
+            query(&mut cy, &format!("describe stream {sp}"))
+                .await
+                .map(|r| r.len()),
+            Ok(1)
+        );
+
+        // ALTER STREAM sets the comment only; MODE is fixed.
+        assert_eq!(
+            nova_code(&mut bob, &format!("alter stream {sa} set comment = 'x'")).await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        query(
+            &mut cy,
+            &format!("alter stream {sa} set comment = 'orders feed'"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            objects
+                .get(&object(&sa))
+                .await
+                .unwrap()
+                .unwrap()
+                .comment
+                .as_deref(),
+            Some("orders feed")
+        );
+        assert_eq!(
+            nova_code(
+                &mut cy,
+                &format!("alter stream {sa} set mode = append_only")
+            )
+            .await,
+            "NOVA_INVALID_PROPERTY"
+        );
+
+        // STRM-006: history after the offset expires (here without the
+        // streams' protection, as a maintenance run outside Nova would):
+        // reading is NOVA_STREAM_STALE and the offset is never reset.
+        let pins = store.snapshot_pins().unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        expire_snapshots(
+            &m,
+            &pins,
+            &table,
+            &ExpireOptions {
+                older_than_ms: Some(now + 1),
+                retain_last: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(nova_code(&mut cy, &events(&sa)).await, "NOVA_STREAM_STALE");
+        assert_eq!(
+            objects
+                .stream(&rec.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .offset_snapshot_id,
+            start_at
+        );
+        let stale = query(&mut cy, &format!("describe stream {sa}"))
+            .await
+            .unwrap();
+        assert!(stale[0].contains("|STALE|true|"), "{stale:?}");
+        // CREATE OR REPLACE starts it again at the current snapshot.
+        query(
+            &mut cy,
+            &format!("create or replace stream {sp} on table {src} mode = append_only"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(query(&mut cy, &events(&sp)).await, Ok(vec![]));
+
+        // A dropped source leaves the stream unreadable; a new table of the
+        // same name is never read in its place; UNDROP of the same table
+        // binds it again.
+        query(&mut cy, &format!("drop table {src}")).await.unwrap();
+        assert_eq!(nova_code(&mut cy, &events(&sp)).await, "NOVA_STREAM_STALE");
+        let broken = query(&mut cy, &format!("describe stream {sp}"))
+            .await
+            .unwrap();
+        assert!(broken[0].contains("|BROKEN_SOURCE|true|"), "{broken:?}");
+        query(
+            &mut cy,
+            &format!("create table {src} (id BIGINT NOT NULL, region VARCHAR, qty INT)"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(nova_code(&mut cy, &events(&sp)).await, "NOVA_STREAM_STALE");
+        query(&mut cy, &format!("undrop table {src} rename to {back}"))
+            .await
+            .unwrap();
+        append(&c, &format!("{WRITE_NS}.{name}_back"), 20..21).await;
+        assert_eq!(
+            query(&mut cy, &events(&sp)).await,
+            Ok(vec!["20|20|INSERT|false".into()])
+        );
+        let shown = query(&mut cy, &format!("describe stream {sp}"))
+            .await
+            .unwrap();
+        assert!(
+            shown[0].contains(&format!("|{back}|APPEND_ONLY|false|ACTIVE|")),
+            "{shown:?}"
+        );
+
+        // DROP STREAM.
+        assert_eq!(
+            nova_code(&mut bob, &format!("drop stream {sa}")).await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        for s in [&sa, &sp, &si] {
+            query(&mut cy, &format!("drop stream {s}")).await.unwrap();
+        }
+        assert_eq!(
+            nova_code(&mut cy, &events(&sa)).await,
+            "NOVA_OBJECT_NOT_FOUND"
+        );
+        assert_eq!(query(&mut cy, &like).await, Ok(vec![]));
+
+        child.kill().ok();
+        child.wait().ok();
+        let mut logs = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut logs).unwrap();
+        for (key, value) in stack.secrets() {
+            assert!(!logs.contains(&value), "the gateway's output carries {key}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 /// One HTTP/1.1 GET on loopback; returns the status line and the body.
