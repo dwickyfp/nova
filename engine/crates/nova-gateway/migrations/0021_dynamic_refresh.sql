@@ -67,3 +67,12 @@ CREATE TABLE nova_engine.engine_dynamic_refreshes (
 );
 CREATE UNIQUE INDEX engine_dynamic_refresh_open ON nova_engine.engine_dynamic_refreshes(object_id)
     WHERE state IN ('pending','running','reconciling');
+
+-- A downstream occurrence waits for the exact refresh it requested upstream.
+CREATE TABLE nova_engine.engine_dynamic_waits (
+    run_id uuid NOT NULL REFERENCES nova_engine.engine_dynamic_refreshes(run_id) ON DELETE CASCADE,
+    source_object_id uuid NOT NULL REFERENCES nova_engine.engine_dynamic_tables(object_id),
+    source_run_id uuid NOT NULL REFERENCES nova_engine.engine_dynamic_refreshes(run_id),
+    PRIMARY KEY(run_id,source_object_id),
+    CHECK(run_id<>source_run_id)
+);

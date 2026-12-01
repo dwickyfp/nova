@@ -303,6 +303,46 @@ impl IcebergDdl {
         if writer.objects.skip_unchanged(claim, &prepared).await? {
             return Ok(());
         }
+        let previous = writer
+            .objects
+            .previous_inputs(&claim.object_id)
+            .await?
+            .unwrap_or_default();
+        let mut oldest = None;
+        for (name, source) in &expected {
+            let stamp = prepared
+                .sources
+                .get(&source.object_id)
+                .ok_or_else(unverifiable)?;
+            let prior = previous.get(&source.object_id).and_then(|s| s.snapshot_id);
+            if stamp.snapshot_id == prior {
+                continue;
+            }
+            let (_, id) = self.writer(name)?;
+            let input = writer
+                .coordinator
+                .load(&id)
+                .await
+                .map_err(|_| unavailable("read the refresh source watermark"))?;
+            let metadata = input.metadata();
+            if metadata.uuid().to_string() != stamp.table_uuid {
+                return Err(unverifiable());
+            }
+            let mut cursor = stamp.snapshot_id;
+            while let Some(id) = cursor.filter(|id| Some(*id) != prior) {
+                let Some(snapshot) = metadata.snapshot_by_id(id) else {
+                    // Expired ancestry leaves the first observed change as an upper bound.
+                    break;
+                };
+                oldest = Some(oldest.map_or(snapshot.timestamp_ms(), |t: i64| {
+                    t.min(snapshot.timestamp_ms())
+                }));
+                cursor = snapshot.parent_snapshot_id();
+            }
+        }
+        if let Some(ms) = oldest {
+            writer.objects.observe_change(claim, ms).await?;
+        }
         writer
             .objects
             .prepare_refresh_write(claim, &prepared, &base)

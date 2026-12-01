@@ -389,6 +389,15 @@ impl IcebergSource {
                 .map(Some)
                 .map_err(nova);
         }
+        if let Some(w) = &self.writer
+            && w.objects
+                .get(&ObjectName::new(&self.database, namespace, name))
+                .await
+                .map_err(nova)?
+                .is_some_and(|o| o.kind == Kind::DynamicTable)
+        {
+            return Err(nova(crate::dynamic_refresh::unverifiable()));
+        }
         let location = loaded
             .metadata_location()
             .ok_or_else(|| nova(unavailable("give the table's metadata")))?

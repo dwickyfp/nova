@@ -5,6 +5,7 @@ BEGIN
         RAISE EXCEPTION 'dynamic table metadata requires migration 0021';
     END IF;
 END $$;
+DROP TABLE nova_engine.engine_dynamic_waits;
 DROP TABLE nova_engine.engine_dynamic_refreshes;
 DROP TABLE nova_engine.engine_dynamic_sources;
 DROP TABLE nova_engine.engine_dynamic_tables;

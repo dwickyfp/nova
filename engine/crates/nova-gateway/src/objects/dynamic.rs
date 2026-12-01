@@ -90,7 +90,7 @@ impl ObjectCatalog {
         name: Option<&ObjectName>,
     ) -> Result<Vec<nova_sql::plan::dynamic::DynamicStatus>> {
         let sql=format!("SELECT o.object_id::text,o.schema_name,o.object_name,d.lifecycle,d.suspended,d.requested_mode,d.chosen_mode,
-            d.target_lag_seconds,d.visible_snapshot,CASE WHEN d.source_changed_at IS NULL THEN 0 ELSE greatest(0,extract(epoch FROM clock_timestamp()-d.source_changed_at)::bigint) END,
+            d.target_lag_seconds,d.visible_snapshot,CASE WHEN d.source_changed_at IS NULL AND d.visible_snapshot IS NULL THEN NULL WHEN d.source_changed_at IS NULL THEN 0 ELSE greatest(0,extract(epoch FROM clock_timestamp()-d.source_changed_at)::bigint) END,
             d.sla_breach_count,last.state,last.reason FROM {definitions} d JOIN {objects} o ON o.object_id=d.object_id
             LEFT JOIN LATERAL (SELECT state,reason FROM {runs} r WHERE r.object_id=d.object_id ORDER BY created_at DESC,run_id DESC LIMIT 1) last ON true
             WHERE o.database_name=$1 AND o.dropped_at IS NULL AND ($2::text IS NULL OR (o.schema_name=$2 AND o.object_name=$3)) ORDER BY o.schema_name,o.object_name",
@@ -288,8 +288,32 @@ impl ObjectCatalog {
             WHERE o.object_id=r.object_id AND o.database_name=$1 AND r.state='pending' AND (o.dropped_at IS NOT NULL OR o.revision<>r.definition_revision)");
         tx.execute(&sql, &[&database]).await.map_err(pg)?;
         let definitions = self.dynamic_tables();
+        let waits = format!("{}.engine_dynamic_waits", self.schema);
+        let sources = format!("{}.engine_dynamic_sources", self.schema);
+        let unmet=format!("FROM {runs} child JOIN {objects} co ON co.object_id=child.object_id
+            JOIN {sources} dep ON dep.object_id=child.object_id JOIN {definitions} p ON p.object_id=dep.source_id
+            JOIN {objects} po ON po.object_id=p.object_id WHERE co.database_name=$1 AND child.state='pending' AND p.target_lag_seconds IS NULL
+              AND NOT EXISTS(SELECT 1 FROM {waits} w WHERE w.run_id=child.run_id AND w.source_object_id=p.object_id)");
+        let sql=format!("INSERT INTO {runs}(run_id,object_id,definition_revision,reason,owner_principal,run_role,policy_revision,state)
+            SELECT gen_random_uuid(),need.object_id,need.revision,'downstream',need.creator,need.run_role,'awaiting admission','pending'
+            FROM (SELECT DISTINCT p.object_id,po.revision,p.creator,p.run_role {unmet} AND NOT p.suspended AND po.dropped_at IS NULL
+              AND p.target_uuid IS NOT NULL AND p.lifecycle IN ('active','provisioning')) need ORDER BY need.object_id ON CONFLICT DO NOTHING");
+        tx.execute(&sql, &[&database]).await.map_err(pg)?;
+        let sql=format!("INSERT INTO {waits}(run_id,source_object_id,source_run_id) SELECT DISTINCT child.run_id,p.object_id,up.run_id
+            FROM {runs} child JOIN {objects} co ON co.object_id=child.object_id JOIN {sources} dep ON dep.object_id=child.object_id
+            JOIN {definitions} p ON p.object_id=dep.source_id JOIN {runs} up ON up.object_id=p.object_id AND up.state IN ('pending','running','reconciling')
+            WHERE co.database_name=$1 AND child.state='pending' AND p.target_lag_seconds IS NULL ON CONFLICT DO NOTHING");
+        tx.execute(&sql, &[&database]).await.map_err(pg)?;
+        let sql=format!("UPDATE {runs} child SET state='failed',error_code='UPSTREAM_UNAVAILABLE',finished_at=clock_timestamp()
+            FROM {objects} co WHERE co.object_id=child.object_id AND co.database_name=$1 AND child.state='pending' AND (
+                EXISTS(SELECT 1 FROM {waits} w JOIN {runs} up ON up.run_id=w.source_run_id WHERE w.run_id=child.run_id AND up.state IN ('cancelled','failed'))
+                OR EXISTS(SELECT 1 FROM {sources} dep JOIN {definitions} p ON p.object_id=dep.source_id JOIN {objects} po ON po.object_id=p.object_id
+                   WHERE dep.object_id=child.object_id AND p.target_lag_seconds IS NULL AND (p.suspended OR po.dropped_at IS NOT NULL OR p.lifecycle='dropping')))");
+        tx.execute(&sql, &[&database]).await.map_err(pg)?;
         let sql=format!("WITH candidate AS (SELECT r.run_id,o.schema_name,o.object_name,d.service_purpose FROM {runs} r JOIN {objects} o ON o.object_id=r.object_id JOIN {definitions} d ON d.object_id=o.object_id
-            WHERE o.database_name=$1 AND r.state='pending' AND o.dropped_at IS NULL AND o.revision=r.definition_revision
+            WHERE o.database_name=$1 AND r.state='pending' AND o.dropped_at IS NULL AND o.revision=r.definition_revision AND d.lifecycle IN ('provisioning','active')
+            AND NOT EXISTS(SELECT 1 FROM {sources} dep JOIN {definitions} p ON p.object_id=dep.source_id WHERE dep.object_id=r.object_id AND p.target_lag_seconds IS NULL
+              AND NOT EXISTS(SELECT 1 FROM {waits} w JOIN {runs} up ON up.run_id=w.source_run_id WHERE w.run_id=r.run_id AND w.source_object_id=p.object_id AND up.state IN ('succeeded','up_to_date')))
             ORDER BY r.created_at,r.run_id LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
             UPDATE {runs} r SET state='running',fence=fence+1,started_at=clock_timestamp(),
                 lease_until=clock_timestamp()+$2::integer*interval '1 second' FROM candidate c WHERE r.run_id=c.run_id
@@ -349,6 +373,37 @@ impl ObjectCatalog {
              SELECT gen_random_uuid(),object_id,revision,'lag',creator,run_role,'awaiting admission','pending' FROM due ON CONFLICT DO NOTHING",definitions=self.dynamic_tables(),objects=self.objects(),runs=self.refreshes());
         let client = self.client.lock().await;
         client.execute(&sql, &[&database]).await.map_err(pg)
+    }
+
+    pub async fn previous_inputs(
+        &self,
+        object_id: &str,
+    ) -> Result<Option<std::collections::BTreeMap<String, crate::dynamic_refresh::SourceSnapshot>>>
+    {
+        let sql=format!("SELECT r.source_snapshots FROM {runs} r JOIN {definitions} d ON d.object_id=r.object_id AND r.published_snapshot=d.visible_snapshot
+            WHERE r.object_id=$1::text::uuid AND r.state='succeeded' AND r.target_uuid=d.target_uuid",runs=self.refreshes(),definitions=self.dynamic_tables());
+        let client = self.client.lock().await;
+        client
+            .query_opt(&sql, &[&object_id])
+            .await
+            .map_err(pg)?
+            .map(|r| serde_json::from_value(r.get(0)).map_err(|_| unreadable()))
+            .transpose()
+    }
+
+    pub async fn observe_change(&self, claim: &RefreshClaim, source_ms: i64) -> Result<()> {
+        let sql=format!("{held} UPDATE {definitions} d SET source_changed_at=least(d.source_changed_at,to_timestamp($3::bigint / 1000.0))
+            FROM held,{runs} r WHERE r.run_id=held.run_id AND r.lease_until>clock_timestamp() AND d.object_id=r.object_id",held=self.lock_refresh(),runs=self.refreshes(),definitions=self.dynamic_tables());
+        let client = self.client.lock().await;
+        if client
+            .execute(&sql, &[&claim.id, &claim.fence, &source_ms])
+            .await
+            .map_err(pg)?
+            != 1
+        {
+            return Err(conflict());
+        }
+        Ok(())
     }
 
     pub async fn skip_unchanged(
@@ -594,7 +649,8 @@ impl ObjectCatalog {
         }
         let target = row.get::<_, String>("target_uuid");
         let expected = row.get::<_, Option<i64>>("expected_snapshot");
-        let sql=format!("UPDATE {definitions} SET lifecycle='active',visible_snapshot=$2,published_at=clock_timestamp()
+        let sql=format!("UPDATE {definitions} SET lifecycle='active',visible_snapshot=$2,published_at=clock_timestamp(),
+            sla_breach_count=sla_breach_count+CASE WHEN clock_timestamp()-source_changed_at > target_lag_seconds*interval '1 second' THEN 1 ELSE 0 END,source_changed_at=NULL
             WHERE object_id=$1::text::uuid AND target_uuid=$3::text::uuid AND visible_snapshot IS NOT DISTINCT FROM $4");
         if tx
             .execute(&sql, &[&claim.object_id, &snapshot, &target, &expected])

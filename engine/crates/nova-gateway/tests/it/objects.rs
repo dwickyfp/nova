@@ -1442,3 +1442,96 @@ async fn check_refresh_publication(stack: CatalogStack, schema: String) {
     assert_eq!(row.get::<_, i64>(0), 5);
     assert_eq!(row.get::<_, &str>(1), "reconciling");
 }
+
+#[tokio::test]
+#[ignore = "needs the disposable PostgreSQL catalog stack"]
+async fn downstream_refresh_waits_for_its_recorded_parent_occurrence() {
+    with_schema(check_downstream_refresh).await;
+}
+
+async fn check_downstream_refresh(stack: CatalogStack, schema: String) {
+    use nova_gateway::objects::dynamic::Definition;
+
+    let catalog = app(&stack, &schema).await;
+    let admin = owner(&stack).await;
+    let source = catalog.create(&table("events")).await.unwrap();
+    let definition = |name: &str, source: &nova_gateway::objects::Object, lag| {
+        let mut new = table(name);
+        new.kind = NewKind::DynamicTable(Box::new(Definition {
+            creator: "alice".into(),
+            role: "builder".into(),
+            service_purpose: None,
+            query: format!("SELECT id FROM {}", source.name),
+            columns: serde_json::json!([{"name":"id","type":"BIGINT"}]),
+            sources: [(source.name.to_string(), source.id.clone())].into(),
+            lag_seconds: lag,
+            requested_mode: "full".into(),
+            chosen_mode: "full".into(),
+            initialize: "on_schedule".into(),
+        }));
+        new
+    };
+    let parent = catalog
+        .create(&definition("upstream", &source, None))
+        .await
+        .unwrap();
+    let child = catalog
+        .create(&definition("downstream", &parent, Some(60)))
+        .await
+        .unwrap();
+    for object in [&parent, &child] {
+        catalog
+            .attach_dynamic_target(object, &uuid::Uuid::new_v4().to_string())
+            .await
+            .unwrap();
+    }
+    let child_run = catalog
+        .request_refresh(&child, None, "manual", "v1")
+        .await
+        .unwrap();
+    let upstream = catalog.claim_refresh("lake", 30).await.unwrap().unwrap();
+    assert_eq!(upstream.object_id, parent.id);
+    assert!(catalog.claim_refresh("lake", 30).await.unwrap().is_none());
+    let waits = format!(
+        "SELECT source_run_id::text FROM {schema}.engine_dynamic_waits WHERE run_id=$1::text::uuid"
+    );
+    assert_eq!(
+        admin
+            .query_one(&waits, &[&child_run])
+            .await
+            .unwrap()
+            .get::<_, String>(0),
+        upstream.id
+    );
+    assert!(
+        catalog
+            .fail_refresh(&upstream, ErrorCode::PermissionDenied)
+            .await
+            .unwrap()
+    );
+    assert!(catalog.claim_refresh("lake", 30).await.unwrap().is_none());
+    let failure = format!(
+        "SELECT error_code FROM {schema}.engine_dynamic_refreshes WHERE run_id=$1::text::uuid AND state='failed'"
+    );
+    assert_eq!(
+        admin
+            .query_one(&failure, &[&child_run])
+            .await
+            .unwrap()
+            .get::<_, String>(0),
+        "UPSTREAM_UNAVAILABLE"
+    );
+
+    let retry = catalog
+        .request_refresh(&child, None, "manual", "v2")
+        .await
+        .unwrap();
+    let upstream = catalog.claim_refresh("lake", 30).await.unwrap().unwrap();
+    assert_eq!(upstream.object_id, parent.id);
+    let terminal = format!(
+        "UPDATE {schema}.engine_dynamic_refreshes SET state='up_to_date',finished_at=now(),lease_until=NULL WHERE run_id=$1::text::uuid"
+    );
+    admin.execute(&terminal, &[&upstream.id]).await.unwrap();
+    let ready = catalog.claim_refresh("lake", 30).await.unwrap().unwrap();
+    assert_eq!((ready.object_id, ready.id), (child.id, retry));
+}
