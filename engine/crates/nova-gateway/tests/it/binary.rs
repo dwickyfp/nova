@@ -3068,6 +3068,7 @@ mod iceberg_stack {
         }
     }
 
+    /// NSQL-DT-001, NSQL-DT-004, NSQL-DT-006: lag, recorded strategy and manual control.
     async fn dynamic_lifecycle(
         owner: &mut FlightSqlServiceClient<Channel>,
         other: &mut FlightSqlServiceClient<Channel>,
@@ -3110,7 +3111,10 @@ mod iceberg_stack {
             .await
             .unwrap();
         assert_eq!(status.len(), 1);
-        assert!(status[0].contains("full"), "{status:?}");
+        assert_eq!(
+            status[0].split('|').skip(5).take(2).collect::<Vec<_>>(),
+            ["auto", "full"]
+        );
         query(owner, &format!("ALTER DYNAMIC TABLE {target} RESUME"))
             .await
             .unwrap();

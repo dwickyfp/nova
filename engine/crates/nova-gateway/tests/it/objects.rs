@@ -1507,6 +1507,7 @@ async fn check_refresh_publication(stack: CatalogStack, schema: String) {
 #[tokio::test]
 #[ignore = "needs the disposable PostgreSQL catalog stack"]
 async fn downstream_refresh_waits_for_its_recorded_parent_occurrence() {
+    // NSQL-DT-002: only a dependent occurrence requests this unscheduled parent.
     with_schema(check_downstream_refresh).await;
 }
 
