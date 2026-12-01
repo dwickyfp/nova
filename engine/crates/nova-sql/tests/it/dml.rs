@@ -149,7 +149,9 @@ impl TableWrite for Store {
         table: &TableReference,
         overwrite: bool,
         mut rows: SendableRecordBatchStream,
+        consumes: &[nova_sql::plan::streams::ConsumedStream],
     ) -> Result<u64> {
+        assert!(consumes.is_empty());
         assert_eq!(table.to_string(), "nova.public.t");
         let schema = rows.schema();
         let names: Vec<&str> = schema.fields().iter().map(|f| f.name().as_str()).collect();

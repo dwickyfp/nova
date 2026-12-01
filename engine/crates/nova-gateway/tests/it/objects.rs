@@ -1,6 +1,7 @@
 //! The engine object catalog (`objects.rs`, migrations
 //! `0013_object_catalog.sql`, `0014_object_clock.sql`,
-//! `0015_object_schemas.sql` and `0016_streams.sql`) on the catalog stack's
+//! `0015_object_schemas.sql`, `0016_streams.sql` and
+//! `0017_stream_batches.sql`) on the catalog stack's
 //! PostgreSQL 17.
 //!
 //! Each test builds a scratch schema as the schema owner, applies the
@@ -28,6 +29,10 @@
 //!   sharing the name space; the offset moves only as a compare-and-swap;
 //!   expiry sees the offsets of live streams; a dropped or purged source
 //!   leaves the stream unbound, never re-bound to a new table of the name;
+//! - stream batches: one claimed range per stream at a time, claimed all
+//!   or none at the revision it was read; the sink transaction is recorded
+//!   only on a batch still claimed; completing moves each offset once,
+//!   releasing never does;
 //! - the application login cannot change the schema;
 //! - the migration reverses and applies again.
 //!
@@ -39,7 +44,8 @@ use std::sync::Arc;
 
 use futures::FutureExt;
 use nova_gateway::objects::{
-    Change, Kind, NewKind, NewObject, NewStream, ObjectCatalog, ObjectName, StreamMode,
+    BatchClaim, BatchState, Change, Claimed, Kind, NewKind, NewObject, NewStream, ObjectCatalog,
+    ObjectName, StreamMode,
 };
 use nova_sql::error::ErrorCode;
 use nova_testkit::catalog_stack::CatalogStack;
@@ -49,8 +55,10 @@ const UP: &str = concat!(
     include_str!("../../migrations/0014_object_clock.sql"),
     include_str!("../../migrations/0015_object_schemas.sql"),
     include_str!("../../migrations/0016_streams.sql"),
+    include_str!("../../migrations/0017_stream_batches.sql"),
 );
 const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0017_stream_batches.sql"),
     include_str!("../../migrations/down/0016_streams.sql"),
     include_str!("../../migrations/down/0015_object_schemas.sql"),
     include_str!("../../migrations/down/0014_object_clock.sql"),
@@ -72,7 +80,7 @@ fn in_schema(sql: &str, schema: &str) -> String {
 
 /// Runs `body` against a scratch schema holding the migration, as the
 /// application login, and removes the schema whatever happens.
-async fn with_schema<F, Fut>(body: F)
+pub(crate) async fn with_schema<F, Fut>(body: F)
 where
     F: FnOnce(CatalogStack, String) -> Fut,
     Fut: std::future::Future<Output = ()>,
@@ -103,7 +111,7 @@ where
     }
 }
 
-async fn app(stack: &CatalogStack, schema: &str) -> ObjectCatalog {
+pub(crate) async fn app(stack: &CatalogStack, schema: &str) -> ObjectCatalog {
     ObjectCatalog::connect_to(&stack.engine_db_config(), schema)
         .await
         .expect("the engine database refused its application login")
@@ -113,7 +121,7 @@ fn name(n: &str) -> ObjectName {
     ObjectName::new("lake", "sales", n)
 }
 
-fn table(n: &str) -> NewObject {
+pub(crate) fn table(n: &str) -> NewObject {
     NewObject {
         name: name(n),
         kind: NewKind::Table {
@@ -808,7 +816,11 @@ async fn a_reader_never_sees_the_counter_ahead_of_the_rows() {
     .await;
 }
 
-fn stream(n: &str, source: &nova_gateway::objects::Object, offset: Option<i64>) -> NewObject {
+pub(crate) fn stream(
+    n: &str,
+    source: &nova_gateway::objects::Object,
+    offset: Option<i64>,
+) -> NewObject {
     NewObject {
         name: name(n),
         kind: NewKind::Stream(NewStream {
@@ -965,6 +977,159 @@ async fn streams_bind_to_their_source_and_move_only_by_compare_and_swap() {
         assert_eq!(s_now.offset_snapshot_id, Some(12));
         // Expiry still protects its offset: the table UUID stays recorded.
         assert_eq!(c.stream_offsets(&uuid).await.unwrap(), [Some(12)]);
+    })
+    .await;
+}
+
+/// Consuming DML's batches (migration `0017_stream_batches.sql`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn stream_batches_claim_one_range_at_a_time_and_complete_once() {
+    with_schema(|stack, schema| async move {
+        use std::time::Duration;
+        let c = app(&stack, &schema).await;
+        let t = c.create(&table("orders")).await.unwrap();
+        let a = c.create(&stream("feed_a", &t, Some(10))).await.unwrap();
+        let b = c.create(&stream("feed_b", &t, None)).await.unwrap();
+        let sink = uuid::Uuid::new_v4().to_string();
+        let hour = Duration::from_secs(3600);
+        let claim = |id: &str, revision, start, end| BatchClaim {
+            stream_id: id.to_owned(),
+            revision,
+            start,
+            end,
+        };
+        let batches = |claimed| match claimed {
+            Claimed::Batches(b) => b,
+            Claimed::Held(h) => panic!("held by {h:?}"),
+        };
+
+        // Two streams claimed together, returned in the order asked.
+        let both = batches(
+            c.claim_batches(
+                &[
+                    claim(&b.id, 1, None, Some(12)),
+                    claim(&a.id, 1, Some(10), Some(12)),
+                ],
+                &sink,
+                "p1",
+                hour,
+            )
+            .await
+            .unwrap(),
+        );
+        assert_eq!(both.len(), 2);
+        assert_eq!(
+            (
+                both[0].stream_id.as_str(),
+                both[0].start_snapshot_id,
+                both[0].end_snapshot_id
+            ),
+            (b.id.as_str(), None, Some(12))
+        );
+        assert_eq!(both[1].stream_id, a.id);
+        assert!(both.iter().all(|x| x.state == BatchState::Claimed
+            && x.sink_txn_id.is_none()
+            && x.claimed_by == "p1"
+            && !x.lease_expired));
+
+        // A held stream is not claimed again; nothing else is claimed.
+        let c2 = c.create(&stream("feed_c", &t, None)).await.unwrap();
+        match c
+            .claim_batches(
+                &[
+                    claim(&c2.id, 1, None, Some(12)),
+                    claim(&a.id, 1, Some(10), Some(12)),
+                ],
+                &sink,
+                "p2",
+                hour,
+            )
+            .await
+            .unwrap()
+        {
+            Claimed::Held(h) => assert_eq!(h.batch_id, both[1].batch_id),
+            other => panic!("{other:?}"),
+        }
+        let free = batches(
+            c.claim_batches(&[claim(&c2.id, 1, None, Some(12))], &sink, "p2", hour)
+                .await
+                .unwrap(),
+        );
+        c.release_batches(&[free[0].batch_id.clone()], false)
+            .await
+            .unwrap();
+
+        // The sink transaction is recorded once, on claimed batches only.
+        let ids: Vec<String> = both.iter().map(|x| x.batch_id.clone()).collect();
+        assert!(c.record_sink_txn(&ids, "txn-1").await.unwrap());
+        assert!(!c.record_sink_txn(&ids, "txn-2").await.unwrap());
+        assert_eq!(c.batches_of_txn("txn-1").await.unwrap().len(), 2);
+        assert!(c.batches_of_txn("txn-2").await.unwrap().is_empty());
+        // A recorded batch is not released as unrecorded.
+        assert_eq!(c.release_batches(&ids, true).await.unwrap(), 0);
+
+        // Completing moves each offset once and clears INITIAL_ROWS.
+        c.complete_batches(&ids).await.unwrap();
+        c.complete_batches(&ids).await.unwrap();
+        let sa = c.stream(&a.id).await.unwrap().unwrap();
+        let sb = c.stream(&b.id).await.unwrap().unwrap();
+        assert_eq!(
+            (sa.offset_snapshot_id, sa.revision, sa.initial_rows),
+            (Some(12), 2, false)
+        );
+        assert_eq!((sb.offset_snapshot_id, sb.revision), (Some(12), 2));
+        for id in &ids {
+            assert_eq!(
+                c.stream_batch(id).await.unwrap().unwrap().state,
+                BatchState::Done
+            );
+        }
+
+        // A range read at an older revision is not claimed.
+        let e = c
+            .claim_batches(&[claim(&a.id, 1, Some(10), Some(14))], &sink, "p3", hour)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::CatalogConflict, "{e}");
+
+        // Releasing moves nothing; a released batch is not completed.
+        let next = batches(
+            c.claim_batches(
+                &[claim(&a.id, 2, Some(12), Some(14))],
+                &sink,
+                "p3",
+                Duration::ZERO,
+            )
+            .await
+            .unwrap(),
+        );
+        assert!(
+            c.stream_batch(&next[0].batch_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .lease_expired
+        );
+        assert_eq!(
+            c.release_batches(&[next[0].batch_id.clone()], true)
+                .await
+                .unwrap(),
+            1
+        );
+        let e = c
+            .complete_batches(&[next[0].batch_id.clone()])
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Internal, "{e}");
+        let sa = c.stream(&a.id).await.unwrap().unwrap();
+        assert_eq!((sa.offset_snapshot_id, sa.revision), (Some(12), 2));
+        // ... and the stream can be claimed again.
+        batches(
+            c.claim_batches(&[claim(&a.id, 2, Some(12), Some(14))], &sink, "p4", hour)
+                .await
+                .unwrap(),
+        );
     })
     .await;
 }

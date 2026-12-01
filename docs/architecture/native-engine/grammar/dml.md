@@ -43,10 +43,12 @@ What the engine serves today (`nova-sql` with `nova-gateway`):
 - The result is one row, `rows_inserted`; a Flight SQL update returns the
   same count. An `INSERT` into a change-tracked table is a change that its
   streams return.
+- An `INSERT` whose query reads a stream consumes it: the stream's offset
+  moves once the write commits ([pipelines.md §4](pipelines.md)).
 - Not yet: columns with a `write-default` (refused with
-  `NOVA_FEATURE_UNSUPPORTED`), `INSERT` inside an explicit transaction, an
-  `INSERT` that consumes a stream (moves its offset), and `UPDATE`,
-  `DELETE` and `MERGE` statements.
+  `NOVA_FEATURE_UNSUPPORTED`), `INSERT` inside an explicit transaction,
+  `INSERT OVERWRITE` that reads a stream, and `UPDATE`, `DELETE` and
+  `MERGE` statements.
 
 ## 2. UPDATE `[v1]`
 

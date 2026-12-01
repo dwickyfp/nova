@@ -366,6 +366,30 @@ impl NovaSession {
         stmt: &ParsedStatement,
         params: &Parameters,
     ) -> Result<LogicalPlan> {
+        Ok(self.plan_reading(stmt, params).await?.0)
+    }
+
+    /// Plans a validated query like [`Self::plan_with`], and returns the
+    /// range it reads of each stream: the source of a consuming `INSERT`.
+    pub(crate) async fn plan_consuming(
+        &self,
+        stmt: &ParsedStatement,
+        params: &Parameters,
+    ) -> Result<(LogicalPlan, Vec<streams::ConsumedStream>)> {
+        let (plan, read) = self.plan_reading(stmt, params).await?;
+        let (plan, _) = self.govern(plan)?;
+        let plan = self.in_session_zone(plan)?;
+        let plan =
+            params::bind_values(plan, params).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        Ok((plan, read))
+    }
+
+    /// [`Self::plan_ungoverned`], with the range read of each stream.
+    async fn plan_reading(
+        &self,
+        stmt: &ParsedStatement,
+        params: &Parameters,
+    ) -> Result<(LogicalPlan, Vec<streams::ConsumedStream>)> {
         let Statement::Query(query) = &stmt.statement else {
             return Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,
@@ -381,7 +405,7 @@ impl NovaSession {
         self.expand_views(&mut query)
             .await
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
-        let streams = match self.lower_streams(&mut query).await {
+        let (sources, read) = match self.lower_streams(&mut query).await {
             Ok(s) => s,
             Err(e) => {
                 streams::clear(&self.ctx);
@@ -390,7 +414,7 @@ impl NovaSession {
         };
         let planned = self.plan_without_streams(stmt, query, params).await;
         streams::clear(&self.ctx);
-        self.restore_stream_scans(planned, &streams)
+        Ok((self.restore_stream_scans(planned, &sources)?, read))
     }
 
     /// Plans a query whose views are expanded and streams registered.

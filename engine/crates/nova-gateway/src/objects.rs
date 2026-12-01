@@ -1,7 +1,9 @@
 //! The engine object catalog (`nova_engine.engine_objects`, migration
 //! `0013_object_catalog.sql`): the Nova metadata of each table, view, schema
 //! and stream of a catalog database, bound by object ID. A stream's binding
-//! and offset are in `engine_streams` (migration `0016_streams.sql`).
+//! and offset are in `engine_streams` (migration `0016_streams.sql`), and
+//! the ranges consuming statements claim in `engine_stream_batches`
+//! (migration `0017_stream_batches.sql`).
 //!
 //! Every change runs in one SERIALIZABLE transaction and is a
 //! compare-and-swap on the object's `revision`. The same transaction bumps
@@ -178,6 +180,65 @@ pub struct Stream {
     pub advanced_at: SystemTime,
 }
 
+/// Where a consuming statement's claim on a stream range stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatchState {
+    /// Held by a statement; its sink write is not resolved yet.
+    Claimed,
+    /// The write committed (or wrote nothing) and the offset moved.
+    Done,
+    /// The write never committed; the offset did not move.
+    Aborted,
+}
+
+impl BatchState {
+    fn parse(s: &str) -> Result<Self> {
+        match s {
+            "CLAIMED" => Ok(Self::Claimed),
+            "DONE" => Ok(Self::Done),
+            "ABORTED" => Ok(Self::Aborted),
+            _ => Err(unreadable()),
+        }
+    }
+}
+
+/// The range of a stream one consuming statement reads: the changes after
+/// `start` through `end`, read at the stream's `revision`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchClaim {
+    pub stream_id: String,
+    pub revision: i64,
+    pub start: Option<i64>,
+    pub end: Option<i64>,
+}
+
+/// A claimed range of a stream (migration `0017_stream_batches.sql`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamBatch {
+    pub batch_id: String,
+    pub stream_id: String,
+    pub stream_revision: i64,
+    pub start_snapshot_id: Option<i64>,
+    pub end_snapshot_id: Option<i64>,
+    pub sink_table_uuid: String,
+    /// The sink transaction, recorded before its commit.
+    pub sink_txn_id: Option<String>,
+    pub state: BatchState,
+    pub claimed_by: String,
+    /// The claim's lease has run out: its statement is taken to be gone.
+    pub lease_expired: bool,
+}
+
+/// What [`ObjectCatalog::claim_batches`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Claimed {
+    /// One batch per claim, in the order of the claims.
+    Batches(Vec<StreamBatch>),
+    /// Another statement's batch holds one of the streams; nothing was
+    /// claimed.
+    Held(StreamBatch),
+}
+
 /// A new object.
 #[derive(Debug, Clone)]
 pub struct NewObject {
@@ -283,6 +344,34 @@ const STREAM_COLUMNS: &str = "o.object_id::text, o.database_name, o.schema_name,
     o.dropped_at, o.invalid_reason, s.source_id::text, s.source_table_uuid::text, s.mode, \
     s.initial_rows, s.offset_snapshot_id, s.revision, s.advanced_at";
 
+const BATCH_COLUMNS: &str = "batch_id::text, stream_id::text, stream_revision, \
+    start_snapshot_id, end_snapshot_id, sink_table_uuid::text, sink_txn_id, state, claimed_by, \
+    lease_until < now()";
+
+fn read_batch(row: &Row) -> Result<StreamBatch> {
+    let state: String = row.try_get(7).map_err(|_| unreadable())?;
+    Ok(StreamBatch {
+        batch_id: row.try_get(0).map_err(|_| unreadable())?,
+        stream_id: row.try_get(1).map_err(|_| unreadable())?,
+        stream_revision: row.try_get(2).map_err(|_| unreadable())?,
+        start_snapshot_id: row.try_get(3).map_err(|_| unreadable())?,
+        end_snapshot_id: row.try_get(4).map_err(|_| unreadable())?,
+        sink_table_uuid: row.try_get(5).map_err(|_| unreadable())?,
+        sink_txn_id: row.try_get(6).map_err(|_| unreadable())?,
+        state: BatchState::parse(&state)?,
+        claimed_by: row.try_get(8).map_err(|_| unreadable())?,
+        lease_expired: row.try_get(9).map_err(|_| unreadable())?,
+    })
+}
+
+/// A batch that was no longer claimed when its sink transaction was to be
+/// recorded.
+const HELD: &str = "the stream batch is no longer claimed";
+
+fn held() -> NovaError {
+    NovaError::new(ErrorCode::CatalogConflict, HELD)
+}
+
 fn read_stream(row: &Row) -> Result<Stream> {
     let object = read(row)?;
     let get = |i: usize| -> Result<String> { row.try_get(i).map_err(|_| unreadable()) };
@@ -371,6 +460,10 @@ impl ObjectCatalog {
 
     fn streams(&self) -> String {
         format!("{}.engine_streams", self.schema)
+    }
+
+    fn batches(&self) -> String {
+        format!("{}.engine_stream_batches", self.schema)
     }
 
     /// Runs `body` in a SERIALIZABLE transaction, again on a serialization
@@ -776,6 +869,270 @@ impl ObjectCatalog {
             })
         })
         .await
+    }
+
+    /// Claims one batch per claim for a consuming statement, all or none,
+    /// locking the streams in ID order. A stream whose revision moved since
+    /// it was read is `NOVA_CATALOG_CONFLICT`; a stream another statement's
+    /// batch holds is [`Claimed::Held`] with that batch.
+    pub async fn claim_batches(
+        &self,
+        claims: &[BatchClaim],
+        sink_table_uuid: &str,
+        claimed_by: &str,
+        lease: Duration,
+    ) -> Result<Claimed> {
+        let mut order: Vec<usize> = (0..claims.len()).collect();
+        order.sort_by(|a, b| claims[*a].stream_id.cmp(&claims[*b].stream_id));
+        let (objects, streams, batches) = (self.objects(), self.streams(), self.batches());
+        let lease = lease.as_secs_f64();
+        let (claims, sink_table_uuid, claimed_by) = (
+            claims.to_vec(),
+            sink_table_uuid.to_string(),
+            claimed_by.to_string(),
+        );
+        self.serializable(|tx| {
+            let (objects, streams, batches) = (objects.clone(), streams.clone(), batches.clone());
+            let (order, claims) = (order.clone(), claims.clone());
+            let (sink_table_uuid, claimed_by) = (sink_table_uuid.clone(), claimed_by.clone());
+            Box::pin(async move {
+                // Every stream is locked and checked before any batch is
+                // inserted: a held stream returns with nothing claimed.
+                for &i in &order {
+                    let claim = &claims[i];
+                    let current = locked_live(tx, &objects, &claim.stream_id).await?;
+                    if current.kind != Kind::Stream {
+                        return Err(not_found("the stream"));
+                    }
+                    let revision: i64 = tx
+                        .query_one(
+                            &format!(
+                                "SELECT revision FROM {streams} WHERE stream_id = $1::text::uuid"
+                            ),
+                            &[&claim.stream_id],
+                        )
+                        .await
+                        .map_err(pg)?
+                        .try_get(0)
+                        .map_err(|_| unreadable())?;
+                    if revision != claim.revision {
+                        return Err(NovaError::new(
+                            ErrorCode::CatalogConflict,
+                            "the stream was consumed by another statement since it was read",
+                        )
+                        .with_hint("run the statement again"));
+                    }
+                    if let Some(row) = tx
+                        .query_opt(
+                            &format!(
+                                "SELECT {BATCH_COLUMNS} FROM {batches} \
+                                 WHERE stream_id = $1::text::uuid AND state = 'CLAIMED'"
+                            ),
+                            &[&claim.stream_id],
+                        )
+                        .await
+                        .map_err(pg)?
+                    {
+                        return Ok(Claimed::Held(read_batch(&row)?));
+                    }
+                }
+                let mut out: Vec<Option<StreamBatch>> = vec![None; claims.len()];
+                for i in order {
+                    let claim = &claims[i];
+                    let row = tx
+                        .query_one(
+                            &format!(
+                                "INSERT INTO {batches} (batch_id, stream_id, stream_revision, \
+                                   start_snapshot_id, end_snapshot_id, sink_table_uuid, state, \
+                                   claimed_by, lease_until) \
+                                 VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, \
+                                   $6::text::uuid, 'CLAIMED', $7, now() + make_interval(secs => $8)) \
+                                 RETURNING {BATCH_COLUMNS}"
+                            ),
+                            &[
+                                &uuid::Uuid::now_v7().to_string(),
+                                &claim.stream_id,
+                                &claim.revision,
+                                &claim.start,
+                                &claim.end,
+                                &sink_table_uuid,
+                                &claimed_by,
+                                &lease,
+                            ],
+                        )
+                        .await
+                        .map_err(pg)?;
+                    out[i] = Some(read_batch(&row)?);
+                }
+                Ok(Claimed::Batches(out.into_iter().flatten().collect()))
+            })
+        })
+        .await
+    }
+
+    /// Records `txn_id` as the sink transaction of the claimed batches,
+    /// before the sink commit. False, recording nothing, when one of them is
+    /// no longer claimed without a transaction (a later statement released
+    /// it after its lease ran out): the sink must then not commit.
+    pub async fn record_sink_txn(&self, batch_ids: &[String], txn_id: &str) -> Result<bool> {
+        let batches = self.batches();
+        let n = batch_ids.len();
+        let (batch_ids, txn_id) = (batch_ids.to_vec(), txn_id.to_string());
+        self.serializable(|tx| {
+            let batches = batches.clone();
+            let (batch_ids, txn_id) = (batch_ids.clone(), txn_id.clone());
+            Box::pin(async move {
+                let changed = tx
+                    .execute(
+                        &format!(
+                            "UPDATE {batches} SET sink_txn_id = $2, updated_at = now() \
+                             WHERE batch_id = ANY($1::text[]::uuid[]) AND state = 'CLAIMED' \
+                               AND sink_txn_id IS NULL"
+                        ),
+                        &[&batch_ids, &txn_id],
+                    )
+                    .await
+                    .map_err(pg)?;
+                if changed as usize != n {
+                    // Dropping the transaction would keep the rows it did
+                    // change; fail it so nothing is recorded.
+                    return Err(held());
+                }
+                Ok(())
+            })
+        })
+        .await
+        .map(|()| true)
+        .or_else(|e| if e.message == HELD { Ok(false) } else { Err(e) })
+    }
+
+    /// Completes the batches after their sink write committed, or wrote
+    /// nothing: each stream's offset moves to its batch's end (and its
+    /// revision on) and the batch is DONE, in one transaction. A batch that
+    /// is already DONE is left as it is; an ABORTED one is
+    /// `NOVA_INTERNAL_ERROR`, since its write was taken not to have
+    /// committed.
+    pub async fn complete_batches(&self, batch_ids: &[String]) -> Result<()> {
+        let (streams, batches) = (self.streams(), self.batches());
+        let batch_ids = batch_ids.to_vec();
+        self.serializable(|tx| {
+            let (streams, batches) = (streams.clone(), batches.clone());
+            let batch_ids = batch_ids.clone();
+            Box::pin(async move {
+                let rows = tx
+                    .query(
+                        &format!(
+                            "SELECT {BATCH_COLUMNS} FROM {batches} \
+                             WHERE batch_id = ANY($1::text[]::uuid[]) ORDER BY stream_id FOR UPDATE"
+                        ),
+                        &[&batch_ids],
+                    )
+                    .await
+                    .map_err(pg)?;
+                for row in &rows {
+                    let b = read_batch(row)?;
+                    match b.state {
+                        BatchState::Done => continue,
+                        BatchState::Aborted => {
+                            return Err(NovaError::new(
+                                ErrorCode::Internal,
+                                "a stream batch that was released has a committed write",
+                            ));
+                        }
+                        BatchState::Claimed => {}
+                    }
+                    let moved = tx
+                        .execute(
+                            &format!(
+                                "UPDATE {streams} SET offset_snapshot_id = $3, initial_rows = false, \
+                                   revision = revision + 1, advanced_at = now() \
+                                 WHERE stream_id = $1::text::uuid AND revision = $2"
+                            ),
+                            &[&b.stream_id, &b.stream_revision, &b.end_snapshot_id],
+                        )
+                        .await
+                        .map_err(pg)?;
+                    if moved != 1 {
+                        // Only a batch moves the offset, and the claim held
+                        // the stream: its revision cannot have moved.
+                        log::warn!(
+                            "stream {} changed while batch {} held it; offset left as is",
+                            b.stream_id,
+                            b.batch_id
+                        );
+                    }
+                    tx.execute(
+                        &format!(
+                            "UPDATE {batches} SET state = 'DONE', updated_at = now() \
+                             WHERE batch_id = $1::text::uuid"
+                        ),
+                        &[&b.batch_id],
+                    )
+                    .await
+                    .map_err(pg)?;
+                }
+                Ok(())
+            })
+        })
+        .await
+    }
+
+    /// Releases claimed batches whose sink write never committed
+    /// (ABORTED); the offsets stay. With `unrecorded`, only a batch with no
+    /// sink transaction recorded is released. Returns how many it released.
+    pub async fn release_batches(&self, batch_ids: &[String], unrecorded: bool) -> Result<u64> {
+        let batches = self.batches();
+        let batch_ids = batch_ids.to_vec();
+        self.serializable(|tx| {
+            let batches = batches.clone();
+            let batch_ids = batch_ids.clone();
+            Box::pin(async move {
+                tx.execute(
+                    &format!(
+                        "UPDATE {batches} SET state = 'ABORTED', updated_at = now() \
+                         WHERE batch_id = ANY($1::text[]::uuid[]) AND state = 'CLAIMED' \
+                           AND (NOT $2 OR sink_txn_id IS NULL)"
+                    ),
+                    &[&batch_ids, &unrecorded],
+                )
+                .await
+                .map_err(pg)
+            })
+        })
+        .await
+    }
+
+    /// The batches whose sink transaction is `txn_id`.
+    pub async fn batches_of_txn(&self, txn_id: &str) -> Result<Vec<StreamBatch>> {
+        let client = self.client.lock().await;
+        let rows = client
+            .query(
+                &format!(
+                    "SELECT {BATCH_COLUMNS} FROM {} WHERE sink_txn_id = $1 ORDER BY stream_id",
+                    self.batches()
+                ),
+                &[&txn_id],
+            )
+            .await
+            .map_err(pg)?;
+        rows.iter().map(read_batch).collect()
+    }
+
+    /// The batch `batch_id`.
+    pub async fn stream_batch(&self, batch_id: &str) -> Result<Option<StreamBatch>> {
+        let client = self.client.lock().await;
+        client
+            .query_opt(
+                &format!(
+                    "SELECT {BATCH_COLUMNS} FROM {} WHERE batch_id = $1::text::uuid",
+                    self.batches()
+                ),
+                &[&batch_id],
+            )
+            .await
+            .map_err(pg)?
+            .map(|r| read_batch(&r))
+            .transpose()
     }
 
     /// Applies `change` to the live object `id` at `revision`.

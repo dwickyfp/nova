@@ -278,13 +278,13 @@ pub trait TableDdl: Debug + Send + Sync {
     }
 
     /// The changes `stream` returns now, after its offset, with the source's
-    /// columns then the `nova$` event columns. Reading never moves the
-    /// offset. A stream whose history is gone or whose source was dropped
-    /// is `NOVA_STREAM_STALE`.
+    /// columns then the `nova$` event columns, and the snapshot they run
+    /// through. Reading never moves the offset. A stream whose history is
+    /// gone or whose source was dropped is `NOVA_STREAM_STALE`.
     async fn stream_rows(
         &self,
         stream: &super::streams::StreamDefinition,
-    ) -> Result<std::sync::Arc<dyn datafusion::catalog::TableProvider>> {
+    ) -> Result<super::streams::StreamRows> {
         let _ = stream;
         Err(unsupported("reading a stream"))
     }

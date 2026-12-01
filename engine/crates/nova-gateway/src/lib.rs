@@ -27,6 +27,7 @@ pub mod audit;
 pub mod auth;
 pub mod cancel;
 pub mod config;
+pub mod consume;
 pub mod coordinator;
 pub mod flight;
 pub mod iceberg_source;
