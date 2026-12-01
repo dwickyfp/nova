@@ -11,10 +11,20 @@
 //!
 //! The hook fails closed: a provider error, a missing active role or a
 //! policy that cannot be applied fails the query.
+//!
+//! A policy reads columns by name, so it names each column it was compiled
+//! against ([`TablePolicy::bound`]), with the column's Iceberg field ID when
+//! the table has one. A scan whose table no longer has that column under
+//! that name and ID is refused: a policy never moves onto another column,
+//! as it would after `RENAME COLUMN email TO x` and `ADD COLUMN email`,
+//! whoever changed the table. A table without field IDs is matched by name
+//! only; `ALTER TABLE` refuses to move a bound column there
+//! ([`PolicyProvider::bound_columns`]).
 
 use std::fmt::Debug;
 use std::sync::Arc;
 
+use datafusion::arrow::datatypes::Field;
 use datafusion::common::tree_node::Transformed;
 use datafusion::common::{Column, Result as DfResult, TableReference, exec_err};
 use datafusion::logical_expr::{Cast, Expr, Filter, LogicalPlan, Projection};
@@ -31,6 +41,37 @@ pub struct TablePolicy {
     /// `(column, expression)`: the value the role reads in place of the
     /// column. The expression may read any column of the table.
     pub column_masks: Vec<(String, Expr)>,
+    /// Every column the row filter and the masks read or replace, as they
+    /// were compiled. A scan where one of them is missing, or has another
+    /// field ID, is refused.
+    pub bound: Vec<BoundColumn>,
+}
+
+/// A column a policy was compiled against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundColumn {
+    pub name: String,
+    /// The column's Iceberg field ID (Parquet `PARQUET:field_id`), when the
+    /// table has field IDs. Without one, the column is matched by name.
+    pub field_id: Option<i32>,
+}
+
+impl BoundColumn {
+    /// `field`, with the field ID its metadata carries.
+    pub fn of(field: &Field) -> BoundColumn {
+        BoundColumn {
+            name: field.name().clone(),
+            field_id: field_id(field),
+        }
+    }
+}
+
+/// The Iceberg field ID a field's metadata carries.
+pub fn field_id(field: &Field) -> Option<i32> {
+    field
+        .metadata()
+        .get(datafusion::parquet::arrow::PARQUET_FIELD_ID_META_KEY)
+        .and_then(|id| id.parse().ok())
 }
 
 impl TablePolicy {
@@ -61,6 +102,14 @@ pub trait PolicyProvider: Send + Sync + Debug {
     fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
         let _ = (role, privilege, object);
         Ok(false)
+    }
+
+    /// The columns of `table` any row access or masking policy reads, under
+    /// every role. `ALTER TABLE` refuses to rename, drop or retype them
+    /// until the policy is unset.
+    fn bound_columns(&self, table: &TableReference) -> Result<Vec<String>> {
+        let _ = table;
+        Ok(vec![])
     }
 }
 
@@ -180,6 +229,16 @@ pub(crate) fn apply_noting(
 
 fn wrap(scan: LogicalPlan, policy: TablePolicy) -> DfResult<LogicalPlan> {
     let schema = scan.schema().clone();
+    for bound in &policy.bound {
+        let same = schema
+            .fields()
+            .iter()
+            .find(|f| f.name() == &bound.name)
+            .is_some_and(|f| bound.field_id.is_none() || field_id(f) == bound.field_id);
+        if !same {
+            return exec_err!("a column the policy was compiled against changed");
+        }
+    }
     for (name, _) in &policy.column_masks {
         if schema.fields().iter().all(|f| f.name() != name) {
             return exec_err!("mask for a missing column");

@@ -68,6 +68,7 @@ impl PolicyProvider for Grants {
             ("analyst", "nova.public.t") => Ok(TablePolicy {
                 row_filter: Some(col("x").not_eq(lit(2))),
                 column_masks: vec![],
+                bound: vec![],
             }),
             ("admin", _) => Ok(TablePolicy::default()),
             _ => Err(NovaError::new(

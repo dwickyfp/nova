@@ -118,6 +118,7 @@ impl StaticPolicy {
         Ok(TablePolicy {
             row_filter,
             column_masks,
+            bound: vec![],
         })
     }
 }
