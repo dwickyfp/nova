@@ -123,6 +123,9 @@ pub struct Change {
     pub summary: BTreeMap<String, String>,
 }
 
+/// Stable Nova object ID of a managed refresh target.
+pub const DYNAMIC_OBJECT: &str = "nova.dynamic-table.object-id";
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RefreshBase {
     pub table_uuid: String,

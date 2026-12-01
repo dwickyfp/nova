@@ -41,6 +41,7 @@
 //!   it. A record whose table UUID differs from the catalog's table is from
 //!   an earlier table of that name and is marked dropped first.
 
+mod dynamic;
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -369,10 +370,25 @@ impl IcebergSource {
     }
 
     /// The table `namespace.name` as it is now; `None` if it does not exist.
-    async fn open(self: &Arc<Self>, namespace: &str, name: &str) -> Result<Option<IcebergTable>> {
+    async fn open(
+        self: &Arc<Self>,
+        namespace: &str,
+        name: &str,
+    ) -> Result<Option<Arc<dyn TableProvider>>> {
         let Some(loaded) = self.load(namespace, name).await? else {
             return Ok(None);
         };
+        if let Some(id) = loaded
+            .metadata()
+            .properties()
+            .get(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+        {
+            return self
+                .published(namespace, name, &loaded, id)
+                .await
+                .map(Some)
+                .map_err(nova);
+        }
         let location = loaded
             .metadata_location()
             .ok_or_else(|| nova(unavailable("give the table's metadata")))?
@@ -384,13 +400,13 @@ impl IcebergSource {
             .await?;
         let schema = probe.schema();
         self.readable.see(&full, &schema);
-        Ok(Some(IcebergTable {
+        Ok(Some(Arc::new(IcebergTable {
             source: self.clone(),
             ident,
             full,
             schema,
             probe,
-        }))
+        })))
     }
 
     /// Loads the table `namespace.name` from the catalog; `None` if it does
@@ -444,6 +460,13 @@ impl IcebergSource {
             }
             tries += 1;
             match self.load(namespace, name).await? {
+                Some(t)
+                    if t.metadata()
+                        .properties()
+                        .contains_key(nova_iceberg_write::producer::DYNAMIC_OBJECT) =>
+                {
+                    return Err(nova(crate::dynamic_refresh::unverifiable()));
+                }
                 Some(t) if t.metadata_location().is_some_and(|l| l != location) => {
                     location = t.metadata_location().unwrap_or_default().to_owned();
                 }
@@ -468,6 +491,13 @@ impl IcebergSource {
                 format!("table {}.{ident} no longer exists", self.database),
             ))
         })?;
+        if loaded
+            .metadata()
+            .properties()
+            .contains_key(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+        {
+            return Err(nova(crate::dynamic_refresh::unverifiable()));
+        }
         let location = loaded
             .metadata_location()
             .ok_or_else(|| nova(unavailable("give the table's metadata")))?
@@ -550,11 +580,7 @@ impl SchemaProvider for IcebergSchema {
     }
 
     async fn table(&self, name: &str) -> Result<Option<Arc<dyn TableProvider>>> {
-        Ok(self
-            .source
-            .open(&self.namespace, name)
-            .await?
-            .map(|t| Arc::new(t) as Arc<dyn TableProvider>))
+        self.source.open(&self.namespace, name).await
     }
 
     fn table_exist(&self, name: &str) -> bool {
@@ -585,6 +611,14 @@ pub(crate) fn pin_for_result(
     provider: Arc<dyn TableProvider>,
     partitions: usize,
 ) -> Option<Arc<dyn TableProvider>> {
+    pin_iceberg_provider(provider, partitions)
+        .map(|table| Arc::new(table) as Arc<dyn TableProvider>)
+}
+
+pub(crate) fn pin_iceberg_provider(
+    provider: Arc<dyn TableProvider>,
+    partitions: usize,
+) -> Option<NovaIcebergTableProvider> {
     let pinned = if let Some(t) = provider.downcast_ref::<IcebergTable>() {
         &t.probe
     } else {
@@ -592,10 +626,10 @@ pub(crate) fn pin_for_result(
     };
     let mut binding = pinned.binding().clone();
     binding.target_partitions = u32::try_from(partitions).ok()?;
-    Some(Arc::new(NovaIcebergTableProvider::from_binding(
+    Some(NovaIcebergTableProvider::from_binding(
         binding,
         pinned.schema(),
-    )))
+    ))
 }
 
 impl fmt::Debug for IcebergTable {
@@ -739,6 +773,13 @@ impl IcebergTable {
                     "the table's history cannot be read from the catalog",
                 )
             })?;
+        if loaded
+            .metadata()
+            .properties()
+            .contains_key(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+        {
+            return Err(crate::dynamic_refresh::unverifiable());
+        }
         let snapshot = snapshot_at(loaded.metadata(), point, before)?;
         let location = loaded
             .metadata_location()
@@ -1189,6 +1230,15 @@ async fn record(
         Err(_) => return Err(unavailable("load the table")),
     };
     let metadata = loaded.metadata();
+    if metadata
+        .properties()
+        .contains_key(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+    {
+        return Err(NovaError::new(
+            ErrorCode::FeatureUnsupported,
+            "dynamic tables are read-only for table DML and DDL",
+        ));
+    }
     let uuid = metadata.uuid().to_string();
     let name = object_name(table);
     for _ in 0..2 {
@@ -2154,6 +2204,7 @@ impl TableDdl for IcebergDdl {
                     Kind::Schema => RecordKind::Schema,
                     Kind::Stream => RecordKind::Stream,
                     Kind::Task => RecordKind::Task,
+                    Kind::DynamicTable => RecordKind::DynamicTable,
                 },
                 schema: o.name.schema,
                 name: o.name.name,

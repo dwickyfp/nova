@@ -1,0 +1,191 @@
+//! Invoker authorization for a published dynamic-table snapshot.
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use arrow::datatypes::{Schema, SchemaRef};
+use datafusion::catalog::{Session, TableProvider};
+use datafusion::common::TableReference;
+use datafusion::common::tree_node::TreeNode;
+use datafusion::logical_expr::{Expr, TableType, Volatility};
+use datafusion::physical_plan::ExecutionPlan;
+use datafusion_proto::bytes::Serializeable;
+use sha2::{Digest, Sha256};
+
+use super::NovaSession;
+use super::policy::{PolicyProvider, TablePolicy, field_id};
+use crate::error::{ErrorCode, NovaError, Result};
+
+fn denied() -> NovaError {
+    NovaError::new(
+        ErrorCode::PermissionDenied,
+        "the dynamic table's published snapshot cannot be authorized for this reader",
+    )
+}
+
+/// The gateway resolves each object ID to its current name and verifies its
+/// Iceberg UUID before handing the provenance to the planner.
+#[derive(Debug, Clone)]
+pub struct SourceAccess {
+    pub name: TableReference,
+    pub schema: SchemaRef,
+    pub digest: String,
+    pub dynamic: bool,
+}
+
+#[derive(Debug)]
+pub struct PublishedTable {
+    inner: Arc<dyn TableProvider>,
+    sources: Vec<SourceAccess>,
+}
+
+impl PublishedTable {
+    pub fn new(inner: Arc<dyn TableProvider>, sources: Vec<SourceAccess>) -> Self {
+        Self { inner, sources }
+    }
+    pub(super) fn authorize(
+        &self,
+        provider: &dyn PolicyProvider,
+        role: &str,
+        zone: &str,
+    ) -> Result<Arc<dyn TableProvider>> {
+        for source in &self.sources {
+            let policy = if source.dynamic {
+                provider.dynamic_table_policy(&source.name, role)
+            } else {
+                provider.table_policy(&source.name, role)
+            }?;
+            if effective_digest(&policy, &source.schema, zone)? != source.digest {
+                return Err(denied());
+            }
+        }
+        Ok(self.inner.clone())
+    }
+}
+
+#[async_trait::async_trait]
+impl TableProvider for PublishedTable {
+    fn schema(&self) -> SchemaRef {
+        self.inner.schema()
+    }
+    fn table_type(&self) -> TableType {
+        TableType::Base
+    }
+
+    async fn scan(
+        &self,
+        _state: &dyn Session,
+        _projection: Option<&[usize]>,
+        _filters: &[Expr],
+        _limit: Option<usize>,
+    ) -> datafusion::common::Result<Arc<dyn ExecutionPlan>> {
+        Err(datafusion::common::DataFusionError::External(Box::new(
+            denied(),
+        )))
+    }
+}
+
+impl NovaSession {
+    pub fn source_policy_digest(
+        &self,
+        source: &TableReference,
+        schema: &Schema,
+        dynamic: bool,
+    ) -> Result<String> {
+        let (db, namespace) = self.current();
+        let full = source.clone().resolve(&db, &namespace);
+        let name = TableReference::full(full.catalog, full.schema, full.table);
+        let (_, role, _) = self.refresh_context()?;
+        let provider = self.policy.as_ref().ok_or_else(denied)?;
+        let policy = if dynamic {
+            provider.dynamic_table_policy(&name, &role)
+        } else {
+            provider.table_policy(&name, &role)
+        }?;
+        effective_digest(
+            &policy,
+            schema,
+            self.time_zone().as_deref().unwrap_or("UTC"),
+        )
+    }
+}
+
+/// Role membership is already resolved in the effective expressions. Reject
+/// expressions with ambient inputs or unrecognized function semantics.
+fn effective_digest(policy: &TablePolicy, schema: &Schema, zone: &str) -> Result<String> {
+    let mut hash = Sha256::new();
+    let mut part = |bytes: &[u8]| {
+        hash.update((bytes.len() as u64).to_be_bytes());
+        hash.update(bytes);
+    };
+    part(b"nova.dynamic.policy.v1");
+    part(zone.as_bytes());
+    let mut fields = BTreeSet::new();
+    for column in &policy.bound {
+        if field_id(schema.field_with_name(&column.name).map_err(|_| denied())?)
+            != Some(column.field_id.ok_or_else(denied)?)
+        {
+            return Err(denied());
+        }
+        fields.insert(column.name.as_str());
+    }
+    let masks: BTreeMap<_, _> = policy
+        .column_masks
+        .iter()
+        .map(|(name, expr)| (name.as_str(), expr))
+        .collect();
+    if masks.len() != policy.column_masks.len() {
+        return Err(denied());
+    }
+    let exprs = policy
+        .row_filter
+        .iter()
+        .map(|e| (b"row".as_slice(), "", e))
+        .chain(masks.into_iter().map(|(n, e)| (b"mask".as_slice(), n, e)));
+    for (kind, column, expr) in exprs {
+        part(kind);
+        part(column.as_bytes());
+        if !column.is_empty() {
+            fields.insert(column);
+        }
+        let opaque = expr
+            .exists(|e| {
+                Ok(match e {
+                    Expr::Column(_)
+                    | Expr::Literal(_, _)
+                    | Expr::BinaryExpr(_)
+                    | Expr::Cast(_)
+                    | Expr::TryCast(_)
+                    | Expr::Between(_)
+                    | Expr::Case(_)
+                    | Expr::InList(_)
+                    | Expr::IsNull(_)
+                    | Expr::IsNotNull(_)
+                    | Expr::Not(_)
+                    | Expr::Negative(_)
+                    | Expr::Like(_) => false,
+                    Expr::ScalarFunction(f) => {
+                        f.func.signature().volatility != Volatility::Immutable
+                            || !crate::functions::lookup(f.func.name()).is_some_and(|f| {
+                                f.policy && f.volatility == crate::functions::Volatility::Immutable
+                            })
+                    }
+                    _ => true,
+                })
+            })
+            .map_err(|_| denied())?;
+        if opaque {
+            return Err(denied());
+        }
+        for c in expr.column_refs() {
+            fields.insert(c.name.as_str());
+        }
+        part(&expr.to_bytes().map_err(|_| denied())?);
+    }
+    part(b"fields");
+    for name in fields {
+        let field = schema.field_with_name(name).map_err(|_| denied())?;
+        part(name.as_bytes());
+        part(&field_id(field).ok_or_else(denied)?.to_be_bytes());
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}

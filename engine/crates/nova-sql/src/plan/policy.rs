@@ -86,6 +86,10 @@ pub trait PolicyProvider: Send + Sync + Debug {
     /// The policies for a table under the active role.
     fn table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy>;
 
+    fn dynamic_table_policy(&self, table: &TableReference, _role: &str) -> Result<TablePolicy> {
+        Err(refused(table))
+    }
+
     /// Whether `user` may activate `role`: granted directly or through the
     /// role hierarchy. `false` for a role that does not exist.
     fn may_activate(&self, user: &str, role: &str) -> Result<bool>;
@@ -138,6 +142,8 @@ pub trait OwnerLookup: Send + Sync + Debug {
 pub enum Privilege {
     Create,
     CreateTask,
+    CreateDynamicTable,
+    Select,
     Monitor,
     Alter,
     Drop,
@@ -154,6 +160,8 @@ impl Privilege {
     pub fn as_str(self) -> &'static str {
         match self {
             Privilege::Create => "CREATE",
+            Privilege::CreateDynamicTable => "CREATE DYNAMIC TABLE",
+            Privilege::Select => "SELECT",
             Privilege::CreateTask => "CREATE TASK",
             Privilege::Monitor => "MONITOR",
             Privilege::Alter => "ALTER",
@@ -179,6 +187,7 @@ pub enum Securable {
     /// A table by its full name.
     Table(TableReference),
     Task(TableReference),
+    DynamicTable(TableReference),
 }
 
 impl std::fmt::Display for Securable {
@@ -187,6 +196,7 @@ impl std::fmt::Display for Securable {
             Securable::Database(database) => write!(f, "database {database}"),
             Securable::Schema { database, schema } => write!(f, "schema {database}.{schema}"),
             Securable::Table(t) => write!(f, "table {t}"),
+            Securable::DynamicTable(t) => write!(f, "dynamic table {t}"),
             Securable::Task(t) => write!(f, "task {t}"),
         }
     }
@@ -208,8 +218,9 @@ pub(crate) fn apply(
     provider: &dyn PolicyProvider,
     role: &str,
     current: (&str, &str),
+    zone: &str,
 ) -> Result<LogicalPlan> {
-    apply_noting(plan, provider, role, current, &mut vec![])
+    apply_noting(plan, provider, role, current, zone, &mut vec![])
 }
 
 /// [`apply`], also noting each table whose policy is not empty, by its
@@ -219,6 +230,7 @@ pub(crate) fn apply_noting(
     provider: &dyn PolicyProvider,
     role: &str,
     current: (&str, &str),
+    zone: &str,
     governed: &mut Vec<String>,
 ) -> Result<LogicalPlan> {
     let mut error: Option<NovaError> = None;
@@ -235,7 +247,23 @@ pub(crate) fn apply_noting(
         }
         let resolved = scan.table_name.clone().resolve(current.0, current.1);
         let table = TableReference::full(resolved.catalog, resolved.schema, resolved.table);
-        let policy = match provider.table_policy(&table, role) {
+        let source = datafusion::datasource::source_as_provider(&scan.source)?;
+        let authorized: Result<_> =
+            if let Some(published) = source.downcast_ref::<super::materialized::PublishedTable>() {
+                provider
+                    .dynamic_table_policy(&table, role)
+                    .and_then(|policy| {
+                        let inner = published.authorize(provider, role, zone)?;
+                        let mut scan = scan.clone();
+                        scan.source = datafusion::datasource::provider_as_source(inner);
+                        Ok((LogicalPlan::TableScan(scan), policy, true))
+                    })
+            } else {
+                provider
+                    .table_policy(&table, role)
+                    .map(|policy| (node, policy, false))
+            };
+        let (node, policy, changed) = match authorized {
             Ok(p) => p,
             Err(e) => {
                 error = Some(e.clone());
@@ -243,7 +271,11 @@ pub(crate) fn apply_noting(
             }
         };
         if policy.is_empty() {
-            return Ok(Transformed::no(node));
+            return Ok(if changed {
+                Transformed::yes(node)
+            } else {
+                Transformed::no(node)
+            });
         }
         let name = table.to_string();
         if !governed.contains(&name) {

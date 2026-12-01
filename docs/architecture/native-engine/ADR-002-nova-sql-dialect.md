@@ -376,6 +376,15 @@ Rules:
   `PRIMARY KEY`, `CLUSTER BY`, other properties, masking policies,
   `UNDROP` of other kinds, `DATE` to `TIMESTAMP`) are
   `NOVA_FEATURE_UNSUPPORTED`.
+- **Dynamic table reads (M5 invoker contract).** The reader needs current
+  `SELECT` on the dynamic table and access to each transitive source.
+  Target row filters and masks apply to the result. Each published snapshot
+  carries the effective source filters and masks from its refresh, bound to
+  source identities, Iceberg field IDs and relevant session inputs. A reader
+  can consume it only when Nova verifies equivalent source access for the
+  current role. This includes aggregates and sources materialized by earlier
+  refreshes. Missing provenance, revoked access or an unproved policy change
+  denies the read until a valid proof or a new verified refresh restores it.
 - **Views** (NSQL-DDL-007, -008, -019, NSQL-NAME-004): `CREATE VIEW [IF NOT
   EXISTS] v [(columns)] [COMMENT = '...'] AS query`, reading a view,
   `DESCRIBE VIEW`, `SHOW VIEWS` and `DROP VIEW [IF EXISTS]`. A plain view has

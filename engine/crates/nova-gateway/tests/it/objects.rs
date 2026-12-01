@@ -58,8 +58,10 @@ const UP: &str = concat!(
     include_str!("../../migrations/0017_stream_batches.sql"),
     include_str!("../../migrations/0019_tasks.sql"),
     include_str!("../../migrations/0020_task_graphs.sql"),
+    include_str!("../../migrations/0021_dynamic_refresh.sql"),
 );
 const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0021_dynamic_refresh.sql"),
     include_str!("../../migrations/down/0020_task_graphs.sql"),
     include_str!("../../migrations/down/0019_tasks.sql"),
     include_str!("../../migrations/down/0017_stream_batches.sql"),
@@ -1323,4 +1325,120 @@ async fn task_occurrences_are_fenced_and_never_replay_an_expired_run() {
         assert!(first.task_status("lake", None).await.unwrap().is_empty());
     })
     .await;
+}
+
+#[tokio::test]
+#[ignore = "needs the disposable PostgreSQL catalog stack"]
+async fn refresh_publication_is_fenced_and_retries_observe_the_same_snapshot() {
+    with_schema(check_refresh_publication).await;
+}
+
+async fn check_refresh_publication(stack: CatalogStack, schema: String) {
+    use datafusion::logical_expr::LogicalPlanBuilder;
+    use nova_gateway::dynamic_refresh::{PreparedRefresh, SourceSnapshot};
+    use nova_gateway::objects::dynamic::Definition;
+    use nova_iceberg_write::producer::RefreshBase;
+
+    let app = app(&stack, &schema).await;
+    let admin = owner(&stack).await;
+    let source = app.create(&table("events")).await.unwrap();
+    let mut dynamic = table("daily");
+    let source_name = source.name.to_string();
+    dynamic.kind = NewKind::DynamicTable(Box::new(Definition {
+        creator: "alice".into(),
+        role: "builder".into(),
+        service_purpose: None,
+        query: "SELECT id FROM lake.sales.events".into(),
+        columns: serde_json::json!([{"name":"id","type":"BIGINT"}]),
+        sources: [(source_name, source.id.clone())].into(),
+        lag_seconds: Some(60),
+        requested_mode: "auto".into(),
+        chosen_mode: "full".into(),
+        initialize: "on_create".into(),
+    }));
+    let dt = app.create(&dynamic).await.unwrap();
+    let base = RefreshBase {
+        table_uuid: uuid::Uuid::new_v4().to_string(),
+        schema_id: 1,
+        snapshot_id: None,
+    };
+    assert!(
+        app.request_refresh(&dt, None, "create", "v1")
+            .await
+            .is_err()
+    );
+    app.attach_dynamic_target(&dt, &base.table_uuid)
+        .await
+        .unwrap();
+    let run_id = app
+        .request_refresh(&dt, None, "create", "v1")
+        .await
+        .unwrap();
+    assert_eq!(
+        run_id,
+        app.request_refresh(&dt, Some("bob"), "manual", "v1")
+            .await
+            .unwrap()
+    );
+    let stale = app.claim_refresh("lake", 30).await.unwrap().unwrap();
+    let expire = format!(
+        "UPDATE {schema}.engine_dynamic_refreshes SET lease_until=clock_timestamp()-interval '1 minute' WHERE run_id=$1::text::uuid"
+    );
+    admin.execute(&expire, &[&run_id]).await.unwrap();
+    let current = app.claim_refresh("lake", 30).await.unwrap().unwrap();
+    assert_eq!(current.id, stale.id);
+    assert!(!app.renew_refresh(&stale, 30).await.unwrap());
+    assert!(app.renew_refresh(&current, 30).await.unwrap());
+    let prepared = PreparedRefresh {
+        plan: LogicalPlanBuilder::empty(false).build().unwrap(),
+        context: ("alice".into(), "builder".into(), "v2".into()),
+        sources: [(
+            source.id.clone(),
+            SourceSnapshot {
+                object_id: source.id,
+                policy_digest: "receipt".into(),
+                table_uuid: source.table_uuid.unwrap(),
+                snapshot_id: Some(4),
+                schema_id: 1,
+            },
+        )]
+        .into(),
+    };
+    assert!(
+        app.prepare_refresh_write(&stale, &prepared, &base)
+            .await
+            .is_err()
+    );
+    app.prepare_refresh_write(&current, &prepared, &base)
+        .await
+        .unwrap();
+    let counter = app.change_counter().await.unwrap();
+    app.publish_refresh(&current, "write-1", 5).await.unwrap();
+    app.publish_refresh(&current, "write-1", 5).await.unwrap();
+    assert_eq!(app.change_counter().await.unwrap(), counter + 1);
+    assert!(app.publish_refresh(&current, "write-2", 6).await.is_err());
+    let next_id = app.request_refresh(&dt, None, "lag", "v2").await.unwrap();
+    let next = app.claim_refresh("lake", 30).await.unwrap().unwrap();
+    assert!(
+        app.prepare_refresh_write(&next, &prepared, &base)
+            .await
+            .is_err()
+    );
+    let new_base = RefreshBase {
+        snapshot_id: Some(5),
+        ..base
+    };
+    app.prepare_refresh_write(&next, &prepared, &new_base)
+        .await
+        .unwrap();
+    admin.execute(&expire, &[&next_id]).await.unwrap();
+    assert!(app.claim_refresh("lake", 30).await.unwrap().is_none());
+    assert!(app.publish_refresh(&next, "late", 7).await.is_err());
+    assert_eq!(
+        app.request_refresh(&dt, None, "lag", "v2").await.unwrap(),
+        next_id
+    );
+    let row=admin.query_one(&format!("SELECT d.visible_snapshot,r.state FROM {schema}.engine_dynamic_tables d JOIN {schema}.engine_dynamic_refreshes r USING(object_id) WHERE r.run_id=$1::text::uuid"), &[&next_id]).await.unwrap();
+    assert_eq!(row.get::<_, i64>(0), 5);
+    assert_eq!(row.get::<_, &str>(1), "reconciling");
 }

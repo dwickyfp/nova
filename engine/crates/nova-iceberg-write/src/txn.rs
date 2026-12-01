@@ -159,6 +159,10 @@ impl Coordinator {
         let base = self.load(&ident).await?;
         let txn_id = Uuid::now_v7().to_string();
         let md = base.metadata();
+        if md.properties().contains_key(producer::DYNAMIC_OBJECT) && operation != "dynamic-refresh"
+        {
+            return Err(err("dynamic tables are read-only"));
+        }
         let mut intent = Intent {
             txn_id: txn_id.clone(),
             table: table.to_string(),
@@ -493,6 +497,14 @@ impl Coordinator {
         props.insert(TXN_PROPERTY.to_string(), intent.txn_id.clone());
         loop {
             let table = self.reload(ident).await?;
+            if table
+                .metadata()
+                .properties()
+                .contains_key(producer::DYNAMIC_OBJECT)
+                && change.refresh_base.is_none()
+            {
+                return Err(err("a dynamic table requires a fenced refresh"));
+            }
             if let Some(base) = &change.refresh_base {
                 base.verify_table(&table)?;
             }

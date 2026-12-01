@@ -28,6 +28,7 @@ mod functions;
 mod listing;
 mod lower;
 pub mod maintenance;
+pub mod materialized;
 mod object;
 mod params;
 mod pivot;
@@ -343,6 +344,24 @@ impl NovaSession {
     /// The underlying context, to register tables and catalogs.
     pub fn context(&self) -> &SessionContext {
         &self.ctx
+    }
+
+    /// A durable refresh records this context at planning and validates it again
+    /// before publication. An anonymous or revoked role cannot publish data.
+    pub fn refresh_context(&self) -> Result<(String, String, String)> {
+        let denied = || {
+            NovaError::new(
+                ErrorCode::PermissionDenied,
+                "a refresh requires a current principal and role",
+            )
+        };
+        let actor = self.user.as_deref().ok_or_else(denied)?;
+        let role = self.role.as_deref().ok_or_else(denied)?;
+        let provider = self.policy.as_ref().ok_or_else(denied)?;
+        if !provider.may_activate(actor, role)? {
+            return Err(denied());
+        }
+        Ok((actor.to_owned(), role.to_owned(), provider.revision()?))
     }
 
     /// Plans a validated query.
@@ -771,6 +790,7 @@ impl NovaSession {
             provider.as_ref(),
             role,
             (&database, &schema),
+            self.time_zone().as_deref().unwrap_or("UTC"),
             &mut governed,
         )?;
         Ok((plan, governed))
@@ -1488,7 +1508,9 @@ impl NovaSession {
         })?;
         let creating = matches!(
             privilege,
-            policy::Privilege::Create | policy::Privilege::CreateTask
+            policy::Privilege::Create
+                | policy::Privilege::CreateTask
+                | policy::Privilege::CreateDynamicTable
         );
         if provider.may(role, privilege, object)?
             || (!creating && provider.may(role, policy::Privilege::Ownership, object)?)

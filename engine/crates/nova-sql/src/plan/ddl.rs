@@ -106,6 +106,7 @@ pub enum RecordKind {
     Schema,
     Stream,
     Task,
+    DynamicTable,
 }
 
 /// A schema `CREATE SCHEMA` defines.

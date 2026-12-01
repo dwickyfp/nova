@@ -1,0 +1,472 @@
+//! Durable claims and publication receipts for dynamic-table refresh.
+use super::*;
+use crate::dynamic_refresh::PreparedRefresh;
+use nova_iceberg_write::producer::RefreshBase;
+
+#[derive(Debug, Clone)]
+pub struct Definition {
+    pub creator: String,
+    pub role: String,
+    pub service_purpose: Option<String>,
+    pub query: String,
+    pub columns: serde_json::Value,
+    pub sources: std::collections::BTreeMap<String, String>,
+    pub lag_seconds: Option<i64>,
+    pub requested_mode: String,
+    pub chosen_mode: String,
+    pub initialize: String,
+}
+
+pub(super) async fn reserve_definition(
+    tx: &Transaction<'_>,
+    schema: &str,
+    id: &str,
+    definition: &Definition,
+) -> Result<()> {
+    let insert=format!("INSERT INTO {schema}.engine_dynamic_tables
+        (object_id,creator,run_role,service_purpose,definition,output_columns,lifecycle,target_lag_seconds,
+         requested_mode,chosen_mode,initialize)
+        VALUES ($1::text::uuid,$2,$3,$4,$5,$6,'provisioning',$7,$8,$9,$10)");
+    tx.execute(
+        &insert,
+        &[
+            &id,
+            &definition.creator,
+            &definition.role,
+            &definition.service_purpose,
+            &definition.query,
+            &definition.columns,
+            &definition.lag_seconds,
+            &definition.requested_mode,
+            &definition.chosen_mode,
+            &definition.initialize,
+        ],
+    )
+    .await
+    .map_err(pg)?;
+    for (written, source) in &definition.sources {
+        let sql=format!("WITH bound AS (SELECT object_id FROM {schema}.engine_objects WHERE object_id=$3::text::uuid AND kind IN ('table','dynamic_table') AND dropped_at IS NULL FOR SHARE)
+            INSERT INTO {schema}.engine_dynamic_sources(object_id,written_name,source_id) SELECT $1::text::uuid,$2,bound.object_id FROM bound");
+        if tx
+            .execute(&sql, &[&id, &written, &source])
+            .await
+            .map_err(pg)?
+            != 1
+        {
+            return Err(not_found("a bound dynamic table source"));
+        }
+    }
+    Ok(())
+}
+
+pub struct RefreshClaim {
+    pub id: String,
+    pub object_id: String,
+    pub revision: i64,
+    pub fence: i64,
+    pub owner: String,
+    pub role: String,
+}
+
+pub struct UncertainRefresh {
+    pub claim: RefreshClaim,
+    pub target_name: ObjectName,
+    pub target_uuid: String,
+}
+
+impl ObjectCatalog {
+    fn refreshes(&self) -> String {
+        format!("{}.engine_dynamic_refreshes", self.schema)
+    }
+    pub(super) fn dynamic_tables(&self) -> String {
+        format!("{}.engine_dynamic_tables", self.schema)
+    }
+
+    /// Selects the proof written by the occurrence that published this
+    /// snapshot. Nested reads name the historical source snapshot explicitly.
+    pub async fn publication(
+        &self,
+        id: &str,
+        target: &str,
+        snapshot: Option<i64>,
+    ) -> Result<(i64, Vec<crate::dynamic_refresh::SourceSnapshot>)> {
+        let sql=format!("SELECT r.published_snapshot,r.source_snapshots FROM {definitions} d JOIN {runs} r ON d.object_id=r.object_id
+            JOIN {objects} o ON o.object_id=d.object_id
+            WHERE d.object_id=$1::text::uuid AND d.target_uuid=$2::text::uuid AND o.dropped_at IS NULL AND d.lifecycle='active'
+            AND r.definition_revision=o.revision AND r.target_uuid=d.target_uuid AND r.state='succeeded'
+            AND r.published_snapshot=COALESCE($3,d.visible_snapshot)
+            AND NOT EXISTS (SELECT 1 FROM {sources} dep WHERE dep.object_id=d.object_id AND NOT r.source_snapshots ? dep.source_id::text)
+            AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(r.source_snapshots) k WHERE NOT EXISTS
+            (SELECT 1 FROM {sources} dep WHERE dep.object_id=d.object_id AND dep.source_id::text=k))",
+            definitions=self.dynamic_tables(),runs=self.refreshes(),objects=self.objects(),sources=format_args!("{}.engine_dynamic_sources",self.schema));
+        let client = self.client.lock().await;
+        let row = client
+            .query_opt(&sql, &[&id, &target, &snapshot])
+            .await
+            .map_err(pg)?
+            .ok_or_else(crate::dynamic_refresh::unverifiable)?;
+        let records: std::collections::BTreeMap<String, crate::dynamic_refresh::SourceSnapshot> =
+            serde_json::from_value(row.get(1))
+                .map_err(|_| crate::dynamic_refresh::unverifiable())?;
+        if records
+            .iter()
+            .any(|(id, r)| id != &r.object_id || r.policy_digest.is_empty())
+        {
+            return Err(crate::dynamic_refresh::unverifiable());
+        }
+        Ok((row.get(0), records.into_values().collect()))
+    }
+
+    /// Called after the catalog returns the target with this reservation's
+    /// marker. Reconciliation may attach the same verified UUID again.
+    pub async fn attach_dynamic_target(&self, object: &Object, target: &str) -> Result<()> {
+        let sql=format!("UPDATE {definitions} d SET target_uuid=$2::text::uuid FROM {objects} o
+            WHERE d.object_id=$1::text::uuid AND o.object_id=d.object_id AND o.revision=$3 AND o.dropped_at IS NULL
+              AND d.lifecycle='provisioning' AND (d.target_uuid IS NULL OR d.target_uuid=$2::text::uuid)",
+            definitions=self.dynamic_tables(),objects=self.objects());
+        let client = self.client.lock().await;
+        if client
+            .execute(&sql, &[&object.id, &target, &object.revision])
+            .await
+            .map_err(pg)?
+            != 1
+        {
+            return Err(conflict());
+        }
+        Ok(())
+    }
+
+    /// A retry of a request joins the outstanding occurrence. No replacement
+    /// starts while a prior publication still needs reconciliation.
+    pub async fn request_refresh(
+        &self,
+        object: &Object,
+        actor: Option<&str>,
+        reason: &str,
+        policy_revision: &str,
+    ) -> Result<String> {
+        let mut client = self.client.lock().await;
+        let tx = client.transaction().await.map_err(pg)?;
+        let objects = self.objects();
+        let locked = locked_live(&tx, &objects, &object.id).await?;
+        if locked.revision != object.revision || locked.kind != Kind::DynamicTable {
+            return Err(conflict());
+        }
+        let runs = self.refreshes();
+        let definitions = self.dynamic_tables();
+        let sql = format!(
+            "SELECT run_id::text FROM {runs} WHERE object_id=$1::text::uuid AND state IN ('pending','running','reconciling')"
+        );
+        if let Some(row) = tx.query_opt(&sql, &[&object.id]).await.map_err(pg)? {
+            tx.commit().await.map_err(pg)?;
+            return Ok(row.get(0));
+        }
+        let id = uuid::Uuid::now_v7().to_string();
+        let sql=format!("INSERT INTO {runs}(run_id,object_id,definition_revision,reason,requested_by,owner_principal,run_role,policy_revision,state)
+           SELECT $1::text::uuid,object_id,$3,$4,$5,creator,run_role,$6,'pending'
+           FROM {definitions} WHERE object_id=$2::text::uuid AND target_uuid IS NOT NULL AND lifecycle IN ('active','provisioning')");
+        if tx
+            .execute(
+                &sql,
+                &[
+                    &id,
+                    &object.id,
+                    &object.revision,
+                    &reason,
+                    &actor,
+                    &policy_revision,
+                ],
+            )
+            .await
+            .map_err(pg)?
+            != 1
+        {
+            return Err(conflict());
+        }
+        tx.commit().await.map_err(pg)?;
+        Ok(id)
+    }
+
+    pub async fn claim_refresh(
+        &self,
+        database: &str,
+        lease_seconds: i32,
+    ) -> Result<Option<RefreshClaim>> {
+        let runs = self.refreshes();
+        let objects = self.objects();
+        let mut client = self.client.lock().await;
+        let tx = client.transaction().await.map_err(pg)?;
+        let sql=format!("UPDATE {runs} r SET state=CASE WHEN r.target_uuid IS NULL THEN 'pending' ELSE 'reconciling' END,lease_until=NULL
+             FROM {objects} o WHERE o.object_id=r.object_id AND o.database_name=$1 AND state='running' AND lease_until<=clock_timestamp()");
+        tx.execute(&sql, &[&database]).await.map_err(pg)?;
+        let sql=format!("UPDATE {runs} r SET state='cancelled',finished_at=clock_timestamp() FROM {objects} o
+            WHERE o.object_id=r.object_id AND o.database_name=$1 AND r.state='pending' AND (o.dropped_at IS NOT NULL OR o.revision<>r.definition_revision)");
+        tx.execute(&sql, &[&database]).await.map_err(pg)?;
+        let sql=format!("WITH candidate AS (SELECT r.run_id FROM {runs} r JOIN {objects} o ON o.object_id=r.object_id
+            WHERE o.database_name=$1 AND r.state='pending' AND o.dropped_at IS NULL AND o.revision=r.definition_revision
+            ORDER BY r.created_at,r.run_id LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
+            UPDATE {runs} r SET state='running',fence=fence+1,started_at=clock_timestamp(),
+                lease_until=clock_timestamp()+$2::integer*interval '1 second' FROM candidate c WHERE r.run_id=c.run_id
+            RETURNING r.run_id::text,r.object_id::text,r.definition_revision,r.fence,r.owner_principal,r.run_role");
+        let row = tx
+            .query_opt(&sql, &[&database, &lease_seconds])
+            .await
+            .map_err(pg)?;
+        tx.commit().await.map_err(pg)?;
+        Ok(row.map(|r| RefreshClaim {
+            id: r.get(0),
+            object_id: r.get(1),
+            revision: r.get(2),
+            fence: r.get(3),
+            owner: r.get(4),
+            role: r.get(5),
+        }))
+    }
+
+    fn lock_refresh(&self) -> String {
+        format!(
+            "WITH held AS MATERIALIZED (SELECT run_id FROM {} WHERE run_id=$1::text::uuid AND fence=$2 AND state='running' FOR UPDATE SKIP LOCKED)",
+            self.refreshes()
+        )
+    }
+
+    pub async fn renew_refresh(&self, claim: &RefreshClaim, lease_seconds: i32) -> Result<bool> {
+        let sql = format!(
+            "{} UPDATE {} r SET lease_until=clock_timestamp()+$3::integer*interval '1 second'
+            FROM held WHERE r.run_id=held.run_id AND r.lease_until>clock_timestamp()",
+            self.lock_refresh(),
+            self.refreshes()
+        );
+        let client = self.client.lock().await;
+        Ok(client
+            .execute(&sql, &[&claim.id, &claim.fence, &lease_seconds])
+            .await
+            .map_err(pg)?
+            == 1)
+    }
+
+    /// A writer may already have dispatched once its expected parent was saved.
+    pub async fn fail_refresh(&self, claim: &RefreshClaim, code: ErrorCode) -> Result<bool> {
+        let sql=format!("{} UPDATE {} r SET state=CASE WHEN r.target_uuid IS NULL THEN 'failed' ELSE 'reconciling' END,
+            lease_until=NULL,error_code=$3,finished_at=CASE WHEN r.target_uuid IS NULL THEN clock_timestamp() END
+            FROM held WHERE r.run_id=held.run_id AND r.lease_until>clock_timestamp()",self.lock_refresh(),self.refreshes());
+        let client = self.client.lock().await;
+        Ok(client
+            .execute(&sql, &[&claim.id, &claim.fence, &code.as_str()])
+            .await
+            .map_err(pg)?
+            == 1)
+    }
+
+    /// Persist the exact read vector before the writer can publish any files.
+    pub async fn prepare_refresh_write(
+        &self,
+        claim: &RefreshClaim,
+        prepared: &PreparedRefresh,
+        base: &RefreshBase,
+    ) -> Result<()> {
+        let (actor, role, revision) = &prepared.context;
+        if actor != &claim.owner || role != &claim.role {
+            return Err(NovaError::new(
+                ErrorCode::PermissionDenied,
+                "the refresh principal or role changed",
+            ));
+        }
+        let snapshots = serde_json::to_value(&prepared.sources).map_err(|_| unreadable())?;
+        let sql=format!("{held} UPDATE {runs} r SET source_snapshots=$3,target_uuid=$4::text::uuid,expected_snapshot=$5,target_schema_id=$6,policy_revision=$7
+            FROM held,{definitions} d,{objects} o WHERE r.run_id=held.run_id AND r.lease_until>clock_timestamp() AND r.target_uuid IS NULL
+              AND d.object_id=r.object_id AND o.object_id=r.object_id AND o.revision=r.definition_revision AND o.dropped_at IS NULL
+              AND d.target_uuid=$4::text::uuid AND d.visible_snapshot IS NOT DISTINCT FROM $5 AND d.lifecycle IN ('active','provisioning')",
+            held=self.lock_refresh(),runs=self.refreshes(),definitions=self.dynamic_tables(),objects=self.objects());
+        let client = self.client.lock().await;
+        if client
+            .execute(
+                &sql,
+                &[
+                    &claim.id,
+                    &claim.fence,
+                    &snapshots,
+                    &base.table_uuid,
+                    &base.snapshot_id,
+                    &base.schema_id,
+                    revision,
+                ],
+            )
+            .await
+            .map_err(pg)?
+            != 1
+        {
+            return Err(conflict());
+        }
+        Ok(())
+    }
+
+    pub async fn uncertain_refreshes(
+        &self,
+        database: &str,
+        limit: i64,
+    ) -> Result<Vec<UncertainRefresh>> {
+        let sql = format!(
+            "SELECT r.run_id::text,r.object_id::text,r.definition_revision,r.fence,
+                r.owner_principal,r.run_role,r.target_uuid::text,o.schema_name,o.object_name
+            FROM {runs} r JOIN {objects} o ON o.object_id=r.object_id
+            WHERE o.database_name=$1 AND r.state='reconciling'
+            ORDER BY r.started_at,r.run_id LIMIT $2",
+            runs = self.refreshes(),
+            objects = self.objects()
+        );
+        let client = self.client.lock().await;
+        Ok(client
+            .query(&sql, &[&database, &limit])
+            .await
+            .map_err(pg)?
+            .into_iter()
+            .map(|row| UncertainRefresh {
+                claim: RefreshClaim {
+                    id: row.get(0),
+                    object_id: row.get(1),
+                    revision: row.get(2),
+                    fence: row.get(3),
+                    owner: row.get(4),
+                    role: row.get(5),
+                },
+                target_uuid: row.get(6),
+                target_name: ObjectName::new(database, row.get(7), row.get(8)),
+            })
+            .collect())
+    }
+
+    /// Only a terminal writer record can close an uncertain occurrence.
+    pub async fn resolve_refresh(
+        &self,
+        run: &UncertainRefresh,
+        writer: &nova_iceberg_write::txn::Coordinator,
+    ) -> Result<bool> {
+        use nova_iceberg_write::intent::TxnState;
+        let name = format!("{}.{}", run.target_name.schema, run.target_name.name);
+        let occurrence = uuid::Uuid::parse_str(&run.claim.id).map_err(|_| unreadable())?;
+        let report = nova_iceberg_write::actions::reconcile_refresh(
+            writer,
+            &name,
+            &run.target_uuid,
+            occurrence,
+        )
+        .await
+        .map_err(|_| {
+            NovaError::new(
+                ErrorCode::StorageUnavailable,
+                "the refresh writer receipt could not be verified",
+            )
+        })?;
+        match report.state {
+            TxnState::Done | TxnState::Committed => {
+                self.publish(
+                    &run.claim,
+                    &report.txn_id,
+                    report.snapshot_id.ok_or_else(conflict)?,
+                    true,
+                )
+                .await?;
+                Ok(true)
+            }
+            TxnState::Aborted => {
+                let sql=format!("UPDATE {} SET state='failed',write_txn_id=$3,finished_at=clock_timestamp(),error_code=COALESCE(error_code,'WRITER_ABORTED')
+                    WHERE run_id=$1::text::uuid AND fence=$2 AND state='reconciling' AND target_uuid=$4::text::uuid",self.refreshes());
+                let client = self.client.lock().await;
+                Ok(client
+                    .execute(
+                        &sql,
+                        &[
+                            &run.claim.id,
+                            &run.claim.fence,
+                            &report.txn_id,
+                            &run.target_uuid,
+                        ],
+                    )
+                    .await
+                    .map_err(pg)?
+                    == 1)
+            }
+            TxnState::Open | TxnState::Committing | TxnState::Unknown => Ok(false),
+        }
+    }
+
+    /// Record the writer's verified snapshot and expose it in one PG commit.
+    pub async fn publish_refresh(
+        &self,
+        claim: &RefreshClaim,
+        txn: &str,
+        snapshot: i64,
+    ) -> Result<()> {
+        self.publish(claim, txn, snapshot, false).await
+    }
+
+    async fn publish(
+        &self,
+        claim: &RefreshClaim,
+        txn: &str,
+        snapshot: i64,
+        reconciled: bool,
+    ) -> Result<()> {
+        let (runs, definitions, objects) =
+            (self.refreshes(), self.dynamic_tables(), self.objects());
+        let mut client = self.client.lock().await;
+        let tx = client.transaction().await.map_err(pg)?;
+        let row = locked_live(&tx, &objects, &claim.object_id).await?;
+        if row.revision != claim.revision {
+            return Err(conflict());
+        }
+        let sql=format!("SELECT state,fence,lease_until>clock_timestamp() AS live,target_uuid::text,expected_snapshot,write_txn_id,published_snapshot
+            FROM {runs} WHERE run_id=$1::text::uuid AND object_id=$2::text::uuid AND source_snapshots IS NOT NULL FOR UPDATE");
+        let row = tx
+            .query_opt(&sql, &[&claim.id, &claim.object_id])
+            .await
+            .map_err(pg)?
+            .ok_or_else(conflict)?;
+        if row.get::<_, &str>("state") == "succeeded" {
+            if row.get::<_, Option<&str>>("write_txn_id") == Some(txn)
+                && row.get::<_, Option<i64>>("published_snapshot") == Some(snapshot)
+            {
+                tx.commit().await.map_err(pg)?;
+                return Ok(());
+            }
+            return Err(conflict());
+        }
+        let required_state = if reconciled { "reconciling" } else { "running" };
+        if row.get::<_, &str>("state") != required_state
+            || row.get::<_, i64>("fence") != claim.fence
+            || (!reconciled && row.get::<_, Option<bool>>("live") != Some(true))
+        {
+            return Err(conflict());
+        }
+        let target = row.get::<_, String>("target_uuid");
+        let expected = row.get::<_, Option<i64>>("expected_snapshot");
+        let sql=format!("UPDATE {definitions} SET lifecycle='active',visible_snapshot=$2,published_at=clock_timestamp()
+            WHERE object_id=$1::text::uuid AND target_uuid=$3::text::uuid AND visible_snapshot IS NOT DISTINCT FROM $4");
+        if tx
+            .execute(&sql, &[&claim.object_id, &snapshot, &target, &expected])
+            .await
+            .map_err(pg)?
+            != 1
+        {
+            return Err(conflict());
+        }
+        let sql=format!("UPDATE {runs} SET state='succeeded',write_txn_id=$2,published_snapshot=$3,lease_until=NULL,finished_at=clock_timestamp()
+            WHERE run_id=$1::text::uuid AND fence=$4 AND state=$5 AND (state='reconciling' OR lease_until>clock_timestamp())");
+        if tx
+            .execute(
+                &sql,
+                &[&claim.id, &txn, &snapshot, &claim.fence, &required_state],
+            )
+            .await
+            .map_err(pg)?
+            != 1
+        {
+            return Err(conflict());
+        }
+        tx.execute(&format!("UPDATE {} SET n=n+1", self.clock()), &[])
+            .await
+            .map_err(pg)?;
+        tx.commit().await.map_err(pg)
+    }
+}

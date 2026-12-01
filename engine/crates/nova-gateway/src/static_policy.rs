@@ -40,7 +40,7 @@ use sha2::{Digest, Sha256};
 
 use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
 use crate::auth::{Authenticator, Principal};
-use crate::config::{GatewayConfig, hex};
+use crate::config::{GatewayConfig, PrivilegeKind, hex};
 use crate::iceberg_source::{
     IcebergDatabase, IcebergDdl, IcebergHistory, IcebergMaintenance, IcebergSource, Readable,
     profile_name, read_profile,
@@ -70,7 +70,7 @@ pub struct StaticPolicy {
     readable: Arc<Readable>,
     probe: SessionContext,
     /// Role name to (privilege, `database.schema` or full table name).
-    privileges: BTreeMap<String, BTreeSet<(bool, Privilege, String)>>,
+    privileges: BTreeMap<String, BTreeSet<(Option<PrivilegeKind>, Privilege, String)>>,
     principals: BTreeMap<String, PrincipalRecord>,
     activations: BTreeMap<String, BTreeSet<String>>,
     revision: String,
@@ -192,6 +192,24 @@ impl PolicyProvider for StaticPolicy {
         Ok(compiled)
     }
 
+    fn dynamic_table_policy(&self, table: &TableReference, role: &str) -> NovaResult<TablePolicy> {
+        if !self.may(
+            role,
+            Privilege::Select,
+            &Securable::DynamicTable(table.clone()),
+        )? {
+            return Err(cannot_apply(&table.to_string()));
+        }
+        if self
+            .grants
+            .get(role)
+            .is_some_and(|tables| tables.contains_key(&table.to_string()))
+        {
+            return self.table_policy(table, role);
+        }
+        Ok(TablePolicy::default())
+    }
+
     fn may_activate(&self, user: &str, role: &str) -> NovaResult<bool> {
         Ok(self
             .activations
@@ -236,12 +254,17 @@ impl PolicyProvider for StaticPolicy {
         let on = match object {
             Securable::Database(database) => database.clone(),
             Securable::Schema { database, schema } => format!("{database}.{schema}"),
-            Securable::Table(t) | Securable::Task(t) => t.to_string(),
+            Securable::Table(t) | Securable::Task(t) | Securable::DynamicTable(t) => t.to_string(),
+        };
+        let kind = match object {
+            Securable::Task(_) => Some(PrivilegeKind::Task),
+            Securable::DynamicTable(_) => Some(PrivilegeKind::DynamicTable),
+            _ => None,
         };
         Ok(self
             .privileges
             .get(role)
-            .is_some_and(|p| p.contains(&(matches!(object, Securable::Task(_)), privilege, on))))
+            .is_some_and(|p| p.contains(&(kind, privilege, on))))
     }
 }
 
@@ -307,7 +330,8 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
     let mut grants: BTreeMap<String, BTreeMap<String, Grant>> = BTreeMap::new();
     let mut granted = BTreeSet::new();
     let mut governed = BTreeSet::new();
-    let mut privileges: BTreeMap<String, BTreeSet<(bool, Privilege, String)>> = BTreeMap::new();
+    let mut privileges: BTreeMap<String, BTreeSet<(Option<PrivilegeKind>, Privilege, String)>> =
+        BTreeMap::new();
     for r in &config.roles {
         let mut by_table = BTreeMap::new();
         for g in &r.grants {
@@ -333,6 +357,8 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                 let privilege = match p.privilege.as_str() {
                     "create" => Privilege::Create,
                     "create task" => Privilege::CreateTask,
+                    "select" => Privilege::Select,
+                    "create dynamic table" => Privilege::CreateDynamicTable,
                     "alter" => Privilege::Alter,
                     "drop" => Privilege::Drop,
                     "operate" => Privilege::Operate,
@@ -341,7 +367,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                     "delete" => Privilege::Delete,
                     _ => Privilege::Ownership,
                 };
-                (p.kind.is_some(), privilege, p.on.clone())
+                (p.kind, privilege, p.on.clone())
             })
             .collect();
         privileges.insert(r.name.clone(), held);

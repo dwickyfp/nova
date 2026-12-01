@@ -643,3 +643,197 @@ fn changed_policy_blocks_cache_fetch_and_stale_lookup() {
         assert_eq!(cache.hits(), 2);
     });
 }
+
+#[tokio::test]
+async fn materialized_aggregates_use_the_producing_source_policy() {
+    use nova_sql::plan::materialized::{PublishedTable, SourceAccess};
+    use nova_sql::plan::policy::BoundColumn;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    #[derive(Debug, Default)]
+    struct Grants {
+        revision: AtomicUsize,
+    }
+    impl PolicyProvider for Grants {
+        fn table_policy(
+            &self,
+            table: &TableReference,
+            role: &str,
+        ) -> nova_sql::error::Result<TablePolicy> {
+            let revision = self.revision.load(Ordering::Acquire);
+            if table.table() != "pay" || revision == 3 {
+                return Err(NovaError::new(
+                    ErrorCode::PermissionDenied,
+                    "source SELECT was revoked",
+                ));
+            }
+            Ok(TablePolicy {
+                row_filter: Some(col("dept").eq(lit(if role == "sales" || revision == 1 {
+                    "sales"
+                } else {
+                    "eng"
+                }))),
+                column_masks: vec![(
+                    "amount".into(),
+                    lit(if role == "masked" || revision == 2 {
+                        0i32
+                    } else {
+                        7i32
+                    }),
+                )],
+                bound: vec![
+                    BoundColumn {
+                        name: "dept".into(),
+                        field_id: Some(10),
+                    },
+                    BoundColumn {
+                        name: "amount".into(),
+                        field_id: Some(11),
+                    },
+                ],
+            })
+        }
+        fn dynamic_table_policy(
+            &self,
+            table: &TableReference,
+            role: &str,
+        ) -> nova_sql::error::Result<TablePolicy> {
+            if role == "no_target" || (table.table() == "intermediate" && role == "no_intermediate")
+            {
+                return Err(NovaError::new(
+                    ErrorCode::PermissionDenied,
+                    "dynamic table SELECT was revoked",
+                ));
+            }
+            Ok(if table.table() == "report" {
+                TablePolicy {
+                    column_masks: vec![("total".into(), lit(2i32))],
+                    ..Default::default()
+                }
+            } else {
+                TablePolicy::default()
+            })
+        }
+        fn may_activate(&self, _: &str, _: &str) -> nova_sql::error::Result<bool> {
+            Ok(true)
+        }
+        fn revision(&self) -> nova_sql::error::Result<String> {
+            Ok(self.revision.load(Ordering::Acquire).to_string())
+        }
+    }
+    let mut session = NovaSession::new();
+    let grants = Arc::new(Grants::default());
+    session.set_user("alice");
+    session.set_role("builder");
+    session.set_policy_provider(grants.clone());
+    let source = TableReference::full("nova", "public", "pay");
+    let field = |name: &str, ty, id: &str| {
+        Field::new(name, ty, false).with_metadata(
+            [(
+                datafusion::parquet::arrow::PARQUET_FIELD_ID_META_KEY.to_owned(),
+                id.to_owned(),
+            )]
+            .into(),
+        )
+    };
+    let schema = Arc::new(Schema::new(vec![
+        field("dept", DataType::Utf8, "10"),
+        field("amount", DataType::Int32, "11"),
+    ]));
+    let digest = session
+        .source_policy_digest(&source, &schema, false)
+        .unwrap();
+    let intermediate = TableReference::full("nova", "public", "intermediate");
+    let result_schema = Arc::new(Schema::new(vec![field("total", DataType::Int32, "1")]));
+    let intermediate_policy = session
+        .source_policy_digest(&intermediate, &result_schema, true)
+        .unwrap();
+    let aggregate = RecordBatch::try_new(
+        result_schema.clone(),
+        vec![Arc::new(Int32Array::from(vec![21]))],
+    )
+    .unwrap();
+    let inner = Arc::new(MemTable::try_new(result_schema.clone(), vec![vec![aggregate]]).unwrap());
+    let access = vec![
+        SourceAccess {
+            name: intermediate,
+            schema: result_schema,
+            digest: intermediate_policy,
+            dynamic: true,
+        },
+        SourceAccess {
+            name: source,
+            schema: schema.clone(),
+            digest,
+            dynamic: false,
+        },
+    ];
+    session
+        .context()
+        .register_table(
+            "report",
+            Arc::new(PublishedTable::new(inner.clone(), access.clone())),
+        )
+        .unwrap();
+    session.set_user("bob");
+    session.set_role("audit");
+    let rows = session
+        .execute("SELECT MAX(total) FROM report")
+        .await
+        .unwrap();
+    assert_eq!(
+        rows[0]
+            .column(0)
+            .as_any()
+            .downcast_ref::<Int32Array>()
+            .unwrap()
+            .value(0),
+        2
+    );
+    for role in ["sales", "masked", "no_target", "no_intermediate"] {
+        session.set_role(role);
+        assert_eq!(
+            session
+                .execute("SELECT COUNT(*) FROM report")
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::PermissionDenied
+        );
+    }
+    session.set_role("audit");
+    for revision in 1..=3 {
+        grants.revision.store(revision, Ordering::Release);
+        assert_eq!(
+            session
+                .execute("SELECT MAX(total) FROM report")
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::PermissionDenied
+        );
+    }
+    grants.revision.store(4, Ordering::Release);
+    assert!(
+        session
+            .execute("SELECT MAX(total) FROM report")
+            .await
+            .is_ok()
+    );
+    let mut stale = access;
+    stale[1].schema = Arc::new(Schema::new(vec![
+        field("dept", DataType::Utf8, "19"),
+        field("amount", DataType::Int32, "11"),
+    ]));
+    session
+        .context()
+        .register_table("old_report", Arc::new(PublishedTable::new(inner, stale)))
+        .unwrap();
+    assert_eq!(
+        session
+            .execute("SELECT COUNT(*) FROM old_report")
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::PermissionDenied
+    );
+}

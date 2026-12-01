@@ -392,19 +392,8 @@ fn full_name(table: &TableReference) -> Option<TableName> {
     }
 }
 
-impl PolicyProvider for NovaPolicy {
-    fn table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
-        let denied = || {
-            NovaError::new(
-                ErrorCode::PermissionDenied,
-                format!("role {role} cannot read table {table}"),
-            )
-            .with_hint("use a role that is granted the table")
-        };
-        let name = full_name(table).ok_or_else(denied)?;
-        if !self.governance.may_read(role, &name) {
-            return Err(denied());
-        }
+impl NovaPolicy {
+    fn effective_policy(&self, name: TableName, role: &str) -> Result<TablePolicy> {
         // The role and every role it inherits: the set its grants come from.
         let roles = self.governance.closure([role.to_owned()]);
         let mut bound: Vec<BoundColumn> = vec![];
@@ -439,6 +428,42 @@ impl PolicyProvider for NovaPolicy {
             bound,
         })
     }
+}
+
+impl PolicyProvider for NovaPolicy {
+    fn table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        let denied = || {
+            NovaError::new(
+                ErrorCode::PermissionDenied,
+                format!("role {role} cannot read table {table}"),
+            )
+            .with_hint("use a role that is granted the table")
+        };
+        let name = full_name(table).ok_or_else(denied)?;
+        if !self.governance.may_read(role, &name) {
+            return Err(denied());
+        }
+        self.effective_policy(name, role)
+    }
+
+    fn dynamic_table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        let name = full_name(table).ok_or_else(|| {
+            NovaError::new(
+                ErrorCode::PermissionDenied,
+                "a dynamic table requires a full name",
+            )
+        })?;
+        if !self
+            .governance
+            .may_ddl(role, "SELECT", &Object::DynamicTable(name.clone()))
+        {
+            return Err(NovaError::new(
+                ErrorCode::PermissionDenied,
+                "the active role cannot read the dynamic table",
+            ));
+        }
+        self.effective_policy(name, role)
+    }
 
     fn may_activate(&self, user: &str, role: &str) -> Result<bool> {
         Ok(self.governance.may_activate(user, role))
@@ -470,6 +495,10 @@ impl PolicyProvider for NovaPolicy {
             Securable::Schema { database, schema } => {
                 Object::Schema(database.clone(), schema.clone())
             }
+            Securable::DynamicTable(table) => match full_name(table) {
+                Some(name) => Object::DynamicTable(name),
+                None => return Ok(false),
+            },
             Securable::Task(task) => match full_name(task) {
                 Some(name) => Object::Task(name),
                 None => return Ok(false),
