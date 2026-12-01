@@ -295,6 +295,7 @@ impl FlightSqlGateway {
     fn nova_session(&self, principal: &Principal) -> NovaSession {
         let mut session = (self.factory)(principal);
         session.set_query_inspector(self.inspector.clone());
+        session.set_query_history(self.coordinator.clone());
         session
     }
 

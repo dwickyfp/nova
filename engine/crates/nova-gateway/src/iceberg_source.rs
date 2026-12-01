@@ -668,36 +668,6 @@ pub struct IcebergHistory;
 
 #[async_trait]
 impl TimeTravel for IcebergHistory {
-    fn pin_reads(
-        &self,
-        plan: datafusion::logical_expr::LogicalPlan,
-        current: (&str, &str),
-        partitions: usize,
-    ) -> NovaResult<datafusion::logical_expr::LogicalPlan> {
-        crate::query_history::pin_reads(plan, current, partitions)
-    }
-
-    async fn at_query(
-        &self,
-        table: &TableReference,
-        provider: Arc<dyn TableProvider>,
-        id: &str,
-        whose: nova_sql::plan::queries::Whose<'_>,
-        before: bool,
-    ) -> NovaResult<Arc<dyn TableProvider>> {
-        let snapshot = crate::query_history::lookup(table, id, whose).await?;
-        let iceberg = provider
-            .downcast_ref::<IcebergTable>()
-            .ok_or_else(expired)?;
-        iceberg
-            .at(
-                TravelPoint::Snapshot(snapshot.id),
-                before,
-                Some(&snapshot.proof),
-            )
-            .await
-    }
-
     async fn at(
         &self,
         table: &TableReference,
@@ -714,6 +684,23 @@ impl TimeTravel for IcebergHistory {
         };
         iceberg.at(point, before, None).await
     }
+}
+
+pub(crate) async fn at_recorded(
+    provider: Arc<dyn TableProvider>,
+    snapshot: crate::query_history::Snapshot,
+    before: bool,
+) -> NovaResult<Arc<dyn TableProvider>> {
+    let iceberg = provider
+        .downcast_ref::<IcebergTable>()
+        .ok_or_else(expired)?;
+    iceberg
+        .at(
+            TravelPoint::Snapshot(snapshot.id),
+            before,
+            Some(&snapshot.proof),
+        )
+        .await
 }
 
 fn expired() -> NovaError {

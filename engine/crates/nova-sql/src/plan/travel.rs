@@ -48,7 +48,7 @@ pub enum TravelPoint {
 
 impl super::NovaSession {
     pub(super) fn pin_read_inputs(&self, plan: LogicalPlan) -> Result<LogicalPlan> {
-        let Some(history) = &self.time_travel else {
+        let Some(history) = &self.query_history else {
             return Ok(plan);
         };
         let (db, schema) = self.current();
@@ -60,10 +60,9 @@ impl super::NovaSession {
     }
 }
 
-/// Reads tables at a point in their history. Implemented by the engine that
-/// owns the table format; errors fail the statement.
+/// Table bindings from the gateway's statement records.
 #[async_trait]
-pub trait TimeTravel: Send + Sync + Debug {
+pub trait QueryHistory: Send + Sync + Debug {
     /// Pin the Iceberg inputs used by a recorded statement, before result-cache lookup or execution.
     fn pin_reads(
         &self,
@@ -74,18 +73,21 @@ pub trait TimeTravel: Send + Sync + Debug {
         Ok(plan)
     }
 
-    /// Read the snapshot recorded by a visible query, under the current table grant.
+    /// Resolve an authorized statement's immutable table binding.
     async fn at_query(
         &self,
-        _table: &TableReference,
-        _provider: Arc<dyn TableProvider>,
-        _query_id: &str,
-        _whose: super::queries::Whose<'_>,
-        _before: bool,
-    ) -> Result<Arc<dyn TableProvider>> {
-        Err(super::queries::unsupported("query-ID time travel"))
-    }
+        table: &TableReference,
+        provider: Arc<dyn TableProvider>,
+        id: uuid::Uuid,
+        whose: super::queries::Whose<'_>,
+        before: bool,
+    ) -> Result<Arc<dyn TableProvider>>;
+}
 
+/// Reads tables at a point in their history. Implemented by the engine that
+/// owns the table format; errors fail the statement.
+#[async_trait]
+pub trait TimeTravel: Send + Sync + Debug {
     /// `table` (its full name, as `provider` is registered under it) as of
     /// `point`: the snapshot current at it, or with `before` the one
     /// before. A point the table no longer holds is

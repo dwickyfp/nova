@@ -29,20 +29,23 @@ struct History {
 }
 
 #[async_trait]
-impl TimeTravel for History {
+impl nova_sql::plan::travel::QueryHistory for History {
     async fn at_query(
         &self,
         t: &TableReference,
         current: Arc<dyn TableProvider>,
-        id: &str,
+        id: uuid::Uuid,
         whose: nova_sql::plan::queries::Whose<'_>,
         before: bool,
     ) -> nova_sql::error::Result<Arc<dyn TableProvider>> {
-        assert_eq!(id, "12345678-1234-1234-1234-123456789abc");
+        assert_eq!(id.to_string(), "12345678-1234-1234-1234-123456789abc");
         assert_eq!(whose, nova_sql::plan::queries::Whose::User("alice"));
         self.at(t, current, TravelPoint::Snapshot(2), before).await
     }
+}
 
+#[async_trait]
+impl TimeTravel for History {
     async fn at(
         &self,
         t: &TableReference,
@@ -115,6 +118,7 @@ fn run(role: &str, history: Option<Arc<History>>, sql: &str) -> Result<Vec<Strin
             s.set_user("alice");
             s.set_role(role);
             if let Some(h) = history {
+                s.set_query_history(h.clone());
                 s.set_time_travel(h);
             }
             let batches = rt.block_on(s.execute(&sql))?;

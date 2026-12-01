@@ -122,6 +122,7 @@ pub struct NovaSession {
     /// which aborts it (dml.md §5). Its rows streams set it too.
     transaction: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Reads tables at a point in their history (`AT`, `BEFORE`).
+    query_history: Option<Arc<dyn travel::QueryHistory>>,
     time_travel: Option<Arc<dyn travel::TimeTravel>>,
     /// The most rows `SHOW` returns.
     show_limit: usize,
@@ -206,6 +207,7 @@ impl NovaSession {
             query_id: std::sync::Mutex::new(None),
             next_query_id: std::sync::Mutex::new(None),
             transaction: None,
+            query_history: None,
             time_travel: None,
             show_limit: discovery::SERVER_LIMIT,
             table_ddl: None,
@@ -248,6 +250,11 @@ impl NovaSession {
         self.ctx
             .register_udf(context::current_user(Some(user.clone())));
         self.user = Some(user);
+    }
+
+    /// Uses the gateway's query records for query-ID time travel.
+    pub fn set_query_history(&mut self, history: Arc<dyn travel::QueryHistory>) {
+        self.query_history = Some(history);
     }
 
     /// Serves `AT` and `BEFORE`. Without it, time travel is
@@ -532,13 +539,12 @@ impl NovaSession {
                     .with_hint("USE ROLE <role> first")
                 })?;
                 provider.table_policy(&reference, role)?;
-            }
-            let Some(time_travel) = &self.time_travel else {
+            } else if matches!(t.point, crate::ast::Point::Query(_)) {
                 return Err(NovaError::new(
-                    ErrorCode::FeatureUnsupported,
-                    format!("table {reference} has no history to travel in"),
+                    ErrorCode::PermissionDenied,
+                    "query-ID time travel requires a table policy provider",
                 ));
-            };
+            }
             let at = if let crate::ast::Point::Query(id) = &t.point {
                 let (user, admin) = self.inspector_caller()?;
                 let whose = if admin {
@@ -546,16 +552,21 @@ impl NovaSession {
                 } else {
                     queries::Whose::User(user)
                 };
-                time_travel
-                    .at_query(
-                        &reference,
-                        provider,
-                        &queries::query_id(id)?,
-                        whose,
-                        t.before,
-                    )
+                let id = uuid::Uuid::parse_str(id).map_err(|_| queries::not_found())?;
+                let history = self
+                    .query_history
+                    .as_ref()
+                    .ok_or_else(|| queries::unsupported("query-ID time travel"))?;
+                history
+                    .at_query(&reference, provider, id, whose, t.before)
                     .await?
             } else {
+                let Some(time_travel) = &self.time_travel else {
+                    return Err(NovaError::new(
+                        ErrorCode::FeatureUnsupported,
+                        format!("table {reference} has no history to travel in"),
+                    ));
+                };
                 let point = self.travel_point_at(&t.point, params, started).await?;
                 time_travel
                     .at(&reference, provider, point, t.before)

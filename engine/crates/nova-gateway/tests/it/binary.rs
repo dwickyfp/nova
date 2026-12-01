@@ -2000,6 +2000,20 @@ mod iceberg_stack {
             query(&mut alice, &at(format!("query => '{cached_read}'"))).await,
             first
         );
+        let mut prepared = alice
+            .prepare(at(format!("query => '{cached_read}'")), None)
+            .await
+            .unwrap();
+        let info = prepared.execute().await.unwrap();
+        let ticket = info.endpoint[0].ticket.clone().unwrap();
+        let batches = alice
+            .do_get(ticket)
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await
+            .unwrap();
+        assert_eq!(rows(&batches), ["25|0|north|north"]);
         let (read_at_two, result) = recorded(&mut alice, &at(format!("snapshot => {s2}"))).await;
         assert_eq!(result, ["50|0|north|north"]);
         assert_eq!(
