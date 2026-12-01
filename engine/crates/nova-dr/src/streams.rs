@@ -118,21 +118,23 @@ impl Streams {
             {
                 continue;
             }
-            let source = tables.get(&cursor.source_table_uuid);
-            if !cursor.source_live
-                || !source.is_some_and(|s| {
+            let valid_offset = cursor.source_live
+                && tables.get(&cursor.source_table_uuid).is_some_and(|source| {
                     cursor
                         .offset_snapshot_id
-                        .map_or(!s.missing_parent, |id| s.snapshots.contains(&id))
-                })
-            {
+                        .map_or(!source.missing_parent, |id| source.snapshots.contains(&id))
+                });
+            if !valid_offset {
                 result.issues.push(format!(
                     "stream {}: source binding or cursor is absent from the retained main branch",
                     cursor.stream_id
                 ));
             }
             active.insert(&cursor.stream_id, cursor);
-            result.cursors.push(json!(cursor));
+            let mut row = json!(cursor);
+            // Retain the offset status exposed by the v2 manifest.
+            row["status"] = if valid_offset { "ok" } else { "ahead" }.into();
+            result.cursors.push(row);
         }
         let mut previous: BTreeMap<&str, &Batch> = BTreeMap::new();
         for batch in &self.batches {
