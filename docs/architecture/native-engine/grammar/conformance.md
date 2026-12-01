@@ -269,15 +269,15 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 
 | ID | Phase | Case |
 |---|---|---|
-| NSQL-MNT-001 | v1.x | `ALTER TABLE t OPTIMIZE` reduces file count; the rows are unchanged |
-| NSQL-MNT-002 | v1.x | `OPTIMIZE` applies deletion vectors into rewritten files |
-| NSQL-MNT-003 | v1.x | `OPTIMIZE WHERE` on a non-partition column is rejected |
-| NSQL-MNT-004 | v1.x | `EXPIRE SNAPSHOTS ... DRY RUN` lists and changes nothing |
-| NSQL-MNT-005 | v1.x | `EXPIRE SNAPSHOTS` keeps retention, the current snapshot, stream offsets and pinned snapshots |
-| NSQL-MNT-006 | v1.x | `REMOVE ORPHAN FILES` respects the storage safety floor |
+| NSQL-MNT-001 | v1 | `ALTER TABLE t OPTIMIZE` reduces file count; the rows are unchanged |
+| NSQL-MNT-002 | v1 | `OPTIMIZE` applies deletion vectors into rewritten files |
+| NSQL-MNT-003 | v1 | `OPTIMIZE WHERE` on a non-partition column is rejected |
+| NSQL-MNT-004 | v1 | `EXPIRE SNAPSHOTS ... DRY RUN` lists and changes nothing |
+| NSQL-MNT-005 | v1 | `EXPIRE SNAPSHOTS` keeps retention, the current snapshot, stream offsets and pinned snapshots |
+| NSQL-MNT-006 | v1 | `REMOVE ORPHAN FILES` respects the storage safety floor |
 | NSQL-MNT-007 | v1 | `OPTIMIZE TABLE t` is a syntax error with hint `ALTER TABLE t OPTIMIZE` |
-| NSQL-MNT-008 | v1.x | Maintenance inside `BEGIN` is `NOVA_DDL_IN_TRANSACTION` |
-| NSQL-MNT-009 | v1.x | `SHOW TABLE HEALTH` returns the documented columns |
+| NSQL-MNT-008 | v1 | Maintenance inside `BEGIN` is `NOVA_DDL_IN_TRANSACTION` |
+| NSQL-MNT-009 | v1 | `SHOW TABLE HEALTH` returns the documented columns |
 
 ## VAL: admission validator (LANG-005)
 

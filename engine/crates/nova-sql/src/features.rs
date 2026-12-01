@@ -80,8 +80,8 @@ features! {
     "gov.masking_policy", V1x, "MASKING POLICY", None;
     "gov.tag", P2, "TAG", None;
     // Maintenance (maintenance.md)
-    "maint.actions", V1x, "table maintenance", None;
-    "maint.table_health", V1x, "SHOW TABLE HEALTH", None;
+    "maint.actions", V1, "table maintenance", None;
+    "maint.table_health", V1, "SHOW TABLE HEALTH", None;
     // Types (ADR-002 §3)
     "type.geo", P3, "GEOMETRY / GEOGRAPHY", None;
 }
