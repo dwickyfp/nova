@@ -22,6 +22,7 @@ use tonic::Code;
 use tonic::transport::Channel;
 
 mod merge_authorization;
+mod merge_recovery;
 
 fn dir() -> PathBuf {
     let d = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -872,7 +873,7 @@ mod iceberg_stack {
 
     const LAKE_WRITE: &str = "lake_write";
 
-    async fn append(c: &Coordinator, table: &str, ids: std::ops::Range<i64>) -> i64 {
+    pub(super) async fn append(c: &Coordinator, table: &str, ids: std::ops::Range<i64>) -> i64 {
         let mut txn = c.begin(table, "append").await.unwrap();
         let files = c
             .write_local(&txn, "a", false, vec![orders(ids)])
@@ -2938,6 +2939,7 @@ mod iceberg_stack {
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
+        merge_recovery::verify(&path, &c, &src, &dst).await;
         std::fs::remove_dir_all(&dir).ok();
     }
     async fn await_run(pg: &tokio_postgres::Client, id: &str) -> (String, Option<String>) {

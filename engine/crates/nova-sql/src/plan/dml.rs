@@ -67,6 +67,17 @@ pub struct InsertColumn {
 /// statement and shaped the rows to the target's columns.
 #[async_trait]
 pub trait TableWrite: Debug + Send + Sync {
+    /// Observes a MERGE intent without submitting or replaying its change.
+    /// Some(true) is committed, Some(false) is aborted, None is uncertain.
+    async fn observed_merge(
+        &self,
+        _catalog: &str,
+        _table_uuid: &str,
+        _txn_id: &str,
+    ) -> Result<Option<bool>> {
+        Ok(None)
+    }
+
     /// Reads target columns and the writer fence from the same table version.
     async fn merge_target(
         &self,

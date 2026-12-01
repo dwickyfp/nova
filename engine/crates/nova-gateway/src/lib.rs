@@ -32,6 +32,7 @@ pub mod coordinator;
 pub mod flight;
 pub mod iceberg_source;
 pub mod inspector;
+mod merge_receipt;
 pub mod metrics;
 pub mod objects;
 pub mod ownership;
@@ -57,6 +58,7 @@ pub const MIGRATIONS: &[&str] = &[
     "nova-gateway/0018_gateway_queries.sql",
     "nova-gateway/0019_tasks.sql",
     "nova-gateway/0020_task_graphs.sql",
+    "nova-gateway/0024_merge_query_receipts.sql",
 ];
 
 pub use auth::{Authenticator, Principal};

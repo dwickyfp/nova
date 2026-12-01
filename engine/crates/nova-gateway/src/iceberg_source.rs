@@ -2859,6 +2859,19 @@ impl TableWrite for IcebergDdl {
         Ok(self.write_target(table).await?.map(|t| t.columns))
     }
 
+    async fn observed_merge(
+        &self,
+        catalog: &str,
+        table_uuid: &str,
+        txn_id: &str,
+    ) -> NovaResult<Option<bool>> {
+        self.database_writer(catalog)?
+            .coordinator
+            .observe_merge(table_uuid, txn_id)
+            .await
+            .map_err(|_| unavailable("verify the original MERGE intent"))
+    }
+
     async fn merge_target(&self, table: &TableReference) -> NovaResult<Option<MergeTarget>> {
         self.write_target(table).await
     }
@@ -2873,6 +2886,10 @@ impl TableWrite for IcebergDdl {
             schema_id: request.base.schema_id,
             snapshot_id: request.base.snapshot_id,
         };
+        let receipt = crate::merge_receipt::Receipt::current(
+            table.catalog().unwrap_or_default(),
+            &base.table_uuid,
+        );
         let when_matched = request.matched.map(|action| match action {
             MatchedAction::Delete => WhenMatched::Delete,
             MatchedAction::Update(columns) => WhenMatched::Update(merge::set_from_source(
@@ -2898,9 +2915,18 @@ impl TableWrite for IcebergDdl {
             insert_not_matched: request.insert,
             merge_on_read: mode == RowLevelMode::MergeOnRead,
         };
-        match merge::merge_at(&writer.coordinator, &name, base, operation).await {
+        let result = match &receipt {
+            Some(r) => {
+                merge::merge_recorded(&writer.coordinator, &name, base, operation, r.clone()).await
+            }
+            None => merge::merge_at(&writer.coordinator, &name, base, operation).await,
+        };
+        match result {
             Ok((report, count)) => {
                 committed(table, report)?;
+                if let Some(r) = receipt {
+                    r.confirmed();
+                }
                 Ok(count)
             }
             Err(e) if e.message() == nova_iceberg_write::actions::NO_ROWS_MATCHED => Ok(0),

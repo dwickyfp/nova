@@ -162,7 +162,12 @@ in one JSON file, kept outside Git with the deployment's other files:
   The writer matches against the bound snapshot and commits the actions together.
   The Flight update count includes updated, deleted and inserted rows. A
   duplicate match fails with `NOVA_DML_NONDETERMINISTIC`. A projected source
-  larger than 64 MiB fails before the write.
+  larger than 64 MiB fails before the write. A stale target returns SQLSTATE
+  `40001`. If Flight loses a MERGE reply during commit, SQLSTATE `08007`
+  carries the original query ID. With query records configured, use
+  `DESCRIBE QUERY '<query-id>'` to check the original intent after a restart.
+  A verified commit appears as `succeeded`. An unresolved write remains
+  `interrupted`. Looking up the query again never submits a new MERGE.
 - The writable gateway runs SQL tasks from migration 0019. A root task can
   run a query or an `INSERT`, including a consuming insert from a stream.
   Each statement in a `BEGIN ... END` body commits separately. The gateway

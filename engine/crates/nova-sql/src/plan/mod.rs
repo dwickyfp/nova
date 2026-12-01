@@ -1698,7 +1698,15 @@ impl NovaSession {
         let id = queries::query_id(id)?;
         let (me, admin) = self.inspector_caller()?;
         match hook.query(&id).await? {
-            Some(row) if admin || row.user == me => queries::batch(vec![row]),
+            Some(row) if admin || row.user == me => {
+                let row = match &self.table_write {
+                    Some(tables) if row.state == "interrupted" => {
+                        hook.resolve_interrupted(row, tables.as_ref()).await?
+                    }
+                    _ => row,
+                };
+                queries::batch(vec![row])
+            }
             _ => Err(queries::not_found()),
         }
     }

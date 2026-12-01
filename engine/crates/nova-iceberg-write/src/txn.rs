@@ -293,7 +293,16 @@ impl Coordinator {
     }
 
     /// Commits `change`. Added files must sit under the transaction prefix.
-    pub async fn commit(&self, txn: &mut Txn, mut change: Change) -> Result<CommitReport> {
+    pub async fn commit(&self, txn: &mut Txn, change: Change) -> Result<CommitReport> {
+        self.commit_recorded(txn, change, None).await
+    }
+
+    pub(crate) async fn commit_recorded(
+        &self,
+        txn: &mut Txn,
+        mut change: Change,
+        observer: Option<std::sync::Arc<dyn crate::merge::BeforeMergeCommit>>,
+    ) -> Result<CommitReport> {
         let prefix = format!("{}/", txn.intent.write_prefix);
         for f in change.added_data.iter().chain(&change.added_deletes) {
             if !f.file.file_path().starts_with(&prefix) {
@@ -327,6 +336,13 @@ impl Coordinator {
             serde_json::to_string(&StoredChange::from_change(&change, txn.base.metadata())?)
                 .map_err(err)?,
         );
+        if let Some(observer) = observer
+            && let Err(e) = observer.record(self, &intent.txn_id).await
+        {
+            self.abort_intent(intent, "MERGE receipt unavailable")
+                .await?;
+            return Err(e);
+        }
         intent.transition(TxnState::Committing, "file set fixed");
         self.store.put(intent).await?;
         self.gated(&txn.ident, intent, &change).await
@@ -454,6 +470,32 @@ impl Coordinator {
             });
         }
         Ok(out)
+    }
+
+    /// Observes an interrupted MERGE without resending its change. A snapshot
+    /// carrying this intent's unique marker is sufficient to finish cleanup.
+    pub async fn observe_merge(&self, table_uuid: &str, txn_id: &str) -> Result<Option<bool>> {
+        let mut intent = self.store.get(txn_id).await?;
+        match intent.state {
+            TxnState::Open => return Ok(None),
+            TxnState::Committing | TxnState::Unknown => {
+                let table = self.load(&parse_ident(&intent.table)?).await?;
+                if table.metadata().uuid().to_string() != table_uuid {
+                    return Ok(None);
+                }
+                let Some(snapshot) = find_txn_snapshot(&table, txn_id) else {
+                    return Ok(None);
+                };
+                self.mark_committed(&mut intent, snapshot, "verified for the original query")
+                    .await?;
+            }
+            TxnState::Committed => {
+                self.finish(&mut intent).await?;
+            }
+            TxnState::Done | TxnState::Aborted => {}
+        }
+        self.store.release_terminal(&intent.table, txn_id).await?;
+        Ok(Some(intent.state == TxnState::Done))
     }
 
     /// Resumes a transaction from its intent alone (after a coordinator crash).

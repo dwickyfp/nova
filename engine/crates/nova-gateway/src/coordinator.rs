@@ -251,6 +251,7 @@ impl Coordinator {
             coordinator: self.clone(),
             query_id: b.query_id,
             done: false,
+            merge: Default::default(),
         })
     }
 
@@ -258,6 +259,31 @@ impl Coordinator {
         if let Some(w) = &self.writes {
             let _ = w.send(Write::Finish(query_id, outcome));
         }
+    }
+
+    pub(crate) async fn record_merge(
+        &self,
+        id: Uuid,
+        catalog: &str,
+        table: &str,
+        txn: &str,
+    ) -> Result<()> {
+        if let Some(log) = &self.log {
+            log.record_merge(id, catalog, table, txn).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn resolve_merge(
+        &self,
+        row: QueryRow,
+        tables: &dyn nova_sql::plan::dml::TableWrite,
+    ) -> Result<QueryRow> {
+        self.log
+            .as_ref()
+            .ok_or_else(no_records)?
+            .resolve_merge(row, tables)
+            .await
     }
 
     /// The newest `limit` records, of `user` when given; the ends recorded
@@ -336,6 +362,7 @@ async fn writer(log: Arc<QueryLog>, mut rx: mpsc::UnboundedReceiver<Write>) {
 /// one, it is recorded cancelled (`disconnected`): its call was dropped.
 #[derive(Debug)]
 pub struct Open {
+    pub(crate) merge: crate::merge_receipt::Progress,
     coordinator: Arc<Coordinator>,
     query_id: Uuid,
     done: bool,
@@ -349,6 +376,18 @@ impl Open {
     /// Records how the statement ended.
     pub fn finish(mut self, outcome: Outcome) {
         self.done = true;
+        let outcome = match outcome {
+            Outcome::Failed(nova_sql::ErrorCode::CommitOutcomeUnknown)
+                if matches!(
+                    self.merge.stopped("commit_outcome_unknown"),
+                    Outcome::Interrupted(_)
+                ) =>
+            {
+                Outcome::Interrupted("commit_outcome_unknown")
+            }
+            Outcome::Cancelled(reason) => self.merge.stopped(reason),
+            other => other,
+        };
         self.coordinator.finish(self.query_id, outcome);
     }
 }
@@ -358,7 +397,7 @@ impl Drop for Open {
         if !self.done {
             self.coordinator.finish(
                 self.query_id,
-                Outcome::Cancelled(crate::cancel::DISCONNECTED),
+                self.merge.stopped(crate::cancel::DISCONNECTED),
             );
         }
     }
