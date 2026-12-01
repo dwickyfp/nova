@@ -157,9 +157,9 @@ NSQL-TASK-008	v1.x	frontend	tests/it/frontend.rs	A-W4
 NSQL-TASK-009	v1.x	pass	tests/it/frontend.rs	-
 NSQL-DT-001	v1.x	pass	../nova-gateway/tests/it/binary.rs	-
 NSQL-DT-002	v1.x	pass	../nova-gateway/tests/it/objects.rs	-
-NSQL-DT-003	v1.x	pending	-	A-W4
+NSQL-DT-003	v1.x	pass	../nova-gateway/tests/it/binary.rs	-
 NSQL-DT-004	v1.x	pass	../nova-gateway/tests/it/binary.rs	-
-NSQL-DT-005	v1.x	pending	-	A-W4
+NSQL-DT-005	v1.x	pass	../nova-gateway/tests/it/binary.rs	-
 NSQL-DT-006	v1.x	pass	../nova-gateway/tests/it/binary.rs	-
 NSQL-GOV-001	v1	pending	-	C-W2
 NSQL-GOV-002	v1	pending	-	C-W2
