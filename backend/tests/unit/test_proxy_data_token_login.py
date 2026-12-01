@@ -46,7 +46,7 @@ class FakeUpstream:
     async def finish(self, *, username, auth_response, database=None):
         self.finished.append(auth_response)
 
-    async def open_session(self):
+    async def open_session(self, *, session_id):
         return object()
 
     async def close(self):
@@ -69,7 +69,7 @@ async def _proxy(monkeypatch, upstream, activation):
     monkeypatch.setattr(
         "app.proxy.connection.open_starrocks_login", AsyncMock(return_value=upstream)
     )
-    monkeypatch.setattr("app.proxy.connection.role_activation_service", activation)
+    monkeypatch.setattr("app.proxy.session.role_activation_service", activation)
     monkeypatch.setattr("app.proxy.connection.write_audit_log", AsyncMock())
     server = MySQLProxyServer(host="127.0.0.1", port=0)
     await server.start()

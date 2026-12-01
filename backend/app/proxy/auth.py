@@ -156,7 +156,7 @@ class StarRocksLogin:
             raise AuthenticationError(f"Access denied for user '{username}'")
         self._principal = username
 
-    async def open_session(self) -> EngineSession:
+    async def open_session(self, *, session_id: str | None = None) -> EngineSession:
         """Adopt this authenticated socket as the client's engine session.
 
         The relay leaves a socket that is already authenticated as the client's
@@ -166,6 +166,8 @@ class StarRocksLogin:
         holds no password, so it hands the session to the query pipeline
         (``QueryRepository.execute_as_user(connected=...)``).
         """
+        # An adopted relay socket already identifies this client session.
+        del session_id
         from app.sql_frontend.engine import current_engine
 
         session = current_engine().adopt_authenticated(self._principal, self.reader, self.writer)

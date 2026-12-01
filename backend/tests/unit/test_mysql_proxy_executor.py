@@ -267,7 +267,7 @@ class TestRoutingToThePipeline:
         self, fake_service, monkeypatch
     ):
         activation = FakeRoleActivationService()
-        monkeypatch.setattr("app.proxy.executor.role_activation_service", activation)
+        monkeypatch.setattr("app.proxy.session.role_activation_service", activation)
         session = SessionState(
             principal="u",
             assigned_roles=("marketing", "ACCOUNTADMIN"),

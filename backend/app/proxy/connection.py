@@ -28,10 +28,7 @@ from typing import TYPE_CHECKING
 from app.common.audit import write_audit_log
 from app.core.security import decrypt_password
 from app.modules.access_control import data_tokens
-from app.modules.access_control.role_activation import (
-    RoleActivationError,
-    role_activation_service,
-)
+from app.modules.access_control.role_activation import RoleActivationError
 from app.observability.metrics import PROXY_QUERIES
 from app.proxy.auth import (
     AuthenticatedUser,
@@ -85,6 +82,7 @@ from app.proxy.protocol import (
 )
 from app.proxy.session import (
     SessionState,
+    activate_client_role,
     bind_placeholders,
     connect_database,
     parse_prepared_statement,
@@ -388,6 +386,7 @@ class ProxyConnection:
             await upstream.close()
             raise
 
+        self._ctx.session_id = str(uuid.uuid4())
         if delegated is not None:
             await upstream.close()
             if not await self._open_delegated_session(delegated, sequence=2):
@@ -396,14 +395,14 @@ class ProxyConnection:
             # The relay leaves a live, authenticated StarRocks session. Adopting
             # it as an engine session is what lets the query pipeline run
             # under the client's own RBAC without a password the proxy lacks.
-            self._ctx.connection = await upstream.open_session()
+            self._ctx.connection = await upstream.open_session(session_id=self._ctx.session_id)
             self._ctx.upstream = upstream
 
         requested_role = response.connect_attrs.get("nova_role") or None
         if self._ctx.token_binding is not None:
             requested_role = self._ctx.token_binding.active_role
         try:
-            active_role, assignments = await role_activation_service.activate(
+            active_role, assignments = await activate_client_role(
                 self._ctx.connection,
                 principal=response.username,
                 requested_role=requested_role,
@@ -447,7 +446,6 @@ class ProxyConnection:
         if database:
             self._ctx.session.set_database(database)
 
-        self._ctx.session_id = str(uuid.uuid4())
         logger.info(
             "[%s] user %r connected from %s (database=%s)",
             self._ctx.connection_id,
