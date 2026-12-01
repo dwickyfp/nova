@@ -388,9 +388,13 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         profiles = profiles.with_profile(profile_name(&d.name), read_profile(d));
     }
     let profiles = Arc::new(profiles);
+    let ownership = crate::ownership::open(config)?;
     let mut sources: BTreeMap<String, Arc<IcebergSource>> = BTreeMap::new();
     for d in &config.databases {
-        let source = Arc::new(IcebergSource::connect(d, profiles.clone(), readable.clone()).await?);
+        let source = Arc::new(
+            IcebergSource::connect(d, profiles.clone(), readable.clone(), ownership.clone())
+                .await?,
+        );
         sources.insert(d.name.clone(), source);
     }
     // Catalog tables with a policy that exist now are seen now, so a policy
@@ -556,7 +560,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         factory,
         policy: provider,
         principals: policy,
-        ownership: crate::ownership::open(config)?,
+        ownership,
     })
 }
 

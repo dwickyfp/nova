@@ -80,6 +80,15 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   `ownership_repair` audit record and a
   `nova_gateway_ownership_repairs_total{action}` count (`granted`,
   `retired`, `failed`).
+- With `policy_store`, `CREATE TABLE`, `CREATE SCHEMA` and the new table of
+  `CREATE OR REPLACE TABLE` (a new object) call `grant_on_create` for the
+  creating role after the object is recorded. When the grant fails, the
+  statement succeeds with the `nova.warning` `ownership pending; reconciler
+  will apply it`; the record keeps the owner, and the next reconciler pass
+  grants it. `UNDROP` keeps the object ID, so it needs no grant. Without
+  `policy_store` (the static configuration) nothing is granted. The
+  `nova-gateway` test `tests/it/create_ownership.rs` covers this against
+  the catalog stack with in-memory stores.
 
 ## Open until W5
 
@@ -93,5 +102,3 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   - The login then takes the reconciler grants from `nova_meta_maintenance`,
     and `EXECUTE` on `transfer_ownership` for `GRANT OWNERSHIP`.
 - **The rest of D1.1:** roles, the role hierarchy and object privileges.
-- **The `CREATE` call:** CREATE TABLE and CREATE SCHEMA calling
-  `grant_on_create` with the gateway's store (Lane A).

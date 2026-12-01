@@ -68,9 +68,10 @@ use nova_iceberg_write::policy::{SafetyFloors, Strategy};
 use nova_iceberg_write::rest::RestCommitPort;
 use nova_iceberg_write::scheduler::MaintenanceScheduler;
 use nova_iceberg_write::txn::Coordinator;
+use nova_policy::ownership::{CreateOwnership, OwnershipStore, PENDING_WARNING, grant_on_create};
 use nova_sql::error::{ErrorCode, NovaError, Result as NovaResult};
 use nova_sql::plan::ddl::{
-    NewColumn, NewSchema, NewTable, ObjectInfo, Partition, PropertyChanges, RecordKind,
+    Created, NewColumn, NewSchema, NewTable, ObjectInfo, Partition, PropertyChanges, RecordKind,
     TableChange, TableDdl,
 };
 use nova_sql::plan::engine_error;
@@ -178,6 +179,32 @@ struct Writer {
     objects: Arc<ObjectCatalog>,
     /// The location every table lives under.
     lake_root: String,
+    /// The policy store's object ownership: a `CREATE` grants the creating
+    /// role ownership of the new object after recording it. `None` without
+    /// a policy store (the static configuration grants by name).
+    ownership: Option<Arc<dyn OwnershipStore>>,
+}
+
+impl Writer {
+    /// Grants `role` ownership of the recorded object `object`. A failed
+    /// grant does not fail the `CREATE`: it leaves the pending warning, and
+    /// the reconciler grants it later from the recorded owner.
+    async fn grant_on_create(&self, object: &str, role: Option<&str>) -> Created {
+        let (Some(store), Some(role)) = (&self.ownership, role) else {
+            return Created::default();
+        };
+        match grant_on_create(store.as_ref(), object, role).await {
+            CreateOwnership::Granted | CreateOwnership::AlreadyOwned => Created::default(),
+            CreateOwnership::Pending(_) => {
+                log::warn!(
+                    "object {object}: the ownership grant failed; the reconciler applies it"
+                );
+                Created {
+                    warning: Some(PENDING_WARNING.to_owned()),
+                }
+            }
+        }
+    }
 }
 
 /// One database's catalog connection and storage profile.
@@ -235,6 +262,7 @@ impl IcebergSource {
         config: &DatabaseConfig,
         profiles: Arc<StorageProfiles>,
         readable: Arc<Readable>,
+        ownership: Option<Arc<dyn OwnershipStore>>,
     ) -> Result<Self, String> {
         let refused = || {
             format!(
@@ -273,6 +301,7 @@ impl IcebergSource {
                     catalog,
                     objects: Arc::new(objects),
                     lake_root: config.iceberg.lake_root.clone(),
+                    ownership,
                     coordinator: Coordinator {
                         port: Arc::new(port),
                         store,
@@ -1318,7 +1347,11 @@ fn creation(
 
 #[async_trait]
 impl TableDdl for IcebergDdl {
-    async fn create_table(&self, table: &TableReference, definition: &NewTable) -> NovaResult<()> {
+    async fn create_table(
+        &self,
+        table: &TableReference,
+        definition: &NewTable,
+    ) -> NovaResult<Created> {
         let (writer, ident) = self.writer(table)?;
         let creation = creation(writer, &ident, ident.name(), definition)?;
         match writer
@@ -1347,25 +1380,30 @@ impl TableDdl for IcebergDdl {
                                 .drop_object(&stale.id, stale.revision, false, None)
                                 .await
                             {
-                                Ok(_) => writer.objects.create(&new).await.map(|_| ()),
+                                Ok(_) => writer.objects.create(&new).await,
                                 Err(e) => Err(e),
                             },
-                            Ok(None) => writer.objects.create(&new).await.map(|_| ()),
+                            Ok(None) => writer.objects.create(&new).await,
                             Err(e) => Err(e),
                         }
                     }
-                    other => other.map(|_| ()),
+                    other => other,
                 };
-                if let Err(e) = recorded {
-                    // Undo the create; the statement fails as a whole.
-                    if writer.catalog.drop_table(&ident).await.is_err() {
-                        log::warn!(
-                            "table {table} was created but not recorded, and could not be dropped again; its next DDL statement records it"
-                        );
+                let recorded = match recorded {
+                    Ok(recorded) => recorded,
+                    Err(e) => {
+                        // Undo the create; the statement fails as a whole.
+                        if writer.catalog.drop_table(&ident).await.is_err() {
+                            log::warn!(
+                                "table {table} was created but not recorded, and could not be dropped again; its next DDL statement records it"
+                            );
+                        }
+                        return Err(e);
                     }
-                    return Err(e);
-                }
-                Ok(())
+                };
+                Ok(writer
+                    .grant_on_create(&recorded.id, definition.owner_role.as_deref())
+                    .await)
             }
             Err(e) => Err(match e.kind() {
                 ErrorKind::TableAlreadyExists => NovaError::new(
@@ -1385,7 +1423,11 @@ impl TableDdl for IcebergDdl {
         }
     }
 
-    async fn replace_table(&self, table: &TableReference, definition: &NewTable) -> NovaResult<()> {
+    async fn replace_table(
+        &self,
+        table: &TableReference,
+        definition: &NewTable,
+    ) -> NovaResult<Created> {
         let (writer, ident) = self.writer(table)?;
         let old = record(writer, table, &ident).await?;
         let old_location = match writer.catalog.load_table(&ident).await {
@@ -1466,7 +1508,11 @@ impl TableDdl for IcebergDdl {
             return Err(unavailable("replace the table"));
         }
         if writer.catalog.rename_table(&staged, &ident).await.is_ok() {
-            return Ok(());
+            // The new table is a new object: its owner is granted like a
+            // CREATE's. The old table's owner stays with its tombstone.
+            return Ok(writer
+                .grant_on_create(&recorded.id, definition.owner_role.as_deref())
+                .await);
         }
         // Put the old table back under its name, then its record.
         if writer
@@ -1863,7 +1909,12 @@ impl TableDdl for IcebergDdl {
         Ok(())
     }
 
-    async fn create_schema(&self, database: &str, schema: &str, new: &NewSchema) -> NovaResult<()> {
+    async fn create_schema(
+        &self,
+        database: &str,
+        schema: &str,
+        new: &NewSchema,
+    ) -> NovaResult<Created> {
         let writer = self.database_writer(database)?;
         let ns = NamespaceIdent::new(schema.to_owned());
         let exists = || {
@@ -1926,16 +1977,21 @@ impl TableDdl for IcebergDdl {
             }
             other => other,
         };
-        if let Err(e) = recorded {
-            // The schema is not kept without its record.
-            if writer.catalog.drop_namespace(&ns).await.is_err() {
-                log::warn!(
-                    "schema {database}.{schema}: it could not be recorded and could not be removed"
-                );
+        let recorded = match recorded {
+            Ok(recorded) => recorded,
+            Err(e) => {
+                // The schema is not kept without its record.
+                if writer.catalog.drop_namespace(&ns).await.is_err() {
+                    log::warn!(
+                        "schema {database}.{schema}: it could not be recorded and could not be removed"
+                    );
+                }
+                return Err(e);
             }
-            return Err(e);
-        }
-        Ok(())
+        };
+        Ok(writer
+            .grant_on_create(&recorded.id, new.owner_role.as_deref())
+            .await)
     }
 
     async fn drop_schema(&self, database: &str, schema: &str, cascade: bool) -> NovaResult<()> {

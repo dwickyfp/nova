@@ -18,7 +18,7 @@ use datafusion::prelude::{col, lit};
 use nova_sql::ErrorCode;
 use nova_sql::error::{NovaError, Result};
 use nova_sql::plan::NovaSession;
-use nova_sql::plan::ddl::{NewTable, ObjectInfo, RecordKind, TableChange, TableDdl};
+use nova_sql::plan::ddl::{Created, NewTable, ObjectInfo, RecordKind, TableChange, TableDdl};
 use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 use nova_sql::plan::views::{NewView, ViewDefinition};
 
@@ -167,7 +167,7 @@ impl Catalog {
 
 #[async_trait]
 impl TableDdl for Store {
-    async fn create_table(&self, _: &TableReference, _: &NewTable) -> Result<()> {
+    async fn create_table(&self, _: &TableReference, _: &NewTable) -> Result<Created> {
         unreachable!()
     }
 
