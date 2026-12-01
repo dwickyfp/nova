@@ -3038,6 +3038,18 @@ mod iceberg_stack {
             ["1003"]
         );
         assert_eq!(snapshots().await, 12);
+        let published_ident =
+            ::iceberg::TableIdent::new(ns.clone(), format!("{src_name}_published"));
+        let published_head = || async {
+            writer
+                .load_table(&published_ident)
+                .await
+                .unwrap()
+                .metadata()
+                .current_snapshot_id()
+                .unwrap()
+        };
+        let version = published_head().await;
         let dynamic_target = format!(
             "merge into {published} d using {src} s on d.id=s.id when matched then update set qty=s.qty"
         );
@@ -3051,6 +3063,7 @@ mod iceberg_stack {
                 .unwrap(),
             ["10"]
         );
+        assert_eq!(published_head().await, version);
         query(&mut cy, &format!("drop dynamic table {published}"))
             .await
             .unwrap();
