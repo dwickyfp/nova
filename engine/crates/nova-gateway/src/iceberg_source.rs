@@ -580,6 +580,24 @@ pub struct IcebergTable {
     probe: NovaIcebergTableProvider,
 }
 
+/// Freezes a scan to the binding just authorized and read for this statement.
+pub(crate) fn pin_for_result(
+    provider: Arc<dyn TableProvider>,
+    partitions: usize,
+) -> Option<Arc<dyn TableProvider>> {
+    let pinned = if let Some(t) = provider.downcast_ref::<IcebergTable>() {
+        &t.probe
+    } else {
+        provider.downcast_ref::<NovaIcebergTableProvider>()?
+    };
+    let mut binding = pinned.binding().clone();
+    binding.target_partitions = u32::try_from(partitions).ok()?;
+    Some(Arc::new(NovaIcebergTableProvider::from_binding(
+        binding,
+        pinned.schema(),
+    )))
+}
+
 impl fmt::Debug for IcebergTable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("IcebergTable")

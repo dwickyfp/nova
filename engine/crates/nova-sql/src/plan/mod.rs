@@ -32,6 +32,7 @@ mod params;
 mod pivot;
 pub mod policy;
 pub mod queries;
+pub mod result_cache;
 mod sample;
 pub mod schemas;
 mod semantics;
@@ -93,6 +94,8 @@ pub enum Output {
 
 /// A DataFusion session with the Nova planner hooks.
 pub struct NovaSession {
+    result_cache: Option<(Arc<result_cache::ResultCache>, String)>,
+    access_epoch: Arc<std::sync::atomic::AtomicU64>,
     ctx: SessionContext,
     user: Option<String>,
     role: Option<String>,
@@ -187,6 +190,8 @@ impl NovaSession {
             user: None,
             role: None,
             role_revision: None,
+            result_cache: None,
+            access_epoch: Default::default(),
             role_fixed: false,
             policy: None,
             parameters: BTreeMap::new(),
@@ -207,6 +212,8 @@ impl NovaSession {
 
     /// Sets the active role: `CURRENT_ROLE()` and the policies follow it.
     pub fn set_role(&mut self, role: impl Into<String>) {
+        self.access_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
         let role = role.into();
         self.ctx
             .register_udf(context::current_role(Some(role.clone())));
@@ -224,6 +231,8 @@ impl NovaSession {
 
     /// Sets the signed-in user that `CURRENT_USER()` returns.
     pub fn set_user(&mut self, user: impl Into<String>) {
+        self.access_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
         let user = user.into();
         self.ctx
             .register_udf(context::current_user(Some(user.clone())));
@@ -282,6 +291,8 @@ impl NovaSession {
     /// Applies row filters and column masks from `provider` to every query.
     /// With a provider set, a query without an active role fails closed.
     pub fn set_policy_provider(&mut self, provider: Arc<dyn policy::PolicyProvider>) {
+        self.access_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
         self.policy = Some(provider);
     }
 
@@ -1141,28 +1152,43 @@ impl NovaSession {
                     .map_err(|e| e.at(stmt.position))?;
                 Ok(Output::Done)
             }
-            Statement::Query(_) => {
+            Statement::Query(query) => {
+                let before = if self.result_cache.is_some() && !self.in_transaction() {
+                    self.policy.as_ref().map(|p| p.revision()).transpose()?
+                } else {
+                    None
+                };
                 let plan = self.plan_with(stmt, params).await?;
-                let df = self
+                let candidate = if before.is_some() {
+                    self.candidate(&plan, before.as_deref(), &query.to_string())?
+                } else {
+                    None
+                };
+                let hit = candidate.as_ref().and_then(|c| c.hit());
+                if let (Some(candidate), Some((schema, stream))) = (&candidate, hit) {
+                    // Keep the access guard with the rows until Flight fetches them.
+                    let stream = candidate.rows(stream, schema.clone(), true);
+                    return Ok(Output::Rows { schema, stream });
+                }
+                let plan = candidate.as_ref().map_or(plan, |q| q.plan.clone());
+                let position = stmt.position;
+                let stream = self
                     .ctx
                     .execute_logical_plan(plan)
                     .await
-                    .map_err(engine_error)?;
-                let position = stmt.position;
-                let stream = df
+                    .map_err(engine_error)?
                     .execute_stream()
                     .await
                     .map_err(|e| engine_error(e).at_if_unset(Some(position)))?;
-                // A result always carries its schema, even with no rows.
                 let schema = stream.schema();
-                Ok(Output::Rows {
-                    schema,
-                    stream: Box::pin(
-                        stream.map(move |r| {
-                            r.map_err(|e| engine_error(e).at_if_unset(Some(position)))
-                        }),
-                    ),
-                })
+                let stream: RowStream = Box::pin(
+                    stream.map(move |r| r.map_err(|e| engine_error(e).at_if_unset(Some(position)))),
+                );
+                let stream = match candidate {
+                    Some(c) => c.rows(stream, schema.clone(), false),
+                    None => stream,
+                };
+                Ok(Output::Rows { schema, stream })
             }
             // Nothing is written yet, so ending a transaction only ends it;
             // outside one, COMMIT and ROLLBACK do nothing (autocommit).

@@ -1846,6 +1846,7 @@ mod iceberg_stack {
         let upkeep = stack.catalog_config(MAINTENANCE);
         let text = serde_json::json!({
             "listen": "127.0.0.1:0",
+            "metrics_listen": "127.0.0.1:0",
             "databases": [{"name": "lake", "iceberg": {
                 "uri": read.uri, "warehouse": read.warehouse,
                 "credential": read.credential, "scope": read.scope,
@@ -1899,7 +1900,21 @@ mod iceberg_stack {
         });
         let path = dir.join("gateway.json");
         std::fs::write(&path, text.to_string()).unwrap();
-        let (mut child, address) = start(&path);
+        let (mut child, address, startup) = start_lines(&path);
+        let metrics = startup
+            .iter()
+            .find_map(|line| line.strip_prefix("nova-gateway metrics on http://"))
+            .and_then(|address| address.strip_suffix("/metrics"))
+            .unwrap();
+        let hits = || {
+            http_get(metrics, "/metrics")
+                .1
+                .lines()
+                .find_map(|line| line.strip_prefix("nova_gateway_result_cache_hits_total "))
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+        };
         let channel = Channel::from_shared(format!("http://{address}"))
             .unwrap()
             .connect()
@@ -1914,6 +1929,12 @@ mod iceberg_stack {
             query(&mut alice, totals).await,
             Ok(vec!["25|0|north|north".into()])
         );
+        assert_eq!(hits(), 0);
+        assert_eq!(
+            query(&mut alice, totals).await,
+            Ok(vec!["25|0|north|north".into()])
+        );
+        assert_eq!(hits(), 1);
         // The next query binds the latest commit.
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         let s2 = append(&c, &table, 100..200).await;
@@ -1921,6 +1942,12 @@ mod iceberg_stack {
             query(&mut alice, totals).await,
             Ok(vec!["50|0|north|north".into()])
         );
+        assert_eq!(hits(), 1);
+        assert_eq!(
+            query(&mut alice, totals).await,
+            Ok(vec!["50|0|north|north".into()])
+        );
+        assert_eq!(hits(), 2);
         assert_eq!(
             tables(&mut alice, false).await,
             Ok(vec![format!("{t} TABLE")])
@@ -1932,6 +1959,9 @@ mod iceberg_stack {
             query(&mut bob, &format!("select count(*) from {t}")).await,
             Err(Code::PermissionDenied)
         );
+
+        assert_eq!(query(&mut bob, totals).await, Err(Code::PermissionDenied));
+        assert_eq!(hits(), 2);
 
         // Time travel (NSQL-TT-001, -002, -004, -005), under the same policy.
         let at = |point: String| {

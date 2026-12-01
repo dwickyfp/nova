@@ -23,6 +23,7 @@ chrono-tz = { workspace = true }
 icu_normalizer = { workspace = true }
 datafusion-proto = { workspace = true }
 prost = { workspace = true }
+sha2 = { workspace = true }
 async-trait = { workspace = true }
 futures = { workspace = true }
 

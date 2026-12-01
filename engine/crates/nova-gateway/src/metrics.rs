@@ -252,6 +252,11 @@ pub async fn serve(
                     if !body.ends_with('\n') {
                         body.push('\n');
                     }
+                    let _ = writeln!(
+                        body,
+                        "# TYPE nova_gateway_result_cache_hits_total counter\nnova_gateway_result_cache_hits_total {}",
+                        sessions.result_cache_hits()
+                    );
                     sessions.pools().render(&mut body);
                     format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: text/plain; version=0.0.4\r\n\

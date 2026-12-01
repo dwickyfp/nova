@@ -172,6 +172,7 @@ impl GatewaySession {
 pub struct Sessions {
     ttl: Duration,
     pools: Arc<Pools>,
+    result_cache: Arc<nova_sql::plan::result_cache::ResultCache>,
     open: Mutex<HashMap<String, Arc<GatewaySession>>>,
 }
 
@@ -188,6 +189,12 @@ impl Sessions {
         Sessions {
             ttl,
             pools,
+            result_cache: Arc::new(nova_sql::plan::result_cache::ResultCache::new(
+                Arc::new(nova_sql::plan::distributed::NovaLogicalCodec::new(
+                    Arc::new(nova_iceberg::codec::NovaLogicalCodec::default()),
+                )),
+                crate::iceberg_source::pin_for_result,
+            )),
             open: Mutex::new(HashMap::new()),
         }
     }
@@ -246,8 +253,10 @@ impl Sessions {
             );
         }
         let token = uuid::Uuid::new_v4().simple().to_string();
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        nova.set_result_cache(self.result_cache.clone(), id.clone());
         let session = Arc::new(GatewaySession {
-            id: uuid::Uuid::new_v4().simple().to_string(),
+            id,
             principal,
             asserted,
             nova: tokio::sync::Mutex::new(nova),
@@ -262,6 +271,11 @@ impl Sessions {
             open.insert(token.clone(), session);
         }
         token
+    }
+
+    /// Completed query results reused across statements.
+    pub fn result_cache_hits(&self) -> u64 {
+        self.result_cache.hits()
     }
 
     /// The workload pools sessions run in.

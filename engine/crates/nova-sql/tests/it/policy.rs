@@ -473,3 +473,159 @@ fn nsql_sess_006_explain_redacts_policy_expressions() {
         );
     }
 }
+
+fn run_cache_test<F: Future<Output = ()>>(f: impl FnOnce() -> F + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(f())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// NSQL-FN-006. Reuse requires a complete immutable result, bound parameters
+/// and the same active session context at lookup and fetch.
+#[test]
+fn result_cache_binds_inputs_and_checks_access_at_fetch() {
+    run_cache_test(|| async {
+        use datafusion_proto::logical_plan::DefaultLogicalExtensionCodec;
+        use futures::StreamExt;
+        use nova_sql::plan::{Output, Parameters, result_cache::ResultCache};
+
+        let cache = Arc::new(ResultCache::new(
+            Arc::new(DefaultLogicalExtensionCodec {}),
+            |_, _| None,
+        ));
+        let mut s = session(Some("analyst"));
+        s.set_user("alice");
+        s.set_result_cache(cache.clone(), "first".into());
+        let query = "select 40 + 2";
+        drop(s.execute_stream(query).await.unwrap());
+        s.execute(query).await.unwrap();
+        assert_eq!(cache.hits(), 0);
+        s.execute(query).await.unwrap();
+        assert_eq!(cache.hits(), 1);
+
+        for query in [
+            "select uuid_random()",
+            "select random()",
+            "select repeat('x', 1100000)",
+            "select current_timestamp()",
+            "select count(*) from emp",
+        ] {
+            for _ in 0..2 {
+                s.execute(query).await.unwrap();
+            }
+            assert_eq!(cache.hits(), 1, "{query}");
+        }
+        s.execute("begin").await.unwrap();
+        s.execute(query).await.unwrap();
+        s.execute("rollback").await.unwrap();
+        assert_eq!(cache.hits(), 1);
+
+        for (value, hits) in [(7, 1), (9, 1), (7, 2)] {
+            let params = Parameters::values([ScalarValue::Int32(Some(value))]);
+            let batches = s.execute_with("select $1::int", &params).await.unwrap();
+            assert_eq!(
+                batches[0]
+                    .column(0)
+                    .as_any()
+                    .downcast_ref::<Int32Array>()
+                    .unwrap()
+                    .value(0),
+                value
+            );
+            assert_eq!(cache.hits(), hits);
+        }
+        let Output::Rows { mut stream, .. } = s.execute_stream(query).await.unwrap() else {
+            panic!("expected rows")
+        };
+        s.execute("use role auditor").await.unwrap();
+        assert_eq!(
+            stream.next().await.unwrap().unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(cache.hits(), 3);
+        s.execute(query).await.unwrap();
+        s.execute("alter session set timezone = 'Asia/Jakarta'")
+            .await
+            .unwrap();
+        s.execute(query).await.unwrap();
+        assert_eq!(cache.hits(), 3);
+        s.set_result_cache(cache.clone(), "second".into());
+        s.execute(query).await.unwrap();
+        assert_eq!(cache.hits(), 3);
+    });
+}
+
+#[test]
+fn changed_policy_blocks_cache_fetch_and_stale_lookup() {
+    run_cache_test(|| async {
+        use datafusion_proto::logical_plan::DefaultLogicalExtensionCodec;
+        use futures::StreamExt;
+        use nova_sql::plan::{Output, result_cache::ResultCache};
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+        #[derive(Debug, Default)]
+        struct Changing {
+            revoked: AtomicBool,
+            revision: AtomicU64,
+        }
+        impl PolicyProvider for Changing {
+            fn table_policy(
+                &self,
+                _: &TableReference,
+                _: &str,
+            ) -> nova_sql::error::Result<TablePolicy> {
+                Ok(TablePolicy::default())
+            }
+            fn may_activate(&self, _: &str, _: &str) -> nova_sql::error::Result<bool> {
+                Ok(!self.revoked.load(Ordering::Acquire))
+            }
+            fn revision(&self) -> nova_sql::error::Result<String> {
+                Ok(self.revision.load(Ordering::Acquire).to_string())
+            }
+        }
+        let cache = Arc::new(ResultCache::new(
+            Arc::new(DefaultLogicalExtensionCodec {}),
+            |_, _| None,
+        ));
+        let policy = Arc::new(Changing::default());
+        let mut s = session(Some("analyst"));
+        s.set_user("alice");
+        s.set_policy_provider(policy.clone());
+        s.set_result_cache(cache.clone(), "alice-session".into());
+        let query = "select 42";
+        s.execute(query).await.unwrap();
+        let Output::Rows { mut stream, .. } = s.execute_stream(query).await.unwrap() else {
+            panic!("expected rows")
+        };
+        assert_eq!(cache.hits(), 1);
+        policy.revision.fetch_add(1, Ordering::Release);
+        assert_eq!(
+            stream.next().await.unwrap().unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+        s.execute(query).await.unwrap();
+        assert_eq!(cache.hits(), 1);
+        let Output::Rows { mut stream, .. } = s.execute_stream(query).await.unwrap() else {
+            panic!("expected rows")
+        };
+        policy.revoked.store(true, Ordering::Release);
+        assert_eq!(
+            stream.next().await.unwrap().unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            s.execute(query).await.unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(cache.hits(), 2);
+    });
+}
