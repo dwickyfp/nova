@@ -391,7 +391,9 @@ The CI step **Recover native metadata after PostgreSQL service loss** stops
 the source PostgreSQL and Polaris containers after a verified checkpoint.
 It initializes a PG17 cluster on tmpfs and checks that the cluster identifier
 changed and the application tables are absent. After provisioning the existing
-logins, it restores both dumps. The engine app must read both committed writes.
+logins, it restores both dumps. PostgreSQL must reject an incorrect app
+password over TCP, then authenticate the engine app with SCRAM and return
+both committed writes.
 Restore stays in `SAFE_HOLD` while Polaris is offline.
 
 A new Polaris process connects to the restored catalog database. With the

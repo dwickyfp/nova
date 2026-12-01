@@ -54,7 +54,15 @@ assert_source_down() {
     done
 }
 test_phase() {
-    cargo test -p nova-dr --test it --locked -- --ignored --exact "postgres_service_loss::$1"
+    local name="postgres_service_loss::$1" output rc=0
+    output=$(cargo test -p nova-dr --test it --locked -- --ignored --exact "$name" --format pretty --color never) || rc=$?
+    printf '%s\n' "$output"
+    if (( rc != 0 )); then return "$rc"; fi
+    if ! grep -Fxq "test $name ... ok" <<<"$output" ||
+        ! grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' <<<"$output"; then
+        echo "Expected exactly one passing test named $name" >&2
+        return 1
+    fi
 }
 
 test_phase checkpoints_orders_before_postgres_loss
@@ -74,7 +82,7 @@ dst_pg=$(POSTGRES_PASSWORD="$CATALOG_DB_ADMIN_PASSWORD" \
     --tmpfs /var/lib/postgresql/data:rw,size=512m \
     --mount "type=bind,src=$stack/db-init.sh,dst=/docker-entrypoint-initdb.d/10-polaris.sh,readonly" \
     -e POSTGRES_DB=polaris -e POSTGRES_USER=catalog_admin -e POSTGRES_PASSWORD \
-    -e POLARIS_OWNER_PASSWORD -e POLARIS_APP_PASSWORD \
+    -e POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 -e POLARIS_OWNER_PASSWORD -e POLARIS_APP_PASSWORD \
     --health-cmd 'pg_isready -h 127.0.0.1 -U catalog_admin -d polaris' --health-interval 1s "$image")
 ready "$dst_pg"
 replacement_id=$(psql_admin "$dst_pg" "$system_id")
@@ -111,14 +119,20 @@ jq -e '.status == "SAFE_HOLD" and .databases.catalog == "nova_dr_offline_polaris
 # Authenticate the engine app against the restored engine DB and find the
 # two committed writes for this fixture. The source port is still offline.
 fixture=$(jq -er '.catalog.tables[0].name' "$NOVA_DR_CHECKPOINT_DIR/manifest.json")
-commits=$(PGPASSWORD="$NOVA_ENGINE_DB_APP_PASSWORD" docker exec -i -e PGPASSWORD "$dst_pg" \
-    psql -XqAt -h 127.0.0.1 -U nova_engine_app -d nova_dr_offline_engine \
-    -v ON_ERROR_STOP=1 -v fixture="$fixture" <<'SQL'
+app_psql=(docker exec -i -e PGPASSWORD "$dst_pg" psql -XwqAt -h 127.0.0.1
+    -U nova_engine_app -d nova_dr_offline_engine -v ON_ERROR_STOP=1)
+rc=0
+refusal=$(PGPASSWORD=invalid-drill-password "${app_psql[@]}" -c 'SELECT 1' 2>&1) || rc=$?
+if [[ $rc != 2 || $refusal != *'password authentication failed for user "nova_engine_app"'* ]]; then
+    echo "Expected PostgreSQL to reject the incorrect engine app password" >&2
+    exit 1
+fi
+commits=$(PGPASSWORD="$NOVA_ENGINE_DB_APP_PASSWORD" "${app_psql[@]}" -v fixture="$fixture" <<'SQL'
 SELECT count(*) FROM nova_engine.write_intents WHERE table_name = :'fixture' AND state = 'DONE';
 SQL
 )
 [[ $commits == 2 ]]
-echo "Independent PG17 cluster restored both dumps. The offline catalog held verification. The engine app read both committed intents."
+echo "Independent PG17 cluster restored both dumps. The offline catalog held verification. SCRAM rejected the incorrect app password and the authenticated engine app read both committed intents."
 
 # The new server uses the original listener and MinIO endpoint. Its only
 # metadata connection points to the catalog just restored on the new PG.
