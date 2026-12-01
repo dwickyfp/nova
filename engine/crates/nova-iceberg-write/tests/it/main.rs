@@ -23,6 +23,7 @@ mod orphans;
 mod reader_pins;
 mod recovery_sweep;
 mod row_level;
+mod scheduler;
 mod snapshot_pin;
 mod stats;
 mod ttl;
