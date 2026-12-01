@@ -25,8 +25,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use iceberg::spec::{
-    NestedField, NestedFieldRef, PrimitiveType, Schema, Transform, Type, UnboundPartitionField,
-    UnboundPartitionSpec,
+    FormatVersion, Literal, NestedField, NestedFieldRef, PrimitiveType, Schema, Transform, Type,
+    UnboundPartitionField, UnboundPartitionSpec,
 };
 use iceberg::table::Table;
 use iceberg::{Error, ErrorKind, Result, TableIdent, TableRequirement, TableUpdate};
@@ -40,10 +40,14 @@ pub const INVALID_ALTER: &str = "NOVA_INVALID_ALTER";
 
 #[derive(Debug, Clone)]
 pub enum SchemaChange {
+    /// A new optional column. With `default`, rows written before the
+    /// column existed read it (`initial-default`) and writes that omit the
+    /// column take it (`write-default`); format version 3 only.
     AddColumn {
         name: String,
         ty: PrimitiveType,
         doc: Option<String>,
+        default: Option<Literal>,
     },
     RenameColumn {
         from: String,
@@ -126,12 +130,35 @@ pub fn evolve_schema(table: &Table, changes: &[SchemaChange]) -> Result<Schema> 
     };
     for change in changes {
         match change {
-            SchemaChange::AddColumn { name, ty, doc } => {
+            SchemaChange::AddColumn {
+                name,
+                ty,
+                doc,
+                default,
+            } => {
                 if fields.iter().any(|f| &f.name == name) {
                     return Err(invalid(format!("column '{name}' already exists")));
                 }
                 let mut f = NestedField::optional(next_id, name, Type::Primitive(ty.clone()));
                 f.doc = doc.clone();
+                if let Some(value) = default {
+                    if md.format_version() < FormatVersion::V3 {
+                        return Err(invalid(format!(
+                            "a DEFAULT for column '{name}' needs format version 3"
+                        )));
+                    }
+                    if !value
+                        .as_primitive_literal()
+                        .is_some_and(|l| ty.compatible(&l))
+                    {
+                        return Err(invalid(format!(
+                            "the DEFAULT for column '{name}' is not a {ty}"
+                        )));
+                    }
+                    f = f
+                        .with_initial_default(value.clone())
+                        .with_write_default(value.clone());
+                }
                 fields.push(f.into());
                 next_id += 1;
             }

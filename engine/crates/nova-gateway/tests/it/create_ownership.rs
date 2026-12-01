@@ -87,6 +87,7 @@ fn table(columns: &[&str]) -> NewTable {
                 data_type: NovaType::BigInt,
                 nullable: true,
                 comment: None,
+                default: None,
             })
             .collect(),
         partition_by: vec![],
