@@ -59,8 +59,10 @@ const UP: &str = concat!(
     include_str!("../../migrations/0019_tasks.sql"),
     include_str!("../../migrations/0020_task_graphs.sql"),
     include_str!("../../migrations/0021_dynamic_refresh.sql"),
+    include_str!("../../migrations/0022_dynamic_refresh_mode.sql"),
 );
 const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0022_dynamic_refresh_mode.sql"),
     include_str!("../../migrations/down/0021_dynamic_refresh.sql"),
     include_str!("../../migrations/down/0020_task_graphs.sql"),
     include_str!("../../migrations/down/0019_tasks.sql"),
@@ -1337,7 +1339,7 @@ async fn check_refresh_publication(stack: CatalogStack, schema: String) {
     use datafusion::logical_expr::LogicalPlanBuilder;
     use nova_gateway::dynamic_refresh::{PreparedRefresh, SourceSnapshot};
     use nova_gateway::objects::dynamic::Definition;
-    use nova_iceberg_write::producer::RefreshBase;
+    use nova_iceberg_write::{actions::RefreshWrite, producer::RefreshBase};
 
     let app = app(&stack, &schema).await;
     let admin = owner(&stack).await;
@@ -1447,11 +1449,11 @@ async fn check_refresh_publication(stack: CatalogStack, schema: String) {
         .into(),
     };
     assert!(
-        app.prepare_refresh_write(&stale, &prepared, &base)
+        app.prepare_refresh_write(&stale, &prepared, &base, RefreshWrite::Overwrite)
             .await
             .is_err()
     );
-    app.prepare_refresh_write(&current, &prepared, &base)
+    app.prepare_refresh_write(&current, &prepared, &base, RefreshWrite::Overwrite)
         .await
         .unwrap();
     let counter = app.change_counter().await.unwrap();
@@ -1481,7 +1483,7 @@ async fn check_refresh_publication(stack: CatalogStack, schema: String) {
     let next_id = app.request_refresh(&dt, None, "lag", "v2").await.unwrap();
     let next = app.claim_refresh("lake", 30).await.unwrap().unwrap();
     assert!(
-        app.prepare_refresh_write(&next, &prepared, &base)
+        app.prepare_refresh_write(&next, &prepared, &base, RefreshWrite::Overwrite)
             .await
             .is_err()
     );
@@ -1489,7 +1491,7 @@ async fn check_refresh_publication(stack: CatalogStack, schema: String) {
         snapshot_id: Some(5),
         ..base
     };
-    app.prepare_refresh_write(&next, &prepared, &new_base)
+    app.prepare_refresh_write(&next, &prepared, &new_base, RefreshWrite::Overwrite)
         .await
         .unwrap();
     admin.execute(&expire, &[&next_id]).await.unwrap();
