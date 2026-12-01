@@ -107,7 +107,11 @@ impl TableProvider for NovaIcebergTableProvider {
         });
         // Filters stay above the scan (`Inexact`); the predicate only prunes.
         let schema = planner::snapshot_schema(&table, &self.binding)?;
-        let predicate = filters::to_predicate(filters, schema.as_ref());
+        let predicate = if self.binding.data_files.is_empty() {
+            filters::to_predicate(filters, schema.as_ref())
+        } else {
+            None
+        };
         let planned = planner::plan_scan_filtered(
             &table,
             &self.binding,

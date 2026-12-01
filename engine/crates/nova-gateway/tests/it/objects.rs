@@ -58,8 +58,12 @@ const UP: &str = concat!(
     include_str!("../../migrations/0017_stream_batches.sql"),
     include_str!("../../migrations/0019_tasks.sql"),
     include_str!("../../migrations/0020_task_graphs.sql"),
+    include_str!("../../migrations/0021_dynamic_refresh.sql"),
+    include_str!("../../migrations/0022_dynamic_refresh_mode.sql"),
 );
 const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0022_dynamic_refresh_mode.sql"),
+    include_str!("../../migrations/down/0021_dynamic_refresh.sql"),
     include_str!("../../migrations/down/0020_task_graphs.sql"),
     include_str!("../../migrations/down/0019_tasks.sql"),
     include_str!("../../migrations/down/0017_stream_batches.sql"),
@@ -1323,4 +1327,276 @@ async fn task_occurrences_are_fenced_and_never_replay_an_expired_run() {
         assert!(first.task_status("lake", None).await.unwrap().is_empty());
     })
     .await;
+}
+
+#[tokio::test]
+#[ignore = "needs the disposable PostgreSQL catalog stack"]
+async fn refresh_publication_is_fenced_and_retries_observe_the_same_snapshot() {
+    with_schema(check_refresh_publication).await;
+}
+
+async fn check_refresh_publication(stack: CatalogStack, schema: String) {
+    use datafusion::logical_expr::LogicalPlanBuilder;
+    use nova_gateway::dynamic_refresh::{PreparedRefresh, SourceSnapshot};
+    use nova_gateway::objects::dynamic::Definition;
+    use nova_iceberg_write::{actions::RefreshWrite, producer::RefreshBase};
+
+    let app = app(&stack, &schema).await;
+    let admin = owner(&stack).await;
+    let source = app.create(&table("events")).await.unwrap();
+    let mut dynamic = table("daily");
+    let source_name = source.name.to_string();
+    dynamic.kind = NewKind::DynamicTable(Box::new(Definition {
+        creator: "alice".into(),
+        role: "builder".into(),
+        service_purpose: None,
+        query: "SELECT id FROM lake.sales.events".into(),
+        columns: serde_json::json!([{"name":"id","type":"BIGINT"}]),
+        target_template: serde_json::json!({}),
+        sources: [(source_name, source.id.clone())].into(),
+        lag_seconds: Some(60),
+        requested_mode: "auto".into(),
+        chosen_mode: "full".into(),
+        initialize: "on_create".into(),
+    }));
+    let dt = app.create(&dynamic).await.unwrap();
+    let base = RefreshBase {
+        table_uuid: uuid::Uuid::new_v4().to_string(),
+        schema_id: 1,
+        snapshot_id: None,
+    };
+    assert!(
+        app.request_refresh(&dt, None, "create", "v1")
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        app.next_provision("lake").await.unwrap().as_deref(),
+        Some(dt.id.as_str())
+    );
+    assert!(
+        app.provision_target(&dt, |_| async {
+            Err(nova_sql::error::NovaError::new(
+                ErrorCode::StorageUnavailable,
+                "catalog unavailable",
+            ))
+        })
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        app.drop_object(&source.id, source.revision, true, None)
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::DependentObjects
+    );
+    let target_uuid = base.table_uuid.clone();
+    app.provision_target(&dt, |template| async move {
+        assert!(template.is_object());
+        Ok(target_uuid)
+    })
+    .await
+    .unwrap();
+    app.provision_target(&dt, |_| async {
+        panic!("a verified target must not be created again")
+    })
+    .await
+    .unwrap();
+    let queued = format!(
+        "SELECT count(*) FROM {schema}.engine_dynamic_refreshes WHERE object_id=$1::text::uuid AND reason='create'"
+    );
+    assert_eq!(
+        admin
+            .query_one(&queued, &[&dt.id])
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+        1
+    );
+    let run_id = app
+        .request_refresh(&dt, None, "create", "v1")
+        .await
+        .unwrap();
+    assert_eq!(
+        run_id,
+        app.request_refresh(&dt, Some("bob"), "manual", "v1")
+            .await
+            .unwrap()
+    );
+    let stale = app.claim_refresh("lake", 30).await.unwrap().unwrap();
+    let expire = format!(
+        "UPDATE {schema}.engine_dynamic_refreshes SET lease_until=clock_timestamp()-interval '1 minute' WHERE run_id=$1::text::uuid"
+    );
+    admin.execute(&expire, &[&run_id]).await.unwrap();
+    let current = app.claim_refresh("lake", 30).await.unwrap().unwrap();
+    assert_eq!(current.id, stale.id);
+    assert!(!app.renew_refresh(&stale, 30).await.unwrap());
+    assert!(app.renew_refresh(&current, 30).await.unwrap());
+    let prepared = PreparedRefresh {
+        plan: LogicalPlanBuilder::empty(false).build().unwrap(),
+        context: ("alice".into(), "builder".into(), "v2".into()),
+        sources: [(
+            source.id.clone(),
+            SourceSnapshot {
+                object_id: source.id,
+                policy_digest: "receipt".into(),
+                table_uuid: source.table_uuid.unwrap(),
+                snapshot_id: Some(4),
+                schema_id: 1,
+            },
+        )]
+        .into(),
+    };
+    assert!(
+        app.prepare_refresh_write(&stale, &prepared, &base, RefreshWrite::Overwrite)
+            .await
+            .is_err()
+    );
+    app.prepare_refresh_write(&current, &prepared, &base, RefreshWrite::Overwrite)
+        .await
+        .unwrap();
+    let counter = app.change_counter().await.unwrap();
+    app.publish_refresh(&current, "write-1", 5).await.unwrap();
+    app.publish_refresh(&current, "write-1", 5).await.unwrap();
+    assert_eq!(app.change_counter().await.unwrap(), counter + 1);
+    let (visible, stamps) = app
+        .publication(&dt.id, &base.table_uuid, None, base.schema_id)
+        .await
+        .unwrap();
+    assert_eq!(visible, 5);
+    assert_eq!(
+        stamps,
+        prepared.sources.values().cloned().collect::<Vec<_>>()
+    );
+    assert!(
+        app.publication(&dt.id, &base.table_uuid, None, base.schema_id + 1)
+            .await
+            .is_err()
+    );
+    assert!(
+        app.publication(&dt.id, &base.table_uuid, Some(4), base.schema_id)
+            .await
+            .is_err()
+    );
+    assert!(app.publish_refresh(&current, "write-2", 6).await.is_err());
+    let next_id = app.request_refresh(&dt, None, "lag", "v2").await.unwrap();
+    let next = app.claim_refresh("lake", 30).await.unwrap().unwrap();
+    assert!(
+        app.prepare_refresh_write(&next, &prepared, &base, RefreshWrite::Overwrite)
+            .await
+            .is_err()
+    );
+    let new_base = RefreshBase {
+        snapshot_id: Some(5),
+        ..base
+    };
+    app.prepare_refresh_write(&next, &prepared, &new_base, RefreshWrite::Overwrite)
+        .await
+        .unwrap();
+    admin.execute(&expire, &[&next_id]).await.unwrap();
+    assert!(app.claim_refresh("lake", 30).await.unwrap().is_none());
+    assert!(app.publish_refresh(&next, "late", 7).await.is_err());
+    assert_eq!(
+        app.request_refresh(&dt, None, "lag", "v2").await.unwrap(),
+        next_id
+    );
+    let row=admin.query_one(&format!("SELECT d.visible_snapshot,r.state FROM {schema}.engine_dynamic_tables d JOIN {schema}.engine_dynamic_refreshes r USING(object_id) WHERE r.run_id=$1::text::uuid"), &[&next_id]).await.unwrap();
+    assert_eq!(row.get::<_, i64>(0), 5);
+    assert_eq!(row.get::<_, &str>(1), "reconciling");
+}
+
+#[tokio::test]
+#[ignore = "needs the disposable PostgreSQL catalog stack"]
+async fn downstream_refresh_waits_for_its_recorded_parent_occurrence() {
+    // NSQL-DT-002: only a dependent occurrence requests this unscheduled parent.
+    with_schema(check_downstream_refresh).await;
+}
+
+async fn check_downstream_refresh(stack: CatalogStack, schema: String) {
+    use nova_gateway::objects::dynamic::Definition;
+
+    let catalog = app(&stack, &schema).await;
+    let admin = owner(&stack).await;
+    let source = catalog.create(&table("events")).await.unwrap();
+    let definition = |name: &str, source: &nova_gateway::objects::Object, lag| {
+        let mut new = table(name);
+        new.kind = NewKind::DynamicTable(Box::new(Definition {
+            creator: "alice".into(),
+            role: "builder".into(),
+            service_purpose: None,
+            query: format!("SELECT id FROM {}", source.name),
+            columns: serde_json::json!([{"name":"id","type":"BIGINT"}]),
+            target_template: serde_json::json!({}),
+            sources: [(source.name.to_string(), source.id.clone())].into(),
+            lag_seconds: lag,
+            requested_mode: "full".into(),
+            chosen_mode: "full".into(),
+            initialize: "on_schedule".into(),
+        }));
+        new
+    };
+    let parent = catalog
+        .create(&definition("upstream", &source, None))
+        .await
+        .unwrap();
+    let child = catalog
+        .create(&definition("downstream", &parent, Some(60)))
+        .await
+        .unwrap();
+    for object in [&parent, &child] {
+        catalog
+            .provision_target(object, |_| async { Ok(uuid::Uuid::new_v4().to_string()) })
+            .await
+            .unwrap();
+    }
+    let child_run = catalog
+        .request_refresh(&child, None, "manual", "v1")
+        .await
+        .unwrap();
+    let upstream = catalog.claim_refresh("lake", 30).await.unwrap().unwrap();
+    assert_eq!(upstream.object_id, parent.id);
+    assert!(catalog.claim_refresh("lake", 30).await.unwrap().is_none());
+    let waits = format!(
+        "SELECT source_run_id::text FROM {schema}.engine_dynamic_waits WHERE run_id=$1::text::uuid"
+    );
+    assert_eq!(
+        admin
+            .query_one(&waits, &[&child_run])
+            .await
+            .unwrap()
+            .get::<_, String>(0),
+        upstream.id
+    );
+    assert!(
+        catalog
+            .fail_refresh(&upstream, ErrorCode::PermissionDenied)
+            .await
+            .unwrap()
+    );
+    assert!(catalog.claim_refresh("lake", 30).await.unwrap().is_none());
+    let failure = format!(
+        "SELECT error_code FROM {schema}.engine_dynamic_refreshes WHERE run_id=$1::text::uuid AND state='failed'"
+    );
+    assert_eq!(
+        admin
+            .query_one(&failure, &[&child_run])
+            .await
+            .unwrap()
+            .get::<_, String>(0),
+        "UPSTREAM_UNAVAILABLE"
+    );
+
+    let retry = catalog
+        .request_refresh(&child, None, "manual", "v2")
+        .await
+        .unwrap();
+    let upstream = catalog.claim_refresh("lake", 30).await.unwrap().unwrap();
+    assert_eq!(upstream.object_id, parent.id);
+    let terminal = format!(
+        "UPDATE {schema}.engine_dynamic_refreshes SET state='up_to_date',finished_at=now(),lease_until=NULL WHERE run_id=$1::text::uuid"
+    );
+    admin.execute(&terminal, &[&upstream.id]).await.unwrap();
+    let ready = catalog.claim_refresh("lake", 30).await.unwrap().unwrap();
+    assert_eq!((ready.object_id, ready.id), (child.id, retry));
 }

@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::coordinator::Coordinator;
-use crate::iceberg_source::pinned_provider;
+use crate::iceberg_source::pin_iceberg_provider;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Snapshot {
@@ -62,7 +62,7 @@ impl nova_sql::plan::travel::QueryHistory for Coordinator {
                 let Ok(provider) = source_as_provider(&scan.source) else {
                     return Ok(Transformed::no(LogicalPlan::TableScan(scan)));
                 };
-                let Some(pinned) = pinned_provider(provider, partitions) else {
+                let Some(pinned) = pin_iceberg_provider(provider, partitions) else {
                     return Ok(Transformed::no(LogicalPlan::TableScan(scan)));
                 };
                 let binding = pinned.binding();
@@ -81,7 +81,7 @@ impl nova_sql::plan::travel::QueryHistory for Coordinator {
                         })
                         .or_insert(Some(snapshot));
                 });
-                scan.source = provider_as_source(pinned);
+                scan.source = provider_as_source(Arc::new(pinned));
                 Ok(Transformed::yes(LogicalPlan::TableScan(scan)))
             })
             .map_err(nova_sql::plan::engine_error)?;

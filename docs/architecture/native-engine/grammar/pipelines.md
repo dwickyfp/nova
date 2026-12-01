@@ -237,3 +237,24 @@ dynamic_table_action ::= REFRESH | SUSPEND | RESUME
   in `DESCRIBE DYNAMIC TABLE`.
 - Each refresh commits one snapshot and records the source snapshots it read.
 - A dynamic table is read-only for DML.
+
+The native gateway records the execution principal and active role at creation.
+`ON_CREATE` queues the first refresh as part of attaching the verified target.
+`ON_SCHEDULE` defers it until the first due, downstream or manual refresh.
+Before the first successful publication, reads fail closed. A downstream
+refresh waits for the particular upstream occurrence it requested and fails if
+that occurrence fails. Suspending the schedule still permits a manual refresh.
+
+Reading the published snapshot requires current target SELECT, target filters
+and masks, and matching effective access to all transitive sources under the
+invoker contract in ADR-002. The same rule applies to aggregate results.
+
+Incremental admission currently covers a projection or filter over one base
+table with row-local expressions. The initial refresh reads the whole source.
+Subsequent refreshes can append output for new files when the retained snapshot
+ancestry contains only appends, the original files are still present unchanged,
+and the source schema and effective policy still match. An empty delta produces
+no new rows. A delete, replacement, expired range or changed source policy
+requires a full recomputation. AUTO can perform that recomputation. Explicit
+INCREMENTAL reports the unsupported range and preserves the previous result.
+DESCRIBE reports the requested strategy and the mode used by the last writer.

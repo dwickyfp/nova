@@ -124,3 +124,29 @@ Both ask you to confirm before they run.
 
 - If your role may not read the view, the query fails with `Access denied`.
 - `SHOW FULL TABLES` lists materialized views with the type `VIEW`.
+
+## Read a dynamic table in the native SQL gateway
+
+A dynamic table stores the result of a query. Its creator specifies a target
+lag. The gateway refreshes the result under the recorded execution role and
+publishes the new snapshot after the refresh succeeds. Readers can keep using
+the previous snapshot while a refresh runs.
+
+Your active role needs SELECT on the dynamic table and current read access to
+every table used by its query, including sources of other dynamic tables. The
+source filters and column masks must match the ones used to produce the stored
+rows. This applies to aggregates too. If a source policy changes, a read can
+be refused until a successful refresh produces a snapshot your role can read.
+The dynamic table's own filters and masks also apply.
+
+Use `DESCRIBE DYNAMIC TABLE` to see the chosen refresh mode, the last refresh
+state and the published snapshot. An operator can request a refresh with
+`ALTER DYNAMIC TABLE … REFRESH`. Suspending the schedule keeps the published
+snapshot available to authorized readers.
+
+For a projection or filter over a single source table, incremental refresh can
+process newly appended rows. The first refresh reads the full source. If an
+upstream delete or policy change requires the query to run again in full,
+`AUTO` permits that full refresh. With an explicit `INCREMENTAL` request,
+the refresh fails and the previous snapshot remains available to readers whose
+access still matches.
