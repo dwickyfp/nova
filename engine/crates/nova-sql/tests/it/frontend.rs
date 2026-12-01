@@ -3,7 +3,7 @@
 //! when the frontend is the whole case, and `frontend` when binding,
 //! planning or execution still owes its half.
 
-mod support;
+use crate::support;
 
 use nova_sql::ast::Statement;
 use nova_sql::features::Phase;
@@ -827,7 +827,7 @@ fn nsql_mnt_008_maintenance_in_transaction() {
 /// This case checks the source keeps that rule and samples rejected nodes.
 #[test]
 fn nsql_val_001_002_allowlist_is_exhaustive() {
-    let src = include_str!("../src/validate.rs");
+    let src = include_str!("../../src/validate.rs");
     for node in [
         "let Query {",
         "let Select {",
@@ -936,7 +936,7 @@ fn nsql_val_006_connect_by() {
 /// policy input, so a rejection cannot depend on what exists.
 #[test]
 fn nsql_val_008_no_lookups_before_rejection() {
-    let src = include_str!("../src/validate.rs");
+    let src = include_str!("../../src/validate.rs");
     for word in ["catalog", "Catalog", "authoriz", "lookup("] {
         assert!(
             !src.lines()

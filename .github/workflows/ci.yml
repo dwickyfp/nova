@@ -335,7 +335,7 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Conformance coverage
-        run: cargo test -p nova-sql --locked --test conformance_registry coverage_report -- --nocapture
+        run: cargo test -p nova-sql --locked --test it conformance_registry::coverage_report -- --nocapture
 
       - name: Licenses, sources, bans and advisories
         run: cargo deny --locked check

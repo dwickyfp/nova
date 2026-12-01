@@ -1,0 +1,6 @@
+//! Gateway tests, linked into one binary. Select a module with a name
+//! filter, e.g. `cargo test -p nova-gateway --test it -- --ignored iceberg_stack::`.
+
+mod assertion_vectors;
+mod binary;
+mod flight_sql;

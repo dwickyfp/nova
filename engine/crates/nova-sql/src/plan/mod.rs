@@ -13,7 +13,7 @@
 //! DataFusion plans `QUALIFY`, `GROUP BY ALL`, `* EXCLUDE`, `* REPLACE`,
 //! `UNION [ALL] BY NAME`, `ROLLUP`, `CUBE`, `GROUPING SETS` and `TRY_CAST`
 //! natively; its default null order (`ASC NULLS LAST`, `DESC NULLS FIRST`) is
-//! Nova's. The conformance tests in `tests/planner.rs` check the results.
+//! Nova's. The conformance tests in `tests/it/planner.rs` check the results.
 
 mod context;
 mod datetime;

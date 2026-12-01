@@ -15,7 +15,7 @@
 //! that every claimed ID is named in its evidence file, that no test names a
 //! pending ID, and prints coverage per family (`--nocapture`).
 
-mod support;
+use crate::support;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

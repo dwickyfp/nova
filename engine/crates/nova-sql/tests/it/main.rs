@@ -1,0 +1,20 @@
+//! Conformance, planner and session tests of nova-sql, linked into one
+//! binary so the workspace links the stack once per crate. Each module was a
+//! separate `tests/*.rs` file; select one with a name filter, e.g.
+//! `cargo test -p nova-sql --test it ddl::`.
+
+mod conformance_registry;
+mod corpus;
+mod ddl;
+mod discovery;
+mod distributed;
+mod errors;
+mod frontend;
+mod listing;
+mod parameters;
+mod planner;
+mod policy;
+mod session;
+mod support;
+mod travel;
+mod try_cast_errors;
