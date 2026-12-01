@@ -17,6 +17,7 @@ mod planner;
 mod policy;
 mod schemas;
 mod session;
+mod streams;
 mod support;
 mod travel;
 mod try_cast_errors;

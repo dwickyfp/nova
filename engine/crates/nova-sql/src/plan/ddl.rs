@@ -104,6 +104,7 @@ pub enum RecordKind {
     Table,
     View,
     Schema,
+    Stream,
 }
 
 /// A schema `CREATE SCHEMA` defines.
@@ -251,6 +252,64 @@ pub trait TableDdl: Debug + Send + Sync {
     async fn objects(&self, database: &str) -> Result<Vec<ObjectInfo>> {
         let _ = database;
         Ok(vec![])
+    }
+
+    /// Records the stream `stream` on `new.source`, starting after the
+    /// source's current snapshot or the one `new.at` names. With `replace`
+    /// the live stream of the name is dropped in the same metadata commit.
+    /// `NOVA_OBJECT_EXISTS` if the name is taken (without `replace`).
+    async fn create_stream(
+        &self,
+        stream: &TableReference,
+        new: &super::streams::NewStream,
+        replace: bool,
+    ) -> Result<()> {
+        let _ = (stream, new, replace);
+        Err(unsupported("CREATE STREAM"))
+    }
+
+    /// The stream named `name`, if there is one.
+    async fn stream(
+        &self,
+        name: &TableReference,
+    ) -> Result<Option<super::streams::StreamDefinition>> {
+        let _ = name;
+        Ok(None)
+    }
+
+    /// The changes `stream` returns now, after its offset, with the source's
+    /// columns then the `nova$` event columns. Reading never moves the
+    /// offset. A stream whose history is gone or whose source was dropped
+    /// is `NOVA_STREAM_STALE`.
+    async fn stream_rows(
+        &self,
+        stream: &super::streams::StreamDefinition,
+    ) -> Result<std::sync::Arc<dyn datafusion::catalog::TableProvider>> {
+        let _ = stream;
+        Err(unsupported("reading a stream"))
+    }
+
+    /// The state of the live streams of `database` (only `name` when
+    /// given), for `SHOW STREAMS` and `DESCRIBE STREAM`.
+    async fn stream_status(
+        &self,
+        database: &str,
+        name: Option<&TableReference>,
+    ) -> Result<Vec<super::streams::StreamStatus>> {
+        let _ = (database, name);
+        Ok(vec![])
+    }
+
+    /// Drops `stream`; `NOVA_OBJECT_NOT_FOUND` if no stream has the name.
+    async fn drop_stream(&self, stream: &TableReference) -> Result<()> {
+        let _ = stream;
+        Err(unsupported("DROP STREAM"))
+    }
+
+    /// Sets (`Some`) or unsets (`None`) the comment of `stream`.
+    async fn comment_stream(&self, stream: &TableReference, comment: Option<String>) -> Result<()> {
+        let _ = (stream, comment);
+        Err(unsupported("ALTER STREAM"))
     }
 }
 

@@ -540,6 +540,7 @@ async fn maintenance_under_chaos_keeps_every_needed_file_and_every_row() {
         },
         scheduler: scheduler.clone(),
         pool,
+        streams: None,
     });
 
     let mut tasks = Vec::new();

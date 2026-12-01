@@ -1,6 +1,7 @@
 //! The engine object catalog (`objects.rs`, migrations
-//! `0013_object_catalog.sql`, `0014_object_clock.sql` and
-//! `0015_object_schemas.sql`) on the catalog stack's PostgreSQL 17.
+//! `0013_object_catalog.sql`, `0014_object_clock.sql`,
+//! `0015_object_schemas.sql` and `0016_streams.sql`) on the catalog stack's
+//! PostgreSQL 17.
 //!
 //! Each test builds a scratch schema as the schema owner, applies the
 //! migration there, grants the engine's application login as
@@ -23,6 +24,10 @@
 //! - every committed change moves the change counter once, and a reader
 //!   never sees the counter ahead of the rows it counts; a scan pages
 //!   through every object, live or dropped; `missing` names purged IDs;
+//! - streams: bound to a live source table by object ID and table UUID,
+//!   sharing the name space; the offset moves only as a compare-and-swap;
+//!   expiry sees the offsets of live streams; a dropped or purged source
+//!   leaves the stream unbound, never re-bound to a new table of the name;
 //! - the application login cannot change the schema;
 //! - the migration reverses and applies again.
 //!
@@ -33,7 +38,9 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use futures::FutureExt;
-use nova_gateway::objects::{Change, Kind, NewKind, NewObject, ObjectCatalog, ObjectName};
+use nova_gateway::objects::{
+    Change, Kind, NewKind, NewObject, NewStream, ObjectCatalog, ObjectName, StreamMode,
+};
 use nova_sql::error::ErrorCode;
 use nova_testkit::catalog_stack::CatalogStack;
 
@@ -41,8 +48,10 @@ const UP: &str = concat!(
     include_str!("../../migrations/0013_object_catalog.sql"),
     include_str!("../../migrations/0014_object_clock.sql"),
     include_str!("../../migrations/0015_object_schemas.sql"),
+    include_str!("../../migrations/0016_streams.sql"),
 );
 const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0016_streams.sql"),
     include_str!("../../migrations/down/0015_object_schemas.sql"),
     include_str!("../../migrations/down/0014_object_clock.sql"),
     include_str!("../../migrations/down/0013_object_catalog.sql"),
@@ -795,6 +804,167 @@ async fn a_reader_never_sees_the_counter_ahead_of_the_rows() {
             w.await.unwrap();
         }
         assert_eq!(reader.change_counter().await.unwrap(), N as i64);
+    })
+    .await;
+}
+
+fn stream(n: &str, source: &nova_gateway::objects::Object, offset: Option<i64>) -> NewObject {
+    NewObject {
+        name: name(n),
+        kind: NewKind::Stream(NewStream {
+            source_id: source.id.clone(),
+            source_table_uuid: source.table_uuid.clone().unwrap(),
+            mode: StreamMode::All,
+            initial_rows: true,
+            offset_snapshot_id: offset,
+        }),
+        owner_role: Some("builder".into()),
+        comment: None,
+        retention_days: None,
+        created_at: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn streams_bind_to_their_source_and_move_only_by_compare_and_swap() {
+    with_schema(|stack, schema| async move {
+        let c = app(&stack, &schema).await;
+        let t = c.create(&table("orders")).await.unwrap();
+        let uuid = t.table_uuid.clone().unwrap();
+        let s = c
+            .create(&stream("orders_feed", &t, Some(10)))
+            .await
+            .unwrap();
+        assert_eq!((s.kind, s.table_uuid.as_deref()), (Kind::Stream, None));
+        let got = c.stream(&s.id).await.unwrap().unwrap();
+        assert_eq!(got.object, s);
+        assert_eq!(got.source_id.as_deref(), Some(t.id.as_str()));
+        assert_eq!(got.source_table_uuid, uuid);
+        assert_eq!(
+            (
+                got.mode,
+                got.initial_rows,
+                got.offset_snapshot_id,
+                got.revision
+            ),
+            (StreamMode::All, true, Some(10), 1)
+        );
+        assert_eq!(c.streams_of("lake").await.unwrap(), vec![got.clone()]);
+        assert!(c.stream(&t.id).await.unwrap().is_none());
+
+        // Streams share the schema's name space with tables and views.
+        let e = c.create(&stream("orders", &t, None)).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::ObjectExists, "{e}");
+        let e = c.create(&table("orders_feed")).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::ObjectExists, "{e}");
+
+        // The source must be a live table with the recorded UUID.
+        let v = c.create(&view("big_orders", &[&t.id])).await.unwrap();
+        let mut of_view = stream("of_view", &t, None);
+        if let NewKind::Stream(n) = &mut of_view.kind {
+            n.source_id = v.id.clone();
+        }
+        assert!(c.create(&of_view).await.is_err());
+        let mut wrong_uuid = stream("wrong_uuid", &t, None);
+        if let NewKind::Stream(n) = &mut wrong_uuid.kind {
+            n.source_table_uuid = uuid::Uuid::new_v4().to_string();
+        }
+        assert!(c.create(&wrong_uuid).await.is_err());
+
+        // Expiry sees every live stream's offset on the table.
+        let second = c.create(&stream("orders_new", &t, None)).await.unwrap();
+        let mut offsets = c.stream_offsets(&uuid).await.unwrap();
+        offsets.sort();
+        assert_eq!(offsets, [None, Some(10)]);
+
+        // The offset moves only from the revision the reader saw.
+        let moved = c.advance_stream(&s.id, 1, Some(12)).await.unwrap();
+        assert_eq!(
+            (moved.offset_snapshot_id, moved.revision, moved.initial_rows),
+            (Some(12), 2, false)
+        );
+        let e = c.advance_stream(&s.id, 1, Some(13)).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::CatalogConflict, "{e}");
+        assert_eq!(
+            c.stream(&s.id).await.unwrap().unwrap().offset_snapshot_id,
+            Some(12)
+        );
+        let e = c.advance_stream(&t.id, 1, Some(13)).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::ObjectNotFound, "{e}");
+
+        // OR REPLACE: the old stream is dropped and a new one starts.
+        let e = c
+            .replace_stream(&second.id, 7, &stream("orders_new", &t, Some(20)))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::CatalogConflict, "{e}");
+        let replaced = c
+            .replace_stream(&second.id, 1, &stream("orders_new", &t, Some(20)))
+            .await
+            .unwrap();
+        assert_ne!(replaced.id, second.id);
+        assert!(
+            c.by_id(&second.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .dropped_at
+                .is_some()
+        );
+        let mut offsets = c.stream_offsets(&uuid).await.unwrap();
+        offsets.sort();
+        assert_eq!(offsets, [Some(12), Some(20)]);
+
+        // A dropped stream protects nothing.
+        let r = c.by_id(&replaced.id).await.unwrap().unwrap().revision;
+        c.drop_object(&replaced.id, r, false, None).await.unwrap();
+        assert_eq!(c.stream_offsets(&uuid).await.unwrap(), [Some(12)]);
+        assert_eq!(c.streams_of("lake").await.unwrap().len(), 1);
+
+        // Dropping the source keeps the binding: the stream reads nothing
+        // until UNDROP brings the same table back, and a new table of the
+        // name is never its source.
+        let t_rev = c.by_id(&t.id).await.unwrap().unwrap().revision;
+        let dropped = c
+            .drop_object(&t.id, t_rev, true, Some("s3://lake/m1.json"))
+            .await
+            .unwrap();
+        assert!(dropped.iter().all(|o| o.id != s.id), "{dropped:?}");
+        let fresh = c.create(&table("orders")).await.unwrap();
+        let s_now = c.stream(&s.id).await.unwrap().unwrap();
+        assert_eq!(s_now.source_id.as_deref(), Some(t.id.as_str()));
+        assert_ne!(
+            Some(s_now.source_table_uuid.as_str()),
+            fresh.table_uuid.as_deref()
+        );
+        assert!(
+            c.stream_offsets(fresh.table_uuid.as_deref().unwrap())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // A purged source row leaves the stream with no source at all.
+        let (raw, connection) =
+            tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+                .await
+                .unwrap();
+        tokio::spawn(connection);
+        // (The view dropped with it goes first: it still records its source.)
+        for sql in [
+            format!(
+                "DELETE FROM {schema}.engine_view_dependencies WHERE source_id = $1::text::uuid"
+            ),
+            format!("DELETE FROM {schema}.engine_objects WHERE object_id = $1::text::uuid"),
+        ] {
+            raw.execute(&sql, &[&t.id]).await.unwrap();
+        }
+        let s_now = c.stream(&s.id).await.unwrap().unwrap();
+        assert_eq!(s_now.source_id, None);
+        assert_eq!(s_now.offset_snapshot_id, Some(12));
+        // Expiry still protects its offset: the table UUID stays recorded.
+        assert_eq!(c.stream_offsets(&uuid).await.unwrap(), [Some(12)]);
     })
     .await;
 }

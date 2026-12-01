@@ -47,6 +47,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use arrow::datatypes::SchemaRef;
+use arrow::record_batch::RecordBatch;
 use async_trait::async_trait;
 use datafusion::catalog::{CatalogProvider, SchemaProvider, Session, TableProvider};
 use datafusion::common::TableReference;
@@ -61,7 +62,8 @@ use iceberg::{Catalog, ErrorKind, NamespaceIdent, TableCreation, TableIdent};
 use iceberg_catalog_rest::RestCatalog;
 use nova_iceberg::catalog::{self, RestCatalogConfig};
 use nova_iceberg::{BindOptions, NovaIcebergTableProvider, StorageProfile, StorageProfiles};
-use nova_iceberg_write::alter::{INVALID_ALTER, SchemaChange, alter_schema};
+use nova_iceberg_write::alter::{INVALID_ALTER, SchemaChange, alter_schema, set_properties};
+use nova_iceberg_write::changes;
 use nova_iceberg_write::intent::IntentStore;
 use nova_iceberg_write::maintenance::{self as upkeep, Action, Maintenance, Submitted};
 use nova_iceberg_write::policy::{SafetyFloors, Strategy};
@@ -78,6 +80,7 @@ use nova_sql::plan::engine_error;
 use nova_sql::plan::maintenance::{
     HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy, TableMaintenance,
 };
+use nova_sql::plan::streams::{NewStream, StreamDefinition, StreamMode, StreamStatus};
 use nova_sql::plan::travel::{TimeTravel, TravelPoint};
 use nova_sql::plan::views::{NewView, ViewColumn, ViewDefinition};
 use nova_sql::types::NovaType;
@@ -660,6 +663,41 @@ fn expired() -> NovaError {
     .with_hint("travel to a later point, within the table's retention")
 }
 
+/// The snapshot current at `point` (with `before`, the one before it).
+fn snapshot_at(
+    md: &iceberg::spec::TableMetadata,
+    point: TravelPoint,
+    before: bool,
+) -> NovaResult<i64> {
+    let snapshot = match point {
+        TravelPoint::Snapshot(id) => {
+            let s = md.snapshot_by_id(id).ok_or_else(expired)?;
+            if before {
+                s.parent_snapshot_id().ok_or_else(expired)?
+            } else {
+                id
+            }
+        }
+        TravelPoint::Instant(ms) => md
+            .history()
+            .iter()
+            .filter(|e| {
+                if before {
+                    e.timestamp_ms() < ms
+                } else {
+                    e.timestamp_ms() <= ms
+                }
+            })
+            .max_by_key(|e| e.timestamp_ms())
+            .map(|e| e.snapshot_id)
+            .ok_or_else(expired)?,
+    };
+    if md.snapshot_by_id(snapshot).is_none() {
+        return Err(expired());
+    }
+    Ok(snapshot)
+}
+
 impl IcebergTable {
     /// The table as of `point`, pinned to that snapshot.
     async fn at(&self, point: TravelPoint, before: bool) -> NovaResult<Arc<dyn TableProvider>> {
@@ -677,33 +715,7 @@ impl IcebergTable {
                     "the table's history cannot be read from the catalog",
                 )
             })?;
-        let md = loaded.metadata();
-        let snapshot = match point {
-            TravelPoint::Snapshot(id) => {
-                let s = md.snapshot_by_id(id).ok_or_else(expired)?;
-                if before {
-                    s.parent_snapshot_id().ok_or_else(expired)?
-                } else {
-                    id
-                }
-            }
-            TravelPoint::Instant(ms) => md
-                .history()
-                .iter()
-                .filter(|e| {
-                    if before {
-                        e.timestamp_ms() < ms
-                    } else {
-                        e.timestamp_ms() <= ms
-                    }
-                })
-                .max_by_key(|e| e.timestamp_ms())
-                .map(|e| e.snapshot_id)
-                .ok_or_else(expired)?,
-        };
-        if md.snapshot_by_id(snapshot).is_none() {
-            return Err(expired());
-        }
+        let snapshot = snapshot_at(loaded.metadata(), point, before)?;
         let location = loaded
             .metadata_location()
             .ok_or_else(|| NovaError::new(ErrorCode::StorageUnavailable, "no table metadata"))?;
@@ -880,6 +892,9 @@ async fn maintenance_service(
         floors: SafetyFloors::default(),
         scheduler: Arc::new(scheduler),
         pool,
+        streams: Some(Arc::new(
+            ObjectCatalog::connect(db).await.map_err(|_| engine_db())?,
+        )),
     })
 }
 
@@ -1124,6 +1139,14 @@ async fn record(
     for _ in 0..2 {
         match writer.objects.get(&name).await? {
             Some(o) if o.table_uuid.as_deref() == Some(uuid.as_str()) => return Ok(o),
+            // A view or stream holds the name: the table is not Nova's to
+            // record under it.
+            Some(o) if o.kind != Kind::Table => {
+                return Err(NovaError::new(
+                    ErrorCode::ObjectExists,
+                    format!("{table} is a {} of the same name", o.kind.as_str()),
+                ));
+            }
             // The catalog still serves the table a CREATE OR REPLACE is
             // replacing: the record already names the new one.
             Some(_)
@@ -2074,6 +2097,7 @@ impl TableDdl for IcebergDdl {
                     Kind::Table => RecordKind::Table,
                     Kind::View => RecordKind::View,
                     Kind::Schema => RecordKind::Schema,
+                    Kind::Stream => RecordKind::Stream,
                 },
                 schema: o.name.schema,
                 name: o.name.name,
@@ -2082,5 +2106,501 @@ impl TableDdl for IcebergDdl {
                 comment: o.comment,
             })
             .collect())
+    }
+
+    async fn create_stream(
+        &self,
+        stream: &TableReference,
+        new: &NewStream,
+        replace: bool,
+    ) -> NovaResult<()> {
+        let (writer, _) = self.writer(stream)?;
+        let (_, source_ident) = self.writer(&new.source)?;
+        let source_table = format!(
+            "{}.{}",
+            source_ident.namespace().join("."),
+            source_ident.name()
+        );
+        let loaded = match writer.catalog.load_table(&source_ident).await {
+            Ok(t) => t,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound
+                ) =>
+            {
+                return Err(not_found(&new.source));
+            }
+            Err(_) => return Err(unavailable("load the table")),
+        };
+        // From now on every Nova commit to the source publishes its
+        // changes. The property is set under the table's commit gate, so
+        // no commit that started without it lands after it.
+        let loaded = if changes::tracked(loaded.metadata()) {
+            loaded
+        } else {
+            set_properties(
+                &writer.coordinator,
+                &source_table,
+                &BTreeMap::from([(changes::CHANGE_TRACKING.to_owned(), "true".to_owned())]),
+            )
+            .await
+            .map_err(|_| unavailable("turn on change tracking of the source table"))?;
+            writer
+                .catalog
+                .load_table(&source_ident)
+                .await
+                .map_err(|_| unavailable("load the table"))?
+        };
+        let md = loaded.metadata();
+        let offset = match new.at {
+            Some(point) => Some(snapshot_at(md, point, false)?),
+            None => md.current_snapshot_id(),
+        };
+        let source = record(writer, &new.source, &source_ident).await?;
+        let object = NewObject {
+            name: object_name(stream),
+            kind: NewKind::Stream(nova_objects::NewStream {
+                source_id: source.id.clone(),
+                source_table_uuid: md.uuid().to_string(),
+                mode: match new.mode {
+                    StreamMode::All => nova_objects::StreamMode::All,
+                    StreamMode::AppendOnly => nova_objects::StreamMode::AppendOnly,
+                },
+                initial_rows: new.initial_rows,
+                offset_snapshot_id: offset,
+            }),
+            owner_role: new.owner_role.clone(),
+            comment: new.comment.clone(),
+            retention_days: None,
+            created_at: None,
+        };
+        let existing = match writer.objects.get(&object_name(stream)).await? {
+            Some(o) if o.kind == Kind::Stream && replace => Some(o),
+            Some(_) => {
+                return Err(NovaError::new(
+                    ErrorCode::ObjectExists,
+                    format!("{stream} already exists"),
+                ));
+            }
+            None => None,
+        };
+        // A table of the same name, recorded or not, holds the name.
+        let (_, ident) = self.writer(stream)?;
+        if writer.catalog.table_exists(&ident).await.unwrap_or(false) {
+            return Err(NovaError::new(
+                ErrorCode::ObjectExists,
+                format!("{stream} already exists"),
+            ));
+        }
+        let created = match existing {
+            Some(old) => {
+                writer
+                    .objects
+                    .replace_stream(&old.id, old.revision, &object)
+                    .await?
+            }
+            None => writer.objects.create(&object).await?,
+        };
+        // A concurrent expiry may have removed the starting snapshot before
+        // the offset protected it: then the stream is never created stale.
+        if let Some(offset) = offset {
+            let held = writer
+                .catalog
+                .load_table(&source_ident)
+                .await
+                .map(|t| t.metadata().snapshot_by_id(offset).is_some())
+                .unwrap_or(true);
+            if !held {
+                let _ = writer
+                    .objects
+                    .drop_object(&created.id, created.revision, false, None)
+                    .await;
+                return Err(NovaError::new(
+                    ErrorCode::SnapshotExpired,
+                    format!("the starting snapshot of stream {stream} expired meanwhile"),
+                )
+                .with_hint("create the stream at a later point"));
+            }
+        }
+        Ok(())
+    }
+
+    async fn stream(&self, name: &TableReference) -> NovaResult<Option<StreamDefinition>> {
+        let (Some(database), Some(_)) = (name.catalog(), name.schema()) else {
+            return Ok(None);
+        };
+        let Some(writer) = self.sources.get(database).and_then(|s| s.writer.as_ref()) else {
+            return Ok(None);
+        };
+        let Some(o) = writer.objects.get(&object_name(name)).await? else {
+            return Ok(None);
+        };
+        if o.kind != Kind::Stream {
+            return Ok(None);
+        }
+        let Some(s) = writer.objects.stream(&o.id).await? else {
+            return Ok(None);
+        };
+        Ok(Some(definition(writer, name.clone(), &s).await?))
+    }
+
+    async fn stream_rows(&self, stream: &StreamDefinition) -> NovaResult<Arc<dyn TableProvider>> {
+        let Some(source) = &stream.source else {
+            return Err(stream_stale(&stream.name, "its source table was dropped"));
+        };
+        let database = source.catalog().unwrap_or_default();
+        let reader = self
+            .sources
+            .get(database)
+            .ok_or_else(|| not_found(source))?;
+        let Some(writer) = reader.writer.as_ref() else {
+            return Err(not_found(source));
+        };
+        let record = writer
+            .objects
+            .stream(&stream.id)
+            .await?
+            .ok_or_else(|| stream_stale(&stream.name, "it was dropped"))?;
+        let (_, ident) = self.writer(source)?;
+        let table = reader.load_for_read(&ident).await?;
+        if table.metadata().uuid().to_string() != record.source_table_uuid {
+            return Err(stream_stale(
+                &stream.name,
+                "its source table was replaced by another table",
+            ));
+        }
+        let mode = match stream.mode {
+            StreamMode::All => changes::ChangeMode::All,
+            StreamMode::AppendOnly => changes::ChangeMode::AppendOnly,
+        };
+        let events = changes::read_changes(&table, stream.offset, None, mode)
+            .await
+            .map_err(|e| change_error(&stream.name, &e))?;
+        let mut batches = vec![];
+        if stream.initial_rows
+            && let Some(offset) = stream.offset
+        {
+            batches.extend(
+                reader
+                    .initial_rows(&table, &ident, offset, &events.schema())
+                    .await?,
+            );
+        }
+        let schema = events.schema();
+        batches.push(events);
+        let table = datafusion::datasource::MemTable::try_new(schema, vec![batches])
+            .map_err(engine_error)?;
+        Ok(Arc::new(table))
+    }
+
+    async fn stream_status(
+        &self,
+        database: &str,
+        name: Option<&TableReference>,
+    ) -> NovaResult<Vec<StreamStatus>> {
+        let Some(reader) = self.sources.get(database) else {
+            return Ok(vec![]);
+        };
+        let Some(writer) = reader.writer.as_ref() else {
+            return Ok(vec![]);
+        };
+        let streams = match name {
+            Some(n) => match writer.objects.get(&object_name(n)).await? {
+                Some(o) if o.kind == Kind::Stream => {
+                    writer.objects.stream(&o.id).await?.into_iter().collect()
+                }
+                _ => vec![],
+            },
+            None => writer.objects.streams_of(database).await?,
+        };
+        let mut out = vec![];
+        for s in streams {
+            let o = &s.object;
+            let full = TableReference::full(
+                o.name.database.as_str(),
+                o.name.schema.as_str(),
+                o.name.name.as_str(),
+            );
+            let def = definition(writer, full.clone(), &s).await?;
+            let mut status = StreamStatus {
+                name: full,
+                source: def.source.clone(),
+                mode: def.mode,
+                initial_rows: def.initial_rows,
+                offset: def.offset,
+                state: "ACTIVE".into(),
+                reason: None,
+                current_snapshot: None,
+                pending_commits: None,
+                owner_role: o.owner_role.clone(),
+                created_at: Some(o.created_at),
+                comment: o.comment.clone(),
+            };
+            match &def.source {
+                None => {
+                    status.state = "BROKEN_SOURCE".into();
+                    status.reason = Some("the source table was dropped".into());
+                }
+                Some(source) => {
+                    let (_, ident) = self.writer(source)?;
+                    match writer.catalog.load_table(&ident).await {
+                        Ok(t) if t.metadata().uuid().to_string() == s.source_table_uuid => {
+                            let md = t.metadata();
+                            status.current_snapshot = md.current_snapshot_id();
+                            match changes::pending_commits(md, def.offset) {
+                                Ok(n) => status.pending_commits = Some(n as i64),
+                                Err(e) => {
+                                    let text = e.to_string();
+                                    status.state = if text.contains(changes::STREAM_STALE) {
+                                        "STALE".into()
+                                    } else {
+                                        "BROKEN_SOURCE".into()
+                                    };
+                                    status.reason = Some(event_reason(&text));
+                                }
+                            }
+                        }
+                        Ok(_) => {
+                            status.state = "BROKEN_SOURCE".into();
+                            status.reason =
+                                Some("the source table was replaced by another table".into());
+                        }
+                        Err(_) => return Err(unavailable("load the table")),
+                    }
+                }
+            }
+            out.push(status);
+        }
+        Ok(out)
+    }
+
+    async fn drop_stream(&self, stream: &TableReference) -> NovaResult<()> {
+        let (writer, _) = self.writer(stream)?;
+        match writer.objects.get(&object_name(stream)).await? {
+            Some(o) if o.kind == Kind::Stream => writer
+                .objects
+                .drop_object(&o.id, o.revision, false, None)
+                .await
+                .map(|_| ()),
+            _ => Err(NovaError::new(
+                ErrorCode::ObjectNotFound,
+                format!("stream {stream} does not exist"),
+            )),
+        }
+    }
+
+    async fn comment_stream(
+        &self,
+        stream: &TableReference,
+        comment: Option<String>,
+    ) -> NovaResult<()> {
+        let (writer, _) = self.writer(stream)?;
+        match writer.objects.get(&object_name(stream)).await? {
+            Some(o) if o.kind == Kind::Stream => writer
+                .objects
+                .update(
+                    &o.id,
+                    o.revision,
+                    &Change {
+                        comment: Some(comment),
+                        ..Change::default()
+                    },
+                )
+                .await
+                .map(|_| ()),
+            _ => Err(NovaError::new(
+                ErrorCode::ObjectNotFound,
+                format!("stream {stream} does not exist"),
+            )),
+        }
+    }
+}
+
+fn stream_stale(stream: &TableReference, why: &str) -> NovaError {
+    NovaError::new(
+        ErrorCode::StreamStale,
+        format!("stream {stream} is stale: {why}"),
+    )
+    .with_hint("create the stream again; it is never reset silently")
+}
+
+/// The part of a change-reader error after its marker: what is missing, in
+/// snapshot terms, never a storage location.
+fn event_reason(text: &str) -> String {
+    for marker in [changes::STREAM_STALE, changes::BROKEN_SOURCE] {
+        if let Some((_, rest)) = text.split_once(&format!("{marker}: ")) {
+            return rest
+                .split(" s3://")
+                .next()
+                .unwrap_or(rest)
+                .trim()
+                .to_owned();
+        }
+    }
+    "its change history cannot be read".to_owned()
+}
+
+/// A change-reader error as Nova reports it: `NOVA_STREAM_STALE` when the
+/// history is gone or cannot be verified, unavailable otherwise.
+fn change_error(stream: &TableReference, e: &iceberg::Error) -> NovaError {
+    let text = e.to_string();
+    if text.contains(changes::STREAM_STALE) {
+        stream_stale(
+            stream,
+            &format!("history after its offset expired ({})", event_reason(&text)),
+        )
+    } else if text.contains(changes::BROKEN_SOURCE) {
+        stream_stale(
+            stream,
+            &format!(
+                "its source's changes cannot be verified ({})",
+                event_reason(&text)
+            ),
+        )
+    } else {
+        unavailable("read the stream's changes")
+    }
+}
+
+/// What reading the stream `s` needs: its source's current name while the
+/// source is the live table it was created on.
+async fn definition(
+    writer: &Writer,
+    name: TableReference,
+    s: &nova_objects::Stream,
+) -> NovaResult<StreamDefinition> {
+    let source = match &s.source_id {
+        Some(id) => writer.objects.by_id(id).await?.filter(|o| {
+            o.dropped_at.is_none()
+                && o.kind == Kind::Table
+                && o.table_uuid.as_deref() == Some(s.source_table_uuid.as_str())
+        }),
+        None => None,
+    }
+    .map(|o| TableReference::full(o.name.database, o.name.schema, o.name.name));
+    Ok(StreamDefinition {
+        id: s.object.id.clone(),
+        name,
+        source,
+        mode: match s.mode {
+            nova_objects::StreamMode::All => StreamMode::All,
+            nova_objects::StreamMode::AppendOnly => StreamMode::AppendOnly,
+        },
+        initial_rows: s.initial_rows,
+        offset: s.offset_snapshot_id,
+    })
+}
+
+impl IcebergSource {
+    /// The table `ident` as the reader principal reads it.
+    async fn load_for_read(&self, ident: &TableIdent) -> NovaResult<iceberg::table::Table> {
+        let loaded = match self.catalog.load_table(ident).await {
+            Ok(t) => t,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound
+                ) =>
+            {
+                return Err(NovaError::new(
+                    ErrorCode::ObjectNotFound,
+                    format!("table {ident} does not exist"),
+                ));
+            }
+            Err(_) => return Err(unavailable("load the table")),
+        };
+        let io = self
+            .profiles
+            .table_io(&self.profile, &ident.to_string())
+            .await
+            .map_err(|_| unavailable("read the table"))?;
+        let location = loaded
+            .metadata_location()
+            .ok_or_else(|| unavailable("give the table's metadata"))?
+            .to_owned();
+        iceberg::table::Table::builder()
+            .identifier(ident.clone())
+            .metadata(loaded.metadata_ref())
+            .metadata_location(location)
+            .file_io(io)
+            .runtime(iceberg::Runtime::try_current().map_err(|_| unavailable("read the table"))?)
+            .build()
+            .map_err(|_| unavailable("read the table"))
+    }
+
+    /// The rows of snapshot `offset`, under the table's current schema, as
+    /// insert events of `events`' shape: what `INITIAL_ROWS = TRUE` returns
+    /// first.
+    async fn initial_rows(
+        &self,
+        table: &iceberg::table::Table,
+        ident: &TableIdent,
+        offset: i64,
+        events: &arrow::datatypes::SchemaRef,
+    ) -> NovaResult<Vec<RecordBatch>> {
+        use arrow::array::{ArrayRef, BooleanArray, Int64Array, StringArray, new_null_array};
+        let md = table.metadata();
+        let sequence = md
+            .snapshot_by_id(offset)
+            .map(|s| s.sequence_number())
+            .ok_or_else(|| {
+                stream_stale(
+                    &TableReference::bare(ident.to_string()),
+                    "its starting snapshot expired",
+                )
+            })?;
+        let location = table
+            .metadata_location()
+            .ok_or_else(|| unavailable("give the table's metadata"))?;
+        let v3 = md.format_version() >= iceberg::spec::FormatVersion::V3;
+        let provider = self
+            .bind_at(
+                &ident.to_string(),
+                location,
+                &BindOptions {
+                    snapshot_id: Some(offset),
+                    schema: nova_iceberg::planner::ReadSchema::Current,
+                    row_lineage: v3,
+                    ..BindOptions::default()
+                },
+            )
+            .await
+            .map_err(engine_error)?;
+        // The read resolves storage through this source's profiles.
+        let ctx = datafusion::prelude::SessionContext::new_with_config(
+            datafusion::prelude::SessionConfig::new().with_extension(self.profiles.clone()),
+        );
+        let rows = ctx
+            .read_table(Arc::new(provider))
+            .map_err(engine_error)?
+            .collect()
+            .await
+            .map_err(engine_error)?;
+        let table_fields = events.fields().len() - 4;
+        let mut out = vec![];
+        for b in rows {
+            let n = b.num_rows();
+            let mut cols: Vec<ArrayRef> = events.fields()[..table_fields]
+                .iter()
+                .map(|f| {
+                    b.column_by_name(f.name())
+                        .cloned()
+                        .unwrap_or_else(|| new_null_array(f.data_type(), n))
+                })
+                .collect();
+            cols.push(Arc::new(StringArray::from(vec![changes::INSERT; n])));
+            cols.push(Arc::new(BooleanArray::from(vec![false; n])));
+            cols.push(match b.column_by_name("_row_id") {
+                Some(c) => arrow::compute::cast(c, &arrow::datatypes::DataType::Int64)
+                    .map_err(|e| engine_error(e.into()))?,
+                None => Arc::new(Int64Array::new_null(n)),
+            });
+            cols.push(Arc::new(Int64Array::from(vec![sequence; n])));
+            out.push(
+                RecordBatch::try_new(events.clone(), cols).map_err(|e| engine_error(e.into()))?,
+            );
+        }
+        Ok(out)
     }
 }

@@ -164,6 +164,16 @@ pub struct History {
     pub runs: Vec<MaintenanceRun>,
 }
 
+/// The offsets of the streams on a table, which snapshot expiry keeps
+/// (with every later snapshot of `main`). Implemented by the engine object
+/// catalog; an error fails the expiry rather than expire unprotected.
+#[async_trait::async_trait]
+pub trait StreamOffsets: Send + Sync {
+    /// The offset of each live stream on the table with Iceberg UUID
+    /// `table_uuid`; `None` is an offset before the table's first snapshot.
+    async fn stream_offsets(&self, table_uuid: &str) -> Result<Vec<Option<i64>>>;
+}
+
 /// The maintenance service of one engine process.
 pub struct Maintenance {
     /// Commits as the maintenance principal.
@@ -174,6 +184,9 @@ pub struct Maintenance {
     pub scheduler: Arc<MaintenanceScheduler>,
     /// The pool jobs are queued in.
     pub pool: String,
+    /// Stream offsets that snapshot expiry keeps; `None` where no stream
+    /// can exist (no object catalog).
+    pub streams: Option<Arc<dyn StreamOffsets>>,
 }
 
 fn now_ms() -> i64 {
@@ -345,6 +358,15 @@ impl Maintenance {
             }
             Bound::Expire(mut o) => {
                 o.dry_run = dry_run;
+                if let Some(streams) = &self.streams {
+                    let md = c.load(&crate::txn::parse_ident(table)?).await?;
+                    let md = md.metadata();
+                    for offset in streams.stream_offsets(&md.uuid().to_string()).await? {
+                        if let Some(id) = offset.or_else(|| crate::changes::main_root(md)) {
+                            o.consumer_snapshots.push(id);
+                        }
+                    }
+                }
                 to_json(&expire_snapshots(c, &self.pins, table, &o).await?)
             }
             Bound::Orphans(mut o) => {

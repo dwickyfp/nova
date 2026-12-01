@@ -68,7 +68,7 @@ pipe_action ::= RESUME | SUSPEND | REFRESH
 
 A pipe runs its `COPY INTO` as files arrive. It runs as its owner role.
 
-## 4. Stream `[v1.x]`
+## 4. Stream `[v1]`
 
 ```ebnf
 create_stream ::= CREATE [ OR REPLACE ] STREAM [ IF NOT EXISTS ] object_name
@@ -83,14 +83,23 @@ stream_action ::= SET property+ | UNSET list(property_key)    -- MODE is fixed a
 
 Semantics:
 
-- A stream records an offset on its source table. `SELECT` from a stream
-  returns the changes after the offset and does **not** move it. A DML
-  statement that reads the stream and commits moves the offset in the same
-  commit as its write.
+- A stream records an offset on its source table: the last snapshot it has
+  returned. `SELECT` from a stream returns the changes after the offset and
+  does **not** move it; reading again returns the same events plus newer
+  ones. `[v1.x]` A DML statement that reads the stream and commits moves the
+  offset in the same commit as its write (NSQL-STRM-002).
+- The offset starts at the source's current snapshot, or at the snapshot an
+  `AT` point names. `CREATE STREAM` turns on change tracking on the source
+  (table property `nova.change-tracking`); commits before that are not
+  reported. `OR REPLACE` starts the stream again from the current snapshot.
 - `MODE = ALL` returns every change event (insert and delete events; an update
   is a delete plus an insert with `nova$is_update = TRUE`). It is an event
-  feed, not a net-change summary. `MODE = APPEND_ONLY` returns inserts only.
-- Metadata columns, which cannot clash with user columns:
+  feed, not a net-change summary. `MODE = APPEND_ONLY` returns inserts that
+  are not half of an update. `MODE` is fixed at `CREATE`.
+- `INITIAL_ROWS = TRUE` also returns the rows of the starting snapshot, as
+  insert events, before the first change.
+- Columns: the source table's current columns, then metadata columns, which
+  cannot clash with user columns:
 
   | Column | Type | Meaning |
   |---|---|---|
@@ -99,10 +108,32 @@ Semantics:
   | `nova$row_id` | `BIGINT` | Iceberg v3 row lineage `_row_id` |
   | `nova$commit_sequence` | `BIGINT` | Iceberg sequence number of the change |
 
-- A stream whose offset falls outside the source table's retention is stale.
-  Reading it fails with `NOVA_STREAM_STALE`; it is never reset silently.
-- `SHOW STREAMS` and `DESCRIBE STREAM` report the state, the offset snapshot
-  and the lag.
+- Access: reading needs a grant on the stream and on its source. The
+  source's row filters and masks apply to every event, the before image of a
+  delete included. A row filter or mask on the stream itself is refused
+  (`NOVA_FEATURE_UNSUPPORTED`); put it on the source. `CREATE STREAM` needs
+  `CREATE` on the schema and read access to the source; `ALTER` and `DROP`
+  need those privileges on the stream.
+- A stream is bound to its source by object ID and Iceberg table UUID, never
+  by name. When the source is dropped, reading fails with
+  `NOVA_STREAM_STALE` and `SHOW STREAMS` reports `BROKEN_SOURCE`; a new
+  table of the same name is never read instead. `UNDROP` of the same table
+  (under any name) binds it again.
+- Snapshot expiry run by Nova keeps each live stream's offset snapshot and
+  every later snapshot of the source's main branch. If that history is
+  removed anyway (for example by maintenance outside Nova), the stream is
+  stale: reading fails with `NOVA_STREAM_STALE` and it is never reset
+  silently. A stream created `AT` an old snapshot while an expiry removes it
+  fails the `CREATE` or becomes stale; it never starts elsewhere.
+- Not supported: reading a stream `AT` or `BEFORE` a point, a view that reads
+  a stream, a stream on a table of another database. Each is
+  `NOVA_FEATURE_UNSUPPORTED`.
+- `SHOW STREAMS` and `DESCRIBE STREAM` return one row per stream the role
+  holds a grant on: `name`, `database_name`, `schema_name`, `table_name` (the
+  source's full name, NULL once it is dropped), `mode`, `initial_rows`,
+  `state` (`ACTIVE`, `STALE` or `BROKEN_SOURCE`), `stale`, `reason`,
+  `offset_snapshot_id`, `current_snapshot_id`, `pending_commits` (source
+  commits after the offset), `owner_role`, `created_at` and `comment`.
 
 ## 5. Task `[v1.x]`
 

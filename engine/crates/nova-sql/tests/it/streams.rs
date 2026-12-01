@@ -1,0 +1,816 @@
+//! Streams in the session (grammar/pipelines.md §4): the frontend half of
+//! NSQL-STRM-001, NSQL-STRM-003, NSQL-STRM-004, NSQL-STRM-005 and
+//! NSQL-STRM-006. The hook here keeps streams and a change log in memory and
+//! answers reads the way the gateway's Iceberg hook does; the gateway's
+//! catalog-stack test reads real change-tracked tables.
+//!
+//! The session's part: `CREATE | DROP | ALTER STREAM`, `SHOW STREAMS` and
+//! `DESCRIBE STREAM` reach the hook with the right properties and grants,
+//! reading never moves the offset, every event is filtered and masked by the
+//! source's policy, and a stale stream or one whose source was dropped is
+//! `NOVA_STREAM_STALE`.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use arrow::array::{ArrayRef, BooleanArray, Int32Array, Int64Array, RecordBatch, StringArray};
+use arrow::datatypes::{DataType, Field, Schema};
+use arrow::util::display::{ArrayFormatter, FormatOptions};
+use async_trait::async_trait;
+use datafusion::catalog::TableProvider;
+use datafusion::common::{ScalarValue, TableReference};
+use datafusion::datasource::MemTable;
+use datafusion::prelude::{col, lit};
+use nova_sql::ErrorCode;
+use nova_sql::error::{NovaError, Result};
+use nova_sql::plan::NovaSession;
+use nova_sql::plan::ddl::{Created, NewTable, TableChange, TableDdl};
+use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
+use nova_sql::plan::streams::{NewStream, StreamDefinition, StreamMode, StreamStatus};
+use nova_sql::plan::travel::TravelPoint;
+
+const EMP: &str = "nova.public.emp";
+
+/// `owner` reads everything and may create, alter and drop; `analyst`
+/// reads `emp` through a row filter and a mask, and the streams;
+/// `nostream` reads `emp` but no stream; `nosource` reads the streams but
+/// not `emp`; `masked` has a mask on a stream.
+#[derive(Debug)]
+struct Grants;
+
+impl PolicyProvider for Grants {
+    fn table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        let source = table.table() == "emp";
+        match (role, source) {
+            ("owner", _) => Ok(TablePolicy::default()),
+            ("analyst", true) => Ok(TablePolicy {
+                row_filter: Some(col("dept").eq(lit("eng"))),
+                column_masks: vec![("salary".into(), lit(ScalarValue::Null))],
+                bound: vec![],
+            }),
+            ("analyst", false) | ("nosource", false) | ("nostream", true) => {
+                Ok(TablePolicy::default())
+            }
+            ("masked", true) => Ok(TablePolicy::default()),
+            ("masked", false) => Ok(TablePolicy {
+                row_filter: None,
+                column_masks: vec![("name".into(), lit("***"))],
+                bound: vec![],
+            }),
+            _ => Err(NovaError::new(
+                ErrorCode::PermissionDenied,
+                format!("role {role} cannot read {table}"),
+            )),
+        }
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn revision(&self) -> Result<String> {
+        Ok("r".into())
+    }
+
+    fn may(&self, role: &str, privilege: Privilege, _: &Securable) -> Result<bool> {
+        Ok(role == "owner"
+            && matches!(
+                privilege,
+                Privilege::Create | Privilege::Alter | Privilege::Drop | Privilege::Ownership
+            ))
+    }
+}
+
+/// One change event of `emp`.
+#[derive(Debug, Clone)]
+struct Event {
+    dept: &'static str,
+    name: &'static str,
+    salary: i32,
+    action: &'static str,
+    is_update: bool,
+    row_id: i64,
+    /// The snapshot that made the change.
+    snapshot: i64,
+}
+
+#[derive(Debug, Clone)]
+struct StoredStream {
+    id: String,
+    new: NewStream,
+    /// The source's object ID; `None` once it was dropped.
+    source: Option<String>,
+    offset: i64,
+}
+
+/// The object catalog and `emp`'s history, in memory.
+#[derive(Debug, Default)]
+struct Catalog {
+    /// Tables by full name.
+    tables: HashMap<String, String>,
+    streams: HashMap<String, StoredStream>,
+    /// `emp`'s rows at snapshot 1.
+    rows_at_1: Vec<Event>,
+    /// Changes after snapshot 1.
+    log: Vec<Event>,
+    /// The current snapshot.
+    head: i64,
+    /// The oldest snapshot still in history.
+    oldest: i64,
+    /// `stream_rows` calls, to show reads call nothing else.
+    reads: usize,
+}
+
+#[derive(Debug, Default)]
+struct Store(Mutex<Catalog>);
+
+fn event(dept: &'static str, name: &'static str, salary: i32, action: &'static str) -> Event {
+    Event {
+        dept,
+        name,
+        salary,
+        action,
+        is_update: false,
+        row_id: 0,
+        snapshot: 0,
+    }
+}
+
+impl Store {
+    /// `emp` at snapshot 1: ana (eng), bo (eng), cy (ops).
+    fn new() -> Arc<Self> {
+        let s = Self::default();
+        {
+            let mut c = s.0.lock().unwrap();
+            c.tables.insert(EMP.into(), "t1".into());
+            c.rows_at_1 = vec![
+                event("eng", "ana", 300, "INSERT"),
+                event("eng", "bo", 200, "INSERT"),
+                event("ops", "cy", 100, "INSERT"),
+            ];
+            for (i, e) in c.rows_at_1.iter_mut().enumerate() {
+                e.row_id = i as i64;
+                e.snapshot = 1;
+            }
+            c.head = 1;
+            c.oldest = 1;
+        }
+        Arc::new(s)
+    }
+
+    /// Commits `events` as one snapshot.
+    fn commit(&self, events: Vec<Event>) {
+        let mut c = self.0.lock().unwrap();
+        c.head += 1;
+        let snapshot = c.head;
+        c.log
+            .extend(events.into_iter().map(|e| Event { snapshot, ..e }));
+    }
+
+    /// Snapshot 2 inserts dee; snapshot 3 raises bo, deletes cy and
+    /// inserts eve (ops).
+    fn two_commits(&self) {
+        self.commit(vec![Event {
+            row_id: 3,
+            ..event("eng", "dee", 400, "INSERT")
+        }]);
+        let update = |action| Event {
+            is_update: true,
+            row_id: 1,
+            ..event(
+                "eng",
+                "bo",
+                if action == "DELETE" { 200 } else { 250 },
+                action,
+            )
+        };
+        self.commit(vec![
+            update("DELETE"),
+            update("INSERT"),
+            Event {
+                row_id: 2,
+                ..event("ops", "cy", 100, "DELETE")
+            },
+            Event {
+                row_id: 4,
+                ..event("ops", "eve", 500, "INSERT")
+            },
+        ]);
+    }
+
+    fn offset(&self, stream: &str) -> i64 {
+        self.0.lock().unwrap().streams[stream].offset
+    }
+
+    fn reads(&self) -> usize {
+        self.0.lock().unwrap().reads
+    }
+}
+
+fn not_found(what: &str) -> NovaError {
+    NovaError::new(ErrorCode::ObjectNotFound, format!("{what} does not exist"))
+}
+
+fn parts(name: &str) -> TableReference {
+    let p: Vec<&str> = name.split('.').collect();
+    TableReference::full(p[0], p[1], p[2])
+}
+
+/// `emp`'s columns, then the event columns.
+fn events_table(events: &[Event]) -> Arc<MemTable> {
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("dept", DataType::Utf8, false),
+        Field::new("name", DataType::Utf8, false),
+        Field::new("salary", DataType::Int32, false),
+        Field::new("nova$action", DataType::Utf8, false),
+        Field::new("nova$is_update", DataType::Boolean, false),
+        Field::new("nova$row_id", DataType::Int64, false),
+        Field::new("nova$commit_sequence", DataType::Int64, false),
+    ]));
+    let text = |f: fn(&Event) -> &'static str| -> ArrayRef {
+        Arc::new(StringArray::from(events.iter().map(f).collect::<Vec<_>>()))
+    };
+    let cols: Vec<ArrayRef> = vec![
+        text(|e| e.dept),
+        text(|e| e.name),
+        Arc::new(Int32Array::from(
+            events.iter().map(|e| e.salary).collect::<Vec<_>>(),
+        )),
+        text(|e| e.action),
+        Arc::new(BooleanArray::from(
+            events.iter().map(|e| e.is_update).collect::<Vec<_>>(),
+        )),
+        Arc::new(Int64Array::from(
+            events.iter().map(|e| e.row_id).collect::<Vec<_>>(),
+        )),
+        Arc::new(Int64Array::from(
+            events.iter().map(|e| e.snapshot).collect::<Vec<_>>(),
+        )),
+    ];
+    let batch = RecordBatch::try_new(schema.clone(), cols).unwrap();
+    Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap())
+}
+
+#[async_trait]
+impl TableDdl for Store {
+    async fn create_table(&self, _: &TableReference, _: &NewTable) -> Result<Created> {
+        unreachable!()
+    }
+
+    async fn alter_table(&self, _: &TableReference, _: &TableChange) -> Result<()> {
+        unreachable!()
+    }
+
+    /// Dropping `emp` leaves its streams without a source.
+    async fn drop_table(&self, table: &TableReference, _: bool) -> Result<()> {
+        let mut c = self.0.lock().unwrap();
+        let id = c
+            .tables
+            .remove(&table.to_string())
+            .ok_or_else(|| not_found("table"))?;
+        for s in c.streams.values_mut() {
+            if s.source.as_deref() == Some(id.as_str()) {
+                s.source = None;
+            }
+        }
+        Ok(())
+    }
+
+    async fn create_stream(
+        &self,
+        stream: &TableReference,
+        new: &NewStream,
+        replace: bool,
+    ) -> Result<()> {
+        let mut c = self.0.lock().unwrap();
+        let name = stream.to_string();
+        if c.streams.contains_key(&name) && !replace {
+            return Err(NovaError::new(ErrorCode::ObjectExists, "exists"));
+        }
+        let source = c
+            .tables
+            .get(&new.source.to_string())
+            .cloned()
+            .ok_or_else(|| not_found("source"))?;
+        let offset = match new.at {
+            Some(TravelPoint::Snapshot(s)) => s,
+            Some(TravelPoint::Instant(_)) => unreachable!(),
+            None => c.head,
+        };
+        let id = format!("s{}", c.streams.len() + 1);
+        c.streams.insert(
+            name,
+            StoredStream {
+                id,
+                new: new.clone(),
+                source: Some(source),
+                offset,
+            },
+        );
+        Ok(())
+    }
+
+    async fn stream(&self, name: &TableReference) -> Result<Option<StreamDefinition>> {
+        let c = self.0.lock().unwrap();
+        let Some(s) = c.streams.get(&name.to_string()) else {
+            return Ok(None);
+        };
+        let source = s.source.as_ref().and_then(|id| {
+            c.tables
+                .iter()
+                .find(|(_, i)| *i == id)
+                .map(|(n, _)| parts(n))
+        });
+        Ok(Some(StreamDefinition {
+            id: s.id.clone(),
+            name: name.clone(),
+            source,
+            mode: s.new.mode,
+            initial_rows: s.new.initial_rows,
+            offset: Some(s.offset),
+        }))
+    }
+
+    async fn stream_rows(&self, stream: &StreamDefinition) -> Result<Arc<dyn TableProvider>> {
+        let mut c = self.0.lock().unwrap();
+        c.reads += 1;
+        let offset = stream.offset.unwrap();
+        if offset < c.oldest {
+            return Err(NovaError::new(
+                ErrorCode::StreamStale,
+                format!("the history of {} after its offset expired", stream.name),
+            ));
+        }
+        let mut events = vec![];
+        if stream.initial_rows {
+            events.extend(c.rows_at_1.iter().cloned());
+        }
+        events.extend(c.log.iter().filter(|e| e.snapshot > offset).cloned());
+        if stream.mode == StreamMode::AppendOnly {
+            events.retain(|e| e.action == "INSERT" && !e.is_update);
+        }
+        Ok(events_table(&events))
+    }
+
+    async fn stream_status(
+        &self,
+        database: &str,
+        name: Option<&TableReference>,
+    ) -> Result<Vec<StreamStatus>> {
+        let c = self.0.lock().unwrap();
+        let mut out = vec![];
+        for (n, s) in &c.streams {
+            let reference = parts(n);
+            if reference.catalog() != Some(database) || name.is_some_and(|w| *w != reference) {
+                continue;
+            }
+            let (state, reason) = if s.source.is_none() {
+                (
+                    "BROKEN_SOURCE",
+                    Some("the source table was dropped".to_owned()),
+                )
+            } else if s.offset < c.oldest {
+                ("STALE", Some("history after the offset expired".to_owned()))
+            } else {
+                ("ACTIVE", None)
+            };
+            out.push(StreamStatus {
+                name: reference,
+                source: s.source.as_ref().map(|_| parts(EMP)),
+                mode: s.new.mode,
+                initial_rows: s.new.initial_rows,
+                offset: Some(s.offset),
+                state: state.into(),
+                reason,
+                current_snapshot: Some(c.head),
+                pending_commits: Some(c.head - s.offset),
+                owner_role: s.new.owner_role.clone(),
+                created_at: None,
+                comment: s.new.comment.clone(),
+            });
+        }
+        out.sort_by_key(|s| s.name.to_string());
+        Ok(out)
+    }
+
+    async fn drop_stream(&self, stream: &TableReference) -> Result<()> {
+        let mut c = self.0.lock().unwrap();
+        c.streams
+            .remove(&stream.to_string())
+            .map(|_| ())
+            .ok_or_else(|| not_found("stream"))
+    }
+
+    async fn comment_stream(&self, stream: &TableReference, comment: Option<String>) -> Result<()> {
+        let mut c = self.0.lock().unwrap();
+        let s = c
+            .streams
+            .get_mut(&stream.to_string())
+            .ok_or_else(|| not_found("stream"))?;
+        s.new.comment = comment;
+        Ok(())
+    }
+}
+
+/// `emp` as the session's table: its rows at snapshot 1.
+fn emp() -> Arc<MemTable> {
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("dept", DataType::Utf8, false),
+        Field::new("name", DataType::Utf8, false),
+        Field::new("salary", DataType::Int32, false),
+    ]));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![
+            Arc::new(StringArray::from(vec!["eng", "eng", "ops"])),
+            Arc::new(StringArray::from(vec!["ana", "bo", "cy"])),
+            Arc::new(Int32Array::from(vec![300, 200, 100])),
+        ],
+    )
+    .unwrap();
+    Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap())
+}
+
+/// Runs `sql` as `role` and returns its rows, `|`-joined, or its error.
+fn run(store: &Arc<Store>, role: &str, sql: &str) -> Result<Vec<String>> {
+    let (store, role, sql) = (store.clone(), role.to_owned(), sql.to_owned());
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let mut s = NovaSession::new();
+            s.context().register_table("emp", emp()).unwrap();
+            s.set_policy_provider(Arc::new(Grants));
+            s.set_role(&role);
+            s.set_table_ddl(store);
+            let batches = rt.block_on(s.execute(&sql))?;
+            let options = FormatOptions::default().with_null("NULL");
+            let mut rows = vec![];
+            for b in &batches {
+                let fmts: Vec<_> = b
+                    .columns()
+                    .iter()
+                    .map(|c| ArrayFormatter::try_new(c.as_ref(), &options).unwrap())
+                    .collect();
+                for r in 0..b.num_rows() {
+                    rows.push(
+                        fmts.iter()
+                            .map(|f| f.value(r).to_string())
+                            .collect::<Vec<_>>()
+                            .join("|"),
+                    );
+                }
+            }
+            Ok(rows)
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+fn ok(store: &Arc<Store>, role: &str, sql: &str) -> Vec<String> {
+    run(store, role, sql).unwrap_or_else(|e| panic!("{role}: {sql}: {e}"))
+}
+
+fn code(r: Result<Vec<String>>) -> ErrorCode {
+    match r {
+        Ok(rows) => panic!("expected an error, got {rows:?}"),
+        Err(e) => e.code,
+    }
+}
+
+const EVENTS: &str = "select name, salary, \"nova$action\", \"nova$is_update\", \
+     \"nova$commit_sequence\" from s order by \"nova$commit_sequence\", name, \"nova$action\"";
+
+/// `s` on `emp` from snapshot 1, then two commits.
+fn with_stream(properties: &str) -> Arc<Store> {
+    let store = Store::new();
+    ok(
+        &store,
+        "owner",
+        &format!("create stream s on table emp {properties}"),
+    );
+    store.two_commits();
+    store
+}
+
+#[test]
+fn creating_a_stream_records_its_source_mode_and_owner() {
+    let store = Store::new();
+    ok(
+        &store,
+        "owner",
+        "create stream s on table emp mode = append_only initial_rows = true comment = 'hires'",
+    );
+    ok(
+        &store,
+        "owner",
+        "create stream s2 on table emp at (snapshot => 1)",
+    );
+    let c = store.0.lock().unwrap();
+    let s = &c.streams["nova.public.s"];
+    assert_eq!(s.new.source.to_string(), EMP);
+    assert_eq!(s.new.mode, StreamMode::AppendOnly);
+    assert!(s.new.initial_rows);
+    assert_eq!(s.new.at, None);
+    assert_eq!(s.new.owner_role.as_deref(), Some("owner"));
+    assert_eq!(s.new.comment.as_deref(), Some("hires"));
+    assert_eq!(c.streams["nova.public.s2"].new.mode, StreamMode::All);
+    assert_eq!(
+        c.streams["nova.public.s2"].new.at,
+        Some(TravelPoint::Snapshot(1))
+    );
+}
+
+#[test]
+fn create_checks_privileges_names_and_properties() {
+    let store = Store::new();
+    // CREATE on the schema, and a grant on the source.
+    assert_eq!(
+        code(run(&store, "analyst", "create stream s on table emp")),
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(
+        code(run(&store, "owner", "create stream s on table nope")),
+        ErrorCode::ObjectNotFound
+    );
+    ok(&store, "owner", "create stream s on table emp");
+    assert_eq!(
+        code(run(&store, "owner", "create stream s on table emp")),
+        ErrorCode::ObjectExists
+    );
+    ok(
+        &store,
+        "owner",
+        "create stream if not exists s on table emp",
+    );
+    // OR REPLACE starts the stream again at the current snapshot.
+    store.two_commits();
+    ok(
+        &store,
+        "owner",
+        "create or replace stream s on table emp mode = append_only",
+    );
+    assert_eq!(store.offset("nova.public.s"), 3);
+    assert_eq!(
+        code(run(
+            &store,
+            "owner",
+            "create or replace stream if not exists s on table emp"
+        )),
+        ErrorCode::PropertyConflict
+    );
+    assert_eq!(
+        code(run(
+            &store,
+            "owner",
+            "create stream s3 on table emp target_lag = '1 minute'"
+        )),
+        ErrorCode::InvalidProperty
+    );
+}
+
+/// NSQL-STRM-001: reading a stream returns the events after the offset and
+/// leaves the offset where it was.
+#[test]
+fn reading_a_stream_does_not_move_its_offset() {
+    let store = with_stream("");
+    let first = ok(&store, "owner", EVENTS);
+    assert_eq!(first.len(), 5, "{first:?}");
+    assert_eq!(ok(&store, "owner", EVENTS), first);
+    assert_eq!(store.offset("nova.public.s"), 1);
+    assert_eq!(store.reads(), 2);
+    // A newer commit adds to what the next read returns.
+    store.commit(vec![event("eng", "fay", 600, "INSERT")]);
+    let third = ok(&store, "owner", EVENTS);
+    assert_eq!(third.len(), 6, "{third:?}");
+    assert_eq!(third[..5], first[..]);
+    assert_eq!(store.offset("nova.public.s"), 1);
+}
+
+/// NSQL-STRM-003: `MODE = ALL` reports an update as a delete and an insert,
+/// both marked `nova$is_update`.
+#[test]
+fn mode_all_reports_an_update_as_a_delete_and_an_insert() {
+    let store = with_stream("mode = all");
+    assert_eq!(
+        ok(&store, "owner", EVENTS),
+        [
+            "dee|400|INSERT|false|2",
+            "bo|200|DELETE|true|3",
+            "bo|250|INSERT|true|3",
+            "cy|100|DELETE|false|3",
+            "eve|500|INSERT|false|3",
+        ]
+    );
+}
+
+/// NSQL-STRM-004: `MODE = APPEND_ONLY` returns inserts only.
+#[test]
+fn mode_append_only_ignores_deletes() {
+    let store = with_stream("mode = append_only");
+    assert_eq!(
+        ok(&store, "owner", EVENTS),
+        ["dee|400|INSERT|false|2", "eve|500|INSERT|false|3"]
+    );
+}
+
+/// NSQL-STRM-005: `INITIAL_ROWS = TRUE` returns the rows of the starting
+/// snapshot first.
+#[test]
+fn initial_rows_returns_the_existing_rows_first() {
+    let store = with_stream("initial_rows = true");
+    let rows = ok(&store, "owner", EVENTS);
+    assert_eq!(
+        rows[..3],
+        [
+            "ana|300|INSERT|false|1",
+            "bo|200|INSERT|false|1",
+            "cy|100|INSERT|false|1"
+        ]
+    );
+    assert_eq!(rows.len(), 8, "{rows:?}");
+}
+
+/// The source's row filter and mask apply to every event, the before image
+/// of a delete included.
+#[test]
+fn reading_a_stream_applies_the_sources_policy() {
+    let store = with_stream("");
+    assert_eq!(
+        ok(&store, "analyst", EVENTS),
+        [
+            "dee|NULL|INSERT|false|2",
+            "bo|NULL|DELETE|true|3",
+            "bo|NULL|INSERT|true|3",
+        ]
+    );
+    // Through joins, aliases and subqueries too.
+    assert_eq!(
+        ok(
+            &store,
+            "analyst",
+            "select count(*) from s as a join public.s b on a.\"nova$row_id\" = b.\"nova$row_id\" \
+             where a.name in (select name from s)"
+        ),
+        // bo's two events pair with each other: 2 x 2, plus dee.
+        ["5"]
+    );
+    // A stream read beside its source in one statement.
+    assert_eq!(
+        ok(
+            &store,
+            "analyst",
+            "select e.name, s.\"nova$action\" from emp e join s on e.name = s.name \
+             order by 2"
+        ),
+        ["bo|DELETE", "bo|INSERT"]
+    );
+}
+
+#[test]
+fn a_stream_needs_a_grant_on_itself_and_on_its_source() {
+    let store = with_stream("");
+    assert_eq!(
+        code(run(&store, "nostream", EVENTS)),
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(
+        code(run(&store, "nosource", EVENTS)),
+        ErrorCode::PermissionDenied
+    );
+    // A policy on the stream itself is refused, not ignored.
+    assert_eq!(
+        code(run(&store, "masked", EVENTS)),
+        ErrorCode::FeatureUnsupported
+    );
+}
+
+#[test]
+fn a_stream_is_not_read_at_a_point_in_time_or_by_a_view() {
+    let store = with_stream("");
+    assert_eq!(
+        code(run(&store, "owner", "select * from s at (snapshot => 2)")),
+        ErrorCode::FeatureUnsupported
+    );
+    assert_eq!(
+        code(run(&store, "owner", "create view v as select * from s")),
+        ErrorCode::FeatureUnsupported
+    );
+    // A CTE of the same name is not the stream.
+    assert_eq!(
+        ok(&store, "owner", "with s as (select 1 as x) select x from s"),
+        ["1"]
+    );
+}
+
+/// NSQL-STRM-006: a stream whose history after the offset expired, or whose
+/// source was dropped, is `NOVA_STREAM_STALE` and is never reset.
+#[test]
+fn a_stale_stream_fails_and_is_never_reset() {
+    let store = with_stream("");
+    store.0.lock().unwrap().oldest = 2;
+    assert_eq!(code(run(&store, "owner", EVENTS)), ErrorCode::StreamStale);
+    assert_eq!(store.offset("nova.public.s"), 1);
+    let show = ok(&store, "owner", "show streams");
+    assert_eq!(show.len(), 1);
+    assert!(show[0].contains("|STALE|true|"), "{show:?}");
+
+    let store = with_stream("");
+    ok(&store, "owner", "drop table emp");
+    let e = run(&store, "owner", EVENTS).unwrap_err();
+    assert_eq!(e.code, ErrorCode::StreamStale, "{e}");
+    assert!(e.to_string().contains("source table was dropped"), "{e}");
+    let show = ok(&store, "owner", "show streams");
+    assert!(show[0].contains("|BROKEN_SOURCE|true|"), "{show:?}");
+}
+
+#[test]
+fn show_and_describe_report_state_offset_and_lag() {
+    let store = with_stream("comment = 'all changes'");
+    ok(
+        &store,
+        "owner",
+        "create stream hires on table emp mode = append_only",
+    );
+    // name, database, schema, table, mode, initial_rows, state, stale,
+    // reason, offset, current, pending, owner, created_at, comment.
+    assert_eq!(
+        ok(&store, "owner", "show streams"),
+        [
+            "hires|nova|public|nova.public.emp|APPEND_ONLY|false|ACTIVE|false|NULL|3|3|0|owner|NULL|NULL",
+            "s|nova|public|nova.public.emp|ALL|false|ACTIVE|false|NULL|1|3|2|owner|NULL|all changes",
+        ]
+    );
+    assert_eq!(ok(&store, "owner", "show streams like 'h%'").len(), 1);
+    assert_eq!(
+        ok(&store, "owner", "show streams in database nova").len(),
+        2
+    );
+    assert_eq!(ok(&store, "owner", "describe stream hires").len(), 1);
+    // A role without a grant on a stream does not see it.
+    assert!(ok(&store, "nostream", "show streams").is_empty());
+    assert_eq!(
+        code(run(&store, "nostream", "describe stream s")),
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(
+        code(run(&store, "owner", "describe stream nope")),
+        ErrorCode::ObjectNotFound
+    );
+}
+
+#[test]
+fn alter_sets_only_the_comment_and_drop_removes_the_stream() {
+    let store = with_stream("");
+    ok(&store, "owner", "alter stream s set comment = 'feed'");
+    assert_eq!(
+        store.0.lock().unwrap().streams["nova.public.s"]
+            .new
+            .comment
+            .as_deref(),
+        Some("feed")
+    );
+    ok(&store, "owner", "alter stream s unset comment");
+    assert_eq!(
+        store.0.lock().unwrap().streams["nova.public.s"].new.comment,
+        None
+    );
+    // NSQL-STRM-007 is the parser's: MODE is fixed at CREATE.
+    assert_eq!(
+        code(run(
+            &store,
+            "owner",
+            "alter stream s set mode = append_only"
+        )),
+        ErrorCode::InvalidProperty
+    );
+    assert_eq!(
+        code(run(&store, "analyst", "alter stream s set comment = 'x'")),
+        ErrorCode::PermissionDenied
+    );
+    ok(
+        &store,
+        "owner",
+        "alter stream if exists nope set comment = 'x'",
+    );
+    assert_eq!(
+        code(run(&store, "analyst", "drop stream s")),
+        ErrorCode::PermissionDenied
+    );
+    ok(&store, "owner", "drop stream s");
+    assert!(store.0.lock().unwrap().streams.is_empty());
+    assert_eq!(
+        code(run(&store, "owner", "drop stream s")),
+        ErrorCode::ObjectNotFound
+    );
+    ok(&store, "owner", "drop stream if exists s");
+    // Without the stream, `s` is an unknown table again.
+    assert_eq!(
+        code(run(&store, "owner", "select * from s")),
+        ErrorCode::ObjectNotFound
+    );
+}

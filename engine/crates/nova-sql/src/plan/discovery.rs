@@ -585,6 +585,16 @@ fn within(
     })
 }
 
+/// The scope of a `SHOW` of objects in schemas (views, streams).
+pub(crate) fn object_scope(show: &Show, current: (&str, &str)) -> Result<Within> {
+    within(
+        View::Views,
+        &show.kind.join(" "),
+        show.scope.as_ref(),
+        current,
+    )
+}
+
 /// The tables (not views) in `show`'s scope whose name matches its `LIKE`,
 /// as full names: what `SHOW TABLE HEALTH` reports on.
 pub(crate) fn tables_in_scope(

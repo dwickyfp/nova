@@ -4,8 +4,9 @@
 //! 1. **Candidates from metadata.** Every ref keeps its snapshot. A branch
 //!    also keeps the newest `min-snapshots-to-keep` of its ancestors and
 //!    every ancestor newer than its max age. Snapshots no ref reaches are
-//!    kept while newer than the cutoff, and so are snapshots a stream
-//!    consumer still needs (`consumer_snapshots`). Everything else is a
+//!    kept while newer than the cutoff. A stream consumer's offset
+//!    (`consumer_snapshots`) keeps that snapshot and every later snapshot
+//!    of `main`, since its next read starts there. Everything else is a
 //!    candidate. Retention comes from the ref, then the call
 //!    ([`ExpireOptions`]), then the table's `history.expire.*` properties,
 //!    then Iceberg's defaults (keep 1, 5 days).
@@ -71,7 +72,7 @@ pub struct ExpireOptions {
     /// Ancestors each branch keeps at least, unless the ref says otherwise;
     /// default `history.expire.min-snapshots-to-keep`.
     pub retain_last: Option<usize>,
-    /// Snapshots a stream consumer still reads from (kept).
+    /// Stream offsets: each is kept with every later snapshot of `main`.
     pub consumer_snapshots: Vec<i64>,
     /// Compute and report only; block no pins, commit nothing.
     pub dry_run: bool,
@@ -160,7 +161,8 @@ pub fn candidates(md: &TableMetadata, now_ms: i64, opts: &ExpireOptions) -> Resu
 
     let mut retained = BTreeSet::new();
     let mut on_branch = BTreeSet::new();
-    for r in refs(md)?.values() {
+    let refs = refs(md)?;
+    for r in refs.values() {
         retained.insert(r.snapshot_id);
         let SnapshotRetention::Branch {
             min_snapshots_to_keep,
@@ -201,6 +203,25 @@ pub fn candidates(md: &TableMetadata, now_ms: i64, opts: &ExpireOptions) -> Resu
             .iter()
             .filter(|id| md.snapshot_by_id(**id).is_some()),
     );
+    // A consumer reads every snapshot of `main` after its offset: the
+    // snapshots from the head of `main` down to the oldest offset stay.
+    if let Some(main) = refs.get(MAIN_BRANCH) {
+        let mut chain = Vec::new();
+        let mut next = Some(main.snapshot_id);
+        while let Some(id) = next {
+            let Some(s) = md.snapshot_by_id(id) else {
+                break;
+            };
+            chain.push(id);
+            next = s.parent_snapshot_id();
+        }
+        if let Some(oldest) = chain
+            .iter()
+            .rposition(|id| opts.consumer_snapshots.contains(id))
+        {
+            retained.extend(&chain[..=oldest]);
+        }
+    }
     let candidates = md
         .snapshots()
         .map(|s| s.snapshot_id())

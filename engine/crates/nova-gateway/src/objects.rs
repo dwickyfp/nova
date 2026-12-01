@@ -1,6 +1,7 @@
 //! The engine object catalog (`nova_engine.engine_objects`, migration
-//! `0013_object_catalog.sql`): the Nova metadata of each table and view of a
-//! catalog database, bound by object ID.
+//! `0013_object_catalog.sql`): the Nova metadata of each table, view, schema
+//! and stream of a catalog database, bound by object ID. A stream's binding
+//! and offset are in `engine_streams` (migration `0016_streams.sql`).
 //!
 //! Every change runs in one SERIALIZABLE transaction and is a
 //! compare-and-swap on the object's `revision`. The same transaction bumps
@@ -29,14 +30,17 @@ pub enum Kind {
     View,
     /// A schema made with `CREATE SCHEMA`; its name is `schema.schema`.
     Schema,
+    /// A stream on a table (migration `0016_streams.sql`).
+    Stream,
 }
 
 impl Kind {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Kind::Table => "table",
             Kind::View => "view",
             Kind::Schema => "schema",
+            Kind::Stream => "stream",
         }
     }
 
@@ -45,6 +49,7 @@ impl Kind {
             "table" => Ok(Kind::Table),
             "view" => Ok(Kind::View),
             "schema" => Ok(Kind::Schema),
+            "stream" => Ok(Kind::Stream),
             _ => Err(unreadable()),
         }
     }
@@ -115,6 +120,62 @@ pub enum NewKind {
     },
     /// A schema; the object's name is the schema's own (`name == schema`).
     Schema,
+    /// A stream on the live table `source_id`.
+    Stream(NewStream),
+}
+
+/// What a stream returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamMode {
+    /// Every change event.
+    All,
+    /// Inserts only.
+    AppendOnly,
+}
+
+impl StreamMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            StreamMode::All => "all",
+            StreamMode::AppendOnly => "append_only",
+        }
+    }
+
+    fn parse(s: &str) -> Result<Self> {
+        match s {
+            "all" => Ok(StreamMode::All),
+            "append_only" => Ok(StreamMode::AppendOnly),
+            _ => Err(unreadable()),
+        }
+    }
+}
+
+/// A new stream's binding and starting offset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewStream {
+    /// The object ID of the source table; it must be a live table.
+    pub source_id: String,
+    /// The source's Iceberg table UUID, as recorded for `source_id`.
+    pub source_table_uuid: String,
+    pub mode: StreamMode,
+    pub initial_rows: bool,
+    /// The snapshot the stream starts after; `None` before the first.
+    pub offset_snapshot_id: Option<i64>,
+}
+
+/// A stream as the catalog holds it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stream {
+    pub object: Object,
+    /// `None` once the source's record was purged.
+    pub source_id: Option<String>,
+    pub source_table_uuid: String,
+    pub mode: StreamMode,
+    pub initial_rows: bool,
+    pub offset_snapshot_id: Option<i64>,
+    /// The offset's revision: every advance is a compare-and-swap on it.
+    pub revision: i64,
+    pub advanced_at: SystemTime,
 }
 
 /// A new object.
@@ -216,6 +277,27 @@ fn not_found(what: &str) -> NovaError {
     NovaError::new(ErrorCode::ObjectNotFound, format!("{what} does not exist"))
 }
 
+const STREAM_COLUMNS: &str = "o.object_id::text, o.database_name, o.schema_name, \
+    o.object_name, o.kind, o.table_uuid::text, o.metadata_location, o.definition, o.columns, \
+    o.owner_role, o.comment, o.retention_days, o.created_at, o.altered_at, o.revision, \
+    o.dropped_at, o.invalid_reason, s.source_id::text, s.source_table_uuid::text, s.mode, \
+    s.initial_rows, s.offset_snapshot_id, s.revision, s.advanced_at";
+
+fn read_stream(row: &Row) -> Result<Stream> {
+    let object = read(row)?;
+    let get = |i: usize| -> Result<String> { row.try_get(i).map_err(|_| unreadable()) };
+    Ok(Stream {
+        object,
+        source_id: row.try_get(17).map_err(|_| unreadable())?,
+        source_table_uuid: get(18)?,
+        mode: StreamMode::parse(&get(19)?)?,
+        initial_rows: row.try_get(20).map_err(|_| unreadable())?,
+        offset_snapshot_id: row.try_get(21).map_err(|_| unreadable())?,
+        revision: row.try_get(22).map_err(|_| unreadable())?,
+        advanced_at: row.try_get(23).map_err(|_| unreadable())?,
+    })
+}
+
 fn read(row: &Row) -> Result<Object> {
     let get_text = |i: usize| -> Result<String> { row.try_get(i).map_err(|_| unreadable()) };
     let get_opt = |i: usize| -> Result<Option<String>> { row.try_get(i).map_err(|_| unreadable()) };
@@ -285,6 +367,10 @@ impl ObjectCatalog {
 
     fn dependencies(&self) -> String {
         format!("{}.engine_view_dependencies", self.schema)
+    }
+
+    fn streams(&self) -> String {
+        format!("{}.engine_streams", self.schema)
     }
 
     /// Runs `body` in a SERIALIZABLE transaction, again on a serialization
@@ -542,90 +628,151 @@ impl ObjectCatalog {
     /// already recorded under another name, is `NOVA_OBJECT_EXISTS`; a view
     /// source that is not live is `NOVA_OBJECT_NOT_FOUND`.
     pub async fn create(&self, new: &NewObject) -> Result<Object> {
-        let objects = self.objects();
-        let dependencies = self.dependencies();
+        let names = (self.objects(), self.dependencies(), self.streams());
         self.serializable(|tx| {
-            let (objects, dependencies) = (objects.clone(), dependencies.clone());
+            let names = names.clone();
             let new = new.clone();
+            Box::pin(async move { insert(tx, &names, &new).await })
+        })
+        .await
+    }
+
+    /// Drops the live stream `id` at `revision` and records `new` (a
+    /// stream of the same name) in one transaction: `CREATE OR REPLACE
+    /// STREAM`. A stale revision is `NOVA_CATALOG_CONFLICT`.
+    pub async fn replace_stream(&self, id: &str, revision: i64, new: &NewObject) -> Result<Object> {
+        let names = (self.objects(), self.dependencies(), self.streams());
+        self.serializable(|tx| {
+            let names = names.clone();
+            let new = new.clone();
+            let id = id.to_string();
             Box::pin(async move {
-                let id = uuid::Uuid::now_v7().to_string();
-                let (kind, table_uuid, definition, columns, sources) = match &new.kind {
-                    NewKind::Table { table_uuid } => {
-                        (Kind::Table, Some(table_uuid.clone()), None, None, vec![])
-                    }
-                    NewKind::View {
-                        definition,
-                        columns,
-                        sources,
-                    } => (
-                        Kind::View,
-                        None,
-                        Some(definition.clone()),
-                        Some(columns.clone()),
-                        sources.clone(),
+                let current = locked_live(tx, &names.0, &id).await?;
+                if current.revision != revision || current.kind != Kind::Stream {
+                    return Err(conflict());
+                }
+                tx.execute(
+                    &format!(
+                        "UPDATE {} SET dropped_at = now(), revision = revision + 1 \
+                         WHERE object_id = $1::text::uuid",
+                        names.0
                     ),
-                    NewKind::Schema => (Kind::Schema, None, None, None, vec![]),
-                };
-                for source in &sources {
-                    let live = tx
-                        .query_opt(
-                            &format!(
-                                "SELECT 1 FROM {objects} WHERE object_id = $1::text::uuid \
-                                 AND dropped_at IS NULL FOR SHARE"
-                            ),
-                            &[source],
-                        )
-                        .await
-                        .map_err(pg)?;
-                    if live.is_none() {
-                        return Err(not_found("a source of the view"));
-                    }
+                    &[&id],
+                )
+                .await
+                .map_err(pg)?;
+                insert(tx, &names, &new).await
+            })
+        })
+        .await
+    }
+
+    /// The stream with object ID `id`, live or dropped; `None` when `id` is
+    /// not a stream.
+    pub async fn stream(&self, id: &str) -> Result<Option<Stream>> {
+        let client = self.client.lock().await;
+        let row = client
+            .query_opt(
+                &format!(
+                    "SELECT {STREAM_COLUMNS} FROM {} o JOIN {} s ON s.stream_id = o.object_id \
+                     WHERE o.object_id = $1::text::uuid",
+                    self.objects(),
+                    self.streams()
+                ),
+                &[&id],
+            )
+            .await
+            .map_err(pg)?;
+        row.as_ref().map(read_stream).transpose()
+    }
+
+    /// The live streams of `database`, by name.
+    pub async fn streams_of(&self, database: &str) -> Result<Vec<Stream>> {
+        let client = self.client.lock().await;
+        let rows = client
+            .query(
+                &format!(
+                    "SELECT {STREAM_COLUMNS} FROM {} o JOIN {} s ON s.stream_id = o.object_id \
+                     WHERE o.database_name = $1 AND o.dropped_at IS NULL \
+                     ORDER BY o.schema_name, o.object_name",
+                    self.objects(),
+                    self.streams()
+                ),
+                &[&database],
+            )
+            .await
+            .map_err(pg)?;
+        rows.iter().map(read_stream).collect()
+    }
+
+    /// The offsets of the live streams on the table with Iceberg UUID
+    /// `table_uuid`: snapshot expiry keeps each of them and every later
+    /// snapshot of the table's main branch. `None` is an offset before the
+    /// table's first snapshot.
+    pub async fn stream_offsets(&self, table_uuid: &str) -> Result<Vec<Option<i64>>> {
+        let client = self.client.lock().await;
+        let rows = client
+            .query(
+                &format!(
+                    "SELECT s.offset_snapshot_id FROM {} s JOIN {} o ON o.object_id = s.stream_id \
+                     WHERE s.source_table_uuid = $1::text::uuid AND o.dropped_at IS NULL",
+                    self.streams(),
+                    self.objects()
+                ),
+                &[&table_uuid],
+            )
+            .await
+            .map_err(pg)?;
+        rows.iter()
+            .map(|r| r.try_get(0).map_err(|_| unreadable()))
+            .collect()
+    }
+
+    /// Moves the offset of the live stream `id` from `revision` to
+    /// `offset`. A stale revision is `NOVA_CATALOG_CONFLICT`: the offset
+    /// another statement set is never overwritten.
+    pub async fn advance_stream(
+        &self,
+        id: &str,
+        revision: i64,
+        offset: Option<i64>,
+    ) -> Result<Stream> {
+        let objects = self.objects();
+        let streams = self.streams();
+        self.serializable(|tx| {
+            let (objects, streams) = (objects.clone(), streams.clone());
+            let id = id.to_string();
+            Box::pin(async move {
+                let current = locked_live(tx, &objects, &id).await?;
+                if current.kind != Kind::Stream {
+                    return Err(not_found("the stream"));
+                }
+                let n = tx
+                    .execute(
+                        &format!(
+                            "UPDATE {streams} SET offset_snapshot_id = $3, initial_rows = false, \
+                               revision = revision + 1, advanced_at = now() \
+                             WHERE stream_id = $1::text::uuid AND revision = $2"
+                        ),
+                        &[&id, &revision, &offset],
+                    )
+                    .await
+                    .map_err(pg)?;
+                if n != 1 {
+                    return Err(conflict());
                 }
                 let row = tx
                     .query_one(
                         &format!(
-                            "INSERT INTO {objects} (object_id, database_name, schema_name, \
-                               object_name, kind, table_uuid, definition, columns, owner_role, \
-                               comment, retention_days, created_at) \
-                             VALUES ($1::text::uuid, $2, $3, $4, $5, $6::text::uuid, $7, $8, $9, \
-                               $10, $11, coalesce($12, now())) \
-                             RETURNING {COLUMNS}"
+                            "SELECT {STREAM_COLUMNS} FROM {objects} o \
+                             JOIN {streams} s ON s.stream_id = o.object_id \
+                             WHERE o.object_id = $1::text::uuid"
                         ),
-                        &[
-                            &id,
-                            &new.name.database,
-                            &new.name.schema,
-                            &new.name.name,
-                            &kind.as_str(),
-                            &table_uuid,
-                            &definition,
-                            &columns,
-                            &new.owner_role,
-                            &new.comment,
-                            &new.retention_days,
-                            &new.created_at,
-                        ],
-                    )
-                    .await
-                    .map_err(|e| {
-                        if unique_violation(&e) {
-                            exists(&new.name)
-                        } else {
-                            pg(e)
-                        }
-                    })?;
-                for source in &sources {
-                    tx.execute(
-                        &format!(
-                            "INSERT INTO {dependencies} (view_id, source_id) \
-                             VALUES ($1::text::uuid, $2::text::uuid) ON CONFLICT DO NOTHING"
-                        ),
-                        &[&id, source],
+                        &[&id],
                     )
                     .await
                     .map_err(pg)?;
-                }
-                read(&row)
+                read_stream(&row)
             })
         })
         .await
@@ -1135,6 +1282,130 @@ impl ObjectCatalog {
 }
 
 /// The live object `id`, locked for update.
+/// Records `new` inside `tx`; `names` is (objects, dependencies, streams).
+async fn insert(
+    tx: &Transaction<'_>,
+    names: &(String, String, String),
+    new: &NewObject,
+) -> Result<Object> {
+    let (objects, dependencies, streams) = names;
+    let id = uuid::Uuid::now_v7().to_string();
+    let (kind, table_uuid, definition, columns, sources) = match &new.kind {
+        NewKind::Table { table_uuid } => {
+            (Kind::Table, Some(table_uuid.clone()), None, None, vec![])
+        }
+        NewKind::View {
+            definition,
+            columns,
+            sources,
+        } => (
+            Kind::View,
+            None,
+            Some(definition.clone()),
+            Some(columns.clone()),
+            sources.clone(),
+        ),
+        NewKind::Schema => (Kind::Schema, None, None, None, vec![]),
+        NewKind::Stream(_) => (Kind::Stream, None, None, None, vec![]),
+    };
+    if let NewKind::Stream(st) = &new.kind {
+        // The source must be the live table it was resolved as.
+        let live = tx
+            .query_opt(
+                &format!(
+                    "SELECT 1 FROM {objects} WHERE object_id = $1::text::uuid \
+                         AND kind = 'table' AND table_uuid = $2::text::uuid \
+                         AND dropped_at IS NULL FOR SHARE"
+                ),
+                &[&st.source_id, &st.source_table_uuid],
+            )
+            .await
+            .map_err(pg)?;
+        if live.is_none() {
+            return Err(not_found("the source table of the stream"));
+        }
+    }
+    for source in &sources {
+        let live = tx
+            .query_opt(
+                &format!(
+                    "SELECT 1 FROM {objects} WHERE object_id = $1::text::uuid \
+                         AND dropped_at IS NULL FOR SHARE"
+                ),
+                &[source],
+            )
+            .await
+            .map_err(pg)?;
+        if live.is_none() {
+            return Err(not_found("a source of the view"));
+        }
+    }
+    let row = tx
+        .query_one(
+            &format!(
+                "INSERT INTO {objects} (object_id, database_name, schema_name, \
+                       object_name, kind, table_uuid, definition, columns, owner_role, \
+                       comment, retention_days, created_at) \
+                     VALUES ($1::text::uuid, $2, $3, $4, $5, $6::text::uuid, $7, $8, $9, \
+                       $10, $11, coalesce($12, now())) \
+                     RETURNING {COLUMNS}"
+            ),
+            &[
+                &id,
+                &new.name.database,
+                &new.name.schema,
+                &new.name.name,
+                &kind.as_str(),
+                &table_uuid,
+                &definition,
+                &columns,
+                &new.owner_role,
+                &new.comment,
+                &new.retention_days,
+                &new.created_at,
+            ],
+        )
+        .await
+        .map_err(|e| {
+            if unique_violation(&e) {
+                exists(&new.name)
+            } else {
+                pg(e)
+            }
+        })?;
+    for source in &sources {
+        tx.execute(
+            &format!(
+                "INSERT INTO {dependencies} (view_id, source_id) \
+                     VALUES ($1::text::uuid, $2::text::uuid) ON CONFLICT DO NOTHING"
+            ),
+            &[&id, source],
+        )
+        .await
+        .map_err(pg)?;
+    }
+    if let NewKind::Stream(st) = &new.kind {
+        tx.execute(
+            &format!(
+                "INSERT INTO {streams} (stream_id, source_id, source_table_uuid, \
+                       mode, initial_rows, offset_snapshot_id) \
+                     VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4, $5, $6)"
+            ),
+            &[
+                &id,
+                &st.source_id,
+                &st.source_table_uuid,
+                &st.mode.as_str(),
+                &st.initial_rows,
+                &st.offset_snapshot_id,
+            ],
+        )
+        .await
+        .map_err(pg)?;
+    }
+    read(&row)
+}
+
 async fn locked_live(tx: &Transaction<'_>, objects: &str, id: &str) -> Result<Object> {
     let row = tx
         .query_opt(
@@ -1148,4 +1419,14 @@ async fn locked_live(tx: &Transaction<'_>, objects: &str, id: &str) -> Result<Ob
         .map_err(pg)?
         .ok_or_else(|| not_found("the object"))?;
     read(&row)
+}
+
+/// Snapshot expiry keeps the offsets of the live streams on a table.
+#[async_trait::async_trait]
+impl nova_iceberg_write::maintenance::StreamOffsets for ObjectCatalog {
+    async fn stream_offsets(&self, table_uuid: &str) -> iceberg::Result<Vec<Option<i64>>> {
+        ObjectCatalog::stream_offsets(self, table_uuid)
+            .await
+            .map_err(|e| iceberg::Error::new(iceberg::ErrorKind::Unexpected, e.message))
+    }
 }

@@ -441,14 +441,17 @@ pub async fn referenced_artifacts(table: &Table) -> Result<BTreeSet<String>> {
     Ok(out)
 }
 
-/// The output schema of [`read_changes`]: the table's current columns, then
+/// The output schema of [`read_changes`]: the table's current columns (with
+/// their Iceberg field IDs, so a policy bound to a column finds it), then
 /// the event columns.
 pub fn output_schema(md: &TableMetadata) -> Result<SchemaRef> {
     let table = schema_to_arrow_schema(md.current_schema())?;
     let mut fields: Vec<Field> = table
         .fields()
         .iter()
-        .map(|f| Field::new(f.name(), f.data_type().clone(), true))
+        .map(|f| {
+            Field::new(f.name(), f.data_type().clone(), true).with_metadata(f.metadata().clone())
+        })
         .collect();
     fields.extend([
         Field::new(ACTION, DataType::Utf8, false),
@@ -493,6 +496,31 @@ fn range(md: &TableMetadata, from: Option<i64>, to: i64) -> Result<Vec<Arc<Snaps
     }
     chain.reverse();
     Ok(chain)
+}
+
+/// How many snapshots of `main` follow `from` (exclusive; `None` for the
+/// table's start). Fails with [`STREAM_STALE`] when the history after
+/// `from` is no longer retained, and with [`BROKEN_SOURCE`] when `from` is
+/// not an ancestor of the current snapshot.
+pub fn pending_commits(md: &TableMetadata, from: Option<i64>) -> Result<usize> {
+    match md.current_snapshot_id() {
+        None if from.is_none() => Ok(0),
+        None => Err(stale(format!(
+            "snapshot {} is no longer retained",
+            from.unwrap_or_default()
+        ))),
+        Some(to) => Ok(range(md, from, to)?.len()),
+    }
+}
+
+/// The oldest retained snapshot of `main`: a stream that starts before the
+/// first snapshot needs the whole branch.
+pub fn main_root(md: &TableMetadata) -> Option<i64> {
+    let mut cur = md.current_snapshot()?.clone();
+    while let Some(p) = cur.parent_snapshot_id().and_then(|p| md.snapshot_by_id(p)) {
+        cur = p.clone();
+    }
+    Some(cur.snapshot_id())
 }
 
 /// Paths of the data files `snapshot` added, with their record counts.
