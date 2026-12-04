@@ -346,6 +346,12 @@ async def redacted_create_statement(name: str) -> str | None:
     is the guarantee, not the engine's own masking.
     """
     name = safe_catalog_name(name)
+    from app.modules.explorer.repository import on_gateway
+
+    if on_gateway():
+        # Gateway databases are not StarRocks catalogs: never describe one by a
+        # name it happens to share with a catalog on the system pool.
+        return None
     try:
         result = await _admin().execute(f"SHOW CREATE CATALOG `{name}`")
     except Exception as exc:  # noqa: BLE001 - e.g. the internal catalog
