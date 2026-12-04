@@ -64,7 +64,7 @@ async def test_training_persists_model_and_exact_feature_versions(monkeypatch):
         yield SimpleNamespace(link_model=link_model)
 
     monkeypatch.setattr("app.modules.intelligence.feature_store.intelligence_metadata", metadata)
-    monkeypatch.setattr("app.modules.intelligence.feature_store.decrypt_password", lambda _: "pw")
+    monkeypatch.setattr("app.modules.intelligence.feature_store.session_password", lambda _: "pw")
     monkeypatch.setattr("app.modules.intelligence.feature_store._audit", audit)
     result = await feature_store.train(
         "customer",
@@ -115,7 +115,7 @@ async def test_spent_training_budget_is_reported_not_a_server_error(monkeypatch)
     monkeypatch.setattr(feature_store, "_view_version", version)
     monkeypatch.setattr(feature_store, "create_training_set", training)
     monkeypatch.setattr(ml_engine_service, "train_model", train_model)
-    monkeypatch.setattr("app.modules.intelligence.feature_store.decrypt_password", lambda _: "pw")
+    monkeypatch.setattr("app.modules.intelligence.feature_store.session_password", lambda _: "pw")
     with pytest.raises(HTTPException) as raised:
         await feature_store.train(
             "customer",

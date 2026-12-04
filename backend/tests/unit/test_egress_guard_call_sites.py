@@ -47,7 +47,7 @@ def query_service(monkeypatch):
         return None
 
     monkeypatch.setattr("app.modules.query.service.write_audit_log", no_audit)
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda value: "pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "pw")
     return svc, repo
 
 

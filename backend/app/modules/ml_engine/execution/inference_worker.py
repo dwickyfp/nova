@@ -13,7 +13,7 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from app.core.security import decrypt_password
+from app.core.security import decrypt_password, session_password
 from app.modules.ml_engine.artifacts.serializer import deserialize_bundle
 from app.modules.ml_engine.artifacts.store import ObjectArtifactStore
 from app.modules.ml_engine.data.batches import inference_batches
@@ -42,7 +42,7 @@ def execute_inference_job(job: MLInferenceJob) -> dict[str, Any]:
     bundle = deserialize_bundle(store.get(metadata["artifact_uri"]), metadata["artifact_sha256"])
     security = MLSecurityContext(
         username=job.security.username,
-        password=decrypt_password(job.security.encrypted_password),
+        password=session_password(job.security.encrypted_password),
         database=job.security.database,
         schema=job.security.schema,
         role=job.security.role,

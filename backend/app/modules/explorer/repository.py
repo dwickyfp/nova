@@ -22,7 +22,7 @@ from typing import Any
 
 from app.common.identifiers import check_identifier
 from app.core.exceptions import InsufficientRoleError
-from app.core.security import decrypt_password
+from app.core.security import session_password
 from app.sql_frontend.engine import current_engine
 
 log = logging.getLogger(__name__)
@@ -116,7 +116,7 @@ async def caller_metadata(user: dict) -> AsyncIterator[CallerMetadata]:
     active_role = user.get("active_role")
     if not active_role:
         raise InsufficientRoleError("An active role is required")
-    password = decrypt_password(user["encrypted_password"])
+    password = session_password(user["encrypted_password"])
     async with (
         current_engine().connect_as_caller(user["username"], password) as session,
         session.cursor() as cur,

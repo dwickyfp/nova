@@ -30,6 +30,7 @@ from typing import Any
 
 from app.common.audit import write_audit_log
 from app.common.sql_guard import redact_sql_credentials, strip_sql_comments
+from app.core.security import session_can_connect
 from app.modules.assistant.data_evidence import sql_evidence_kind
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import (
@@ -182,8 +183,8 @@ class QueryExecuteTool:
 
         user = getattr(context, "user", None) or {}
         username = user.get("username")
-        encrypted_password = user.get("encrypted_password")
-        if not username or not encrypted_password:
+        encrypted_password = str(user.get("encrypted_password") or "")
+        if not username or not session_can_connect(encrypted_password):
             # Without the requesting user's credential there is no delegate-first
             # path. Refuse rather than fall back to a service identity.
             return ToolOutcome(

@@ -162,6 +162,7 @@ class StarRocksEngine:
     """StarRocks behind the Engine Port."""
 
     name = "starrocks"
+    signs_in_by_identity = False
 
     @asynccontextmanager
     async def _connect(

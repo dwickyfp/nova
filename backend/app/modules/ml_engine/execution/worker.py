@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass, replace
 
 from app.core.config import settings
-from app.core.security import decrypt_password
+from app.core.security import decrypt_password, session_password
 from app.modules.ml_engine.artifacts.serializer import serialize_bundle
 from app.modules.ml_engine.artifacts.store import ObjectArtifactStore
 from app.modules.ml_engine.data.datasource import ExtractionMetrics, collect_bounded
@@ -83,7 +83,7 @@ def execute_worker_job(job: MLWorkerJob) -> MLWorkerResult:
     worker_started = time.perf_counter()
     security = MLSecurityContext(
         username=job.security.username,
-        password=decrypt_password(job.security.encrypted_password),
+        password=session_password(job.security.encrypted_password),
         database=job.security.database,
         schema=job.security.schema,
         role=job.security.role,

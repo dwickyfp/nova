@@ -37,7 +37,7 @@ def client(monkeypatch):
 
     monkeypatch.setattr(module.session_store, "get", get)
     monkeypatch.setattr(module.session_store, "refresh", refresh)
-    monkeypatch.setattr(module, "decrypt_password", lambda value: "pw")
+    monkeypatch.setattr(module, "session_password", lambda value: "pw")
     app = FastAPI()
     app.include_router(module.router, prefix="/auth")
     return TestClient(app), sessions, refreshed

@@ -615,7 +615,7 @@ async def test_catalog_ddl_runs_through_query_service_and_proxy(monkeypatch, pro
     from app.sql_frontend.capabilities.starrocks import EngineCapabilities
 
     monkeypatch.setattr("app.modules.query.service.write_audit_log", AsyncMock())
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda value: "pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "pw")
     called = AsyncMock(return_value=[])
     monkeypatch.setattr(connections.connection_service, method, called)
     repository = AsyncMock()

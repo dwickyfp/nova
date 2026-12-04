@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from app.core.security import session_can_connect
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome
 
@@ -26,7 +27,7 @@ _PAYLOAD_CHARS = 12_000
 
 def _user(context: Any) -> dict | None:
     user = getattr(context, "user", None) or {}
-    if not user.get("username") or not user.get("encrypted_password"):
+    if not user.get("username") or not session_can_connect(user.get("encrypted_password")):
         return None
     role = getattr(context, "role", None) or user.get("active_role")
     if not role:

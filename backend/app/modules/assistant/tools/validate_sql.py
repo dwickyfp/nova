@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 from app.common.sql_guard import redact_sql_credentials, split_sql_statements
+from app.core.security import session_can_connect
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome
 
@@ -139,7 +140,7 @@ async def _plan_as_caller(sql: str, context: Any) -> tuple[bool, str | None]:
         or "@" in statement
         or _TABLE_FUNCTION.search(statement)
         or not user.get("username")
-        or not user.get("encrypted_password")
+        or not session_can_connect(user.get("encrypted_password"))
     ):
         return False, None
     try:

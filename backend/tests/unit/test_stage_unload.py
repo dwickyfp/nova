@@ -359,7 +359,7 @@ def _service(monkeypatch, *, deny: set[str] = frozenset()):
         return ACCESS_KEY, SECRET_KEY
 
     monkeypatch.setattr(service_module, "write_audit_log", audit)
-    monkeypatch.setattr(service_module, "decrypt_password", lambda value: "pw")
+    monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
     monkeypatch.setattr(service_module, "check_stage_access", access)
     monkeypatch.setattr(
         service_module,

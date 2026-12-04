@@ -33,6 +33,7 @@ class Gateway:
     """The Nova engine as sign-in sees it: one probe session per identity."""
 
     name = "nova"
+    signs_in_by_identity = True
 
     def __init__(self) -> None:
         self.opened: list[SecurityContext] = []
@@ -66,10 +67,12 @@ class Sessions:
         self.created: list[dict] = []
         self.deleted: list[str] = []
         self.switched: list[tuple[str, str]] = []
+        self.stored_passwords: list[str] = []
 
     async def create(self, username, encrypted, roles, *, default_role=None, active_role=None):
         self.created.append({"username": username, "roles": roles,
                              "default_role": default_role, "active_role": active_role})
+        self.stored_passwords.append(encrypted)
         return f"sess-{len(self.created)}"
 
     async def delete(self, session_id):
@@ -93,7 +96,10 @@ def sessions(monkeypatch) -> Sessions:
     for name in ("create", "delete", "set_active_role"):
         monkeypatch.setattr(service_module.session_store, name, getattr(store, name),
                             raising=False)
-    monkeypatch.setattr(service_module, "encrypt_password", lambda _: "enc")
+    def never_encrypted(_password):
+        raise AssertionError("a password was encrypted for a gateway session")
+
+    monkeypatch.setattr(service_module, "encrypt_password", never_encrypted)
     monkeypatch.setattr(service_module, "create_access_token", lambda user, sid: "tok-" + sid)
 
     async def no_audit(**_):
@@ -155,6 +161,7 @@ async def test_sign_in_uses_the_user_store_and_the_gateway(gateway, sessions, si
     assert (probe.principal, probe.active_role, probe.session_id,
             probe.security_context_version) == ("alice", "analyst", "sess-1", 1)
     assert sessions.deleted == []
+    assert sessions.stored_passwords == [""]  # the session holds no password (D3.3)
 
 
 async def test_a_refused_password_creates_no_session(gateway, sessions, signs_in) -> None:
@@ -199,7 +206,7 @@ async def test_a_forced_password_change_signs_in_without_data_access(
 
 SESSION = {
     "username": "alice",
-    "encrypted_password": "enc",
+    "encrypted_password": "",
     "roles": ["analyst", "public"],
     "assigned_roles": ["analyst", "public"],
     "default_role": "analyst",
@@ -313,6 +320,7 @@ async def test_a_password_change_for_another_user_is_refused(gateway, own_passwo
 async def test_the_starrocks_engine_never_asks_the_user_store(monkeypatch) -> None:
     class StarRocks:
         name = "starrocks"
+        signs_in_by_identity = False
 
     monkeypatch.setattr(service_module, "current_engine", lambda: StarRocks())
 
@@ -394,3 +402,85 @@ async def test_role_lists_are_never_read_for_another_identity(stored_roles, acto
     ):
         await AuthService().get_user_roles("alice", "")
     assert stored_roles == []
+
+
+# ── Setup on the gateway engine: the session holds no password ───────────
+
+
+@pytest.fixture
+def admin_setup(monkeypatch, own_password):
+    admin = {**SESSION, "username": "nova_admin", "roles": ["accountadmin"],
+             "assigned_roles": ["accountadmin"], "default_role": "accountadmin",
+             "active_role": "accountadmin"}
+
+    async def get(_session_id):
+        return dict(admin)
+
+    async def not_complete():
+        return False
+
+    marked: list[str] = []
+
+    async def mark(actor):
+        marked.append(actor.principal)
+
+    monkeypatch.setattr(service_module.session_store, "get", get, raising=False)
+    monkeypatch.setattr(service_module, "is_setup_complete", not_complete)
+    monkeypatch.setattr(service_module, "mark_setup_complete", mark)
+    return marked
+
+
+async def test_setup_checks_the_current_password_with_the_user_store(
+    gateway, own_password, admin_setup
+) -> None:
+    result = await AuthService().setup(
+        "nova_admin", "sess-1", "a new long password", "a new long password",
+        current_password=PASSWORD,
+    )
+    assert result["status"] == "SETUP_COMPLETE"
+    assert own_password[0] == [("nova_admin", PASSWORD, "a new long password")]
+    assert admin_setup == ["nova_admin"]
+
+
+async def test_setup_without_the_current_password_changes_nothing(
+    gateway, own_password, admin_setup
+) -> None:
+    with pytest.raises(InvalidCredentialsError):
+        await AuthService().setup(
+            "nova_admin", "sess-1", "a new long password", "a new long password"
+        )
+    assert own_password[0] == [] and admin_setup == []
+
+
+# ── session_password: what a session without a password opens with ──────
+
+
+class _Engine:
+    def __init__(self, by_identity: bool) -> None:
+        self.signs_in_by_identity = by_identity
+
+
+def test_a_session_without_a_password_opens_with_none_on_the_gateway(monkeypatch) -> None:
+    from app.core.security import session_password
+
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Engine(True))
+    assert session_password("") == "" and session_password(None) == ""
+
+
+def test_a_session_without_a_password_is_unusable_on_starrocks(monkeypatch) -> None:
+    from app.core.security import session_password
+
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Engine(False))
+    with pytest.raises(ValueError):
+        session_password("")
+
+
+def test_a_stored_password_still_decrypts(monkeypatch) -> None:
+    from cryptography.fernet import InvalidToken
+
+    from app.core.security import encrypt_password, session_password
+
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Engine(True))
+    assert session_password(encrypt_password("pw")) == "pw"
+    with pytest.raises(InvalidToken):
+        session_password("not a fernet token")

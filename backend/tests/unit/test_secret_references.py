@@ -599,7 +599,7 @@ class TestStageQueryEndToEnd:
         svc._detect_csv_params = fake_csv
 
         monkeypatch.setattr(service_module, "write_audit_log", fake_write_audit_log)
-        monkeypatch.setattr(service_module, "decrypt_password", lambda value: "pw")
+        monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
         from tests.unit.stage_metadata_fakes import install_stages
         install_stages(monkeypatch, [{
             "id": "stage-id", "name": "stage1", "database_name": "db", "schema_name": "sch",
@@ -735,7 +735,7 @@ class TestStageQueryEndToEnd:
             )
 
         monkeypatch.setattr(service_module, "write_audit_log", fake_write_audit_log)
-        monkeypatch.setattr(service_module, "decrypt_password", lambda value: "pw")
+        monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
         from tests.unit.stage_metadata_fakes import install_stages
         install_stages(monkeypatch, [{
             "id": "stage-id", "name": "stage1", "database_name": "db", "schema_name": "sch",

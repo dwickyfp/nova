@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.common.metadata_actors import owner_actor
 from app.core.deps import get_current_user
-from app.core.security import decrypt_password
+from app.core.security import session_password
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.ml_engine.schemas import (
     BatchPredictRequest,
@@ -79,7 +79,7 @@ def _caller_credentials(user: dict) -> str:
     fall back to the root connection (NOVA-104, NOVA-118).
     """
     try:
-        return decrypt_password(user["encrypted_password"])
+        return session_password(user["encrypted_password"])
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(
             status_code=401,

@@ -43,7 +43,7 @@ from cryptography.fernet import InvalidToken
 
 from app.core.config import settings
 from app.core.redis import session_store
-from app.core.security import decrypt_password, encrypt_password
+from app.core.security import decrypt_password, encrypt_password, session_password
 
 logger = logging.getLogger(__name__)
 
@@ -157,7 +157,7 @@ async def resolve_session(session_id: str) -> TokenSession:
         raise DataTokenError("Nova session has no active role")
     encrypted_password = session.get("encrypted_password") or ""
     try:
-        decrypt_password(encrypted_password)
+        session_password(encrypted_password)
     except (InvalidToken, TypeError, ValueError) as exc:
         raise DataTokenError("Nova session is no longer readable") from exc
     return TokenSession(

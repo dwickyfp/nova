@@ -79,11 +79,44 @@ def decrypt_password(encrypted: str) -> str:
     return _get_fernet().decrypt(encrypted.encode()).decode()
 
 
+def session_password(encrypted: object) -> str:
+    """The engine password a web session holds, for opening the caller's session.
+
+    On the gateway engine a session holds none: the app signs the caller in by
+    identity assertion (ADR-003 D3.3), so the answer is the empty string,
+    which that engine ignores. Anywhere else a session without one is unusable
+    and raises ``ValueError``; an unreadable one raises as ``decrypt_password``.
+    """
+    if not encrypted:
+        from app.sql_frontend.engine import current_engine
+
+        if current_engine().signs_in_by_identity:
+            return ""
+        raise ValueError("The session holds no engine password")
+    return decrypt_password(str(encrypted))
+
+
+def session_can_connect(encrypted: object) -> bool:
+    """Whether a web session can open its caller's engine session.
+
+    It can when it holds its engine password, and on the gateway engine, where
+    sessions hold none and the caller is signed in by identity assertion. A
+    check of this kind never substitutes another identity.
+    """
+    if encrypted:
+        return True
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().signs_in_by_identity
+
+
 __all__ = [
     "ALGORITHM",
     "MissingSecretError",
     "create_access_token",
     "decode_token",
     "decrypt_password",
+    "session_can_connect",
+    "session_password",
     "encrypt_password",
 ]

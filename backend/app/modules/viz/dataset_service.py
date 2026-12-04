@@ -17,7 +17,7 @@ from fastapi import HTTPException
 
 from app.core.database import configured_timezone
 from app.core.exceptions import NovaException, SessionExpiredError, StarRocksError
-from app.core.security import decrypt_password
+from app.core.security import session_can_connect, session_password
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.agents.semantic.compiler import SemanticCompiler
 from app.modules.agents.semantic.ir import SemanticModelIR
@@ -144,7 +144,7 @@ async def held_engine_session(user: Mapping[str, Any]) -> AsyncIterator[None]:
         if not isinstance(encrypted, str) or not encrypted:
             yield
             return
-        opened = engine.connect_as_caller(username, decrypt_password(encrypted))
+        opened = engine.connect_as_caller(username, session_password(encrypted))
     else:
         try:
             identity = SecurityContext.from_session(dict(user))
@@ -668,7 +668,7 @@ class NativeDatasetService:
             return await self._inspect_semantic(user, request, saved=saved)
         session = await current_session(user)
         encrypted = user.get("encrypted_password")
-        if not isinstance(encrypted, str) or not encrypted:
+        if not isinstance(encrypted, str) or not session_can_connect(encrypted):
             raise SessionExpiredError()
         # A scheduled run has no password: the task worker's engine session,
         # impersonating exactly this account with its role, answers catalog reads.
@@ -687,7 +687,7 @@ class NativeDatasetService:
         )
         provider = current_engine().catalog(
             context,
-            (lambda: "") if delegated is not None else (lambda: decrypt_password(encrypted)),
+            (lambda: "") if delegated is not None else (lambda: session_password(encrypted)),
         )
         if isinstance(request, SqlInspect):
             return await self._inspect_sql(user, request, provider, context, encrypted,

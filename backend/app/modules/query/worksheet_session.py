@@ -35,7 +35,7 @@ import asyncmy
 
 from app.common.identifiers import check_identifier
 from app.core.exceptions import StarRocksError
-from app.core.security import decrypt_password, encrypt_password
+from app.core.security import decrypt_password, encrypt_password, session_password
 from app.modules.query.repository import QueryResult, _runs_its_own_statements
 from app.sql_frontend.session import USER_VARIABLE_NAME, SessionStatement, setting_statement
 
@@ -372,7 +372,7 @@ class HeldRun:
                 self.username, self.role or "", self.security_context_version
             )
         try:
-            password = decrypt_password(self.encrypted_password)
+            password = session_password(self.encrypted_password)
             async with current_engine().connect_as_caller(
                 self.username, password
             ) as session:

@@ -8,6 +8,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from app.core.security import session_can_connect
 from app.modules.agents.semantic.time_ranges import RANGE_GRAMMAR_HELP
 from app.modules.assistant.evidence_health import (
     EvidenceFacts,
@@ -26,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 def _user(context: Any) -> dict | None:
     user = getattr(context, "user", None) or {}
-    if not user.get("username") or not user.get("encrypted_password"):
+    if not user.get("username") or not session_can_connect(user.get("encrypted_password")):
         return None
     return {
         **user,

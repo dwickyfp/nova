@@ -71,7 +71,7 @@ async def test_stage_completion_requires_active_database():
     service = QueryService()
 
     with (
-        patch("app.modules.query.service.decrypt_password", return_value="password"),
+        patch("app.modules.query.service.session_password", return_value="password"),
         patch.object(service, "_list_stages", new=AsyncMock()) as list_stages,
     ):
         result = await service.get_completions(

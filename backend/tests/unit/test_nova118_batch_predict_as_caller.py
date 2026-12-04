@@ -56,7 +56,7 @@ class TestRouteForwardsCallerIdentity:
             }
 
         monkeypatch.setattr(service_module.ml_engine_service, "batch_predict", fake_batch_predict)
-        monkeypatch.setattr(router_module, "decrypt_password", lambda _enc: SECRET_PASSWORD)
+        monkeypatch.setattr(router_module, "session_password", lambda _enc: SECRET_PASSWORD)
 
         async def caller():
             return _user()
@@ -94,7 +94,7 @@ class TestRouteForwardsCallerIdentity:
         def boom(_encrypted):
             raise ValueError("no key")
 
-        monkeypatch.setattr(router_module, "decrypt_password", boom)
+        monkeypatch.setattr(router_module, "session_password", boom)
 
         async def caller():
             return _user()

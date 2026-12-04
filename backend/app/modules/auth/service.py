@@ -308,11 +308,18 @@ class AuthService:
         }
 
     async def setup(
-        self, username: str, session_id: str, new_password: str, confirm_password: str
+        self,
+        username: str,
+        session_id: str,
+        new_password: str,
+        confirm_password: str,
+        current_password: str | None = None,
     ) -> dict:
         """First-login setup: change admin password.
 
         Only nova_admin can run setup. Only works before setup is marked complete.
+        On the gateway engine the session holds no password, so the current one
+        is required, as for any password change there.
         """
         if username != "nova_admin":
             raise SetupAlreadyCompleteError("Only nova_admin can run setup")
@@ -335,12 +342,11 @@ class AuthService:
             raise InvalidCredentialsError("Session expired") from None
 
         if _on_nova():
-            # The store checks the session's current password and ends the
-            # forced change in the same transaction.
-            await self._change_own_password_nova(
-                actor, decrypt_password(str((current or {}).get("encrypted_password") or "")),
-                new_password,
-            )
+            if not current_password:
+                raise InvalidCredentialsError("Enter your current password")
+            # The store checks the current password and ends the forced change
+            # in the same transaction. The session holds no password to update.
+            await self._change_own_password_in_user_store(actor, current_password, new_password)
         else:
             # Change password in StarRocks via root connection
             await _admin().change(
@@ -350,21 +356,21 @@ class AuthService:
                 object_name="nova_admin",
             )
 
-        # Update session with new encrypted password
-        enc_password = encrypt_password(new_password)
-        session = await session_store.get(session_id)
-        if session:
-            # Delete old session, create new with updated password
-            roles = session["roles"]
-            await session_store.delete(session_id)
-            await session_store.create(
-                "nova_admin",
-                enc_password,
-                roles,
-                default_role=session.get("default_role"),
-                active_role=session.get("active_role"),
-            )
-            # Note: caller should issue new JWT with new session_id
+            # Update session with new encrypted password
+            enc_password = encrypt_password(new_password)
+            session = await session_store.get(session_id)
+            if session:
+                # Delete old session, create new with updated password
+                roles = session["roles"]
+                await session_store.delete(session_id)
+                await session_store.create(
+                    "nova_admin",
+                    enc_password,
+                    roles,
+                    default_role=session.get("default_role"),
+                    active_role=session.get("active_role"),
+                )
+                # Note: caller should issue new JWT with new session_id
 
         # Mark setup complete
         await mark_setup_complete(actor)
@@ -390,7 +396,7 @@ class AuthService:
         if _on_nova():
             if actor.principal != username:
                 raise InvalidCredentialsError("Session expired")
-            await self._change_own_password_nova(actor, current_password, new_password)
+            await self._change_own_password_in_user_store(actor, current_password, new_password)
             return {"status": "PASSWORD_CHANGED", "message": "Password updated successfully"}
 
         # Verify current password
@@ -451,9 +457,11 @@ class AuthService:
             "active_role": user.default_role,
             "security_context_version": 1,
         }
+        # The session holds no password: the gateway signs the caller in by
+        # identity assertion (ADR-003 D3.3).
         session_id = await session_store.create(
             username,
-            encrypt_password(password),
+            "",
             roles,
             default_role=user.default_role,
             active_role=user.default_role,
@@ -524,7 +532,7 @@ class AuthService:
         }
 
     @staticmethod
-    async def _change_own_password_nova(
+    async def _change_own_password_in_user_store(
         actor: SecurityContext, current_password: str, new_password: str
     ) -> None:
         try:

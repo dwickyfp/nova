@@ -235,7 +235,7 @@ class TestTaskPropertiesAreAllowListed:
 class TestSetRoleIsAllowListed:
     async def test_injected_role_is_refused_before_any_sql(self, repo, conn, monkeypatch):
         monkeypatch.setattr(
-            "app.modules.objects.repository.decrypt_password", lambda _: "pw"
+            "app.modules.objects.repository.session_password", lambda _: "pw"
         )
         monkeypatch.setattr(
             "app.core.database.db.user_conn", lambda *a, **k: _Ctx(conn)
@@ -248,7 +248,7 @@ class TestSetRoleIsAllowListed:
 
     async def test_valid_role_still_executes_set_role(self, repo, conn, monkeypatch):
         monkeypatch.setattr(
-            "app.modules.objects.repository.decrypt_password", lambda _: "pw"
+            "app.modules.objects.repository.session_password", lambda _: "pw"
         )
         monkeypatch.setattr(
             "app.core.database.db.user_conn", lambda *a, **k: _Ctx(conn)
@@ -259,7 +259,7 @@ class TestSetRoleIsAllowListed:
 
     async def test_none_role_executes_no_set_role(self, repo, conn, monkeypatch):
         monkeypatch.setattr(
-            "app.modules.objects.repository.decrypt_password", lambda _: "pw"
+            "app.modules.objects.repository.session_password", lambda _: "pw"
         )
         monkeypatch.setattr(
             "app.core.database.db.user_conn", lambda *a, **k: _Ctx(conn)

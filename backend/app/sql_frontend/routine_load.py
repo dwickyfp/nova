@@ -252,7 +252,7 @@ class RoutineLoadPlanner:
 async def execute_routine_load(plan: NovaActionPlan, context: Any):
     """Run a routine-load statement through the routine-load service as the caller."""
     from app.core.exceptions import StarRocksError
-    from app.core.security import decrypt_password
+    from app.core.security import session_password
     from app.modules.access_control.security_context import require_security_context
     from app.modules.query.repository import QueryResult, query_repo
     from app.modules.routine_load.service import (
@@ -274,7 +274,7 @@ async def execute_routine_load(plan: NovaActionPlan, context: Any):
         session_id=context.session_id,
         security_context_version=context.security_context_version,
     )
-    password = "" if context.connection is not None else decrypt_password(
+    password = "" if context.connection is not None else session_password(
         context.encrypted_password
     )
 
