@@ -90,7 +90,10 @@ def _engine_error(failure: GatewayFailure) -> StarRocksError:
         part for part in (failure.code, failure.sqlstate and f"SQLSTATE {failure.sqlstate}") if part
     )
     message = f"SQL error: {failure.message}" + (f" ({reference})" if reference else "")
-    return StarRocksError(message, overloaded=failure.retryable == "yes")
+    # An unreachable gateway or one asking for a retry is unavailable: callers
+    # answer 503, never a refusal that reads as "not permitted".
+    unavailable = failure.unreachable or failure.retryable == "yes"
+    return StarRocksError(message, overloaded=unavailable)
 
 
 async def _next_batch(batches: Iterator[pa.RecordBatch]) -> pa.RecordBatch | None:

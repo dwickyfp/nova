@@ -270,6 +270,19 @@ async def test_dataviz_reads_through_one_held_session_on_nova(nova, audited) -> 
     ]
 
 
+async def test_dataviz_holds_a_session_without_a_stored_password(nova, audited) -> None:
+    from app.modules.viz.dataset_service import held_engine_session
+
+    user = _studio_user()
+    # The gateway signs the held session in by identity; no password needed.
+    signed_in = {key: value for key, value in user.items() if key != "encrypted_password"}
+    async with acting_as(SecurityContext.from_session(user)), held_engine_session(signed_in):
+        assert nova.opened == [("alice", "analyst", 3)]
+        result = await _run(user, "SELECT name FROM nova.public.emp ORDER BY name")
+        assert nova.opened == [("alice", "analyst", 3)]  # ran on the held session
+    assert result.error is None and result.rows == [["ana"], ["bo"]]
+
+
 async def test_a_role_without_a_grant_is_refused_and_audited(nova, audited) -> None:
     with pytest.raises(StarRocksError) as refused:
         await _run(_studio_user("bob", "reader"), "SELECT name FROM nova.public.emp")
