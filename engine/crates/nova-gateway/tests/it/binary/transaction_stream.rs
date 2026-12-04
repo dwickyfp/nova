@@ -39,6 +39,18 @@ async fn cursor(
     (field("offset_snapshot_id"), field("current_snapshot_id"))
 }
 
+/// The rows of `sql`, or a panic that names the statement's full status.
+async fn rows_of(client: &mut FlightSqlServiceClient<Channel>, sql: &str) -> Vec<String> {
+    let result = async {
+        let info = client.execute(sql.into(), None).await?;
+        let ticket = info.endpoint[0].ticket.clone().unwrap();
+        let batches: Vec<RecordBatch> = client.do_get(ticket).await?.try_collect().await?;
+        Ok::<_, arrow_flight::error::FlightError>(rows(&batches))
+    }
+    .await;
+    result.unwrap_or_else(|e| panic!("{sql}: {e:?}"))
+}
+
 /// NSQL-TXN-011: the offset is settled against the exact sink commit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs the catalog stack (engine/catalog-stack)"]
@@ -109,6 +121,8 @@ async fn commit_and_rollback_a_stream_range_and_verify_an_unknown_commit() {
             .metadata()
             .current_snapshot_id()
     };
+    // A table nobody wrote reads as empty outside a transaction.
+    assert!(rows_of(&mut observer, &rows).await.is_empty());
     // Private VALUES rows read back through a plain grant, then discarded.
     query(&mut writer, "BEGIN").await.unwrap();
     query(&mut writer, &format!("INSERT INTO {sink} VALUES (9,9)"))
@@ -122,7 +136,7 @@ async fn commit_and_rollback_a_stream_range_and_verify_an_unknown_commit() {
     query(&mut writer, "BEGIN").await.unwrap();
     assert_eq!(query(&mut writer, &copy).await.unwrap(), ["2"]);
     assert_eq!(query(&mut writer, &rows).await.unwrap(), ["1|-9", "2|-9"]);
-    assert!(query(&mut observer, &rows).await.unwrap().is_empty());
+    assert!(rows_of(&mut observer, &rows).await.is_empty());
     assert_eq!(cursor(&mut observer, &feed).await.0, before);
     query(&mut writer, "ROLLBACK").await.unwrap();
     assert_eq!(head().await, initial);
