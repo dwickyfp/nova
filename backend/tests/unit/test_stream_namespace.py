@@ -128,8 +128,8 @@ async def test_has_data_uses_same_frozen_namespace(argument):
 
 
 async def test_the_removed_nova_spelling_is_an_ordinary_function():
-    """NOVA_STREAM_HAS_DATA was removed without an alias: it binds no stream."""
-    sql = "SELECT NOVA_STREAM_HAS_DATA('db.s')"
+    """The Nova-prefixed STREAM_HAS_DATA was removed without an alias: it binds no stream."""
+    sql = "SELECT NOVA_STREAM_HAS_DATA('db.s')"  # rebrand-r1: keep
     plan = await SQLPlanner().plan(
         ast_builders.build(parse_statement(sql)), PlanningContext(database="db"),
     )

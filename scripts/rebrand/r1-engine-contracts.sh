@@ -60,7 +60,7 @@ git grep -lzP "$PATTERN" -- . \
   ':!docs/reports/**' ':!docs/benchmarks/**' ':!docs/research/**' ':!docs/proposals/**' \
   ':!docs/testing/**' ':!docs/specs/**' ':!docs/architecture/*/source/**' \
   ':!backend/metadata_migrations/**' ':!backend/migrations/**' ':!engine/crates/*/migrations/**' \
-  ':!scripts/rebrand/**' ':!.github/rebrand-guard/**' ':!backend/coverage.xml' \
+  ':!scripts/rebrand/**' ':!.github/rebrand-guard/**' ':!.github/scripts/*rebrand_guard.py' ':!backend/coverage.xml' \
   | xargs -0 perl -pi -e '
     next if /rebrand-r1: keep/;
     s/\bNOVA_($ENV{CODES})\b/LAKESPACE_$1/g;

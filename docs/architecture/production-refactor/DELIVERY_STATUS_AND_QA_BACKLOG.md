@@ -144,15 +144,17 @@ delete files. Open: subqueries without `FROM`/`USING`.
 The owner decided on 4 December 2026 to rename Nova to LakeSpace across the
 whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
 
-- R0: CI's rebrand guard counts the lines that still carry old names per area;
-  counts and baseline may only go down.
+- R0: CI's rebrand guard counts, per area, the lines that still carry a name of
+  a finished phase (`.github/rebrand-guard/phases.toml`); counts and baseline
+  may only go down, and names of later phases stay allowed.
 - R1: engine contracts that were not live yet changed without aliases: the
   error codes (`LAKESPACE_*`), the Flight error metadata (`lakespace-*`), the
   MySQL errno map (`app/proxy/engine_errors.py`), gateway metrics, DR scratch
   databases (`lakespace_dr_*`), identity assertion `iss`/`aud`/`typ`, engine
   env (`LAKESPACE_ENGINE_*`, `LAKESPACE_CATALOG_*`, `LAKESPACE_GATEWAY_*`,
   `LAKESPACE_DR_*`, `LAKESPACE_PROXY_E2E_*`) and the proxy's error text.
-  `NOVA_STREAM_HAS_DATA` was removed. Engine tools refuse to start while an
+  The Nova-prefixed `STREAM_HAS_DATA` was removed. R1 is marked done in the
+  guard's phases. Engine tools refuse to start while an
   old engine env name is set; `scripts/rebrand/r1-engine-contracts.sh` renames
   branches and env files. Open: the `/docs` error example for dynamic-table
   time travel runs only on the gateway, which reaches the product path at W5;

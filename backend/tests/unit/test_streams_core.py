@@ -163,7 +163,8 @@ def test_compiles_the_boolean_subset():
     assert not stream_when.triggers_on_data(
         stream_when.compile_when(when("NOT SYSTEM$STREAM_HAS_DATA('a.s')"), "db")
     )
-    assert not stream_when.mentions_streams(when("NOVA_STREAM_HAS_DATA('a.s')"))
+    old = "NOVA_STREAM_HAS_DATA('a.s')"  # rebrand-r1: keep
+    assert not stream_when.mentions_streams(when(old))
 
 
 @pytest.mark.parametrize("text", [
@@ -172,7 +173,7 @@ def test_compiles_the_boolean_subset():
     "SYSTEM$STREAM_HAS_DATA('a.s', 'b.s')",
     "SYSTEM$STREAM_HAS_DATA('a.b.c.d')",
     # The NOVA_ spelling was removed without an alias (rebrand R1).
-    "SYSTEM$STREAM_HAS_DATA('a.s') AND NOVA_STREAM_HAS_DATA('b')",
+    "SYSTEM$STREAM_HAS_DATA('a.s') AND NOVA_STREAM_HAS_DATA('b')",  # rebrand-r1: keep
 ])
 def test_refuses_anything_else(text):
     with pytest.raises(stream_when.WhenError):
