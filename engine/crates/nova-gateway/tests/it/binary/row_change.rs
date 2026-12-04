@@ -9,7 +9,7 @@ use serde_json::json;
 
 /// A structured field of an error status (`code`, `sqlstate`, ...).
 pub(super) fn field<'a>(status: &'a tonic::Status, name: &str) -> &'a str {
-    let prefix = "nova-";
+    let prefix = "lakespace-";
     status
         .metadata()
         .get(format!("{prefix}{name}").as_str())
