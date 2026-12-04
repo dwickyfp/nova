@@ -32,7 +32,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use nova_iceberg_write::intent::TxnState;
-use nova_iceberg_write::txn::Coordinator;
+use nova_iceberg_write::txn::{Coordinator, EXPLICIT_APPEND};
 use nova_sql::error::{ErrorCode, NovaError, Result};
 
 use crate::objects::{BatchClaim, BatchState, Claimed, ObjectCatalog, StreamBatch};
@@ -128,24 +128,47 @@ pub async fn resolve(
     }
     // Recovering an OPEN transaction aborts it, so its statement (whose
     // lease ran out) can no longer commit.
-    let report = coordinator.recover(txn).await.map_err(|e| {
+    let report = if intent.operation == EXPLICIT_APPEND {
+        coordinator
+            .observe_append(&batch.sink_table_uuid, txn)
+            .await
+    } else {
+        coordinator.recover(txn).await.map(Some)
+    }
+    .map_err(|e| {
         log::warn!(
             "stream batch {}: sink transaction not recovered: {e}",
             batch.batch_id
         );
         unresolved()
-    })?;
+    })?
+    .ok_or_else(unresolved)?;
+    match report.state {
+        TxnState::Done | TxnState::Committed => finish_verified(objects, txn, true).await,
+        TxnState::Aborted => finish_verified(objects, txn, false).await,
+        TxnState::Open | TxnState::Committing | TxnState::Unknown => Err(unresolved()),
+    }
+}
+
+pub(crate) async fn finish_verified(
+    objects: &ObjectCatalog,
+    txn: &str,
+    committed: bool,
+) -> Result<()> {
     let group: Vec<String> = objects
         .batches_of_txn(txn)
         .await?
         .into_iter()
-        .filter(|b| b.state == BatchState::Claimed)
+        .filter(|b| committed || b.state == BatchState::Claimed)
         .map(|b| b.batch_id)
         .collect();
-    match report.state {
-        TxnState::Done | TxnState::Committed => objects.complete_batches(&group).await,
-        TxnState::Aborted => objects.release_batches(&group, false).await.map(|_| ()),
-        TxnState::Open | TxnState::Committing | TxnState::Unknown => Err(unresolved()),
+    if group.is_empty() {
+        return Ok(());
+    }
+    if committed {
+        objects.complete_batches(&group).await
+    } else {
+        objects.release_batches(&group, false).await.map(|_| ())
     }
 }
 

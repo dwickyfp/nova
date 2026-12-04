@@ -137,9 +137,11 @@ transaction_stmt ::= BEGIN
                    | ROLLBACK
 ```
 
-The native Flight SQL session stages up to 16 MiB of VALUES appends to one
-managed table. Each ordinary read applies current target policies to committed
-and private rows. COMMIT checks the original table UUID, schema and snapshot.
+The native Flight SQL session stages up to 16 MiB of appends to one managed
+table. It accepts VALUES and one INSERT selecting directly from a stream in
+the same database. COMMIT verifies the range and advances the cursor through
+the source snapshot read by the INSERT after verifying the sink write. Each
+ordinary read applies current target policies to committed and private rows. COMMIT checks the original table UUID, schema and snapshot.
 Its query ID identifies the durable writer request. Closing the owning Flight
 connection discards private rows, including when its bearer is reused.
 

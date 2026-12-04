@@ -1042,3 +1042,117 @@ fn a_failed_consuming_insert_moves_no_offset() {
     assert_eq!(store.offset("nova.public.s"), 1);
     assert_eq!(ok(&store, "owner", EVENTS).len(), 5);
 }
+
+/// A policy whose filtered grant on `emp` binds only once the table was
+/// opened, as the gateway's static policy binds a row filter to the columns
+/// it last read the table with.
+#[derive(Debug, Default)]
+struct BindsOnOpen {
+    opened: std::sync::atomic::AtomicBool,
+}
+
+impl PolicyProvider for BindsOnOpen {
+    fn table_policy(&self, table: &TableReference, _: &str) -> Result<TablePolicy> {
+        if table.table() == "emp" && self.opened.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(TablePolicy {
+                row_filter: Some(col("dept").eq(lit("eng"))),
+                column_masks: vec![],
+                bound: vec![],
+            });
+        }
+        Err(NovaError::new(
+            ErrorCode::PermissionDenied,
+            format!("the access policy for table {table} cannot be applied"),
+        ))
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn revision(&self) -> Result<String> {
+        Ok("r".into())
+    }
+
+    fn may(&self, _: &str, privilege: Privilege, _: &Securable) -> Result<bool> {
+        Ok(privilege == Privilege::Create)
+    }
+}
+
+/// The session's schema, which tells the policy when `emp` is opened.
+#[derive(Debug)]
+struct OpeningSchema(Arc<BindsOnOpen>);
+
+#[async_trait]
+impl datafusion::catalog::SchemaProvider for OpeningSchema {
+    fn table_names(&self) -> Vec<String> {
+        vec!["emp".into()]
+    }
+
+    async fn table(
+        &self,
+        name: &str,
+    ) -> datafusion::error::Result<Option<Arc<dyn datafusion::catalog::TableProvider>>> {
+        if name != "emp" {
+            return Ok(None);
+        }
+        self.0
+            .opened
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(emp()))
+    }
+
+    fn table_exist(&self, name: &str) -> bool {
+        name == "emp"
+    }
+}
+
+fn create_with_unbound_policy(store: &Arc<Store>, sql: &str) -> Result<Vec<String>> {
+    let (store, sql) = (store.clone(), sql.to_owned());
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let policy = Arc::new(BindsOnOpen::default());
+            let mut s = NovaSession::new();
+            s.context()
+                .catalog("nova")
+                .unwrap()
+                .register_schema("public", Arc::new(OpeningSchema(policy.clone())))
+                .unwrap();
+            s.set_policy_provider(policy);
+            s.set_role("builder");
+            s.set_table_ddl(store);
+            rt.block_on(s.execute(&sql)).map(|_| vec![])
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// A stream on a governed table that was created but not yet read: the
+/// source is opened so its policy binds, and a source that cannot be
+/// opened is refused the same way as one without a grant.
+#[test]
+fn a_stream_on_a_governed_table_not_yet_read_binds_its_policy() {
+    let store = Store::new();
+    create_with_unbound_policy(&store, "create stream s on table emp")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        store.0.lock().unwrap().streams["nova.public.s"]
+            .new
+            .source
+            .to_string(),
+        EMP
+    );
+    assert_eq!(
+        code(create_with_unbound_policy(
+            &store,
+            "create stream s2 on table nope"
+        )),
+        ErrorCode::PermissionDenied
+    );
+}

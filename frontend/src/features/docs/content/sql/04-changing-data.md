@@ -65,7 +65,10 @@ outcome is unknown, use `DESCRIBE QUERY` with the original commit query ID
 to verify the result before attempting another write.
 
 The native gateway accepts up to 16 MiB of staged rows per transaction.
-Use autocommit for inserts from a query or stream and for overwrites.
+You can include one insert that selects directly from one stream in the same
+database. On commit, the cursor advances through the changes read by that
+insert, including changes excluded by a filter. Rollback leaves the cursor
+where it was. Use autocommit for joins, other query sources and overwrites.
 
 ## Insert from a query
 
