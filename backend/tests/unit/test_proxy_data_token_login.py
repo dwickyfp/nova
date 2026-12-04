@@ -9,6 +9,7 @@ pins the bound role. Anything else is relayed to the engine unchanged.
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 
@@ -46,8 +47,9 @@ class FakeUpstream:
     async def finish(self, *, username, auth_response, database=None):
         self.finished.append(auth_response)
 
-    async def open_session(self):
-        return object()
+    @asynccontextmanager
+    async def client_session(self, *, session_id):
+        yield object()
 
     async def close(self):
         pass
@@ -69,7 +71,7 @@ async def _proxy(monkeypatch, upstream, activation):
     monkeypatch.setattr(
         "app.proxy.connection.open_starrocks_login", AsyncMock(return_value=upstream)
     )
-    monkeypatch.setattr("app.proxy.connection.role_activation_service", activation)
+    monkeypatch.setattr("app.proxy.session.role_activation_service", activation)
     monkeypatch.setattr("app.proxy.connection.write_audit_log", AsyncMock())
     server = MySQLProxyServer(host="127.0.0.1", port=0)
     await server.start()
@@ -229,3 +231,60 @@ async def test_owner_sessions_activate_exactly_the_requested_role(monkeypatch):
     with pytest.raises(delegation.DelegationError, match="not authorized"):
         async with delegation.owner_session("alice", "marketing"):
             pass
+
+
+class _UnadoptableUpstream(FakeUpstream):
+    """A login whose authenticated socket cannot become an engine session."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.closed = 0
+
+    def client_session(self, *, session_id):
+        raise RuntimeError("the engine refused to adopt the socket")
+
+    async def close(self):
+        self.closed += 1
+
+
+async def test_an_upstream_that_cannot_become_a_session_is_still_closed(redis, monkeypatch):
+    _, token = await _notebook_token(redis)
+    upstream = _UnadoptableUpstream()
+    server = await _proxy(monkeypatch, upstream, FakeActivation())
+    try:
+        with pytest.raises(asyncmy.errors.OperationalError):
+            await _connect(server, token)
+    finally:
+        await server.stop()
+    assert upstream.closed == 1
+
+
+class _TrackedUpstream(FakeUpstream):
+    def __init__(self) -> None:
+        super().__init__()
+        self.session_ids: list[str] = []
+        self.released = 0
+
+    @asynccontextmanager
+    async def client_session(self, *, session_id):
+        self.session_ids.append(session_id)
+        try:
+            yield object()
+        finally:
+            self.released += 1
+
+
+async def test_the_engine_session_lives_until_the_mysql_client_disconnects(redis, monkeypatch):
+    _, token = await _notebook_token(redis)
+    upstream = _TrackedUpstream()
+    server = await _proxy(monkeypatch, upstream, FakeActivation())
+    try:
+        await _connect(server, token)
+        for _ in range(50):
+            if upstream.released:
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        await server.stop()
+    assert len(upstream.session_ids) == 1 and upstream.session_ids[0]
+    assert upstream.released == 1

@@ -136,9 +136,16 @@ def running_gateway(settings: dict, tmp_path: Path, gateway_audit: Path) -> Iter
         stdout=subprocess.PIPE, stderr=audit, text=True,
     )
     try:
-        line = process.stdout.readline() if process.stdout else ""
-        assert line.startswith("nova-gateway listening on "), line
-        yield line.strip().rsplit(" ", 1)[-1]
+        startup = []
+        while True:
+            line = process.stdout.readline() if process.stdout else ""
+            startup.append(line)
+            if line.startswith("nova-gateway listening on "):
+                yield line.strip().rsplit(" ", 1)[-1]
+                break
+            if not line:
+                details = "".join(startup).strip()
+                raise AssertionError(details or "nova-gateway exited before listening")
     finally:
         process.terminate()
         process.wait(timeout=10)

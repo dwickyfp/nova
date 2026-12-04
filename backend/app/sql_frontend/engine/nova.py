@@ -352,6 +352,10 @@ class NovaSession:
         await self._update(f"USE DATABASE {name}")
         self._database = name  # selected again on a renewed session
 
+    def pin_to_client(self) -> None:
+        # A new bearer would silently lose the MySQL client's open transaction.
+        self._reopen = None
+
     def discard(self) -> None:
         self._gateway.close()
 

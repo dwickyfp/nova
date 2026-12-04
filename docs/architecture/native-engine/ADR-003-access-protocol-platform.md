@@ -160,8 +160,12 @@ product behavior before the W5 cutover.
    session.
 4. **Session end.** When the MySQL connection closes, the proxy closes the
    gateway session with Flight's `CloseSession` action. An open transaction
-   rolls back (NSQL-TXN-010). The
-   gateway also expires idle sessions on its own.
+   rolls back (NSQL-TXN-010). The isolated [MySQL client test](../../../backend/tests/integration/test_mysql_gateway_transactions.py)
+   selects the native engine in its fixture and checks the rows and Iceberg
+   snapshot history after commit, rollback and physical socket loss. Production
+   proxy authentication remains on the W5 schedule. If the gateway session
+   expires, subsequent writes on the same MySQL socket fail. The client can
+   authenticate again on a new connection.
 5. **Query ID.** Every result carries its query ID: `app_metadata` on the
    `FlightInfo`, and `nova-query-id` on errors. The proxy writes it to its
    audit and log records.

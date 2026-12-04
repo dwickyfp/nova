@@ -37,10 +37,7 @@ from typing import Protocol
 from app.common.sql_guard import redact_sql_credentials, strip_sql_comments
 from app.core import metadata_scope
 from app.core.config import settings
-from app.modules.access_control.role_activation import (
-    RoleActivationError,
-    role_activation_service,
-)
+from app.modules.access_control.role_activation import RoleActivationError
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.assistant.tools.policy import is_allowed_statement
 from app.modules.query.admission import (
@@ -83,6 +80,7 @@ from app.proxy.session import (
     HIDDEN_DATABASES,
     PreparedSQL,
     SessionState,
+    activate_client_role,
     bind_placeholders,
     external_catalog,
     handle_set_statement,
@@ -1105,7 +1103,7 @@ class ProxyQueryExecutor:
         if not target:
             return WireResult(error="No explicit default role is configured", error_code=1045)
         try:
-            active, assignments = await role_activation_service.activate(
+            active, assignments = await activate_client_role(
                 connection,
                 principal=username,
                 requested_role=target,

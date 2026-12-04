@@ -136,6 +136,9 @@ class StarRocksSession:
         finally:
             conn._use_unicode, conn._decoders = unicode_mode, decoders
 
+    def pin_to_client(self) -> None:
+        """The adopted MySQL socket already names exactly one server session."""
+
     def discard(self) -> None:
         self._handle.close()
 

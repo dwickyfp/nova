@@ -57,6 +57,8 @@ from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
 from app.core.config import settings
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
     from app.sql_frontend.engine.port import EngineSession
 
 logger = logging.getLogger(__name__)
@@ -171,6 +173,19 @@ class StarRocksLogin:
         session = current_engine().adopt_authenticated(self._principal, self.reader, self.writer)
         self._session = session
         return session
+
+    @contextlib.asynccontextmanager
+    async def client_session(self, *, session_id: str) -> AsyncIterator[EngineSession]:
+        """Keep the authenticated engine connection for the lifetime of the MySQL client.
+
+        ``session_id`` names the client session for engines that sign a per-session
+        identity; the adopted StarRocks socket already carries its own.
+        """
+        del session_id
+        try:
+            yield await self.open_session()
+        finally:
+            await self.close()
 
     async def close(self) -> None:
         # If a query session was opened, closing it closes the socket too.
