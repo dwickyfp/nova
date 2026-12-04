@@ -48,9 +48,8 @@ from app.core.exceptions import StarRocksError
 from app.core.metadata_scope import acting_as
 from app.core.security import encrypt_password
 from app.modules.access_control.security_context import SecurityContext
-from app.sql_frontend.engine import current_engine, selection, starrocks
+from app.sql_frontend.engine import current_engine, selection
 from app.sql_frontend.engine.assertion import AssertionKey, authorization_header, sign_assertion
-from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.nova import NovaEngine, NovaSession
 
 pytestmark = pytest.mark.gateway
@@ -152,22 +151,6 @@ def running_gateway(settings: dict, tmp_path: Path, gateway_audit: Path) -> Iter
         process.wait(timeout=10)
         audit.close()
         config.unlink(missing_ok=True)
-
-
-class RecordingNovaEngine(NovaEngine):
-    """The Nova engine, recording each identity it signs an assertion for."""
-
-    def __init__(self, location: str) -> None:
-        self.opened: list[tuple[str, str, int]] = []
-        super().__init__(
-            GatewayClient(location, timeout_seconds=10), KEY, system=starrocks.StarRocksEngine()
-        )
-
-    def _open(self, identity: SecurityContext) -> NovaSession:
-        self.opened.append(
-            (identity.principal, identity.active_role, identity.security_context_version)
-        )
-        return super()._open(identity)
 
 
 @pytest.fixture

@@ -24,7 +24,8 @@ from app.proxy.server import MySQLProxyServer
 from app.sql_frontend.engine import current_engine, selection
 from app.sql_frontend.engine.gateway import GatewaySessionExpired
 
-from .test_nova_gateway_e2e import KEY, RecordingNovaEngine, running_gateway
+from .test_nova_dataset_inspection import RecordingNovaEngine
+from .test_nova_gateway_e2e import KEY, running_gateway
 
 pytestmark = pytest.mark.gateway
 
