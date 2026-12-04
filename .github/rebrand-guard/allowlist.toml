@@ -1,0 +1,136 @@
+# Rebrand guard allowlist (Nova -> LakeSpace, Neva -> Astro).
+#
+# Lines that still say nova/neva outside these entries are counted by
+# .github/scripts/rebrand_guard.py and may only go down. Every entry names why
+# the old name stays and the rebrand phase that removes it ("never" for frozen
+# history). Phases: R1..R9 in the rebrand roadmap; W5 is the native-engine
+# cutover window. Keep entries narrow: a broad glob hides new old names.
+
+# ---------------------------------------------------------------- paths
+
+[[paths]]
+glob = "docs/reports/**"
+reason = "Historical QA and acceptance evidence keeps the names it was written with."
+removed_in = "never"
+
+[[paths]]
+glob = "docs/benchmarks/**"
+reason = "Historical benchmark results."
+removed_in = "never"
+
+[[paths]]
+glob = "docs/research/**"
+reason = "Historical research notes."
+removed_in = "never"
+
+[[paths]]
+glob = "docs/proposals/**"
+reason = "Historical proposals; current behaviour lives in architecture docs."
+removed_in = "never"
+
+[[paths]]
+glob = "docs/testing/**"
+reason = "Historical test evidence and screenshots."
+removed_in = "never"
+
+[[paths]]
+glob = "docs/specs/**"
+reason = "Historical specs (context only, per AGENTS.md)."
+removed_in = "never"
+
+[[paths]]
+glob = "docs/architecture/*/source/**"
+reason = "Imported source specs kept verbatim."
+removed_in = "never"
+
+[[paths]]
+glob = "backend/metadata_migrations/0*.sql"
+reason = "Applied PostgreSQL migrations are history; W5 renames through a new migration (K3)."
+removed_in = "never"
+
+[[paths]]
+glob = "backend/metadata_migrations/rollback/**"
+reason = "Rollbacks of applied PostgreSQL migrations."
+removed_in = "never"
+
+[[paths]]
+glob = "backend/migrations/*.sql"
+reason = "Applied StarRocks migrations; StarRocks retires in W5."
+removed_in = "never"
+
+[[paths]]
+glob = "patches/starrocks/**"
+reason = "StarRocks FE patches retire with StarRocks."
+removed_in = "W5"
+
+[[paths]]
+glob = "docker/init-nova.sql"
+reason = "NOVA_SYSTEM bootstrap for StarRocks; retires with StarRocks."
+removed_in = "W5"
+
+[[paths]]
+glob = "backend/java-udf/**"
+reason = "StarRocks Java UDF com.nova.udf; retires with StarRocks."
+removed_in = "W5"
+
+[[paths]]
+glob = "backend/coverage.xml"
+reason = "Generated coverage report; follows the module renames of R3."
+removed_in = "R3"
+
+[[paths]]
+glob = ".github/rebrand-guard/**"
+reason = "The guard's own allowlist and baseline name the old names."
+removed_in = "never"
+
+[[paths]]
+glob = ".github/scripts/*rebrand_guard.py"
+reason = "The guard and its tests match the old names."
+removed_in = "never"
+
+[[paths]]
+glob = "scripts/rebrand/**"
+reason = "Repeatable rename scripts map old names to new ones."
+removed_in = "never"
+
+# ---------------------------------------------------------------- tokens
+
+[[tokens]]
+pattern = '\bNOVA-[0-9]+\b'
+reason = "Ticket IDs are tracker references, not the brand."
+removed_in = "never"
+
+[[tokens]]
+pattern = '\bNOVA-[A-Z]+-[0-9]{3}\b'
+reason = "Protocol document IDs such as NOVA-TXN-002 are frozen; new documents use LAKESPACE-*."
+removed_in = "never"
+
+[[tokens]]
+pattern = '(?i)\bnova_(system|demo|analytics|sales|retail_field)\b'
+reason = "StarRocks databases; they retire in W5 and the Iceberg namespaces get new names (K2)."
+removed_in = "W5"
+
+[[tokens]]
+pattern = '\bnova_(admin|starrocks)\b'
+reason = "StarRocks bootstrap user and Ranger service; existing principals keep their name (K2)."
+removed_in = "W5"
+
+[[tokens]]
+pattern = '\b__nova_stream_\w*'
+reason = "Hidden StarRocks stream journal objects; retire with StarRocks."
+removed_in = "W5"
+
+[[tokens]]
+pattern = 'github\.com/dwickyfp/nova\b'
+reason = "Repository URL; GitHub redirects after the rename (K1)."
+removed_in = "R9"
+
+[[tokens]]
+pattern = '(?i)\bsupernova\w*'
+reason = "Supernova is a benchmark schema name, not the brand."
+removed_in = "never"
+
+[[tokens]]
+pattern = '(?i)\b(in|re)novat\w*|\binovasi\w*|\bunevaluat\w*|\bgeneva\b'
+reason = "Ordinary words that contain the letters nova/neva."
+removed_in = "never"
