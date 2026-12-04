@@ -109,6 +109,13 @@ async fn commit_and_rollback_a_stream_range_and_verify_an_unknown_commit() {
             .metadata()
             .current_snapshot_id()
     };
+    // Private VALUES rows read back through a plain grant, then discarded.
+    query(&mut writer, "BEGIN").await.unwrap();
+    query(&mut writer, &format!("INSERT INTO {sink} VALUES (9,9)"))
+        .await
+        .unwrap();
+    assert_eq!(query(&mut writer, &rows).await.unwrap(), ["9|9"]);
+    query(&mut writer, "ROLLBACK").await.unwrap();
     let initial = head().await;
     let (before, first) = cursor(&mut observer, &feed).await;
     assert!(first.is_some() && first != before);
