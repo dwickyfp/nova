@@ -126,6 +126,12 @@ class Settings(BaseSettings):
     #: deployment. Set it when the proxy is reached through a different
     #: hostname/load balancer than the web UI.
     PROXY_PUBLIC_HOST: str = ""
+    #: The proxy's TLS certificate chain and private key (PEM files). Required
+    #: when ``NOVA_ENGINE`` is ``nova``: clients then sign in with
+    #: ``caching_sha2_password`` over TLS only, and the proxy does not start
+    #: without them. Unused on StarRocks.
+    PROXY_TLS_CERT_FILE: str = ""
+    PROXY_TLS_KEY_FILE: str = ""
 
     # --- SQL execution load ---
     #: Statements at least this long are parsed on a worker thread so one large

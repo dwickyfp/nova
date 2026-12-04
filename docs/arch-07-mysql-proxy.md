@@ -558,8 +558,8 @@ stream {
 
 | Concern | Solution |
 |---------|---------|
-| Password in transit | TLS/SSL on proxy (configure in nginx or directly) |
-| Password storage | Never stored — verified per-connection against StarRocks |
+| Password in transit | On StarRocks, TLS in front of the proxy (nginx). On the Nova engine the proxy itself requires TLS (`PROXY_TLS_CERT_FILE`, `PROXY_TLS_KEY_FILE`) and refuses plaintext logins |
+| Password storage | On StarRocks, never seen: StarRocks' own challenge is relayed. On the Nova engine, verified once per connection against the user store with `caching_sha2_password` full authentication over TLS, never stored or logged ([USER_STORE.md](architecture/native-engine/USER_STORE.md#mysql-proxy-sign-in)) |
 | SQL injection | StarRocks handles parameterized queries |
 | Audit | Every query logged to NOVA_SYSTEM.AUDIT_LOG |
 | Rate limiting | Implement in proxy (max queries/minute per user) |

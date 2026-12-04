@@ -69,8 +69,10 @@ CLIENT_DEPRECATE_EOF = 1 << 24
 #:   which is exactly what the ``mysql`` 8.0.46 CLI did against an earlier
 #:   revision of this file. Not offering the capability keeps both sides in EOF
 #:   mode, which is the mode the engine is in.
-#: * ``CLIENT_SSL`` is **not** advertised: the proxy speaks plaintext and must
-#:   not let a client believe it can upgrade mid-handshake.
+#: * ``CLIENT_SSL`` is **not** advertised here: the StarRocks relay speaks
+#:   plaintext and must not let a client believe it can upgrade mid-handshake.
+#:   The gateway engine login (``app/proxy/engine_login.py``) adds it, because it
+#:   accepts TLS connections only.
 SERVER_CAPABILITIES = (
     CLIENT_LONG_PASSWORD
     | CLIENT_FOUND_ROWS
@@ -385,6 +387,7 @@ def build_handshake_packet(
     *,
     server_version: str = SERVER_VERSION,
     capabilities: int = SERVER_CAPABILITIES,
+    auth_plugin: bytes = b"mysql_native_password",
 ) -> bytes:
     """Build the initial ``Protocol::HandshakeV10`` payload.
 
@@ -408,7 +411,7 @@ def build_handshake_packet(
     payload += struct.pack("<B", 21)  # auth plugin data length (20 + NUL)
     payload += b"\x00" * 10  # reserved
     payload += scramble[8:] + b"\x00"
-    payload += b"mysql_native_password\x00"
+    payload += auth_plugin + b"\x00"
     return bytes(payload)
 
 

@@ -764,12 +764,31 @@ jobs:
           export NOVA_TEST_METADATA_ADMIN_DSN NOVA_TEST_METADATA_DISPOSABLE=acknowledged
           uv run pytest tests/integration/test_nova_sign_in_e2e.py -m "gateway and metadata_pg" -v -rs
 
+      # The runner's mysql 8 client and a pinned Connector/J sign in to the
+      # proxy over TLS against the same user store and gateway.
+      - name: MySQL clients through the proxy (mysql 8 CLI and Connector/J)
+        id: proxy-e2e
+        working-directory: backend
+        env:
+          NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          NOVA_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
+          MYSQL_CONNECTOR_J_JAR: ${{ runner.temp }}/mysql-connector-j-8.4.0.jar
+        run: |
+          mysql --version
+          curl -fsSL --retry 3 -o "$MYSQL_CONNECTOR_J_JAR" \
+            https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar
+          echo "d77962877d010777cff997015da90ee689f0f4bb76848340e1488f2b83332af5  $MYSQL_CONNECTOR_J_JAR" \
+            | sha256sum -c -
+          NOVA_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
+          export NOVA_TEST_METADATA_ADMIN_DSN NOVA_TEST_METADATA_DISPOSABLE=acknowledged
+          uv run pytest tests/integration/test_proxy_gateway_e2e.py -m "gateway and metadata_pg" -v -rs
+
       - name: Tear down PostgreSQL
         if: always()
         run: docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" down -v || true
 
       - name: Upload the gateway logs
-        if: failure() && (steps.gateway-e2e.outcome == 'failure' || steps.sign-in-e2e.outcome == 'failure')
+        if: failure() && (steps.gateway-e2e.outcome == 'failure' || steps.sign-in-e2e.outcome == 'failure' || steps.proxy-e2e.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: gateway-e2e-logs

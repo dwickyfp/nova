@@ -2,7 +2,8 @@
 roles, a hash is write-only, sign-in returns the stored roles and opens one
 active role for the identity assertion, ten failures lock a user, ACCOUNTADMIN
 protections hold under concurrency, every change is audited without a hash,
-and the migration reverses cleanly."""
+and the migration reverses cleanly. The MySQL proxy's login signs users in
+and does nothing else (0067)."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import json
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
+import psycopg
 import pytest
 import pytest_asyncio
 from argon2 import PasswordHasher
@@ -407,11 +409,13 @@ async def test_removing_a_user_removes_their_roles_in_one_audited_event(store):
 @pytest.mark.parametrize("workload", ["query", "proxy", "task", "maintenance"])
 async def test_other_workloads_cannot_touch_users(store, workload):
     await store.create("alice", ["analyst"], "analyst")
-    for statement in (
+    statements = [
         "SELECT user_name FROM nova_meta.nova_users",
         "SELECT role_name FROM nova_meta.nova_user_roles",
-        "SELECT * FROM nova_meta.user_sign_in_credential('alice')",
-    ):
+    ]
+    if workload != "proxy":  # the proxy signs users in (0067), tested below
+        statements.append("SELECT * FROM nova_meta.user_sign_in_credential('alice')")
+    for statement in statements:
         with pytest.raises(MetadataPermissionDenied):
             async with store.workload(workload, SIGN_IN_ACTOR) as conn:
                 await conn.execute(statement)
@@ -461,3 +465,73 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions == (
         65,)
     assert await inspect("SELECT count(*) AS n FROM nova_meta.nova_users") == [{"n": 0}]
+
+
+@asynccontextmanager
+async def _proxy_login(store):
+    database = MetadataDatabase(store.environment.role_config("nova_meta_proxy"))
+    await database.open(schema_version=VERSION, metadata_epoch=store.epoch)
+    try:
+        yield database
+    finally:
+        await database.close()
+
+
+async def test_the_proxy_login_signs_in_with_the_same_lockout_and_audit(store):
+    await store.create("alice", ["analyst"], "analyst", must_change_password=False)
+    async with _proxy_login(store) as proxy:
+        sign_in = NovaSignIn(proxy)
+        assert (await sign_in.authenticate("alice", PASSWORD)).roles == frozenset({"analyst"})
+        for _ in range(10):
+            with pytest.raises(SignInRefused):
+                await sign_in.authenticate("alice", "wrong password")
+        with pytest.raises(SignInRefused):
+            await sign_in.authenticate("alice", PASSWORD)
+    rows = await store.inspect(
+        "SELECT error_message, writer_role, user_name FROM nova_meta.audit_log "
+        "WHERE event_type='authentication' ORDER BY log_id")
+    assert [row["error_message"] for row in rows] == (
+        [None] + ["refused"] * 9 + ["locked", "refused"])
+    assert {(row["writer_role"], row["user_name"]) for row in rows} == {
+        ("nova_meta_proxy", "nova-sign-in")}
+    bookkeeping = await store.inspect(
+        "SELECT DISTINCT writer_role FROM nova_meta.audit_log "
+        "WHERE event_type='metadata' AND action='SIGN_IN_STATE'")
+    assert bookkeeping == [{"writer_role": "nova_meta_proxy"}]
+    async with store.transaction(ADMIN) as (users, _):
+        state = await users.user("alice")
+    assert state["locked"] and state["failed_sign_ins"] == 10
+
+
+async def test_the_proxy_login_cannot_read_users_or_act_for_one(store):
+    await store.create("alice", ["analyst"], "analyst", must_change_password=False)
+    alice = person("alice")
+    for actor, statement in (
+        (SIGN_IN_ACTOR, "SELECT user_name FROM nova_meta.nova_users"),
+        (SIGN_IN_ACTOR, "SELECT role_name FROM nova_meta.nova_user_roles"),
+        (SIGN_IN_ACTOR, "UPDATE nova_meta.nova_users SET must_change_password=false"),
+        # No self path: the proxy cannot confirm or change a user's own password.
+        (alice, "SELECT * FROM nova_meta.user_sign_in_credential('alice')"),
+        (alice, "SELECT nova_meta.user_sign_in_recorded('alice',1,true,NULL)"),
+        (ADMIN, "SELECT * FROM nova_meta.user_sign_in_credential('alice')"),
+    ):
+        with pytest.raises(MetadataPermissionDenied):
+            async with store.workload("proxy", actor) as conn:
+                await conn.execute(statement)
+
+
+async def test_0067_reverts_to_sign_in_on_the_web_login_only(store):
+    deployment = store.environment
+    migrator = deployment.role_config("nova_meta_migrator")
+    credential = "SELECT * FROM nova_meta.user_sign_in_credential('alice')"
+    await store.create("alice", ["analyst"], "analyst")
+    await deployment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    assert (await revert(migrator, version=VERSION)).schema_version == VERSION - 1
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        async with deployment.actor_transaction("nova_meta_proxy", SIGN_IN_ACTOR) as conn:
+            await conn.execute(credential)
+    async with deployment.actor_transaction("nova_meta_web", SIGN_IN_ACTOR) as conn:
+        assert len(await (await conn.execute(credential)).fetchall()) == 1
+    assert (await migrate(migrator, app_version="d" * 40)).applied_versions == (VERSION,)
+    async with deployment.actor_transaction("nova_meta_proxy", SIGN_IN_ACTOR) as conn:
+        assert len(await (await conn.execute(credential)).fetchall()) == 1
