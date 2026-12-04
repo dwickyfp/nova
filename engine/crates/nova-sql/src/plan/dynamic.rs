@@ -233,6 +233,9 @@ impl NovaSession {
             .await
     }
 
+    /// The rows of `SHOW DYNAMIC TABLES` (before `LIMIT` and the server
+    /// limit; also `information_schema.dynamic_tables`), or of the one
+    /// dynamic table `name`.
     pub(super) async fn dynamic_rows(
         &self,
         show: Option<&crate::ast::Show>,
@@ -331,6 +334,12 @@ impl NovaSession {
             ("last_refresh_mode", text(|r| r.last_mode.as_deref())),
         ])
         .map_err(|e| super::engine_error(e.into()))?;
-        super::discovery::limited(batch, show.and_then(|s| s.limit), self.show_limit)
+        Ok(batch)
     }
 }
+
+/// The properties `CREATE DYNAMIC TABLE` gives and their defaults.
+pub(super) const GIVEN: &[super::discovery::Given] = &[
+    ("requested_mode", Some("auto")),
+    ("target_lag_seconds", None),
+];

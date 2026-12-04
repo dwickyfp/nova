@@ -927,6 +927,44 @@ mod iceberg_stack {
         }
     }
 
+    /// NSQL-SHOW-001: `show` returns the rows and columns of the
+    /// `information_schema` query `view` (compared in name order).
+    async fn same_as_information_schema(
+        c: &mut FlightSqlServiceClient<Channel>,
+        show: &str,
+        view: &str,
+    ) -> Vec<String> {
+        async fn fetch(
+            c: &mut FlightSqlServiceClient<Channel>,
+            sql: &str,
+        ) -> (Vec<(String, DataType)>, Vec<String>) {
+            let info = c.execute(sql.into(), None).await.unwrap();
+            let columns = info
+                .clone()
+                .try_decode_schema()
+                .unwrap()
+                .fields()
+                .iter()
+                .map(|f| (f.name().clone(), f.data_type().clone()))
+                .collect();
+            let batches = c
+                .do_get(info.endpoint[0].ticket.clone().unwrap())
+                .await
+                .unwrap()
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap();
+            let mut rows = rows(&batches);
+            rows.sort();
+            (columns, rows)
+        }
+        let (shown_columns, shown) = fetch(c, show).await;
+        let (viewed_columns, viewed) = fetch(c, view).await;
+        assert_eq!(shown_columns, viewed_columns, "{show}");
+        assert_eq!(shown, viewed, "{show}");
+        shown
+    }
+
     /// The hint of a failed query.
     async fn error_hint(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> String {
         match c.execute(sql.into(), None).await {
@@ -1268,6 +1306,46 @@ mod iceberg_stack {
             nova_code(cy, &format!("alter table {m} drop column nothing")).await,
             "NOVA_COLUMN_NOT_FOUND"
         );
+        // NSQL-SHOW-001: each SHOW of tables and their containers is its
+        // information_schema view. NSQL-SHOW-005: DESCRIBE TABLE is one row
+        // per column.
+        let listed = same_as_information_schema(
+            cy,
+            &format!("show tables in schema lake.{WRITE_NS}"),
+            &format!(
+                "select * from lake.information_schema.tables where schema_name = '{WRITE_NS}'"
+            ),
+        )
+        .await;
+        assert!(!listed.is_empty());
+        let columns = same_as_information_schema(
+            cy,
+            &format!("show columns in table {m}"),
+            &format!(
+                "select * from lake.information_schema.columns where schema_name = '{WRITE_NS}' \
+                 and table_name = '{}'",
+                m.rsplit('.').next().unwrap()
+            ),
+        )
+        .await;
+        assert_eq!(
+            query(cy, &format!("describe table {m}"))
+                .await
+                .map(|r| r.len()),
+            Ok(columns.len())
+        );
+        same_as_information_schema(
+            cy,
+            "show schemas in database lake",
+            "select * from lake.information_schema.schemata",
+        )
+        .await;
+        same_as_information_schema(
+            cy,
+            "show databases",
+            "select * from information_schema.databases",
+        )
+        .await;
         // The table is listed for the builder, which reads it.
         assert_eq!(
             query(
@@ -1304,6 +1382,17 @@ mod iceberg_stack {
             .await
             .unwrap();
         assert_eq!(shown_views.len(), 1, "{shown_views:?}");
+        assert_eq!(
+            same_as_information_schema(
+                cy,
+                &format!("show views in schema lake.{WRITE_NS}"),
+                &format!(
+                    "select * from lake.information_schema.views where schema_name = '{WRITE_NS}'"
+                ),
+            )
+            .await,
+            shown_views
+        );
         assert!(
             shown_views[0].starts_with(&format!("{}|lake|{WRITE_NS}|builder|", short(&v)))
                 && shown_views[0].ends_with("|big orders"),
@@ -1712,11 +1801,22 @@ mod iceberg_stack {
                 .contains("already exists")
         );
         assert_eq!(nova_code(cy, &create).await, "NOVA_OBJECT_EXISTS");
-
         // A table in it, and a view elsewhere that reads the table.
         query(cy, &format!("create table {a} (id BIGINT)"))
             .await
             .unwrap();
+        // NSQL-SHOW-005: DESCRIBE SCHEMA is one row per property
+        // (a schema is listed once the role reads a table in it).
+        let described = query(cy, &format!("describe schema lake.{sch}"))
+            .await
+            .unwrap();
+        for row in [
+            "owner_role|builder|NULL|SYSTEM",
+            "comment|scratch|NULL|USER",
+        ] {
+            assert!(described.contains(&row.to_owned()), "{described:?}");
+        }
+
         query(cy, &format!("create view {sv} as select id from {a}"))
             .await
             .unwrap();
@@ -2639,12 +2739,31 @@ mod iceberg_stack {
         );
         assert_eq!(f[9], start_at.unwrap().to_string());
         assert_eq!(query(&mut bob, &like).await.map(|r| r.len()), Ok(1));
-        assert_eq!(
-            query(&mut cy, &format!("describe stream {sp}"))
-                .await
-                .map(|r| r.len()),
-            Ok(1)
-        );
+        same_as_information_schema(
+            &mut cy,
+            "show streams in database lake",
+            "select * from lake.information_schema.streams",
+        )
+        .await;
+        same_as_information_schema(
+            &mut bob,
+            "show streams in database lake",
+            "select * from lake.information_schema.streams",
+        )
+        .await;
+        // NSQL-SHOW-005: DESCRIBE STREAM is one row per property.
+        let described = query(&mut cy, &format!("describe stream {sp}"))
+            .await
+            .unwrap();
+        assert_eq!(described.len(), f.len(), "{described:?}");
+        for row in [
+            "mode|APPEND_ONLY|ALL|USER".to_owned(),
+            "initial_rows|false|false|DEFAULT".to_owned(),
+            format!("table_name|{src}|NULL|USER"),
+            "owner_role|builder|NULL|SYSTEM".to_owned(),
+        ] {
+            assert!(described.contains(&row), "{described:?}");
+        }
 
         // ALTER STREAM sets the comment only; MODE is fixed.
         assert_eq!(
@@ -2709,7 +2828,14 @@ mod iceberg_stack {
         let stale = query(&mut cy, &format!("describe stream {sa}"))
             .await
             .unwrap();
-        assert!(stale[0].contains("|STALE|true|"), "{stale:?}");
+        assert!(
+            stale.contains(&"state|STALE|NULL|SYSTEM".to_owned()),
+            "{stale:?}"
+        );
+        assert!(
+            stale.contains(&"stale|true|NULL|SYSTEM".to_owned()),
+            "{stale:?}"
+        );
         // CREATE OR REPLACE starts it again at the current snapshot.
         query(
             &mut cy,
@@ -2727,7 +2853,10 @@ mod iceberg_stack {
         let broken = query(&mut cy, &format!("describe stream {sp}"))
             .await
             .unwrap();
-        assert!(broken[0].contains("|BROKEN_SOURCE|true|"), "{broken:?}");
+        assert!(
+            broken.contains(&"state|BROKEN_SOURCE|NULL|SYSTEM".to_owned()),
+            "{broken:?}"
+        );
         query(
             &mut cy,
             &format!("create table {src} (id BIGINT NOT NULL, region VARCHAR, qty INT)"),
@@ -2746,10 +2875,13 @@ mod iceberg_stack {
         let shown = query(&mut cy, &format!("describe stream {sp}"))
             .await
             .unwrap();
-        assert!(
-            shown[0].contains(&format!("|{back}|APPEND_ONLY|false|ACTIVE|")),
-            "{shown:?}"
-        );
+        for row in [
+            format!("table_name|{back}|NULL|USER"),
+            "mode|APPEND_ONLY|ALL|USER".to_owned(),
+            "state|ACTIVE|NULL|SYSTEM".to_owned(),
+        ] {
+            assert!(shown.contains(&row), "{shown:?}");
+        }
 
         // DROP STREAM.
         assert_eq!(
@@ -3419,6 +3551,18 @@ mod iceberg_stack {
         .unwrap();
         assert_eq!(listed.len(), 1);
         assert!(listed[0].contains("|SUSPENDED|EVERY 10 SECONDS|"));
+        same_as_information_schema(
+            &mut owner,
+            &format!("SHOW TASKS IN DATABASE {db}"),
+            &format!("SELECT * FROM {db}.information_schema.tasks"),
+        )
+        .await;
+        same_as_information_schema(
+            &mut operator,
+            &format!("SHOW DYNAMIC TABLES IN DATABASE {db}"),
+            &format!("SELECT * FROM {db}.information_schema.dynamic_tables"),
+        )
+        .await;
         let run = query(&mut operator, &format!("EXECUTE TASK {name}"))
             .await
             .unwrap();
@@ -3453,7 +3597,13 @@ mod iceberg_stack {
         let description = query(&mut owner, &format!("DESCRIBE TASK {name}"))
             .await
             .unwrap();
-        assert!(description[0].contains("|STARTED|CRON '30 2 * * *' TIMEZONE 'America/New_York'|"));
+        for row in [
+            "state|STARTED|NULL|SYSTEM",
+            "schedule|CRON '30 2 * * *' TIMEZONE 'America/New_York'|NULL|USER",
+            "overlap|SKIP|SKIP|DEFAULT",
+        ] {
+            assert!(description.contains(&row.to_owned()), "{description:?}");
+        }
         // Bring this fixture's one occurrence due without waiting for the next calendar day.
         pg.execute("UPDATE nova_engine.engine_tasks SET next_run_at=clock_timestamp() WHERE task_id=(SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid)", &[&id]).await.unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(45), async {
@@ -3630,11 +3780,12 @@ mod iceberg_stack {
         let status = query(owner, &format!("DESCRIBE DYNAMIC TABLE {target}"))
             .await
             .unwrap();
-        assert_eq!(status.len(), 1);
-        assert_eq!(
-            status[0].split('|').skip(5).take(2).collect::<Vec<_>>(),
-            ["auto", "full"]
-        );
+        for row in [
+            "requested_mode|auto|auto|DEFAULT",
+            "refresh_mode|full|NULL|SYSTEM",
+        ] {
+            assert!(status.contains(&row.to_owned()), "{status:?}");
+        }
         query(owner, &format!("ALTER DYNAMIC TABLE {target} RESUME"))
             .await
             .unwrap();

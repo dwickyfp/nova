@@ -628,6 +628,13 @@ impl NovaSession {
 
     /// `SHOW TASKS [LIKE '...'] [IN ACCOUNT | DATABASE d | SCHEMA s]`.
     pub(crate) async fn show_tasks(&self, show: &Show) -> Result<RecordBatch> {
+        let listed = self.list_tasks(show).await?;
+        super::discovery::limited(listed, show.limit, self.show_limit)
+    }
+
+    /// The rows of `SHOW TASKS`, before `LIMIT` and the server limit; also
+    /// `information_schema.tasks`.
+    pub(crate) async fn list_tasks(&self, show: &Show) -> Result<RecordBatch> {
         let (database, schema) = self.current();
         let within = super::discovery::object_scope(show, (&database, &schema))?;
         let Some(hook) = self.table_ddl.clone() else {
@@ -673,10 +680,10 @@ impl NovaSession {
                 keep
             });
         }
-        super::discovery::limited(status_batch(&rows)?, show.limit, self.show_limit)
+        status_batch(&rows)
     }
 
-    /// `DESCRIBE TASK t`: the task, as one `SHOW TASKS` row.
+    /// `DESCRIBE TASK t`: the properties of its `SHOW TASKS` row.
     pub(crate) async fn describe_task(&self, name: &ObjectName) -> Result<RecordBatch> {
         let reference = self.full_name(name)?;
         let hook = self
@@ -694,11 +701,24 @@ impl NovaSession {
         if rows.is_empty() {
             return Err(not_found(&reference));
         }
-        status_batch(&rows)
+        super::discovery::properties(&status_batch(&rows)?, GIVEN)
     }
 }
 
-/// `SHOW TASKS` and `DESCRIBE TASK` columns.
+/// The properties `CREATE TASK` gives and their defaults.
+const GIVEN: &[super::discovery::Given] = &[
+    ("schedule", None),
+    ("condition", None),
+    ("overlap", Some("SKIP")),
+    ("retries", Some("0")),
+    ("timeout_seconds", None),
+    ("definition", None),
+    ("comment", None),
+    ("after", None),
+    ("finalizer_of", None),
+];
+
+/// `SHOW TASKS` columns.
 fn status_schema() -> Arc<Schema> {
     let text = |n: &str, nullable: bool| Field::new(n, DataType::Utf8, nullable);
     let time = |n: &str| {

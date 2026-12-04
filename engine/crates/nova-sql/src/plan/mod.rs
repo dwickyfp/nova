@@ -517,8 +517,11 @@ impl NovaSession {
         if infos.is_empty() {
             return self.plan_traveling(stmt, query, params).await;
         }
-        let registered = match self.readable_tables().await {
-            Ok(tables) => discovery::register(&self.ctx, &infos, &tables),
+        let registered = match self.listed_objects(&infos).await {
+            Ok(listed) => match self.readable_tables().await {
+                Ok(tables) => discovery::register(&self.ctx, &infos, &tables, listed),
+                Err(e) => Err(e),
+            },
             Err(e) => Err(e),
         };
         let planned = match registered {
@@ -529,6 +532,31 @@ impl NovaSession {
         discovery::clear(&self.ctx);
         let names: Vec<_> = infos.into_iter().map(|i| i.name).collect();
         travel::rename_scans(planned?, discovery::CATALOG, 'i', &names)
+    }
+
+    /// The rows of each `information_schema` view of objects a statement
+    /// reads, listed as `SHOW <kind> IN DATABASE <db>` lists them; `None`
+    /// for a view of tables.
+    async fn listed_objects(
+        &self,
+        infos: &[discovery::InfoRef],
+    ) -> Result<Vec<Option<RecordBatch>>> {
+        use discovery::{InfoView, ObjectView};
+        let mut out = Vec::with_capacity(infos.len());
+        for info in infos {
+            out.push(match info.view {
+                InfoView::Tables(_) => None,
+                InfoView::Objects(view) => {
+                    let show = view.show(&info.database);
+                    Some(match view {
+                        ObjectView::Streams => self.list_streams(&show).await?,
+                        ObjectView::Tasks => self.list_tasks(&show).await?,
+                        ObjectView::DynamicTables => self.dynamic_rows(Some(&show), None).await?,
+                    })
+                }
+            });
+        }
+        Ok(out)
     }
 
     /// Plans a query whose `information_schema` views are registered.
@@ -1159,10 +1187,16 @@ impl NovaSession {
                 Ok(rows_of(batch))
             }
             Statement::Show(show) if show.kind == ["DYNAMIC", "TABLES"] => {
-                Ok(rows_of(self.dynamic_rows(Some(show), None).await?))
+                let listed = self.dynamic_rows(Some(show), None).await?;
+                Ok(rows_of(discovery::limited(
+                    listed,
+                    show.limit,
+                    self.show_limit,
+                )?))
             }
             Statement::Describe(Describe::Object(crate::ast::ObjectKind::DynamicTable, name)) => {
-                Ok(rows_of(self.dynamic_rows(None, Some(name)).await?))
+                let described = self.dynamic_rows(None, Some(name)).await?;
+                Ok(rows_of(discovery::properties(&described, dynamic::GIVEN)?))
             }
             Statement::Alter(a) if a.kind == crate::ast::ObjectKind::DynamicTable => {
                 let change = match &a.action {
@@ -2257,6 +2291,30 @@ impl NovaSession {
     ) -> Result<RecordBatch> {
         use crate::ast::ObjectKind;
         use datafusion::logical_expr::TableType;
+        if matches!(kind, ObjectKind::Database | ObjectKind::Schema) {
+            let parts = parts(name);
+            let (database, schema) = match (kind, parts.as_slice()) {
+                (ObjectKind::Database, [d]) => (d.clone(), None),
+                (ObjectKind::Schema, [s]) => (self.current().0, Some(s.clone())),
+                (ObjectKind::Schema, [d, s]) => (d.clone(), Some(s.clone())),
+                _ => {
+                    return Err(NovaError::new(
+                        ErrorCode::SyntaxError,
+                        format!(
+                            "DESCRIBE {} takes a {} name",
+                            kind.keywords().join(" "),
+                            if kind == ObjectKind::Database {
+                                "database"
+                            } else {
+                                "schema or database.schema"
+                            }
+                        ),
+                    ));
+                }
+            };
+            let tables = self.readable_tables().await?;
+            return discovery::describe_container(&database, schema.as_deref(), &tables);
+        }
         if !matches!(kind, ObjectKind::Table | ObjectKind::View) {
             return Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,
