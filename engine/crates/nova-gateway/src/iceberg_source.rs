@@ -3320,7 +3320,7 @@ impl TableWrite for IcebergDdl {
         use nova_iceberg_write::actions::{
             NO_ROWS_MATCHED, PinnedRowChange, RowPredicate, RowUpdate, change_rows_at,
         };
-        use nova_iceberg_write::producer::{CONFLICT, WriteBase};
+        use nova_iceberg_write::producer::WriteBase;
         let (writer, ident) = self.writer(table)?;
         let name = format!("{}.{}", ident.namespace().join("."), ident.name());
         let kind = if change.assign.is_some() {
@@ -3342,24 +3342,15 @@ impl TableWrite for IcebergDdl {
                 "delete"
             },
         )?;
-        // The first error of a row expression, reported as itself rather
-        // than as a writer failure.
-        let failed: Arc<std::sync::Mutex<Option<NovaError>>> = Arc::default();
-        let keep = |failed: &Arc<std::sync::Mutex<Option<NovaError>>>, e: NovaError| {
-            let mut slot = failed
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            slot.get_or_insert(e);
-            iceberg::Error::new(ErrorKind::DataInvalid, "a row expression failed")
-        };
+        let failed = RowFailure::default();
         let pred: RowPredicate = {
             let (matches, failed) = (change.matches, failed.clone());
-            Arc::new(move |b| matches(b).map_err(|e| keep(&failed, e)))
+            Arc::new(move |b| matches(b).map_err(|e| failed.keep(e)))
         };
         let update: Option<RowUpdate> = change.assign.map(|assign| {
             let failed = failed.clone();
             Arc::new(move |b: &arrow::record_batch::RecordBatch| {
-                assign(b).map_err(|e| keep(&failed, e))
+                assign(b).map_err(|e| failed.keep(e))
             }) as RowUpdate
         });
         let observer = receipt
@@ -3373,11 +3364,7 @@ impl TableWrite for IcebergDdl {
             observer,
         )
         .await;
-        let expression = failed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
-        if let (Err(_), Some(e)) = (&result, expression) {
+        if let (Err(_), Some(e)) = (&result, failed.take()) {
             return Err(e);
         }
         match result {
@@ -3389,33 +3376,7 @@ impl TableWrite for IcebergDdl {
                 Ok(count)
             }
             Err(e) if e.message() == NO_ROWS_MATCHED => Ok(0),
-            Err(e) if e.message().starts_with(CONFLICT) => Err(NovaError::new(
-                ErrorCode::SerializationConflict,
-                format!("the {kind} target changed since binding"),
-            )),
-            Err(e)
-                if e.message()
-                    .starts_with(nova_iceberg_write::merge::OUTCOME_UNKNOWN) =>
-            {
-                let mut error = NovaError::new(
-                    ErrorCode::CommitOutcomeUnknown,
-                    format!("the {kind} commit could not be confirmed"),
-                )
-                .with_commit_outcome(nova_sql::error::CommitOutcome::Unknown);
-                if let Some((_, txn)) = e.message().split_once(": ")
-                    && let Ok(id) = uuid::Uuid::parse_str(txn)
-                {
-                    error = error.with_hint(format!(
-                        "verify writer transaction {id} before submitting another statement"
-                    ));
-                }
-                Err(error)
-            }
-            Err(e) if e.kind() == ErrorKind::FeatureUnsupported => Err(NovaError::new(
-                ErrorCode::FeatureUnsupported,
-                format!("the table does not support this {kind}"),
-            )),
-            Err(e) => Err(write_failed(&e)),
+            Err(e) => Err(row_write_error(kind, &e)),
         }
     }
 
@@ -3510,6 +3471,66 @@ impl TableWrite for IcebergDdl {
         let report = report.map_err(|e| write_failed(&e))?;
         committed(table, report).map(|()| count)
     }
+}
+
+/// The first error of a row expression during a pinned row-level write,
+/// reported as itself rather than as a writer failure.
+#[derive(Clone, Default)]
+pub(crate) struct RowFailure(Arc<std::sync::Mutex<Option<NovaError>>>);
+
+impl RowFailure {
+    pub(crate) fn keep(&self, e: NovaError) -> iceberg::Error {
+        let mut slot = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        slot.get_or_insert(e);
+        iceberg::Error::new(ErrorKind::DataInvalid, "a row expression failed")
+    }
+
+    pub(crate) fn take(&self) -> Option<NovaError> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+}
+
+/// The client error of a failed pinned row-level write (`kind` names the
+/// statement).
+pub(crate) fn row_write_error(kind: &str, e: &iceberg::Error) -> NovaError {
+    use nova_iceberg_write::producer::CONFLICT;
+    if e.message().starts_with(CONFLICT) {
+        return NovaError::new(
+            ErrorCode::SerializationConflict,
+            format!("the {kind} target changed since binding"),
+        )
+        .with_hint("retry the whole statement or transaction");
+    }
+    if e.message()
+        .starts_with(nova_iceberg_write::merge::OUTCOME_UNKNOWN)
+    {
+        let mut error = NovaError::new(
+            ErrorCode::CommitOutcomeUnknown,
+            format!("the {kind} commit could not be confirmed"),
+        )
+        .with_commit_outcome(nova_sql::error::CommitOutcome::Unknown);
+        if let Some((_, txn)) = e.message().split_once(": ")
+            && let Ok(id) = uuid::Uuid::parse_str(txn)
+        {
+            error = error.with_hint(format!(
+                "verify writer transaction {id} before submitting another statement"
+            ));
+        }
+        return error;
+    }
+    if e.kind() == ErrorKind::FeatureUnsupported {
+        return NovaError::new(
+            ErrorCode::FeatureUnsupported,
+            format!("the table does not support this {kind}"),
+        );
+    }
+    write_failed(e)
 }
 
 async fn record_consumption(

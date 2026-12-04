@@ -101,12 +101,24 @@ The session also binds single-table `UPDATE` and `DELETE` (no `FROM`, `USING`
 or subqueries) as row functions over the bound table version, with the same
 unfiltered-target rule, durable query receipt and `DESCRIBE QUERY`
 verification as `MERGE`. The nova-sql suite covers privileges, policy
-refusals, NULL conditions, casts, `DEFAULT`, NOT NULL and the refusal inside
-`BEGIN`; the gateway catalog-stack test (`binary/row_change.rs`) covers Flight
-counts, an empty match, a filtered role and an unknown commit verified by query
-ID. Open: `UPDATE ... FROM` and `DELETE ... USING` (NSQL-DML-005/006/007),
-subqueries, row-level changes inside explicit transactions and a
-deterministic concurrent-writer conflict test through Flight.
+refusals, NULL conditions, casts, `DEFAULT` and NOT NULL; the gateway
+catalog-stack test (`binary/row_change.rs`) covers Flight counts, an empty
+match, a filtered role and an unknown commit verified by query ID.
+
+Inside `BEGIN`, `INSERT ... SELECT`, `UPDATE` and `DELETE` change the
+transaction's private view of its one target (NSQL-TXN-012): changes to staged
+rows apply at once, changes to pinned base rows are kept as ordered row
+functions that reads apply, and `COMMIT` reapplies the same functions to the
+pinned version as one copy-on-write or merge-on-read snapshot with the staged
+rows appended. Volatile functions and a stream combined with row changes are
+refused. The nova-sql suite covers ordering over staged and base rows,
+rollback, per-privilege commit checks, masked/filtered refusals, NOT NULL,
+`RANDOM()` and a moved base; the writer stack test covers one-snapshot CoW and
+MoR commits and a stale base; the gateway catalog-stack test
+(`binary/transaction_rows.rs`) covers private reads, one snapshot, rollback, a
+concurrent writer (`40001`) and an unknown commit verified by query ID. These
+stack tests run in CI only. Open: `UPDATE ... FROM` and `DELETE ... USING`
+(NSQL-DML-005/006/007), subqueries and `MERGE` inside explicit transactions.
 
 ## Implementation order from this checkpoint
 

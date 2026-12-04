@@ -56,8 +56,9 @@ The result shows `Query completed. Affected rows: 5`.
 
 ## Commit rows together in native Flight SQL
 
-On one Flight connection, use `BEGIN` before appending values to a single
-table. You can read your staged rows under your active role. Other sessions
+On one Flight connection, use `BEGIN` before changing a single table with
+`INSERT`, `UPDATE` and `DELETE`. You can read your changes under your active
+role, and each later statement sees them. Other sessions
 see them after `COMMIT`. Use `ROLLBACK` to discard them. Closing the connection
 before committing also discards them. If another writer changes the table,
 retry the whole transaction after the serialization conflict. If the commit
@@ -65,10 +66,12 @@ outcome is unknown, use `DESCRIBE QUERY` with the original commit query ID
 to verify the result before attempting another write.
 
 The native gateway accepts up to 16 MiB of staged rows per transaction.
-You can include one insert that selects directly from one stream in the same
-database. On commit, the cursor advances through the changes read by that
-insert, including changes excluded by a filter. Rollback leaves the cursor
-where it was. Use autocommit for joins, other query sources and overwrites.
+An insert can select from other tables. You can instead include one insert
+that selects directly from one stream in the same database. On commit, the
+cursor advances through the changes read by that insert, including changes
+excluded by a filter. Rollback leaves the cursor where it was. A transaction
+that reads a stream cannot also update or delete rows. Use autocommit for
+overwrites and `MERGE`.
 
 ## Insert from a query
 
@@ -107,8 +110,9 @@ available yet. Your active role must read the whole table, without a row
 filter or masked columns. A row whose condition is unknown (`NULL`) is not
 changed, and a statement that changes no rows reports `0`. If another writer
 changes the table first, run the statement again after the serialization
-conflict. Run these statements outside `BEGIN`; inside a transaction they are
-refused and the transaction is rolled back.
+conflict. Inside `BEGIN`, these statements also refuse functions that return
+a different value on each call, such as `RANDOM()`, and the whole transaction
+commits as one change.
 
 ## Delete rows
 

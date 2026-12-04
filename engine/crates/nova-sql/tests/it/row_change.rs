@@ -24,6 +24,8 @@ use nova_sql::plan::dml::{InsertColumn, ROWS_AFFECTED, TableWrite};
 use nova_sql::plan::merge::{MergeBase, MergeTarget};
 use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 use nova_sql::plan::row_change::BoundRowChange;
+use nova_sql::plan::transactions::TransactionalAppend;
+use nova_sql::plan::txn_changes::{BaseChange, commit_functions};
 
 /// `owner` owns `t`; `updater` may update and `deleter` may delete; `masked`
 /// may update and delete but reads `name` masked; `filtered` may delete but
@@ -50,8 +52,8 @@ impl PolicyProvider for Grants {
         }
     }
 
-    fn may_activate(&self, _: &str, _: &str) -> Result<bool> {
-        Ok(false)
+    fn may_activate(&self, user: &str, _: &str) -> Result<bool> {
+        Ok(user == "alice")
     }
 
     fn revision(&self) -> Result<String> {
@@ -86,6 +88,10 @@ struct Store {
     rows: Mutex<RecordBatch>,
     /// Bases of the changes the hook received.
     changes: Mutex<Vec<MergeBase>>,
+    /// The version a statement binds against now.
+    current: Mutex<MergeBase>,
+    /// (inserted rows, staged changes) of each transaction COMMIT.
+    commits: Mutex<Vec<(usize, usize)>>,
 }
 
 fn t_schema() -> SchemaRef {
@@ -141,10 +147,15 @@ fn from_written(written: &RecordBatch) -> RecordBatch {
 #[async_trait]
 impl TableWrite for Store {
     async fn merge_target(&self, table: &TableReference) -> Result<Option<MergeTarget>> {
-        Ok(self.insert_target(table).await?.map(|columns| MergeTarget {
-            columns,
-            base: base(),
-        }))
+        let base = self.current.lock().unwrap().clone();
+        Ok(self
+            .insert_target(table)
+            .await?
+            .map(|columns| MergeTarget { columns, base }))
+    }
+
+    fn transactional_append(&self) -> Option<&dyn TransactionalAppend> {
+        Some(self)
     }
 
     async fn change_rows(&self, table: &TableReference, change: BoundRowChange) -> Result<u64> {
@@ -193,11 +204,65 @@ impl TableWrite for Store {
     }
 }
 
+/// A transaction COMMIT applies the session's commit functions to the rows
+/// as the writer hands them over, then adds the inserted rows.
+#[async_trait]
+impl TransactionalAppend for Store {
+    async fn append_target(&self, table: &TableReference) -> Result<MergeTarget> {
+        self.merge_target(table).await.map(|t| t.unwrap())
+    }
+
+    fn pin_read(
+        &self,
+        table: Arc<dyn datafusion::catalog::TableProvider>,
+        _: &MergeBase,
+        _: usize,
+    ) -> Result<Arc<dyn datafusion::catalog::TableProvider>> {
+        Ok(table)
+    }
+
+    async fn commit_append(
+        &self,
+        table: &TableReference,
+        base: MergeBase,
+        batches: Vec<RecordBatch>,
+        consumed: Option<nova_sql::plan::streams::ConsumedStream>,
+        changes: Vec<BaseChange>,
+        _: &str,
+    ) -> Result<()> {
+        assert_eq!(table.table(), "t");
+        assert!(consumed.is_none());
+        if base != *self.current.lock().unwrap() {
+            return Err(NovaError::new(ErrorCode::SerializationConflict, "moved"));
+        }
+        self.commits
+            .lock()
+            .unwrap()
+            .push((batches.iter().map(|b| b.num_rows()).sum(), changes.len()));
+        let mut stored = self.rows.lock().unwrap();
+        let written = as_written(&stored);
+        let (touched, rewrite) = commit_functions(changes);
+        let mask = touched(&written)?;
+        let untouched = arrow::compute::not(&mask).unwrap();
+        let mut parts = vec![from_written(
+            &filter_record_batch(&written, &untouched).unwrap(),
+        )];
+        let (kept, versions) = rewrite(&filter_record_batch(&written, &mask).unwrap())?;
+        assert_eq!(kept.true_count(), versions.num_rows());
+        parts.push(from_written(&versions));
+        parts.extend(batches);
+        *stored = arrow::compute::concat_batches(&t_schema(), &parts).unwrap();
+        Ok(())
+    }
+}
+
 impl Store {
     fn new() -> Arc<Self> {
         Arc::new(Store {
             rows: Mutex::new(t_rows()),
             changes: Mutex::default(),
+            current: Mutex::new(base()),
+            commits: Mutex::default(),
         })
     }
 
@@ -238,6 +303,17 @@ type Outcome = Result<(Vec<String>, Option<String>)>;
 /// Runs each of `sqls` in one session as `role`: its rows and the name of
 /// its affected-row column, or its error.
 fn run_each(store: &Arc<Store>, role: &str, sqls: &[&str]) -> Vec<Outcome> {
+    run_each_with(store, role, sqls, |_, _| {})
+}
+
+/// [`run_each`], calling `before` with each statement's index and the store
+/// before that statement runs.
+fn run_each_with(
+    store: &Arc<Store>,
+    role: &str,
+    sqls: &[&str],
+    before: fn(usize, &Store),
+) -> Vec<Outcome> {
     let (store, role) = (store.clone(), role.to_owned());
     let sqls: Vec<String> = sqls.iter().map(|s| s.to_string()).collect();
     std::thread::Builder::new()
@@ -252,10 +328,13 @@ fn run_each(store: &Arc<Store>, role: &str, sqls: &[&str]) -> Vec<Outcome> {
             let table = MemTable::try_new(t_schema(), vec![vec![current]]).unwrap();
             s.context().register_table("t", Arc::new(table)).unwrap();
             s.set_policy_provider(Arc::new(Grants));
+            s.set_user("alice");
             s.set_role(&role);
-            s.set_table_write(store);
+            s.set_table_write(store.clone());
             sqls.iter()
-                .map(|sql| {
+                .enumerate()
+                .map(|(i, sql)| {
+                    before(i, &store);
                     let batches = rt.block_on(s.execute(sql))?;
                     let counted = batches
                         .first()
@@ -394,22 +473,173 @@ fn a_null_in_a_not_null_column_fails_the_update() {
     assert_eq!(store.rows(), ["1|ana|10", "2|bo|NULL", "3|NULL|30"]);
 }
 
-/// Q4: like `MERGE`, row-level changes run outside `BEGIN` only, and the
-/// refusal aborts the transaction.
+/// Inside `BEGIN`, `UPDATE` and `DELETE` change the transaction's view at
+/// once (its own inserted rows and the pinned rows alike), later statements
+/// read and change that view, and `COMMIT` writes everything as one
+/// change. Nothing reaches the table before `COMMIT`.
 #[test]
-fn update_and_delete_are_refused_inside_a_transaction() {
+fn update_and_delete_inside_a_transaction_commit_with_its_inserts() {
     let store = Store::new();
-    for sql in ["UPDATE t SET qty = 1", "DELETE FROM t"] {
-        let mut outcomes = run_each(&store, "owner", &["BEGIN", sql, "COMMIT"]).into_iter();
+    let read = "SELECT id, name, qty FROM t ORDER BY id";
+    let outcomes = run_each(
+        &store,
+        "owner",
+        &[
+            "BEGIN",
+            "INSERT INTO t VALUES (4, 'dee', 40)",
+            "UPDATE t SET qty = qty + 1 WHERE id >= 2",
+            read,
+            "DELETE FROM t WHERE qty > 30",
+            read,
+            "INSERT INTO t SELECT id + 10, upper(name), qty FROM t",
+            read,
+            "COMMIT",
+        ],
+    );
+    let rows: Vec<Vec<String>> = outcomes.into_iter().map(|o| o.unwrap().0).collect();
+    assert_eq!(rows[2], ["3"]);
+    assert_eq!(rows[3], ["1|ana|10", "2|bo|NULL", "3|NULL|31", "4|dee|41"]);
+    assert_eq!(rows[4], ["2"]);
+    assert_eq!(rows[5], ["1|ana|10", "2|bo|NULL"]);
+    assert_eq!(rows[6], ["2"]);
+    assert_eq!(
+        rows[7],
+        ["1|ana|10", "2|bo|NULL", "11|ANA|10", "12|BO|NULL"]
+    );
+    assert_eq!(*store.commits.lock().unwrap(), [(2, 2)]);
+    assert_eq!(
+        store.rows(),
+        ["11|ANA|10", "12|BO|NULL", "1|ana|10", "2|bo|NULL"]
+    );
+    // The standalone hook was never used.
+    assert_eq!(store.changed(), 0);
+}
+
+/// `ROLLBACK` discards staged changes; a transaction that only updates
+/// needs `UPDATE`, not `INSERT`, at COMMIT.
+#[test]
+fn a_rolled_back_change_leaves_the_table_and_commit_checks_each_privilege() {
+    let store = Store::new();
+    let outcomes = run_each(
+        &store,
+        "owner",
+        &[
+            "BEGIN",
+            "DELETE FROM t",
+            "SELECT count(*) FROM t",
+            "ROLLBACK",
+        ],
+    );
+    let rows: Vec<Vec<String>> = outcomes.into_iter().map(|o| o.unwrap().0).collect();
+    assert_eq!(rows[1], ["3"]);
+    assert_eq!(rows[2], ["0"]);
+    assert!(store.commits.lock().unwrap().is_empty());
+    assert_eq!(store.rows(), ["1|ana|10", "2|bo|NULL", "3|NULL|30"]);
+
+    run(
+        &store,
+        "updater",
+        &["BEGIN", "UPDATE t SET qty = 0 WHERE id = 1", "COMMIT"],
+    )
+    .unwrap();
+    assert_eq!(store.rows(), ["1|ana|0", "2|bo|NULL", "3|NULL|30"]);
+    // The same role may not insert, and the refusal aborts the transaction.
+    let mut outcomes = run_each(
+        &store,
+        "updater",
+        &[
+            "BEGIN",
+            "UPDATE t SET qty = 5 WHERE id = 1",
+            "INSERT INTO t VALUES (9, 'x', 9)",
+            "COMMIT",
+        ],
+    )
+    .into_iter()
+    .skip(2);
+    assert_eq!(code(outcomes.next().unwrap()), ErrorCode::PermissionDenied);
+    assert_eq!(
+        code(outcomes.next().unwrap()),
+        ErrorCode::TransactionAborted
+    );
+    assert_eq!(store.rows(), ["1|ana|0", "2|bo|NULL", "3|NULL|30"]);
+}
+
+/// The same rules as outside a transaction, at the statement: masked or
+/// filtered readers are refused, new values are checked, and a volatile
+/// function is refused because every read would evaluate it again. A
+/// target that moved is a conflict. Each refusal aborts the transaction.
+#[test]
+fn transactional_changes_are_refused_like_standalone_ones() {
+    let store = Store::new();
+    for (role, sql, expected) in [
+        (
+            "masked",
+            "UPDATE t SET qty = 1",
+            ErrorCode::PermissionDenied,
+        ),
+        ("filtered", "DELETE FROM t", ErrorCode::PermissionDenied),
+        (
+            "owner",
+            "UPDATE t SET id = NULL WHERE id = 2",
+            ErrorCode::ConstraintViolation,
+        ),
+        (
+            "owner",
+            "UPDATE t SET qty = CAST(RANDOM() * 10 AS INT)",
+            ErrorCode::FeatureUnsupported,
+        ),
+        (
+            "owner",
+            "DELETE FROM t WHERE RANDOM() < 0.5",
+            ErrorCode::FeatureUnsupported,
+        ),
+    ] {
+        let mut outcomes = run_each(&store, role, &["BEGIN", sql, "COMMIT"]).into_iter();
         assert!(outcomes.next().unwrap().is_ok());
-        assert_eq!(
-            code(outcomes.next().unwrap()),
-            ErrorCode::FeatureUnsupported
-        );
+        assert_eq!(code(outcomes.next().unwrap()), expected, "{role}: {sql}");
         assert_eq!(
             code(outcomes.next().unwrap()),
             ErrorCode::TransactionAborted
         );
     }
-    assert_eq!(store.changed(), 0);
+    // An inserted row's new value is checked as well.
+    let mut outcomes = run_each(
+        &store,
+        "owner",
+        &[
+            "BEGIN",
+            "INSERT INTO t VALUES (5, 'e', 5)",
+            "UPDATE t SET id = NULL WHERE id = 5",
+        ],
+    )
+    .into_iter()
+    .skip(2);
+    assert_eq!(
+        code(outcomes.next().unwrap()),
+        ErrorCode::ConstraintViolation
+    );
+
+    // Another writer commits between two statements of the transaction.
+    let outcomes = run_each_with(
+        &store,
+        "owner",
+        &[
+            "BEGIN",
+            "DELETE FROM t WHERE id = 1",
+            "DELETE FROM t WHERE id = 2",
+        ],
+        |i, store| {
+            if i == 2 {
+                store.current.lock().unwrap().snapshot_id = Some(BASE.2 + 1);
+            }
+        },
+    );
+    let mut outcomes = outcomes.into_iter().skip(1);
+    assert!(outcomes.next().unwrap().is_ok());
+    assert_eq!(
+        code(outcomes.next().unwrap()),
+        ErrorCode::SerializationConflict
+    );
+    assert!(store.commits.lock().unwrap().is_empty());
+    assert_eq!(store.rows(), ["1|ana|10", "2|bo|NULL", "3|NULL|30"]);
 }

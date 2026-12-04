@@ -1,4 +1,6 @@
-//! Private rows of a single-target append transaction.
+//! Private writes of a single-target transaction: inserted rows, and the
+//! `UPDATE` and `DELETE` statements over the pinned target
+//! ([`super::txn_changes`]).
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -15,6 +17,7 @@ use tokio::sync::watch;
 
 use super::merge::{MergeBase, MergeTarget};
 use super::streams::ConsumedStream;
+use super::txn_changes::{self, BaseChange, ChangedBase};
 use super::{NovaSession, engine_error, policy};
 use crate::error::{ErrorCode, NovaError, Result};
 
@@ -36,6 +39,7 @@ pub trait TransactionalAppend: Send + Sync {
         base: MergeBase,
         batches: Vec<RecordBatch>,
         consumed: Option<ConsumedStream>,
+        changes: Vec<BaseChange>,
         query_id: &str,
     ) -> Result<()>;
 }
@@ -163,7 +167,36 @@ struct Staged {
     context: (String, String, String),
     batches: Vec<RecordBatch>,
     consumed: Option<ConsumedStream>,
+    /// `UPDATE` and `DELETE` of the pinned target's rows, in order.
+    changes: Vec<BaseChange>,
+    inserted: bool,
+    updated: bool,
+    deleted: bool,
     bytes: usize,
+}
+
+impl Staged {
+    fn new(table: TableReference, base: MergeBase, context: (String, String, String)) -> Self {
+        Staged {
+            table,
+            base,
+            context,
+            batches: vec![],
+            consumed: None,
+            changes: vec![],
+            inserted: false,
+            updated: false,
+            deleted: false,
+            bytes: 0,
+        }
+    }
+}
+
+fn changes_with_stream() -> NovaError {
+    NovaError::new(
+        ErrorCode::FeatureUnsupported,
+        "an explicit transaction that consumes a stream cannot also UPDATE or DELETE",
+    )
 }
 
 impl Transaction {
@@ -184,21 +217,20 @@ impl Transaction {
         mut rows: SendableRecordBatchStream,
         consumed: Option<ConsumedStream>,
     ) -> Result<u64> {
-        let staged = self.staged.get_or_insert_with(|| Staged {
-            table: table.clone(),
-            base,
-            context: context.clone(),
-            batches: vec![],
-            consumed: None,
-            bytes: 0,
-        });
+        let staged = self
+            .staged
+            .get_or_insert_with(|| Staged::new(table.clone(), base, context.clone()));
         if staged.context != context {
             return Err(NovaError::new(
                 ErrorCode::PermissionDenied,
                 "the transaction's security context changed",
             ));
         }
+        staged.inserted = true;
         if let Some(range) = consumed {
+            if !staged.changes.is_empty() {
+                return Err(changes_with_stream());
+            }
             if staged.consumed.is_some() {
                 return Err(NovaError::new(
                     ErrorCode::FeatureUnsupported,
@@ -225,6 +257,53 @@ impl Transaction {
         }
         Ok(count)
     }
+    /// Stages an `UPDATE` (with `assign`) or `DELETE`: the rows the
+    /// transaction inserted change now, the pinned target's rows at COMMIT.
+    pub(super) fn stage_change(
+        &mut self,
+        table: TableReference,
+        base: MergeBase,
+        context: (String, String, String),
+        change: BaseChange,
+    ) -> Result<()> {
+        let staged = self
+            .staged
+            .get_or_insert_with(|| Staged::new(table, base, context.clone()));
+        if staged.context != context {
+            return Err(NovaError::new(
+                ErrorCode::PermissionDenied,
+                "the transaction's security context changed",
+            ));
+        }
+        if staged.consumed.is_some() {
+            return Err(changes_with_stream());
+        }
+        let mut batches = Vec::with_capacity(staged.batches.len());
+        let mut bytes = 0usize;
+        for batch in &staged.batches {
+            let rows = txn_changes::apply(std::slice::from_ref(&change), batch)?.rows;
+            if rows.num_rows() > 0 {
+                bytes = bytes.saturating_add(rows.get_array_memory_size());
+                batches.push(rows);
+            }
+        }
+        if bytes > MAX_STAGED_BYTES {
+            return Err(NovaError::new(
+                ErrorCode::ResourceExhausted,
+                "transaction rows exceed the 16 MiB session limit",
+            ));
+        }
+        staged.batches = batches;
+        staged.bytes = bytes;
+        if change.assign.is_some() {
+            staged.updated = true;
+        } else {
+            staged.deleted = true;
+        }
+        staged.changes.push(change);
+        Ok(())
+    }
+
     pub(super) fn check_target(&self, table: &TableReference, base: &MergeBase) -> Result<()> {
         if let Some(staged) = &self.staged {
             if &staged.table != table {
@@ -304,11 +383,19 @@ impl NovaSession {
                 "the transaction's security context changed",
             ));
         }
-        self.authorize(
-            policy::Privilege::Insert,
-            &policy::Securable::Table(staged.table.clone()),
-        )
-        .await?;
+        let securable = policy::Securable::Table(staged.table.clone());
+        if staged.inserted {
+            self.authorize(policy::Privilege::Insert, &securable)
+                .await?;
+        }
+        if staged.updated {
+            self.authorize_row_change(&staged.table, policy::Privilege::Update, "UPDATE")
+                .await?;
+        }
+        if staged.deleted {
+            self.authorize_row_change(&staged.table, policy::Privilege::Delete, "DELETE")
+                .await?;
+        }
         if let Some(range) = &staged.consumed {
             self.check_stream_grant(&range.stream.name)?;
             let source = range.stream.source.as_ref().ok_or_else(|| {
@@ -347,6 +434,7 @@ impl NovaSession {
                 staged.base,
                 staged.batches,
                 staged.consumed,
+                staged.changes,
                 &query_id,
             )
             .await
@@ -384,6 +472,14 @@ impl NovaSession {
                 .map(|b| RecordBatch::try_new(schema.clone(), b.columns().to_vec()))
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             let private = MemTable::try_new(schema, vec![batches])?;
+            let pinned: Arc<dyn TableProvider> = if staged.changes.is_empty() {
+                pinned
+            } else {
+                Arc::new(ChangedBase {
+                    inner: pinned,
+                    changes: Arc::new(staged.changes.clone()),
+                })
+            };
             let base = LogicalPlanBuilder::scan(
                 scan.table_name.clone(),
                 provider_as_source(pinned),

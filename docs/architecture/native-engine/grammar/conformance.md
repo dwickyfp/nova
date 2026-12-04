@@ -189,6 +189,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-TXN-009 | v1 | `START TRANSACTION`, `BEGIN WORK` and `END` are rejected with hints |
 | NSQL-TXN-010 | v1 | Disconnect with an open transaction rolls back |
 | NSQL-TXN-011 | v1.x | A transaction that reads a stream and writes one table moves the stream offset in the same commit |
+| NSQL-TXN-012 | v1 | `INSERT ... SELECT`, `UPDATE` and `DELETE` inside `BEGIN` are seen by later statements and commit as one snapshot; rollback, conflict and unknown outcome behave as for appends |
 
 ## STG: stage, COPY and pipe
 

@@ -8,7 +8,7 @@ use nova_testkit::write_support::WRITE_NS;
 use serde_json::json;
 
 /// A structured field of an error status (`code`, `sqlstate`, ...).
-fn field<'a>(status: &'a tonic::Status, name: &str) -> &'a str {
+pub(super) fn field<'a>(status: &'a tonic::Status, name: &str) -> &'a str {
     let prefix = "nova-";
     status
         .metadata()
@@ -18,7 +18,7 @@ fn field<'a>(status: &'a tonic::Status, name: &str) -> &'a str {
         .unwrap()
 }
 
-fn error_code(status: &tonic::Status) -> ErrorCode {
+pub(super) fn error_code(status: &tonic::Status) -> ErrorCode {
     let code = field(status, "code");
     *ErrorCode::ALL.iter().find(|c| c.as_str() == code).unwrap()
 }
