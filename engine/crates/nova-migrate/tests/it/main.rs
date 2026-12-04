@@ -1,0 +1,10 @@
+//! Integration tests of `nova-migrate`. Everything runs on local files: an
+//! export written as Parquet and Iceberg v3 tables in a local warehouse. No
+//! StarRocks and no stack.
+
+mod cli;
+mod ddl;
+mod digest;
+mod mapping;
+mod support;
+mod verify;

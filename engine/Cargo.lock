@@ -3679,6 +3679,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-migrate"
+version = "0.0.0"
+dependencies = [
+ "datafusion",
+ "futures",
+ "iceberg",
+ "nova-gateway",
+ "nova-iceberg",
+ "nova-iceberg-write",
+ "nova-sql",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlparser",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "nova-policy"
 version = "0.0.0"
 dependencies = [

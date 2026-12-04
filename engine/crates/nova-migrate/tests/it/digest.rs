@@ -1,0 +1,143 @@
+use std::sync::Arc;
+
+use datafusion::arrow::array::{
+    ArrayRef, Int32Array, Int64Array, StringArray, TimestampMicrosecondArray,
+    TimestampNanosecondArray,
+};
+use datafusion::arrow::datatypes::{DataType, TimeUnit};
+use nova_migrate::digest::{ColumnError, Digester, TableDigest, exact_cast};
+use nova_sql::plan::ddl::NewColumn;
+use nova_sql::types::NovaType;
+
+fn column(name: &str, t: NovaType, nullable: bool) -> NewColumn {
+    NewColumn {
+        name: name.into(),
+        data_type: t,
+        nullable,
+        comment: None,
+        default: None,
+    }
+}
+
+fn columns() -> Vec<NewColumn> {
+    vec![
+        column("id", NovaType::BigInt, false),
+        column("name", NovaType::Varchar(None), true),
+    ]
+}
+
+/// Digests `batches` of (id, name) rows.
+fn digest(batches: &[Vec<(i64, Option<&str>)>]) -> TableDigest {
+    let mut d = Digester::new(&columns()).unwrap();
+    for rows in batches {
+        let ids: ArrayRef = Arc::new(Int64Array::from_iter_values(rows.iter().map(|r| r.0)));
+        let names: ArrayRef = Arc::new(StringArray::from_iter(rows.iter().map(|r| r.1)));
+        let conformed = vec![d.conform(0, &ids).unwrap(), d.conform(1, &names).unwrap()];
+        d.update(&conformed).unwrap();
+    }
+    d.finish()
+}
+
+#[test]
+fn the_digest_ignores_order_and_batching_and_counts_duplicates() {
+    let a = digest(&[vec![(1, Some("x")), (2, None), (3, Some("z"))]]);
+    let b = digest(&[vec![(3, Some("z"))], vec![(1, Some("x")), (2, None)]]);
+    assert_eq!(a, b);
+    assert_eq!(a.rows, 3);
+
+    // The same distinct rows with another multiplicity differ: a sum, not
+    // an XOR, of row hashes.
+    let twice_x = digest(&[vec![(1, Some("x")), (1, Some("x")), (2, None)]]);
+    let twice_null = digest(&[vec![(1, Some("x")), (2, None), (2, None)]]);
+    assert_ne!(twice_x.content, twice_null.content);
+
+    // A NULL is not an empty string, and a changed value shows in its column
+    // only.
+    let empty = digest(&[vec![(1, Some("x")), (2, Some("")), (3, Some("z"))]]);
+    assert_ne!(a.content, empty.content);
+    assert_eq!(a.columns[0], empty.columns[0]);
+    assert_ne!(a.columns[1], empty.columns[1]);
+
+    // Values moved between rows keep each column's digest, not the rows'.
+    let swapped = digest(&[vec![(1, Some("z")), (2, None), (3, Some("x"))]]);
+    assert_ne!(a.content, swapped.content);
+    assert_eq!(a.columns, swapped.columns);
+}
+
+#[test]
+fn conversions_must_be_exact_and_of_the_same_kind() {
+    let wide: ArrayRef = Arc::new(Int64Array::from(vec![1, i64::from(i32::MAX) + 1]));
+    assert_eq!(
+        exact_cast(&wide, &DataType::Int32).unwrap_err(),
+        ColumnError::Inexact
+    );
+    let fits: ArrayRef = Arc::new(Int64Array::from(vec![1, -5]));
+    let narrowed = exact_cast(&fits, &DataType::Int32).unwrap();
+    assert_eq!(
+        narrowed.as_ref(),
+        &Int32Array::from(vec![1, -5]) as &dyn datafusion::arrow::array::Array
+    );
+
+    let micros = DataType::Timestamp(TimeUnit::Microsecond, None);
+    let whole: ArrayRef = Arc::new(TimestampNanosecondArray::from(vec![1_000, 2_000_000]));
+    let got = exact_cast(&whole, &micros).unwrap();
+    assert_eq!(
+        got.as_ref(),
+        &TimestampMicrosecondArray::from(vec![1, 2_000]) as &dyn datafusion::arrow::array::Array
+    );
+    let fraction: ArrayRef = Arc::new(TimestampNanosecondArray::from(vec![1_500]));
+    assert_eq!(
+        exact_cast(&fraction, &micros).unwrap_err(),
+        ColumnError::Inexact
+    );
+    let zoned: ArrayRef = Arc::new(TimestampMicrosecondArray::from(vec![1]).with_timezone("UTC"));
+    assert!(matches!(
+        exact_cast(&zoned, &micros),
+        Err(ColumnError::Incompatible { .. })
+    ));
+
+    // Text never becomes a number, even when it would parse.
+    let text: ArrayRef = Arc::new(StringArray::from(vec!["12"]));
+    assert!(matches!(
+        exact_cast(&text, &DataType::Int64),
+        Err(ColumnError::Incompatible { .. })
+    ));
+    assert!(exact_cast(&text, &DataType::Utf8View).is_ok());
+}
+
+#[test]
+fn a_null_in_a_not_null_column_is_refused() {
+    let d = Digester::new(&columns()).unwrap();
+    let ids: ArrayRef = Arc::new(Int64Array::from(vec![Some(1), None]));
+    assert_eq!(d.conform(0, &ids).unwrap_err(), ColumnError::NullInNotNull);
+    let names: ArrayRef = Arc::new(StringArray::from(vec![Some("a"), None]));
+    assert!(d.conform(1, &names).is_ok());
+}
+
+#[test]
+fn nested_values_convert_whatever_their_field_names() {
+    use datafusion::arrow::array::{Int64Builder, MapBuilder, MapFieldNames, StringBuilder};
+
+    // Iceberg names map entries `key_value`; Nova's runtime type `entries`.
+    let names = MapFieldNames {
+        entry: "key_value".into(),
+        key: "key".into(),
+        value: "value".into(),
+    };
+    let mut b = MapBuilder::new(Some(names), StringBuilder::new(), Int64Builder::new());
+    b.keys().append_value("a");
+    b.values().append_value(1);
+    b.append(true).unwrap();
+    b.append(false).unwrap();
+    let map: ArrayRef = Arc::new(b.finish());
+    let nova = nova_sql::plan::types::arrow_field(
+        "m",
+        &NovaType::Map(
+            Box::new(NovaType::Varchar(None)),
+            Box::new(NovaType::BigInt),
+        ),
+    );
+    let got = exact_cast(&map, nova.data_type()).unwrap();
+    assert_eq!(got.data_type(), nova.data_type());
+    assert_eq!(got.null_count(), 1);
+}

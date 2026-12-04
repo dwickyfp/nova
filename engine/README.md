@@ -20,6 +20,7 @@ ADR approves a cutover.
 | `nova-spark-connect` | Spark Connect for Nova (M7-S0): the Spark 4.3.0 protocol, vendored and pinned (`proto/PINNED.tsv`, generated at build time without `protoc`), and what needs no session: a plan as a typed Nova statement with bound values (`spark.table`, `select`, `filter`, `limit`, comparisons, `and`/`or`/`not`, null tests, `isin`, aliases, typed literals), Spark multipart names as Nova names, Nova result types as Spark types and Arrow batches, the settings the client reads, and Nova errors as the client's exceptions. Everything else is `NOVA_FEATURE_UNSUPPORTED`. `nova-gateway` serves it. Not yet: `spark.sql()` in the Nova dialect, joins, aggregates, sorts, the Catalog API, writes, reattach (M7a/M7b) |
 | `nova-policy` | The Nova policy engine (ADR-003 D1) as the planner's `PolicyProvider`: loads roles, role grants, privileges, and row access and masking policies from Nova governance statements (such as the Ranger migration plan), compiles each policy branch through the Nova planner, and answers table policies, role activation and the store revision. It also answers DDL privileges (`may`) from grants and object ownership, and serves `nova-gateway` when its configuration names a `governance` script. Not yet: the PostgreSQL policy store |
 | `nova-dr` | Recovery drills on the single-host catalog stack (M6-005): the `nova-dr` operator tool takes a quiesced, snapshot-consistent checkpoint (engine and catalog database dumps, table file inventory checked against storage, unfinished writes and stream offsets), restores it into scratch databases only and verifies it, or holds it in `SAFE_HOLD` with reasons. See "Run a recovery drill" below |
+| `nova-migrate` | Table migration from StarRocks to Nova Iceberg v3 tables (ADR-003 D4), without running StarRocks: the `nova-migrate` operator tool reads an export (each table's `SHOW CREATE TABLE` text and its rows as Parquet), maps every column to a Nova type exactly or reports a decision, and verifies each migrated table: Iceberg format 3, the mapped columns, the export's row count and an order-independent content digest equal to the target's, read with Nova's scan. See "Verify a table migration" below |
 | `nova-testkit` | Dev-only test support: Iceberg Java fixture manifests, the canonical row form shared with the Java reference reader, in-process Ballista clusters, distribution and secret-leak checks, Polaris + MinIO test stack access |
 
 The workspace keeps a few modular crates and adds one only when it owns a
@@ -443,6 +444,26 @@ The source MinIO stays stopped through those reads. PostgreSQL,
 the checkpoint, runner disk, images, configuration and credentials survive.
 Polaris restarts against its existing catalog. Off-host retention, host loss,
 and historical key recovery remain open.
+
+## Verify a table migration
+
+`nova-migrate` is W5 cutover tooling for ADR-003 D4. It reads only: it
+never connects to StarRocks, writes a table or deletes a source, and the
+source stays until its table is `verified`. See
+[TABLE_MIGRATION.md](../docs/architecture/native-engine/TABLE_MIGRATION.md)
+for the export layout, the type mapping and the reason codes.
+
+```sh
+cargo run -p nova-migrate -- plan   --export /path/to/export
+cargo run -p nova-migrate -- verify --export /path/to/export --targets targets.json
+```
+
+`plan` maps every table and prints the Nova column list of each exact one.
+`verify` reads each target through the catalog's read-only principal with
+vended credentials (`catalog`, a gateway database setting) or from a local
+warehouse (`local_root` and each table's `metadata_location`). Both print a
+JSON report and exit 0 when every table is `exact` or `verified`, 2 when one
+is not, and 1 when an input is refused.
 
 ## Build and check
 
