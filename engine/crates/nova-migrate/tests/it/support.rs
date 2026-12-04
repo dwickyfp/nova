@@ -85,8 +85,39 @@ impl Warehouse {
         Warehouse { root, catalog }
     }
 
-    /// Creates `sales.<name>` with the gateway's schema for `columns`,
-    /// appends `batches` in one snapshot, and returns its metadata location.
+    /// Creates `sales.<name>` with the gateway's schema for `columns`.
+    async fn create(
+        &self,
+        name: &str,
+        columns: &[NewColumn],
+        version: FormatVersion,
+    ) -> iceberg::table::Table {
+        let schema = nova_gateway::iceberg_source::iceberg_schema(columns).unwrap();
+        let creation = TableCreation::builder()
+            .name(name.into())
+            .schema(schema)
+            .format_version(version)
+            .build();
+        self.catalog
+            .create_table(&NamespaceIdent::new("sales".into()), creation)
+            .await
+            .unwrap()
+    }
+
+    /// Creates `sales.<name>` without rows, as `CREATE TABLE` does, and
+    /// returns its metadata location.
+    pub(crate) async fn empty(
+        &self,
+        name: &str,
+        columns: &[NewColumn],
+        version: FormatVersion,
+    ) -> String {
+        let table = self.create(name, columns, version).await;
+        table.metadata_location().unwrap().to_owned()
+    }
+
+    /// Creates `sales.<name>`, appends `batches` in one snapshot, and
+    /// returns its metadata location.
     pub(crate) async fn table(
         &self,
         name: &str,
@@ -94,17 +125,7 @@ impl Warehouse {
         version: FormatVersion,
         batches: Vec<RecordBatch>,
     ) -> String {
-        let schema = nova_gateway::iceberg_source::iceberg_schema(columns).unwrap();
-        let creation = TableCreation::builder()
-            .name(name.into())
-            .schema(schema)
-            .format_version(version)
-            .build();
-        let table = self
-            .catalog
-            .create_table(&NamespaceIdent::new("sales".into()), creation)
-            .await
-            .unwrap();
+        let table = self.create(name, columns, version).await;
         let schema = table.metadata().current_schema().clone();
         let target = files::arrow_schema(&schema).unwrap();
         let batches: Vec<RecordBatch> = batches

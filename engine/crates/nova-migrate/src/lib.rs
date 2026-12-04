@@ -8,13 +8,16 @@
 //! - [`digest`] compares both by row count and an order-independent content
 //!   digest.
 //! - [`verify`] runs a plan or a verification into one report.
+//! - [`load`] writes the export into its empty targets, once and repeatably.
 //!
-//! Cutover tooling for wave W5: nothing here is in the product path, writes
-//! anything or deletes a source.
+//! Cutover tooling for wave W5: nothing here is in the product path. Only
+//! `load` writes, and only into empty target tables; nothing deletes a
+//! source.
 
 pub mod ddl;
 pub mod digest;
 pub mod export;
+pub mod load;
 pub mod mapping;
 pub mod target;
 pub mod verify;

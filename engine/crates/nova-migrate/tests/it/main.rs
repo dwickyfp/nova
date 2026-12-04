@@ -5,6 +5,7 @@
 mod cli;
 mod ddl;
 mod digest;
+mod load;
 mod mapping;
 mod support;
 mod verify;

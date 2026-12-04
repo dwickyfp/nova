@@ -30,7 +30,7 @@ use std::sync::Arc;
 use datafusion::arrow::datatypes::{DataType, Field, Fields, Schema as ArrowSchema};
 use datafusion::prelude::{SessionConfig, SessionContext};
 use futures::StreamExt;
-use iceberg::spec::FormatVersion;
+use iceberg::spec::{FormatVersion, TableMetadata};
 use nova_gateway::config::DatabaseConfig;
 use nova_iceberg::catalog::RestCatalogConfig;
 use nova_iceberg::planner::{self, BindOptions};
@@ -154,15 +154,8 @@ impl Targets {
             digest: None,
         };
         let metadata = table.metadata();
-        if metadata.format_version() != FormatVersion::V3 {
-            out.mismatches.push(Finding {
-                column: None,
-                code: "target_format_version",
-                detail: format!(
-                    "the table is Iceberg format {}, not 3",
-                    metadata.format_version()
-                ),
-            });
+        if let Some(f) = format_finding(metadata) {
+            out.mismatches.push(f);
             return Ok(out);
         }
         let options = BindOptions {
@@ -180,21 +173,8 @@ impl Targets {
         let schema = metadata
             .schema_by_id(binding.schema_id)
             .ok_or_else(|| format!("table {}: the snapshot's schema is missing", t.table))?;
-        let expected = nova_gateway::iceberg_source::iceberg_schema(columns)
-            .map_err(|e| format!("table {}: {}", t.table, e.message))?;
-        let shape = |s: &iceberg::spec::Schema| {
-            iceberg::arrow::schema_to_arrow_schema(s)
-                .map(|a| plain_schema(&a))
-                .map_err(|e| format!("table {}: {e}", t.table))
-        };
-        if shape(schema)? != shape(&expected)? {
-            out.mismatches.push(Finding {
-                column: None,
-                code: "target_schema",
-                detail:
-                    "the table's columns differ from the mapped columns (names, types or NOT NULL)"
-                        .into(),
-            });
+        if let Some(f) = shape_finding(&t.table, metadata, schema, columns)? {
+            out.mismatches.push(f);
             return Ok(out);
         }
         let ctx = SessionContext::new_with_config(
@@ -234,6 +214,44 @@ impl Targets {
         }
         Ok(out)
     }
+}
+
+fn format_finding(metadata: &TableMetadata) -> Option<Finding> {
+    (metadata.format_version() != FormatVersion::V3).then(|| Finding {
+        column: None,
+        code: "target_format_version",
+        detail: format!(
+            "the table is Iceberg format {}, not 3",
+            metadata.format_version()
+        ),
+    })
+}
+
+/// Why `schema` of table `name` cannot hold `columns`: a format other than
+/// 3, or another schema than `CREATE TABLE` gives the columns (names, types
+/// and `NOT NULL`).
+pub fn shape_finding(
+    name: &str,
+    metadata: &TableMetadata,
+    schema: &iceberg::spec::Schema,
+    columns: &[NewColumn],
+) -> Result<Option<Finding>, String> {
+    if let Some(f) = format_finding(metadata) {
+        return Ok(Some(f));
+    }
+    let expected = nova_gateway::iceberg_source::iceberg_schema(columns)
+        .map_err(|e| format!("table {name}: {}", e.message))?;
+    let shape = |s: &iceberg::spec::Schema| {
+        iceberg::arrow::schema_to_arrow_schema(s)
+            .map(|a| plain_schema(&a))
+            .map_err(|e| format!("table {name}: {e}"))
+    };
+    Ok((shape(schema)? != shape(&expected)?).then(|| Finding {
+        column: None,
+        code: "target_schema",
+        detail: "the table's columns differ from the mapped columns (names, types or NOT NULL)"
+            .into(),
+    }))
 }
 
 /// The finding for a column whose values cannot be compared. `side` is

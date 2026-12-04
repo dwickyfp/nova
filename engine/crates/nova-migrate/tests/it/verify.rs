@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::support::{ExportSpec, Warehouse, write_export};
 
-const ORDERS: &str = "CREATE TABLE `orders` (
+pub(crate) const ORDERS: &str = "CREATE TABLE `orders` (
   `id` bigint(20) NOT NULL COMMENT \"\",
   `Region` varchar(10) NULL COMMENT \"\",
   `amount` decimal(18, 2) NULL,
@@ -29,7 +29,7 @@ PROPERTIES (\"replication_num\" = \"1\");";
 
 /// How a test batch spells its columns and timestamps.
 #[derive(Clone, Copy)]
-enum Side {
+pub(crate) enum Side {
     /// As a StarRocks export writes them: source names, nanoseconds.
     Export,
     /// As Nova writes them: Nova names, microseconds.
@@ -41,7 +41,7 @@ fn region(id: i64) -> Option<String> {
 }
 
 /// Rows `ids`; `amount_of` gives each row's amount in cents.
-fn batch_with(side: Side, ids: &[i64], amount_of: impl Fn(i64) -> i64) -> RecordBatch {
+pub(crate) fn batch_with(side: Side, ids: &[i64], amount_of: impl Fn(i64) -> i64) -> RecordBatch {
     let region_name = match side {
         Side::Export => "Region",
         Side::Target => "region",
@@ -87,16 +87,16 @@ fn batch_with(side: Side, ids: &[i64], amount_of: impl Fn(i64) -> i64) -> Record
     RecordBatch::try_new(Arc::new(schema), columns).unwrap()
 }
 
-fn batch(side: Side, ids: &[i64]) -> RecordBatch {
+pub(crate) fn batch(side: Side, ids: &[i64]) -> RecordBatch {
     batch_with(side, ids, |id| id * 100 + 7)
 }
 
-fn ids(r: std::ops::Range<i64>) -> Vec<i64> {
+pub(crate) fn ids(r: std::ops::Range<i64>) -> Vec<i64> {
     r.collect()
 }
 
 /// The Nova columns `CREATE TABLE` would give `ddl`.
-fn columns(ddl: &str) -> Vec<NewColumn> {
+pub(crate) fn columns(ddl: &str) -> Vec<NewColumn> {
     match nova_migrate::ddl::parse(ddl).unwrap() {
         nova_migrate::ddl::SourceObject::Table(t) => map_table(&t)
             .columns
@@ -107,14 +107,14 @@ fn columns(ddl: &str) -> Vec<NewColumn> {
     }
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
     _dir: tempfile::TempDir,
-    export_dir: std::path::PathBuf,
-    warehouse: Warehouse,
+    pub(crate) export_dir: std::path::PathBuf,
+    pub(crate) warehouse: Warehouse,
 }
 
 impl Fixture {
-    async fn new() -> Fixture {
+    pub(crate) async fn new() -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         let export_dir = dir.path().join("export");
         let lake = dir.path().join("lake");
@@ -128,12 +128,12 @@ impl Fixture {
         }
     }
 
-    fn export(&self, tables: &[ExportSpec]) -> Export {
+    pub(crate) fn export(&self, tables: &[ExportSpec]) -> Export {
         write_export(&self.export_dir, tables);
         Export::open(&self.export_dir).unwrap()
     }
 
-    fn targets(&self, tables: Value) -> TargetsFile {
+    pub(crate) fn targets(&self, tables: Value) -> TargetsFile {
         serde_json::from_value(json!({
             "local_root": self.warehouse.root,
             "tables": tables,
@@ -142,7 +142,7 @@ impl Fixture {
     }
 }
 
-fn table<'a>(report: &'a Value, source: &str) -> &'a Value {
+pub(crate) fn table<'a>(report: &'a Value, source: &str) -> &'a Value {
     report["tables"]
         .as_array()
         .unwrap()
@@ -152,7 +152,7 @@ fn table<'a>(report: &'a Value, source: &str) -> &'a Value {
 }
 
 /// The codes of a table's findings of one kind.
-fn codes(t: &Value, kind: &str) -> Vec<String> {
+pub(crate) fn codes(t: &Value, kind: &str) -> Vec<String> {
     t[kind]
         .as_array()
         .map(|a| {
@@ -164,7 +164,7 @@ fn codes(t: &Value, kind: &str) -> Vec<String> {
 }
 
 /// Exports `orders` with rows 0..10 over two files, out of order.
-fn orders_export(f: &Fixture, rows: u64) -> Export {
+pub(crate) fn orders_export(f: &Fixture, rows: u64) -> Export {
     let reversed: Vec<i64> = ids(5..10).into_iter().rev().collect();
     f.export(&[ExportSpec {
         table: "orders",
