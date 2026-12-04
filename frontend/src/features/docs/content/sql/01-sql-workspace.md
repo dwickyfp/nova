@@ -90,8 +90,10 @@ You can always name a table in full instead, as `database.table`, or
 3. To run every statement in the file from top to bottom, click the arrow next
    to **Run** (**More ways to run**) and choose **Run all**
    (**Shift+Cmd+Enter**). Run all stops at the first statement that fails.
-4. While a query runs, the button changes to **Cancel**. Click it to stop
-   waiting.
+4. While a query runs, the button changes to **Stop**, and the status bar
+   shows how long it has been running. Click **Stop** to cancel it, or click
+   **Keep running in the background** to fold the results panel away while it
+   finishes.
 
 When you run several statements, the results panel shows a small tab for each
 one (**Result 1**, **Result 2**, ...). A failed statement has a warning icon.
@@ -102,8 +104,8 @@ Below the editor are the results panel and the **Query history** panel.
 
 | Where | What it shows |
 | --- | --- |
-| **Results** | The rows returned, with the row count and time. **Table** and **Chart** switch between the rows and a quick chart. Each column header shows the column's type and, under it, the range of its values. Click a header to sort, or open its **...** menu for **Sort ascending**, **Sort descending**, **Copy column**, and **Copy name**. Right-click a cell to copy it. **Download results** saves the rows as an Excel file. |
-| **Query details** | The last run: its status, the role it ran as, the database, the statement as it ran, the rows returned, the time and the run ID. **Copy run ID** copies the ID; **Ask Astro why** asks the assistant about the run. |
+| **Results** | The rows returned, with the row count and time. A small bar after the time shows how the time split between preparing the query (**Compile**) and running it (**Execute**); point at it to see the numbers. **Table** and **Chart** switch between the rows and a quick chart. Each column header shows the column's type and, under it, the range of its values; decimal columns keep their decimal places. Click a header to sort, or open its **...** menu for **Sort ascending**, **Sort descending**, **Filter values...**, **Chart this column**, **Copy column**, **Copy name**, and **Hide column**. The search icon finds rows that contain some text, and the columns icon shows or hides columns. Filters appear as chips above the table; click **x** on a chip to remove it. Search, filters and hidden columns only narrow the rows already returned; they do not run the query again. Right-click a cell to copy it. **Download results** saves the rows as an Excel file. |
+| **Query details** | The last run: its query ID, status, the role it ran as, the database, when it started and the rows returned. **Where the time went** splits the time into **Compile**, **Execute** and **Read rows**. **Copy query ID** copies the ID; **Ask Astro why** asks the assistant about the run. |
 | **Query history** | Queries you ran, newest first. **This file** shows this file's queries; **All files** shows the queries you ran from any of your SQL files. A dot shows whether each one succeeded. Click a query to load it into the editor; **Copy SQL** copies it and **Re-run query** runs it again. |
 
 The worksheet returns at most **500 rows** per statement. When a query returns
@@ -113,11 +115,17 @@ summarize with `GROUP BY`, to see what you need.
 Statements that change data, such as `INSERT`, show
 `Query completed. Affected rows: N` instead of a table.
 
-When a query fails, the error is shown in the results panel. **Explain** and
-**Ask Astro to fix** ask the assistant to explain the error or suggest a fix.
+When a query fails, the results panel says what failed and where, for example
+`Column 'o.ammount' was not found in sales_db.orders` and `Line 4, column 15`.
+The same place is underlined in the editor; point at it to read the message.
+When a column name looks like a typo, LakeSpace suggests the closest column
+your role can see, and **Replace with** fixes it in the editor. **Ask Astro to
+fix** asks the assistant for a fix, and **Copy error** copies the engine's full
+message. Under the message you see the query ID, the role it ran as and the
+error code.
 **Ask Astro about this query** in the editor toolbar sends the selected SQL, or
 the whole file, to the assistant. Right-click in the editor and choose
-**Attach to Astro** to do the same from the editor.
+**Ask Astro** to do the same from the editor.
 
 ### When Astro asks for approval
 
@@ -154,7 +162,15 @@ reports what actually happened.
 - **Version history**, in the **File menu** (the **...** at the right of the
   editor toolbar), lists earlier saved versions of the file. Click a version
   to read it. The same menu has **Format SQL**, **Toggle comment**,
-  **Find and replace**, **Copy link**, and **Download .sql**.
+  **Find and replace**, **Copy link**, **Download .sql**, **Move to...** and
+  **Delete file**.
+- Right-click a file in the workspace panel for **Open**, **Rename**,
+  **Duplicate**, **Move to...**, **Copy path**, **Download**, **Show history**
+  and **Delete**.
+- Right-click a tab for **Rename**, **Duplicate**, **Copy link**, the **Close**
+  choices, **Reveal in workspace** and **Pin tab**. Pinned tabs stay at the
+  left, are not closed by **Close other tabs** or **Close all tabs**, and are
+  remembered in this browser.
 
 Files are saved automatically a moment after you stop typing, and again each
 time you run a query.
@@ -393,11 +409,20 @@ normal table; sorting by column is only in the normal table.
 ## Share files with your team
 
 Click the workspace name at the top of the panel and choose **Create
-workspace** to create a workspace other people can see. With that workspace
-selected, open the **...** menu of **Workspace files** and choose **Share with
-roles...** to pick which roles may **view** or **edit** its files. Sharing
-shares the files only: when someone runs a query, it runs with their own role
-and permissions.
+workspace**. Give it a name and choose who can open it:
+
+- **Only me** keeps the workspace private.
+- **Shared** lets you add roles. Type in **Add a role**, pick a role, and set
+  **Can view** or **Can edit**. Everyone with that role gets that access.
+
+Click **Create workspace**. You can change sharing later: open the **...** menu
+of **Workspace files** and choose **Share with roles...**, or choose **Manage
+workspaces** from the workspace list to share, rename or delete the workspaces
+you own.
+
+Sharing gives access to the files, not to data. Members only see data their
+own active role allows, and a query in a shared workspace runs as the role of
+whoever runs it.
 
 ## Limits and errors
 

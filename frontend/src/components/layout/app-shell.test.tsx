@@ -45,7 +45,7 @@ function shell(initialPath = "/workspaces", theme: "light" | "dark" = "light") {
       </QueryClientProvider>
     ),
   });
-  const paths = ["/", "/workspaces", "/agents", "/agents/tools", "/agents/$agentId", "/users", "/settings/profile"];
+  const paths = ["/", "/workspaces", "/agents", "/agents/tools", "/agents/$agentId", "/users", "/settings/profile", "/monitoring", "/database-explorer"];
   const router = createRouter({
     routeTree: root.addChildren(paths.map((path) => createRoute({ getParentRoute: () => root, path }))),
     history: createMemoryHistory({ initialEntries: [initialPath] }),
@@ -209,10 +209,50 @@ describe("LakeSpace app shell (SPEC shell, RULES §9)", () => {
     const screen = await render(<RouterProvider router={router} />);
     await screen.getByRole("button", { name: "Open menu" }).click();
     await expect.element(screen.getByRole("dialog")).toBeVisible();
-    await screen.getByRole("link", { name: "Home", exact: true }).click();
+    await screen.getByRole("dialog").getByRole("link", { name: "Home", exact: true }).click();
     await expect.poll(() => router.state.location.pathname).toBe("/");
     await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
     expect(box(screen.getByRole("button", { name: "Open menu" }).element()).width).toBeGreaterThanOrEqual(44);
+  });
+
+  it("shows the Compact tab bar with 44 px targets and keeps the page above it", async () => {
+    await page.viewport(390, 844);
+    const { router } = shell("/workspaces");
+    const screen = await render(<RouterProvider router={router} />);
+    const tabs = screen.getByRole("navigation", { name: "Main tabs" });
+    await expect.element(tabs).toBeVisible();
+    const bar = box(tabs.element());
+    expect(bar.height).toBe(56);
+    expect(bar.bottom).toBe(844);
+    for (const name of ["Home", "Data", "Monitor"]) {
+      const tab = tabs.getByRole("link", { name });
+      const r = box(tab.element());
+      expect(r.width).toBeGreaterThanOrEqual(44);
+      expect(r.height).toBeGreaterThanOrEqual(44);
+    }
+    await expect.element(tabs.getByRole("link", { name: "Data" })).toHaveAttribute("aria-current", "page");
+    expect(box(surface()).bottom).toBeLessThanOrEqual(bar.top);
+    await tabs.getByRole("link", { name: "Monitor" }).click();
+    await expect.poll(() => router.state.location.pathname).toBe("/monitoring");
+  });
+
+  it("hides the tab bar from 640 px and shows a labelled 76 px rail on Medium", async () => {
+    await page.viewport(820, 1180);
+    const { router } = shell("/workspaces");
+    const screen = await render(<RouterProvider router={router} />);
+    expect(box(document.querySelector('[data-slot="bottom-tab-bar"]')!).height).toBe(0);
+    await expect.poll(() => box(sidebarNav()).width).toBe(76);
+    await expect.element(screen.getByRole("link", { name: "Home", exact: true })).toHaveTextContent("Home");
+    expect(screen.getByRole("button", { name: "Expand sidebar" }).query()).toBeNull();
+  });
+
+  it("collapses to the 44 px rail on Expanded and restores the sidebar on Wide", async () => {
+    await page.viewport(1100, 800);
+    const { router } = shell("/workspaces");
+    await render(<RouterProvider router={router} />);
+    await expect.poll(() => box(sidebarNav()).width).toBe(44);
+    await page.viewport(1440, 900);
+    await expect.poll(() => box(sidebarNav()).width).toBe(212);
   });
 });

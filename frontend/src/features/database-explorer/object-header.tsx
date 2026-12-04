@@ -100,7 +100,7 @@ export function ObjectHeader({
   const hasMenu = !!qualified || !!menuItems
 
   return (
-    <div data-slot='object-header' className='flex flex-col gap-2.5 px-5 pt-3.5 pb-3.5'>
+    <div data-slot='object-header' className='flex flex-col gap-2 px-5 pt-3.5 pb-2.5'>
       <div className='flex min-h-7 flex-wrap items-center gap-2.5'>
         <IconTile icon={icon} tone={tone} />
         <h1 className='flex min-w-0 flex-1 flex-wrap items-center gap-1 type-title-page'>
@@ -157,9 +157,9 @@ export function ObjectHeader({
   )
 }
 
-/** Body under the header and tabs (design kit body p 16 24, gap 12). */
+/** Body under the header and tabs (explorer pageBody: padding 14 20 20 20, gap 12). */
 export function ObjectBody({ className, ...props }: React.ComponentProps<'div'>) {
-  return <div className={cn('flex flex-col gap-3 px-6 pt-4 pb-6', className)} {...props} />
+  return <div className={cn('flex flex-col gap-3 px-5 pt-3.5 pb-5', className)} {...props} />
 }
 
 /** A card inside an object page: r12, 1 px border, padding 14 16, Title/Section. */

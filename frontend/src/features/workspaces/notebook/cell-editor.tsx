@@ -14,7 +14,8 @@ hljs.registerLanguage("sql", sql);
 hljs.registerLanguage("python", python);
 
 const LINE_HEIGHT = 18;
-const PADDING = 8;
+// Frame 03: code lines are 18 px with 2 px above and below (the source block adds 4).
+const PADDING = 2;
 const MAX_HEIGHT = 560;
 /** Width of the line-number gutter, shared by Monaco and the static preview. */
 const GUTTER_CHARS = 3;
@@ -160,7 +161,7 @@ export function CellEditor({
         onClick={onActivate}
         onFocus={onActivate}
         className={cn(
-          "grid w-full cursor-text grid-cols-[auto_1fr] overflow-hidden text-left font-mono text-xs leading-5",
+          "grid w-full cursor-text grid-cols-[auto_1fr] overflow-hidden text-left font-mono text-xs leading-[18px]",
           !value && "text-muted-foreground",
         )}
         style={{ minHeight: height, maxHeight: MAX_HEIGHT, paddingBlock: PADDING }}

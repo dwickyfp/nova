@@ -77,7 +77,7 @@ export function NavUser({ user }: NavUserProps) {
             <button
               type='button'
               aria-label={`Account: ${username}, role ${activeRole}`}
-              className='flex size-8 items-center justify-center rounded-(--radius-nav) focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none'
+              className='flex size-6 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none'
             >
               <UserAvatar name={username} />
             </button>
@@ -96,12 +96,12 @@ export function NavUser({ user }: NavUserProps) {
           )}
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          className='w-[238px]'
+          className='w-[240px]'
           side={isMobile ? 'top' : rail ? 'right' : 'top'}
           align='start'
           sideOffset={6}
         >
-          <DropdownMenuLabel className='flex h-auto items-center gap-2.5 px-2 py-1.5'>
+          <DropdownMenuLabel className='flex h-auto items-center gap-2.5 p-2'>
             <UserAvatar name={username} className='size-8' />
             <span className='flex min-w-0 flex-col'>
               <span className='truncate type-body-medium text-foreground'>{username}</span>
@@ -114,7 +114,7 @@ export function NavUser({ user }: NavUserProps) {
               <KeyRound />
               Switch role
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className='w-[218px]'>
+            <DropdownMenuSubContent sideOffset={11} alignOffset={-4} className='w-[220px]'>
               <RoleMenuItems />
             </DropdownMenuSubContent>
           </DropdownMenuSub>

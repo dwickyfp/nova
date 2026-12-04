@@ -20,7 +20,8 @@ const LEGEND = 8
 /** Map colours as rgb(), since the map cannot read the theme's colour space. */
 function colours(chart: ChartDefinition, groups: string[]) {
   const palette = chart.style?.palette ?? 'neutral'
-  if (!groups.length) return { single: mapColor(palette === 'single_tone' ? '--chart-tone-4' : '--viz-mark'), byGroup: [] as string[] }
+  // A neutral map names its groups in the popups and draws every bubble in one colour (LakeSpace D2).
+  if (!groups.length || palette === 'neutral') return { single: mapColor(palette === 'single_tone' ? '--chart-tone-4' : '--viz-mark'), byGroup: [] as string[] }
   const names = palette === 'single_tone' ? [1, 2, 3, 4, 5, 6].map(i => `--chart-tone-${i}`) : SERIES.map(i => `--chart-${i}`)
   return { single: mapColor('--viz-mark'), byGroup: groups.map((_, i) => mapColor(names[i % names.length])) }
 }
@@ -46,8 +47,11 @@ function Points({ model, chart, selected, onPick }: { model: MapModel; chart: Ch
     map.addLayer({
       id: LAYER, type: 'circle', source: SOURCE,
       paint: {
-        'circle-color': color as never, 'circle-radius': radius as never, 'circle-opacity': (selected === null ? 0.8 : ['case', ['in', ['get', 'group'], ['literal', selected]], 0.9, 0.2]) as never,
-        'circle-stroke-color': mapColor('--card'), 'circle-stroke-width': 1,
+        // A selected bubble is drawn dark and the rest light (LakeSpace D2).
+        'circle-color': (selected === null ? color : ['case', ['in', ['get', 'group'], ['literal', selected]], mapColor('--foreground'), color]) as never,
+        'circle-radius': radius as never,
+        'circle-opacity': (selected === null ? 0.7 : ['case', ['in', ['get', 'group'], ['literal', selected]], 0.85, 0.22]) as never,
+        'circle-stroke-color': mapColor('--card'), 'circle-stroke-width': 1.5,
       },
     })
     const click = (event: MapLayerMouseEvent) => {
@@ -124,7 +128,10 @@ export function NativeMap({ chart, result, onSelectGroup, selectedLabel = null, 
   const [failed, setFailed] = useState(false)
   const ref = useRef<MapRef | null>(null)
   const point = model.points.find(item => item.row === popup)
-  const legend = chart.style?.show_legend !== false && model.groups.length > 1
+  const legend = chart.style?.show_legend !== false && model.groups.length > 1 && (chart.style?.palette ?? 'neutral') !== 'neutral'
+  const picked = selectedLabel !== null && selectedLabel.length > 0
+  // One group still names what a bubble is ("Store city"), and a selection says which is picked.
+  const single = chart.style?.show_legend !== false && !legend ? model.groupLabel ?? model.valueLabel : null
   // "and 1 more" says less than the one name it hides.
   const named = model.groups.length > LEGEND + 1 ? LEGEND : model.groups.length
   const { byGroup } = useMemo(() => colours(chart, model.groups), [chart, model.groups, resolvedTheme])
@@ -135,7 +142,7 @@ export function NativeMap({ chart, result, onSelectGroup, selectedLabel = null, 
     </p>
   }
   return <div className='flex min-h-0 flex-1 flex-col gap-1.5' role='figure' aria-label={label}>
-    <div className='relative min-h-0 flex-1 overflow-hidden rounded-md border'>
+    <div className='relative min-h-0 flex-1 overflow-hidden rounded-lg'>
       {failed
         ? <p className='flex h-full items-center justify-center p-3 text-center type-body text-muted-foreground'>
           The map could not load. The points are still in this chart's data.
@@ -155,10 +162,16 @@ export function NativeMap({ chart, result, onSelectGroup, selectedLabel = null, 
           </MapPopup>}
         </Map>}
     </div>
-    {(legend || model.skipped > 0) && <div className='flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 type-caption text-muted-foreground'>
-      {legend && model.groups.slice(0, named).map((group, i) => <span key={group} className='inline-flex min-w-0 items-center gap-1.5'>
-        <span aria-hidden className='size-2 shrink-0 rounded-full' style={{ background: byGroup[i] }} /><span className='truncate'>{group}</span>
+    {(legend || single || picked || model.skipped > 0) && <div className='flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-2.5 type-caption text-ink-secondary'>
+      {legend && model.groups.slice(0, named).map((group, i) => <span key={group} className='inline-flex min-w-0 items-center gap-[5px]'>
+        <span aria-hidden className='size-2 shrink-0 rounded-[2px]' style={{ background: byGroup[i] }} /><span className='truncate'>{group}</span>
       </span>)}
+      {single && <span className='inline-flex min-w-0 items-center gap-[5px]'>
+        <span aria-hidden className='size-2 shrink-0 rounded-[2px] bg-viz-mark opacity-70' /><span className='truncate'>{single}</span>
+      </span>}
+      {picked && <span className='inline-flex min-w-0 items-center gap-[5px]'>
+        <span aria-hidden className='size-2 shrink-0 rounded-[2px] bg-foreground' /><span className='truncate'>Selected</span>
+      </span>}
       {legend && model.groups.length > named && <span>and {(model.groups.length - named).toLocaleString()} more</span>}
       {model.skipped > 0 && <span className='ml-auto'>
         {model.skipped.toLocaleString()} {model.skipped === 1 ? 'row has' : 'rows have'} no location

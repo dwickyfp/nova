@@ -272,7 +272,7 @@ function VersionHistoryWorkspace({
         </DropdownMenuContent>
       </DropdownMenu>
       <Dialog open={open} onOpenChange={changeOpen}>
-        <DialogContent className="inset-3 top-3 left-3 flex w-auto max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
+        <DialogContent placement="center" className="inset-3 top-3 left-3 flex w-auto max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
           <DialogHeader className="shrink-0 border-b p-4 pr-12 text-start">
             <DialogTitle>Version history: {agent.name}</DialogTitle>
             <DialogDescription>

@@ -98,7 +98,11 @@ class FakeProvider:
     def _trusted(self, name: str, arg: dict[str, Any]) -> dict[str, Any]:
         if name == "bootstrap":
             attached = bool(arg.get("credential_path"))
-            return {"ready": True, "nova": {"attached": attached, "schemas": 3}}
+            return {
+                "ready": True,
+                "python": "3.12.7",
+                "nova": {"attached": attached, "schemas": 3},
+            }
         if name == "rotate":
             return {"rotated": True}
         if name == "begin":
@@ -310,6 +314,8 @@ async def test_start_is_idempotent_and_reaches_ready_with_nova_attached(env):
     assert not any(token in code for code in env["provider"].ran)
     public = runtime.public()
     assert "sandbox_id" not in public and "session_id" not in public
+    # The toolbar names the kernel's Python version and how long it has been up.
+    assert public["python_version"] == "3.12.7" and public["ready_at"]
 
 
 async def test_quotas_refuse_extra_runtimes(env, monkeypatch):

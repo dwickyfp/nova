@@ -49,7 +49,9 @@ The left sidebar holds:
 | --- | --- |
 | **New chat** | An empty conversation. The shortcut is shown on the button (⌘K on a Mac, Ctrl K elsewhere). |
 | **News** | The newsroom of material business changes (when News is switched on for you). See [News and alerts](/docs/studio/news-and-alerts). |
-| **Dashboards** | The dashboards you can open. See [Artifacts](/docs/studio/artifacts). |
+| **Dashboards** | The dashboards you can open. See [Artifacts](/docs/studio/artifacts#dashboards). |
+| **Artifacts** | The sheets, docs, slides and boards you made with Astro or that people shared with you. See [Artifacts](/docs/studio/artifacts). |
+| **My files** | The files you attached in chats, kept for reuse. See [My files](/docs/studio/my-files). |
 | **Capabilities** | Your skills, connectors and the memory Astro keeps about you. See [Capabilities](/docs/studio/capabilities). |
 | **Recent** | Your past conversations, newest first. See [Conversations and history](/docs/studio/conversations-and-history). |
 

@@ -22,6 +22,7 @@ from .bindings import (
     validate_relationship_binding,
     validate_widget_bindings,
 )
+from .calculated import validate_dashboard_calculations
 from .canvas import current as current_dashboard
 from .canvas import dashboard_definition
 from .contracts.authoring import DashboardDatasetCreate, DatasetCreate, DatasetUpdate
@@ -234,12 +235,19 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         self._page_limit(limit)
         if before is not None and (type(before) is not int or not 1 <= before <= 2**53 - 1):
             raise ValueError("Invalid revision cursor")
-        cursor_filter = " AND revision<%s" if before is not None else ""
+        cursor_filter = " AND r.revision<%s" if before is not None else ""
         parameters = (identity, before, limit) if before is not None else (identity, limit)
+        # Each revision carries its newest publication, so Version history can
+        # mark and restore published versions and show their release notes.
         cursor = await self.connection.execute(
-            "SELECT revision,schema_version,digest,author_name,created_at "
-            "FROM nova_meta.viz_revisions WHERE resource_id=%s"
-            + cursor_filter + " ORDER BY revision DESC LIMIT %s", parameters,
+            "SELECT r.revision,r.schema_version,r.digest,r.author_name,r.created_at,"
+            "p.publication_id,p.published_at,coalesce(p.release_notes,'') AS release_notes "
+            "FROM nova_meta.viz_revisions r LEFT JOIN LATERAL ("
+            "SELECT publication_id,published_at,release_notes FROM nova_meta.viz_publications "
+            "WHERE resource_id=r.resource_id AND revision=r.revision "
+            "ORDER BY published_at DESC,publication_id LIMIT 1) p ON true "
+            "WHERE r.resource_id=%s"
+            + cursor_filter + " ORDER BY r.revision DESC LIMIT %s", parameters,
         )
         return await cursor.fetchall()
 
@@ -644,10 +652,13 @@ class VizDocumentRepository(WorkspaceMetadataScope):
                 if isinstance(value, DatasetDefinition)
             })
             if isinstance(current_document, DashboardDefinition):
-                validate_widget_bindings(current_document, {
+                charts = {key: value for key, value in resolved.items()
+                          if isinstance(value, ChartDefinition)}
+                validate_widget_bindings(current_document, charts)
+                validate_dashboard_calculations(current_document, {
                     key: value for key, value in resolved.items()
-                    if isinstance(value, ChartDefinition)
-                })
+                    if isinstance(value, DatasetDefinition)
+                }, charts)
             return frozenset(refs), height
 
         references, _ = await visit(document, frozenset())

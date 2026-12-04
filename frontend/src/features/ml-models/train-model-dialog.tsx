@@ -196,7 +196,7 @@ export function TrainModelDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='max-h-[calc(100dvh-2rem)] grid-rows-[auto_auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-[640px]'>
+      <DialogContent placement='top' className='max-h-[calc(100dvh-72px)] grid-rows-[auto_auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-[640px]'>
         <DialogHeader className='flex-row items-center gap-2.5 px-5 pt-4 pr-12 pb-2.5'>
           <IconTile icon={Brain} tone='lake' />
           <div className='flex min-w-0 flex-col gap-0.5'>

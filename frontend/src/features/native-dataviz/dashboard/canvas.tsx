@@ -1,6 +1,8 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowLeft, ChevronsDown, Copy, Download, ExternalLink, FileSpreadsheet, FileText, Filter, ImageIcon, Link2, Lock, MoreHorizontal, Pencil, Sparkles, Trash2 } from 'lucide-react'
+import {
+  ArrowDown, ArrowLeft, ArrowRight, BringToFront, ChevronsDown, Copy, Download, ExternalLink, FileSpreadsheet, FileText, Filter, ImageIcon, LayoutDashboard, Link2, Lock, MessageSquareText, MoreHorizontal, Pencil, Rows3, Sparkles, Table, Trash2,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub,
@@ -8,7 +10,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import type {
-  ChartDefinition, ChartWidget, ConnectorElement, DashboardDefinition, ElementPlacement, FilterTree, Geometry,
+  ChartDefinition, ChartWidget, ConnectorElement, DashboardDefinition, ElementPatch, ElementPlacement, FilterTree, Geometry,
   Interaction, LegacySpacer, RichText, ShapeElement, TextElement,
 } from '../contracts'
 import { hasImage, type ChartFileFormat } from './export'
@@ -17,19 +19,26 @@ import { useChartDocument } from './hooks'
 import { useDatasetDefinition } from '../charts/chart-data'
 import { drillContext, drillDimension, drilledChart, drillOptions, type DrillStep } from '../charts/drill'
 import { NativeChart, type ValueSelection } from '../charts/native-chart'
+import { LegendSlot } from '../charts/legend-slot'
+import { DrillDetail, drillPath, type DrillLevel } from './drill-detail'
+import { ToggleButtonView } from './toggle-button'
 import {
   activeDrop, cellRect, DROP_TYPE, dropSize, gridWidgets, pageGrid, slotAt, widgetOf, type DropItem, type Element as PageElement,
   type Layout, type Page, type Widget,
 } from './layout'
 import {
   absoluteBoxes, boxStyle, clampBox, columnEdges, connectorPath, dashArray, fillCss, frameGrid, HANDLES, mobileHeight,
-  mobileOrder, opacityOf, PHONE_WIDTH, themeRadius, pageSize, readingOrder, resizeBox, sameBox, scaleFor, SNAP_DISTANCE, strokeColor, tabOrder,
+  mobileOrder, opacityOf, PHONE_WIDTH, reflowSpan, themeRadius, pageSize, readingOrder, resizeBox, sameBox, scaleFor, SNAP_DISTANCE, strokeColor, tabOrder,
   toGeometry, dropShadowOf, type Box, type Edges } from './frame'
 import { bounds, index, otherBoxes, smartSnap, type Guide } from './authoring'
 import { ICONS } from './icons'
+import { BAND_Z, bandOf, itemName, layered, pinnedTo } from './insert'
+import { ShapeHandles, shapeLiveStore, useShapeLive, type ShapeLiveStore } from './shape-handles'
+import { shapeOutline, type ShapeKind } from './shapes'
 import { ROW_PX, type CanvasPoint, type Collaborator } from './presence'
 import { PresenceCursors } from './presence-ui'
 import { NevaPointer, type NevaActivity } from './neva-pointer'
+import { ParameterCard } from './parameter-card'
 
 type CanvasProps = {
   /** Other people on this dashboard, and where this viewer's pointer is. */
@@ -48,6 +57,12 @@ type CanvasProps = {
   onDuplicate: (widget: Widget) => void
   onRemove: (widget: Widget) => void
   onAskNeva?: (widget: Widget, chart: ChartDefinition | undefined) => void
+  /** The visual menu's "Explain the change": asks Astro what changed in this chart. */
+  onExplain?: (widget: Widget, chart: ChartDefinition) => void
+  /** Edit mode: puts the item in front of everything else on the page. */
+  onBringToFront?: (widget: Widget) => void
+  /** The value this chart has selected on the dashboard, for Drill down and Drill through from its menu. */
+  selectionFor?: (widget: Widget) => ValueSelection | null
   contextFor: (widget: Widget, chart: ChartDefinition) => FilterTree | undefined
   onSelectValue: (widget: Widget, chart: ChartDefinition, selection: ValueSelection) => void
   /** Without Interact access, charts do not filter, drill or open links on click. */
@@ -64,8 +79,28 @@ type CanvasProps = {
   onEditLink?: (widget: Widget, chart: ChartDefinition) => void
   /** Edit mode: a toolbar item was dropped on the page, at a 12-column cell. */
   onDropWidget?: (item: DropItem, cell: { x: number; y: number }) => void
+  /** Edit mode: change one item's properties, such as a shape's handles or a line's ends. */
+  onPatch?: (elementId: string, set: ElementPatch, message: string) => void
+  /** Edit mode: the item right-clicked (null for the empty page) and where, in screen pixels. */
+  onContextMenu?: (elementId: string | null, at: { x: number; y: number }) => void
+  /**
+   * D12: a shape picked with the pointer is drawn on the page. A drag draws its
+   * box (Shift keeps its proportions); a click places it at its own size there.
+   * Escape cancels.
+   */
+  draw?: { kind: ShapeKind; aspect: number; onDraw: (box: Box | null, at: { x: number; y: number }) => void; onCancel: () => void } | null
   /** Present only with Export access: download one chart as a file. */
   onDownload?: (chart: ChartDefinition, context: FilterTree | undefined, format: ChartFileFormat, root: HTMLElement) => void
+  /** D16: the dashboard filters in words, for the drill-to-detail caption. */
+  filterSummary?: string
+  /** D17: the bookmark applied last, so a toggle button marks its segment. */
+  activeBookmark?: string | null
+  /** D17: a toggle button applies a bookmark (in view mode on click, while editing with Ctrl or Cmd). */
+  onApplyBookmark?: (bookmarkId: string) => void
+  /** The page tabs' zoom (1 = actual pixels); null fits the page as saved. */
+  zoom?: number | null
+  /** The scale that fits the page, so the zoom control can show it as a percentage. */
+  onFitScale?: (scale: number) => void
 }
 
 /** A spacer kept from a grid dashboard: an empty frame that holds space, drawn above the page's items. */
@@ -79,9 +114,19 @@ type Placed = PageElement | SpacerItem
  * changes while an item is dragged, so a drag redraws only what moves.
  */
 type Frame = {
-  scale: number; phone: boolean; page: Page; widgets: Map<string, Widget>
+  scale: number; phone: boolean; reflow: boolean; page: Page; widgets: Map<string, Widget>
   selection: ReadonlySet<string>; scope: string | null; select: (id: string, additive: boolean) => void
 }
+
+/** RULES §5b states: Compact is under 640 px, Medium 640–1023 px. */
+const COMPACT_QUERY = '(max-width: 639px)'
+const MEDIUM_QUERY = '(min-width: 640px) and (max-width: 1023px)'
+function subscribeScreen(callback: () => void) {
+  const lists = [COMPACT_QUERY, MEDIUM_QUERY].map(query => window.matchMedia(query))
+  lists.forEach(list => list.addEventListener('change', callback))
+  return () => lists.forEach(list => list.removeEventListener('change', callback))
+}
+const screenState = () => window.matchMedia(COMPACT_QUERY).matches ? 'compact' : window.matchMedia(MEDIUM_QUERY).matches ? 'medium' : 'wide'
 
 /** How far outside the screen a chart starts loading, so it is ready when scrolled to. */
 const NEAR_SCREEN = '600px 0px'
@@ -117,6 +162,10 @@ function ChartBody({ element, widget, props }: { element: PageElement; widget: C
   const dataset = useDatasetDefinition(definition?.dataset_id, definition?.dataset_revision)
   const [steps, setSteps] = useState<DrillStep[]>([])
   const [pending, setPending] = useState<ValueSelection | null>(null)
+  // D16: the rows behind a clicked value, in a modal that keeps its own drill path.
+  const [detail, setDetail] = useState<DrillLevel[] | null>(null)
+  // "Show as table" reads the same governed result as rows; a way of viewing, never saved.
+  const [asTable, setAsTable] = useState(false)
   const baseTitle = widget.title || definition?.title || 'Chart'
   const showTitle = widget.style?.show_title ?? definition?.style?.show_title ?? true
   const effective = definition && widget.style ? {
@@ -129,7 +178,8 @@ function ChartBody({ element, widget, props }: { element: PageElement; widget: C
   } as ChartDefinition : definition
   // Editing shows the chart as saved; drilling is a way of reading it.
   const active = props.editing ? [] : steps
-  const shown = effective ? drilledChart(effective, active) : undefined
+  const drilled = effective ? drilledChart(effective, active) : undefined
+  const shown = (drilled && asTable ? tableOf(drilled) : null) ?? drilled
   const context = effective ? drillContext(effective, active, props.contextFor(widget, effective)) : undefined
   const options = shown && !props.editing && dataset.data
     ? drillOptions(shown, dataset.data.fields, [drillDimension(effective!)?.field_id ?? '', ...active.map(step => step.field_id)])
@@ -149,13 +199,25 @@ function ChartBody({ element, widget, props }: { element: PageElement; widget: C
   }
   const openable = pending ? links.filter(link => link.mappings?.some(mapping => mapping.source.field_id === pending.field_id)) : []
   const title = active.length ? [baseTitle, ...active.map(step => step.label)].join(' › ') : baseTitle
-  return <WidgetFrame element={element} widget={widget} title={showTitle || active.length ? title : ''} props={props} chart={definition}
-    download={download} canImage={shown ? hasImage(shown) : false}
+  // A KPI card names its value beside its icon instead of in a title row.
+  const kpi = definition?.visual === 'kpi'
+  // D9: the visual menu acts on the value this chart has selected on the dashboard.
+  const chosen = props.editing ? null : props.selectionFor?.(widget) ?? null
+  const menu: VisualMenu = {
+    drillDown: chosen && options.length ? () => setSteps([...active, { field_id: chosen.field_id, value: chosen.value, label: chosen.label,
+      period: chosen.period, by: { field_id: options[0].field_id, date_grain: options[0].date_grain } }]) : undefined,
+    drillThrough: chosen ? links.filter(link => link.mappings?.some(mapping => mapping.source.field_id === chosen.field_id))
+      .map(link => ({ id: link.action_id, label: link.label ?? 'The linked dashboard', open: () => props.onOpenLink?.(link, chosen) })) : [],
+    table: drilled && drilled.visual !== 'table' && tableOf(drilled) ? { on: asTable, toggle: () => setAsTable(!asTable) } : undefined,
+  }
+  return <WidgetFrame element={element} widget={widget} title={(showTitle && !kpi) || active.length ? title : ''}
+    subtitle={showTitle && !kpi ? definition?.style?.subtitle : undefined} props={props} chart={definition}
+    name={title} download={download} canImage={shown ? hasImage(shown) : false} menu={menu}
     drill={active.length ? { back: () => setSteps(active.slice(0, -1)), reset: () => setSteps([]), depth: active.length } : undefined}>
     {chart.isPending ? <div aria-busy='true' className='min-h-0 flex-1 motion-safe:animate-pulse rounded bg-muted/60' />
       : chart.isError || !shown ? <p role='alert' className='m-auto type-body text-muted-foreground'>This chart is unavailable with your current role.</p>
         : <div ref={place} className='relative flex min-h-0 flex-1 flex-col'>
-          {near ? <NativeChart chart={shown} draft={props.draft} context={context}
+          {near ? <NativeChart chart={shown} draft={props.draft} context={context} kpiLabel={kpi && showTitle ? baseTitle : undefined}
             selectedLabel={active.length ? null : props.selectedValueFor?.(widget) ?? null}
             onSelectValue={props.editing || props.interactive === false ? undefined : select} />
             : <div data-waiting-chart='' className='min-h-0 flex-1 rounded bg-muted/40' />}
@@ -172,6 +234,9 @@ function ChartBody({ element, widget, props }: { element: PageElement; widget: C
               {openable.map(link => <DropdownMenuItem key={link.action_id} onSelect={() => props.onOpenLink?.(link, pending)}>
                 <ExternalLink /><span className='truncate'>{link.label ?? 'Open the linked dashboard'}</span>
               </DropdownMenuItem>)}
+              {effective && dataset.data && drillDimension(effective) && <DropdownMenuItem onSelect={() => setDetail(drillPath(effective, active, pending))}>
+                <Rows3 />Show details
+              </DropdownMenuItem>}
               {options.length > 0 && <DropdownMenuSub>
                 <DropdownMenuSubTrigger><ChevronsDown />Drill into this by</DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className='max-h-72 overflow-y-auto'>
@@ -184,59 +249,109 @@ function ChartBody({ element, widget, props }: { element: PageElement; widget: C
               </DropdownMenuSub>}
             </DropdownMenuContent>
           </DropdownMenu>}
+          {detail && effective && dataset.data && <DrillDetail chart={effective} fields={dataset.data.fields} initial={detail}
+            base={props.contextFor(widget, effective)} draft={props.draft} sourceTitle={baseTitle} filterSummary={props.filterSummary ?? ''}
+            dashboardId={props.definition.dashboard_id} canExport={Boolean(props.onDownload)} onClose={() => setDetail(null)} />}
         </div>}
   </WidgetFrame>
 }
 
-function WidgetFrame({ element, widget, title, props, chart, download, canImage = false, drill, children }: {
-  element: Placed; widget: Widget; title: string; props: CanvasProps; chart?: ChartDefinition
+/** What a chart's ⋯ menu can do beyond the common items. */
+type VisualMenu = {
+  drillDown?: () => void
+  drillThrough: { id: string; label: string; open: () => void }[]
+  table?: { on: boolean; toggle: () => void }
+}
+
+/** The chart's fields as a table over the same governed query, or null when it has no measure to list. */
+function tableOf(chart: ChartDefinition): ChartDefinition | null {
+  const encoding = chart.encoding as Record<string, unknown>
+  const list = (key: string) => Array.isArray(encoding[key]) ? encoding[key] as unknown[] : encoding[key.slice(0, -1)] ? [encoding[key.slice(0, -1)]] : []
+  const dimensions = list('dimensions'), measures = list('measures')
+  if (!measures.length) return null
+  return { ...chart, visual: 'table', encoding: { kind: 'table', dimensions, measures } as ChartDefinition['encoding'] }
+}
+
+function WidgetFrame({ element, widget, title, name = title, subtitle, props, chart, download, canImage = false, drill, menu, children }: {
+  element: Placed; widget: Widget; title: string; name?: string; subtitle?: string; props: CanvasProps; chart?: ChartDefinition
   download?: (format: ChartFileFormat, root: HTMLElement) => void; canImage?: boolean
-  drill?: { back: () => void; reset: () => void; depth: number }; children: React.ReactNode
+  drill?: { back: () => void; reset: () => void; depth: number }; menu?: VisualMenu; children: React.ReactNode
 }) {
   const root = useRef<HTMLDivElement>(null)
+  const [legendSlot, setLegendSlot] = useState<HTMLDivElement | null>(null)
   const highlighted = props.highlighted?.includes(widget.widget_id) ?? false
-  // Untitled items keep their actions in a corner overlay, so a short text box
-  // still shows its words while you edit.
   const header = Boolean(title || drill)
+  const explore = Boolean(menu?.drillDown || menu?.drillThrough.length || menu?.table || download)
+  const hasActions = Boolean(props.onAskNeva || explore || props.editing)
   const actions = (className: string) => <div className={className}>
-    {props.onAskNeva && <Button variant='ghost' size='icon-sm' aria-label={`Ask Astro about ${title || 'this widget'}`}
+    {props.onAskNeva && <Button variant='ghost' size='icon-sm' aria-label={`Ask Astro about ${name || 'this widget'}`}
       onClick={event => { event.stopPropagation(); props.onAskNeva?.(widget, chart) }}><Sparkles className='size-3.5' /></Button>}
-    {download && <DropdownMenu>
-      <DropdownMenuTrigger asChild><Button variant='ghost' size='icon-sm' aria-label={`Download ${title || 'chart'}`}
-        onClick={event => event.stopPropagation()}><Download className='size-3.5' /></Button></DropdownMenuTrigger>
-      <DropdownMenuContent align='end'>
-        <DropdownMenuLabel className='type-caption text-muted-foreground'>Download</DropdownMenuLabel>
-        {canImage && <DropdownMenuItem onSelect={() => root.current && download('png', root.current)}><ImageIcon />Image (PNG)</DropdownMenuItem>}
-        <DropdownMenuItem onSelect={() => root.current && download('csv', root.current)}><FileText />Data (CSV)</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => root.current && download('xlsx', root.current)}><FileSpreadsheet />Data (Excel)</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>}
-    {props.editing && <DropdownMenu>
-      <DropdownMenuTrigger asChild><Button variant='ghost' size='icon-sm' aria-label={`${title || 'Widget'} actions`}
+    {/* D9: one ⋯ menu in view and edit mode; each item shows only where it can act. */}
+    {(explore || props.editing || props.onAskNeva) && <DropdownMenu>
+      <DropdownMenuTrigger asChild><Button variant='ghost' size='icon-sm' aria-label={`${name || 'Widget'} actions`}
         onClick={event => event.stopPropagation()}><MoreHorizontal className='size-3.5' /></Button></DropdownMenuTrigger>
-      <DropdownMenuContent align='end'>
-        {widget.kind === 'chart' && chart && <DropdownMenuItem onSelect={() => props.onEditChart(widget, chart)}><Pencil />Edit chart</DropdownMenuItem>}
-        {widget.kind === 'chart' && chart && props.onEditLink && <DropdownMenuItem onSelect={() => props.onEditLink?.(widget, chart)}><Link2 />Link to a dashboard…</DropdownMenuItem>}
-        <DropdownMenuItem onSelect={() => props.onDuplicate(widget)}><Copy />Duplicate</DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem variant='destructive' onSelect={() => props.onRemove(widget)}><Trash2 />Remove</DropdownMenuItem>
+      <DropdownMenuContent align='end' className='w-60'>
+        {props.onAskNeva && <DropdownMenuItem onSelect={() => props.onAskNeva?.(widget, chart)}><Sparkles />Ask Astro about this</DropdownMenuItem>}
+        {props.onAskNeva && widget.kind === 'chart' && chart && props.onExplain && <DropdownMenuItem onSelect={() => props.onExplain?.(widget, chart)}><MessageSquareText />Explain the change</DropdownMenuItem>}
+        {props.onAskNeva && (explore || props.editing) && <DropdownMenuSeparator />}
+        {menu?.drillDown && <DropdownMenuItem onSelect={menu.drillDown}><ArrowDown />Drill down</DropdownMenuItem>}
+        {menu && menu.drillThrough.length > 0 && <DropdownMenuSub>
+          <DropdownMenuSubTrigger><ArrowRight />Drill through</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className='w-[200px]'>
+            <DropdownMenuLabel className='type-caption text-muted-foreground'>Drill through to</DropdownMenuLabel>
+            {menu.drillThrough.map(link => <DropdownMenuItem key={link.id} onSelect={link.open}><LayoutDashboard /><span className='min-w-0 flex-1'>{link.label}</span></DropdownMenuItem>)}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>}
+        {menu?.table && <DropdownMenuItem onSelect={menu.table.toggle}><Table />{menu.table.on ? 'Show as chart' : 'Show as table'}</DropdownMenuItem>}
+        {download && <DropdownMenuSub>
+          <DropdownMenuSubTrigger aria-label={`Download ${name || 'chart'}`}><Download />Export data</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            {canImage && <DropdownMenuItem onSelect={() => root.current && download('png', root.current)}><ImageIcon />Image (PNG)</DropdownMenuItem>}
+            <DropdownMenuItem onSelect={() => root.current && download('csv', root.current)}><FileText />Data (CSV)</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => root.current && download('xlsx', root.current)}><FileSpreadsheet />Data (Excel)</DropdownMenuItem>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>}
+        {props.editing && <>
+          {explore && <DropdownMenuSeparator />}
+          {widget.kind === 'chart' && chart && <DropdownMenuItem onSelect={() => props.onEditChart(widget, chart)}><Pencil />Edit chart</DropdownMenuItem>}
+          <DropdownMenuItem onSelect={() => props.onDuplicate(widget)}><Copy />Duplicate</DropdownMenuItem>
+          {props.onBringToFront && <DropdownMenuItem onSelect={() => props.onBringToFront?.(widget)}><BringToFront />Bring to front</DropdownMenuItem>}
+          {widget.kind === 'chart' && chart && props.onEditLink && <DropdownMenuItem onSelect={() => props.onEditLink?.(widget, chart)}><Link2 />Link to a dashboard…</DropdownMenuItem>}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant='destructive' onSelect={() => props.onRemove(widget)}><Trash2 />Remove</DropdownMenuItem>
+        </>}
       </DropdownMenuContent>
     </DropdownMenu>}
   </div>
+  // LakeSpace D2/D9: the title in Title/Section with an optional Caption line
+  // under it, a chart's legend at the right of that row, and the card's
+  // actions in a 26 px bar over its top-right corner, shown on hover, focus or
+  // selection, so they never push the title or the chart.
   return <div ref={root} data-element-body='' className={cn('relative flex size-full flex-col overflow-hidden',
+    !props.editing && 'outline-input group-hover/widget:outline group-hover/widget:outline-1',
+    // A KPI rule's effect reaches the card: its border, or its fill (LakeSpace D14).
+    'has-[[data-kpi-rule$=border_and_value][data-kpi-rule^=negative]]:!border-status-danger has-[[data-kpi-rule$=border_and_value][data-kpi-rule^=warning]]:!border-warning-strong',
+    'has-[[data-kpi-rule$=border_and_value][data-kpi-rule^=positive]]:!border-success-strong',
+    'has-[[data-kpi-rule$=fill][data-kpi-rule^=negative]]:!bg-status-danger-bg has-[[data-kpi-rule$=fill][data-kpi-rule^=warning]]:!bg-status-warning-bg has-[[data-kpi-rule$=fill][data-kpi-rule^=positive]]:!bg-status-success-bg',
     highlighted && 'ring-2 ring-brand/60 motion-safe:transition-shadow')} style={boxStyle(element.style)}>
-    {header && <div className='flex h-[26px] shrink-0 items-center justify-between gap-2'>
-      <div className='flex min-w-0 items-center gap-1'>
+    {header && <div data-widget-header='' className='-mt-0.5 flex shrink-0 items-start justify-between gap-3'>
+      <div className='flex min-w-0 items-start gap-1'>
         {drill && <Button variant='ghost' size='icon-sm' className='-ms-1 shrink-0' aria-label='Back up one level'
           onClick={event => { event.stopPropagation(); drill.back() }}><ArrowLeft className='size-4' /></Button>}
-        <h3 className='min-w-0 truncate type-body-medium text-foreground' title={title}>{title}</h3>
+        <div className='min-w-0'>
+          <h3 className='truncate type-title-section text-foreground' title={title}>{title}</h3>
+          {subtitle && <p className='truncate type-caption text-muted-foreground' title={subtitle}>{subtitle}</p>}
+        </div>
         {drill && drill.depth > 1 && <Button variant='link' size='sm' className='h-[22px] shrink-0 px-1 type-caption text-muted-foreground'
           onClick={event => { event.stopPropagation(); drill.reset() }}>Reset</Button>}
       </div>
-      {actions(cn('flex h-[26px] shrink-0 items-center gap-0.5 rounded-sm border border-transparent px-0.5', !props.editing && 'opacity-0 group-hover/widget:border-border group-hover/widget:bg-surface focus-within:border-border focus-within:opacity-100 group-hover/widget:opacity-100'))}
+      <div ref={setLegendSlot} data-legend-slot='' className='flex min-w-0 shrink items-center pt-0.5 empty:hidden' />
     </div>}
-    {!header && props.editing && actions('absolute top-1 right-1 z-10 flex h-[26px] items-center gap-0.5 rounded-sm border border-border bg-surface px-0.5 opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100 group-data-selected/widget:opacity-100')}
+    {hasActions && actions(cn('absolute top-[7px] right-[7px] z-10 flex h-[26px] items-center gap-0.5 rounded-md border border-border bg-surface px-0.5',
+      'opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100 group-data-selected/widget:opacity-100 motion-safe:transition-opacity'))}
+    <LegendSlot.Provider value={legendSlot}>
     <div className='flex min-h-0 flex-1 flex-col'>{children}</div>
+    </LegendSlot.Provider>
     {highlighted && <span role='status' className='pointer-events-none absolute top-1 right-1 flex items-center gap-1 rounded-full bg-primary px-2 py-0.5 type-caption text-primary-foreground motion-safe:animate-in motion-safe:fade-in'>
       <Sparkles className='size-3' aria-hidden />Changed by Astro
     </span>}
@@ -270,9 +385,14 @@ function gradientEnds(angle: number) {
   return { x1: 0.5 - x, y1: 0.5 - y, x2: 0.5 + x, y2: 0.5 + y }
 }
 
-/** A shape drawn in screen pixels, so its outline keeps its width at any scale. */
+/**
+ * A shape drawn over its box. Its outline keeps its width at any scale, and
+ * only the painted part takes the pointer, so a visual under the empty corners
+ * of an arrow still answers clicks (RULES §10b). Words sit in the shape's text box.
+ */
 function ShapeBody({ element, w: width, h: height }: { element: ShapeElement; w: number; h: number }) {
   const { scale } = useFrame()
+  const live = useShapeLive(useContext(ShapeLiveContext), element.element_id)
   const w = width * scale
   const h = height * scale
   const style = element.style
@@ -281,36 +401,100 @@ function ShapeBody({ element, w: width, h: height }: { element: ShapeElement; w:
   const fill = style?.fill
   const gradientId = `fill-${element.element_id}`
   const paint = fill && 'start' in fill ? `url(#${CSS.escape(gradientId)})` : fillCss(fill) ?? 'none'
-  const common = { fill: paint, stroke: strokeColor(stroke) ?? 'none', strokeWidth: sw, strokeDasharray: dashArray(stroke) }
-  const kind = element.shape ?? 'rect'
+  const common = { fill: paint, stroke: strokeColor(stroke) ?? 'none', strokeWidth: sw, strokeDasharray: dashArray(stroke),
+    style: { pointerEvents: 'visiblePainted' } as React.CSSProperties }
+  const kind = (element.shape ?? 'rect') as ShapeKind
+  const outline = shapeOutline(kind, width, height, live?.adjust ?? element.adjust)
   const inset = sw / 2
   const pill = kind === 'pill' || (style?.radius ?? 0) >= 9999
   const corner = pill ? Math.min(w, h) / 2 : undefined
+  const words = (element.text?.runs ?? []).map(run => 'text' in run ? run.text : '').join('')
+  const text = element.text_style
+  // A turn being dragged shows on the outline; the saved turn is on the item's box.
+  const turn = live?.rotation !== undefined ? live.rotation - (element.geometry.rotation ?? 0) : 0
   let shape: React.ReactNode
-  if (kind === 'ellipse') shape = <ellipse cx={w / 2} cy={h / 2} rx={Math.max(0, w / 2 - inset)} ry={Math.max(0, h / 2 - inset)} {...common} />
-  else if (kind === 'triangle') shape = <polygon points={`${w / 2},${inset} ${w - inset},${h - inset} ${inset},${h - inset}`} {...common} />
-  else if (kind === 'line') shape = <line x1={0} y1={h / 2} x2={w} y2={h / 2} {...common} stroke={strokeColor(stroke) ?? fillCss(fill) ?? 'var(--foreground)'} strokeWidth={Math.max(1, sw)} />
-  else shape = <rect x={inset} y={inset} width={Math.max(0, w - sw)} height={Math.max(0, h - sw)} rx={corner}
-    style={corner === undefined ? { rx: themeRadius(style?.radius), ry: themeRadius(style?.radius) } as React.CSSProperties : undefined} {...common} />
-  return <svg aria-hidden width={w} height={h} className='block overflow-visible' style={{ opacity: opacityOf(style), filter: dropShadowOf(style) }}>
-    {fill && 'start' in fill && <defs><linearGradient id={gradientId} {...gradientEnds(fill.angle ?? 180)}>
-      <stop offset='0' style={{ stopColor: `var(--${fill.start})` }} /><stop offset='1' style={{ stopColor: `var(--${fill.end})` }} />
-    </linearGradient></defs>}
-    {shape}
-  </svg>
+  if (kind === 'rect') shape = <rect x={inset} y={inset} width={Math.max(0, w - sw)} height={Math.max(0, h - sw)} rx={corner} {...common}
+    style={{ ...common.style, ...(corner === undefined ? { rx: themeRadius(style?.radius), ry: themeRadius(style?.radius) } : {}) } as React.CSSProperties} />
+  else if (kind === 'line') shape = <path d={outline.d} {...common} fill='none' stroke={strokeColor(stroke) ?? fillCss(fill) ?? 'var(--foreground)'} strokeWidth={Math.max(1, sw)} vectorEffect='non-scaling-stroke' />
+  else shape = <path d={outline.d} {...common} vectorEffect='non-scaling-stroke' strokeLinejoin='round' />
+  return <div className='pointer-events-none relative size-full' style={turn ? { transform: `rotate(${turn}deg)` } : undefined}>
+    <svg aria-hidden width={w} height={h} className='pointer-events-none block overflow-visible' style={{ opacity: opacityOf(style), filter: dropShadowOf(style) }}
+      {...(kind === 'rect' ? {} : { viewBox: `0 0 ${Math.max(1, width)} ${Math.max(1, height)}`, preserveAspectRatio: 'none' })}>
+      {fill && 'start' in fill && <defs><linearGradient id={gradientId} {...gradientEnds(fill.angle ?? 180)}>
+        <stop offset='0' style={{ stopColor: `var(--${fill.start})` }} /><stop offset='1' style={{ stopColor: `var(--${fill.end})` }} />
+      </linearGradient></defs>}
+      {shape}
+    </svg>
+    {words && <div data-shape-text='' className={cn('pointer-events-none absolute flex items-center overflow-hidden px-[0.4em] leading-tight font-medium break-words',
+      text?.align === 'start' ? 'justify-start text-left' : text?.align === 'end' ? 'justify-end text-right' : 'justify-center text-center')}
+      style={{ left: outline.text.x * scale, top: outline.text.y * scale, width: outline.text.w * scale, height: outline.text.h * scale,
+        fontSize: (text?.size ?? 13) * scale, color: `var(--${text?.token ?? 'foreground'})` }}>
+      <span className='min-w-0 whitespace-pre-wrap'>{words}</span>
+    </div>}
+  </div>
+}
+
+type Side = 'n' | 'e' | 's' | 'w'
+const SIDE_WORDS: Record<Side, string> = { n: 'top', e: 'right', s: 'bottom', w: 'left' }
+const anchorOf = (box: Box, side: Side) => side === 'n' ? { x: box.x + box.w / 2, y: box.y } : side === 's' ? { x: box.x + box.w / 2, y: box.y + box.h }
+  : side === 'e' ? { x: box.x + box.w, y: box.y + box.h / 2 } : { x: box.x, y: box.y + box.h / 2 }
+
+/** The points of a connector path, from its `d`. */
+function pathPoints(d: string): { x: number; y: number }[] {
+  const numbers = (d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number)
+  const points: { x: number; y: number }[] = []
+  for (let index = 0; index + 1 < numbers.length; index += 2) points.push({ x: numbers[index], y: numbers[index + 1] })
+  return points
+}
+
+/** Where a line's label sits: near its start, in the middle of its path, or near its end. */
+function labelPoint(d: string, at: 'start' | 'middle' | 'end'): { x: number; y: number } {
+  const points = pathPoints(d)
+  const first = points[0]
+  const last = points[points.length - 1]
+  if (at !== 'middle') {
+    const t = at === 'start' ? 0.18 : 0.82
+    return { x: first.x + (last.x - first.x) * t, y: first.y + (last.y - first.y) * t }
+  }
+  if (/ Q /.test(d) && points.length === 3) {
+    const [p, c, q] = points
+    return { x: 0.25 * p.x + 0.5 * c.x + 0.25 * q.x, y: 0.25 * p.y + 0.5 * c.y + 0.25 * q.y }
+  }
+  if (points.length === 4) return { x: (points[1].x + points[2].x) / 2, y: (points[1].y + points[2].y) / 2 }
+  return { x: (first.x + last.x) / 2, y: (first.y + last.y) / 2 }
+}
+
+/** The item and side an end dropped at `point` attaches to: the top item whose box (with a margin) holds it. */
+function attachAt(point: { x: number; y: number }, page: Page, boxes: Map<string, Box>, self: string): { id: string; side: Side } | null {
+  const margin = 12
+  const top = [...(page.elements ?? [])].reverse()
+    .filter(item => item.element_id !== self && item.kind !== 'connector' && !item.hidden)
+    .find(item => { const box = boxes.get(item.element_id); return box && point.x >= box.x - margin && point.x <= box.x + box.w + margin && point.y >= box.y - margin && point.y <= box.y + box.h + margin })
+  if (!top) return null
+  const box = boxes.get(top.element_id)!
+  const side = (['n', 'e', 's', 'w'] as Side[]).map(item => ({ item, gap: Math.hypot(anchorOf(box, item).x - point.x, anchorOf(box, item).y - point.y) }))
+    .sort((a, b) => a.gap - b.gap)[0].item
+  return { id: top.element_id, side }
 }
 
 /**
  * A connector between two items (or points), drawn on the page's vector layer.
  * An end that cannot be found, such as a data point that is not resolved,
- * hides the line instead of drawing it somewhere wrong.
+ * hides the line instead of drawing it somewhere wrong. Selected in Edit, its
+ * ends can be dragged onto a card's top, right, bottom or left anchor; from
+ * then on the line follows the card (LakeSpace D13).
  */
-function ConnectorView({ element, origin, boxes, props, z }: {
+function ConnectorView({ element: saved, origin, boxes, props, z }: {
   element: ConnectorElement; origin: { x: number; y: number }; boxes: Map<string, Box>; props: CanvasProps; z: number
 }) {
   const { scale, page, selection, select } = useFrame()
+  const [dragging, setDragging] = useState<{ end: 'start' | 'end'; point: { x: number; y: number }; target: { id: string; side: Side } | null } | null>(null)
   // While items are dragged, lines follow their live boxes.
-  const path = connectorPath(element, (useDragView()?.boxes as Map<string, Box> | undefined) ?? boxes)
+  const liveBoxes = (useDragView()?.boxes as Map<string, Box> | undefined) ?? boxes
+  const element: ConnectorElement = dragging
+    ? { ...saved, [dragging.end]: dragging.target ? { kind: 'element', element_id: dragging.target.id, side: dragging.target.side } : { kind: 'point', ...dragging.point } }
+    : saved
+  const path = connectorPath(element, liveBoxes)
   if (!path) return null
   const { width, height } = pageSize(page)
   const stroke = element.style?.stroke ?? { token: 'muted-foreground', width: 2, dash: 'solid' as const }
@@ -319,28 +503,104 @@ function ConnectorView({ element, origin, boxes, props, z }: {
   const selected = selection.has(element.element_id)
   const label = element.name || 'Connector'
   const head = element.head ?? 'arrow'
+  const tail = element.tail ?? 'none'
+  const points = pathPoints(path.d)
+  const startAngle = points.length > 1 ? Math.atan2(points[0].y - points[1].y, points[0].x - points[1].x) * 180 / Math.PI : 0
+  const ending = (kind: string, at: { x: number; y: number }, angle: number) => kind === 'arrow'
+    ? <path d={`M 0 0 L ${-3 - 3 * sw} ${-2 - 1.5 * sw} L ${-3 - 3 * sw} ${2 + 1.5 * sw} Z`} fill={colour}
+      transform={`translate(${at.x} ${at.y}) rotate(${angle}) scale(${1 / scale})`} />
+    : kind === 'dot' ? <circle cx={at.x} cy={at.y} r={(2 + sw) / scale} fill={colour} /> : null
+  const words = element.label ?? ''
+  const where = words ? labelPoint(path.d, element.label_at ?? 'middle') : null
+  const labelWidth = (16 + words.length * 6.6) / scale
+  const ends = props.editing && selected && props.onPatch && !element.locked
+  const targetBox = dragging?.target ? liveBoxes.get(dragging.target.id) : undefined
+  // D13: a selected line shows the anchors of the cards it is attached to.
+  const attached = ends && !dragging ? [saved.start, saved.end].flatMap(end => end.kind === 'element' ? [liveBoxes.get(end.element_id)].filter((box): box is Box => Boolean(box)) : []) : []
+  const targetName = dragging?.target ? (index(page).get(dragging.target.id)?.element ?? null) : null
+
+  const dragEnd = (end: 'start' | 'end') => (event: React.PointerEvent<SVGCircleElement>) => {
+    if (event.button !== 0) return
+    event.stopPropagation()
+    event.preventDefault()
+    const svg = event.currentTarget.ownerSVGElement
+    if (!svg) return
+    const toPage = (next: PointerEvent) => {
+      const rect = svg.getBoundingClientRect()
+      return { x: Math.round((next.clientX - rect.left) / scale), y: Math.round((next.clientY - rect.top) / scale) }
+    }
+    let last: NonNullable<typeof dragging> | null = null
+    const move = (next: PointerEvent) => {
+      const point = toPage(next)
+      // Alt places the end where it is, without attaching it.
+      last = { end, point, target: next.altKey ? null : attachAt(point, page, liveBoxes, saved.element_id) }
+      setDragging(last)
+    }
+    const finish = (commit: boolean) => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', cancel)
+      setDragging(null)
+      if (!commit || !last) return
+      const other = end === 'start' ? saved.end : saved.start
+      if (last.target && 'element_id' in other && other.element_id === last.target.id) return
+      const found = last.target ? index(page).get(last.target.id)?.element : undefined
+      props.onPatch?.(saved.element_id, { [end]: last.target ? { kind: 'element', element_id: last.target.id, side: last.target.side } : { kind: 'point', x: last.point.x, y: last.point.y } },
+        last.target && found ? `Attached the ${end} to ${itemName(found)}, ${SIDE_WORDS[last.target.side]} anchor` : `Detached the ${end} of the line`)
+    }
+    const up = () => finish(true)
+    const cancel = () => finish(false)
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', cancel)
+  }
+
   return <svg data-element-id={element.element_id} data-kind='connector' className='pointer-events-none absolute overflow-visible'
-    style={{ left: -origin.x * scale, top: -origin.y * scale, width: width * scale, height: height * scale, zIndex: z,
+    style={{ left: -origin.x * scale, top: -origin.y * scale, width: width * scale, height: height * scale, zIndex: dragging ? 999 : z,
       opacity: opacityOf(element.style) }}
     viewBox={`0 0 ${width} ${height}`} preserveAspectRatio='none'
     aria-hidden={!props.editing && element.decorative ? true : undefined}>
-    <g role={props.editing || !element.decorative ? 'img' : undefined} aria-label={props.editing || !element.decorative ? label : undefined}
+    {attached.map((box, at) => <g key={at} aria-hidden data-testid='connector-anchors'>
+      {(['n', 'e', 's', 'w'] as Side[]).map(side => { const point = anchorOf(box, side); return <circle key={side} cx={point.x} cy={point.y} r={3.5 / scale} fill='var(--background)' stroke='var(--lake)' strokeWidth={1.5 / scale} /> })}
+    </g>)}
+    {targetBox && <g aria-hidden data-testid='connector-target'>
+      <rect x={targetBox.x} y={targetBox.y} width={targetBox.w} height={targetBox.h} rx={11 / scale} fill='none' stroke='var(--lake)' strokeWidth={1.5 / scale} strokeDasharray={`${5 / scale} ${4 / scale}`} />
+      {(['n', 'e', 's', 'w'] as Side[]).map(side => { const at = anchorOf(targetBox, side); return <circle key={side} cx={at.x} cy={at.y} r={4 / scale} fill='var(--background)' stroke='var(--lake)' strokeWidth={1.5 / scale} /> })}
+    </g>}
+    <g role={props.editing || !element.decorative ? 'img' : undefined} aria-label={props.editing || !element.decorative ? `${label}${words ? `, ${words}` : ''}` : undefined}
       tabIndex={props.editing ? 0 : undefined} className={cn(props.editing && 'pointer-events-auto cursor-pointer outline-none', element.hidden && 'opacity-40')}
       onFocus={props.editing ? event => { if ((event.currentTarget as Element).matches(':focus-visible')) select(element.element_id, false) } : undefined}
       onClick={props.editing ? event => { event.stopPropagation(); select(element.element_id, event.shiftKey || event.metaKey || event.ctrlKey) } : undefined}>
       {props.editing && <path d={path.d} fill='none' stroke='transparent' strokeWidth={12 / scale} />}
       <path d={path.d} fill='none' stroke={colour} strokeWidth={sw / scale} strokeDasharray={dashArray(stroke)} vectorEffect='non-scaling-stroke'
         strokeLinecap='round' strokeLinejoin='round' />
-      {head === 'arrow' && <path d={`M 0 0 L ${-3 - 3 * sw} ${-2 - 1.5 * sw} L ${-3 - 3 * sw} ${2 + 1.5 * sw} Z`} fill={colour}
-        transform={`translate(${path.end.x} ${path.end.y}) rotate(${path.angle}) scale(${1 / scale})`} />}
-      {head === 'dot' && <circle cx={path.end.x} cy={path.end.y} r={(2 + sw) / scale} fill={colour} />}
+      {ending(head, path.end, path.angle)}
+      {ending(tail, path.start, startAngle)}
       {selected && <path d={path.d} fill='none' stroke='var(--ring)' strokeWidth={(sw + 4) / scale} strokeOpacity={0.35} />}
+      {where && <g data-connector-label=''>
+        <rect x={where.x - labelWidth / 2} y={where.y - 11 / scale} width={labelWidth} height={22 / scale} rx={11 / scale}
+          fill={`var(--${element.label_fill ?? 'card'})`} stroke={colour} strokeWidth={1 / scale} />
+        <text x={where.x} y={where.y + 4 / scale} textAnchor='middle' fontSize={12 / scale} fontWeight={500} fill={colour}>{words}</text>
+      </g>}
     </g>
+    {ends && (['start', 'end'] as const).map(end => { const at = end === 'start' ? path.start : path.end
+      return <circle key={end} data-handle={`connector-${end}`} cx={at.x} cy={at.y} r={6 / scale} fill='var(--background)' stroke='var(--lake)' strokeWidth={2 / scale}
+        className='pointer-events-auto cursor-move' onPointerDown={dragEnd(end)}>
+        <title>{`Drag the ${end} onto a card to attach it. Alt places it without attaching`}</title>
+      </circle> })}
+    {dragging?.target && targetName && <g aria-hidden>
+      <rect x={dragging.point.x + 10 / scale} y={dragging.point.y + 6 / scale} width={(28 + (itemName(targetName).length + SIDE_WORDS[dragging.target.side].length + 3) * 6.2) / scale} height={20 / scale} rx={5 / scale} fill='var(--lake)' />
+      <text x={dragging.point.x + 18 / scale} y={dragging.point.y + 20 / scale} fontSize={11 / scale} fill='var(--background)'>{`${itemName(targetName)} · ${SIDE_WORDS[dragging.target.side]}`}</text>
+    </g>}
   </svg>
 }
 
 /** What a drag in progress shows: its guides and every item's live box (page pixels, spacers included). */
-type DragView = { guides: readonly Guide[]; boxes: ReadonlyMap<string, Box> }
+type DragView = {
+  guides: readonly Guide[]; boxes: ReadonlyMap<string, Box>
+  /** A move: where the moved items are now, and whether they are free shapes (no grid). */
+  at?: Box; loose?: boolean
+}
 type DragStore = { get: () => DragView | null; set: (view: DragView | null) => void; subscribe: (listener: () => void) => () => void }
 
 /**
@@ -357,13 +617,14 @@ function dragStore(): DragStore {
   }
 }
 const DragContext = createContext<DragStore>(dragStore())
+const ShapeLiveContext = createContext<ShapeLiveStore>(shapeLiveStore())
 const useDragView = () => {
   const store = useContext(DragContext)
   return useSyncExternalStore(store.subscribe, store.get)
 }
 
 const FrameContext = createContext<Frame>({
-  scale: 1, phone: false, page: { page_id: '', title: '' } as Page, widgets: new Map(),
+  scale: 1, phone: false, reflow: false, page: { page_id: '', title: '' } as Page, widgets: new Map(),
   selection: new Set(), scope: null, select: () => undefined,
 })
 const useFrame = () => useContext(FrameContext)
@@ -381,6 +642,8 @@ function labelOf(element: Placed, widgets: Map<string, Widget>): string {
     case 'shape': return element.name || 'Shape'
     case 'annotation': return element.name || 'Note'
     case 'group': return element.name || 'Group'
+    case 'button': return element.name || element.tooltip || 'Toggle button'
+    case 'parameter': return element.title || element.name || 'What-if parameter'
     case 'spacer': return element.title || 'Spacer'
     default: return widgets.get(element.element_id)?.title || 'Item'
   }
@@ -425,7 +688,8 @@ const ElementsLayer = memo(function ElementsLayer({ elements, origin, boxes, pro
   const stack = new Map(elements.map((item, index) => [item.element_id, index + 1]))
   const ordered = useMemo(() => domOrder(elements, page, parent === null, props.editing), [elements, page, parent, props.editing])
   return ordered.map(element => {
-    const z = stack.get(element.element_id) ?? 1
+    // Shapes in front, visuals, behind visuals and background stack as bands (RULES §10b); page order inside a band.
+    const z = (parent === null ? BAND_Z[bandOf(element)] : 0) + (stack.get(element.element_id) ?? 1)
     if (element.kind === 'connector') return <ConnectorView key={element.element_id} element={element} origin={origin} boxes={boxes} props={props} z={z} />
     // A note sits on a data point; until it can be located it is shown only while editing.
     if (element.kind === 'annotation' && !props.editing) return null
@@ -445,7 +709,8 @@ const ElementView = memo(function ElementView({ element, origin, props, gesture,
   parent: string | null; z: number; override?: Geometry; live: Live | null; boxes: Map<string, Box> | null
 }) {
   const frame = useFrame()
-  const { scale, phone, widgets, selection, scope, select } = frame
+  const shapeLive = useContext(ShapeLiveContext)
+  const { scale, phone, reflow, page, widgets, selection, scope, select } = frame
   const widget = widgets.get(element.element_id)
   const chartLabel = useVisualTitle(element, props.draft)
   const label = element.kind === 'visual' && !element.title ? chartLabel ?? labelOf(element, widgets) : labelOf(element, widgets)
@@ -459,7 +724,8 @@ const ElementView = memo(function ElementView({ element, origin, props, gesture,
   const rotation = box.rotation ?? 0
   const neva = props.neva?.activity.widget_ids.includes(element.element_id) ? props.neva.activity.state : undefined
   const position: React.CSSProperties = phone
-    ? element.kind === 'text' ? { maxHeight: 640 } : { height: element.kind === 'icon' ? Math.min(element.geometry.h, 96) : mobileHeight(element) }
+    ? { ...(element.kind === 'text' ? { maxHeight: 640 } : { height: element.kind === 'icon' ? Math.min(element.geometry.h, 96) : mobileHeight(element) }),
+      ...(reflow ? { gridColumn: `span ${reflowSpan(element, pageSize(page).width)}` } : {}) }
     : { left: box.x * scale, top: box.y * scale, width: box.w * scale, height: box.h * scale, zIndex: z,
       transform: rotation ? `rotate(${rotation}deg)` : undefined }
   const shapeSize = element.kind === 'shape' ? `${box.w}x${box.h}` : ''
@@ -488,6 +754,10 @@ const ElementView = memo(function ElementView({ element, origin, props, gesture,
             strokeWidth={element.style?.stroke?.width || 2} aria-hidden />
         </div>
       }
+      case 'parameter':
+        return <ParameterCard element={element} definition={props.definition} />
+      case 'button':
+        return <ToggleButtonView element={element} active={props.activeBookmark ?? null} editing={props.editing} onApply={props.onApplyBookmark} />
       case 'annotation':
         return <div className='size-full overflow-hidden border border-dashed border-muted-foreground/60 type-caption text-muted-foreground' style={boxStyle({ ...element.style, stroke: null })}>
           <Runs text={element.text} />
@@ -501,6 +771,7 @@ const ElementView = memo(function ElementView({ element, origin, props, gesture,
     data-neva-target={neva} data-selected={selected ? '' : undefined}
     className={cn('nova-dataviz-element group/widget', phone ? 'relative w-full shrink-0' : 'absolute',
       editable && reachable && !element.locked && 'cursor-grab active:cursor-grabbing',
+      element.kind === 'shape' && 'pointer-events-none [&_[data-handle]]:pointer-events-auto',
       editable && 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
       selected && 'outline-2 outline-offset-2 outline-ring',
       element.kind === 'group' && scope === element.element_id && 'outline-1 outline-offset-4 outline-dashed outline-ring/70',
@@ -539,6 +810,8 @@ const ElementView = memo(function ElementView({ element, origin, props, gesture,
       </div>
       : body}
     {editable && element.locked && selected && <Lock aria-hidden className='absolute top-1 left-1 size-3.5 text-muted-foreground' />}
+    {editable && only && reachable && !element.locked && element.kind === 'shape' && props.onPatch &&
+      <ShapeHandles element={element} box={box} scale={scale} store={shapeLive} onPatch={props.onPatch} />}
     {editable && only && reachable && !element.locked && HANDLES.map(edge => <span key={edge} aria-hidden data-handle={edge}
       className={cn('absolute z-10 size-2.5 rounded-[2px] border border-ring bg-background', EDGE_PLACE[edge], EDGE_CURSOR[edge])}
       onPointerDown={gesture(element, parent, edge)} />)}
@@ -562,9 +835,45 @@ function withGeometry(elements: readonly PageElement[], live: Live): PageElement
   })
 }
 
+/** The shape being drawn (D12): its outline in a dashed box, and its size under it. */
+function DrawPreview({ kind, box, scale }: { kind: ShapeKind; box: Box | null; scale: number }) {
+  if (!box) return <div aria-hidden className='absolute inset-0 cursor-crosshair' style={{ zIndex: 1001 }} />
+  const outline = shapeOutline(kind, box.w * scale, box.h * scale)
+  const readout = `W ${box.w} · H ${box.h}`
+  return <svg aria-hidden data-testid='draw-preview' className='pointer-events-none absolute inset-0 size-full cursor-crosshair overflow-visible' style={{ zIndex: 1001 }}>
+    <g transform={`translate(${box.x * scale} ${box.y * scale})`}>
+      <rect width={box.w * scale} height={box.h * scale} fill='none' stroke='var(--lake)' strokeWidth={1} strokeDasharray='4 3' />
+      <path d={outline.d} fill={outline.open ? 'none' : 'color-mix(in oklab, var(--lake) 14%, transparent)'} stroke='var(--lake)' strokeWidth={1.5} />
+      <rect x={box.w * scale / 2 - (12 + readout.length * 6.2) / 2} y={box.h * scale + 8} width={12 + readout.length * 6.2} height={18} rx={5} fill='var(--lake)' />
+      <text x={box.w * scale / 2} y={box.h * scale + 21} textAnchor='middle' fontSize={11} fill='var(--background)' className='tabular-nums'>{readout}</text>
+    </g>
+  </svg>
+}
+
 /** Guides, the marquee and the bounds of a multiple selection, over the page. */
-function Overlay({ marquee, selection, boxes: saved, scale }: {
-  marquee: Box | null; selection: readonly string[]; boxes: ReadonlyMap<string, Box>; scale: number
+/**
+ * D12c, for a free move: what the moved box lines up with and the nearest item,
+ * by name: "Centred on Late deliveries · 12 px to Weekly revenue".
+ */
+function describeMove(at: Box, saved: ReadonlyMap<string, Box>, moving: readonly string[], nameOf: (id: string) => string) {
+  let centred: string | null = null
+  let nearest: { id: string; gap: number } | null = null
+  const cx = at.x + at.w / 2
+  const cy = at.y + at.h / 2
+  for (const [id, box] of saved) {
+    if (moving.includes(id)) continue
+    const dx = Math.max(box.x - (at.x + at.w), at.x - (box.x + box.w), 0)
+    const dy = Math.max(box.y - (at.y + at.h), at.y - (box.y + box.h), 0)
+    const gap = Math.round(Math.max(dx, dy))
+    if (!centred && (Math.abs(box.x + box.w / 2 - cx) <= 1 || Math.abs(box.y + box.h / 2 - cy) <= 1) && gap <= 48) centred = id
+    if (gap > 0 && (!nearest || gap < nearest.gap)) nearest = { id, gap }
+  }
+  const parts = [centred ? `Centred on ${nameOf(centred)}` : null, nearest ? `${nearest.gap} px to ${nameOf(nearest.id)}` : null].filter(Boolean)
+  return parts.length ? parts.join(' · ') : null
+}
+
+function Overlay({ marquee, selection, boxes: saved, scale, nameOf }: {
+  marquee: Box | null; selection: readonly string[]; boxes: ReadonlyMap<string, Box>; scale: number; nameOf: (id: string) => string
 }) {
   const view = useDragView()
   const guides = view?.guides ?? []
@@ -572,12 +881,35 @@ function Overlay({ marquee, selection, boxes: saved, scale }: {
   const source = view?.boxes ?? saved
   const chosen = selection.length > 1 ? selection.map(id => source.get(id)).filter((box): box is Box => Boolean(box)) : []
   const around = chosen.length > 1 ? bounds(chosen) : null
-  if (!guides.length && !marquee && !around) return null
+  const at = view?.at
+  if (!guides.length && !marquee && !around && !at) return null
+  const said = at && view?.loose ? describeMove(at, saved, selection, nameOf) : null
+  // Where the moved items were, dashed, while they move freely.
+  const started = at && view?.loose ? selection.map(id => saved.get(id)).filter((box): box is Box => Boolean(box)) : []
+  const origin = started.length ? bounds(started) : null
+  const hintWidth = Math.max(196, 18 + (said?.length ?? 0) * 6.1)
+  const readout = at ? `X ${Math.round(at.x)} · Y ${Math.round(at.y)}` : ''
   return <svg aria-hidden data-testid='canvas-overlay' className='pointer-events-none absolute inset-0 size-full overflow-visible' style={{ zIndex: 1000 }}>
     {around && <rect x={around.x * scale - 4} y={around.y * scale - 4} width={around.w * scale + 8} height={around.h * scale + 8}
       fill='none' stroke='var(--ring)' strokeWidth={1} strokeDasharray='4 3' />}
     {marquee && <rect data-testid='marquee' x={marquee.x * scale} y={marquee.y * scale} width={marquee.w * scale} height={marquee.h * scale}
       fill='color-mix(in oklab, var(--ring) 12%, transparent)' stroke='var(--ring)' strokeWidth={1} />}
+    {at && <g data-testid='drag-position'>
+      <rect x={(at.x + at.w / 2) * scale - (12 + readout.length * 6.2) / 2} y={at.y * scale - 26} width={12 + readout.length * 6.2} height={18} rx={5} fill='var(--lake)' />
+      <text x={(at.x + at.w / 2) * scale} y={at.y * scale - 13} textAnchor='middle' fontSize={11} fill='var(--background)' className='tabular-nums'>{readout}</text>
+    </g>}
+    {origin && <rect data-testid='move-origin' x={origin.x * scale} y={origin.y * scale} width={origin.w * scale} height={origin.h * scale}
+      fill='none' stroke='var(--lake)' strokeWidth={1} strokeDasharray='4 3' />}
+    {at && view?.loose && <rect x={at.x * scale} y={at.y * scale} width={at.w * scale} height={at.h * scale} fill='none' stroke='var(--lake)' strokeWidth={1} />}
+    {at && view?.loose && <g data-testid='guide-hint'>
+      <rect x={(at.x + at.w) * scale + 12} y={(at.y + at.h) * scale - 6} width={hintWidth} height={said ? 40 : 24} rx={6} fill='var(--ink)' />
+      {said && <text x={(at.x + at.w) * scale + 21} y={(at.y + at.h) * scale + 11} fontSize={11} fill='var(--background)'>{said}</text>}
+      <text x={(at.x + at.w) * scale + 21} y={(at.y + at.h) * scale + (said ? 27 : 10)} fontSize={11} fill='var(--muted-foreground)'>Hold Alt to turn off guides</text>
+    </g>}
+    {at && view?.loose && <g data-testid='free-move'>
+      <rect x={(at.x + at.w) * scale - 262} y={at.y * scale - 62} width={262} height={22} rx={11} fill='var(--background)' stroke='var(--surface-border)' />
+      <text x={(at.x + at.w) * scale - 131} y={at.y * scale - 47} textAnchor='middle' fontSize={11} fill='var(--ink-secondary)'>Shapes move freely · not snapped to the grid</text>
+    </g>}
     {guides.map((guide, index) => {
       const vertical = guide.axis === 'x'
       if (guide.kind === 'line') {
@@ -591,10 +923,10 @@ function Overlay({ marquee, selection, boxes: saved, scale }: {
       const width = 8 + guide.label.length * 7
       return <g key={index} data-guide='gap'>
         {vertical
-          ? <line x1={guide.from * scale} x2={guide.to * scale} y1={cy} y2={cy} stroke='var(--brand)' strokeWidth={1} strokeDasharray='2 2' />
-          : <line y1={guide.from * scale} y2={guide.to * scale} x1={cx} x2={cx} stroke='var(--brand)' strokeWidth={1} strokeDasharray='2 2' />}
-        <rect x={cx - width / 2} y={cy - 9} width={width} height={18} rx={4} fill='var(--brand)' />
-        <text x={cx} y={cy + 4} textAnchor='middle' fontSize={11} fill='var(--brand-foreground)' className='tabular-nums'>{guide.label}</text>
+          ? <line x1={guide.from * scale} x2={guide.to * scale} y1={cy} y2={cy} stroke='var(--status-danger)' strokeWidth={1} />
+          : <line y1={guide.from * scale} y2={guide.to * scale} x1={cx} x2={cx} stroke='var(--status-danger)' strokeWidth={1} />}
+        <rect x={cx - width / 2} y={cy - 9} width={width} height={18} rx={4} fill='var(--status-danger)' />
+        <text x={cx} y={cy + 4} textAnchor='middle' fontSize={11} fill='var(--background)' className='tabular-nums'>{guide.label}</text>
       </g>
     })}
   </svg>
@@ -637,13 +969,31 @@ export function DashboardCanvas(props: CanvasProps) {
   // A resize, or a move inside a group, re-renders the items it changes; committed on release.
   const [live, setLive] = useState<Live | null>(null)
   const drag = useMemo(dragStore, [])
+  const shapeLive = useMemo(shapeLiveStore, [])
   // How far down a drag has reached, in 120-pixel steps, so a scrolling page grows to follow it.
   const [reach, setReach] = useState(0)
   // Nodes still translated after a move, until the page with their new places arrives.
   const translatedNodes = useRef<HTMLElement[]>([])
   const [marquee, setMarquee] = useState<Box | null>(null)
-  const phone = available.width > 0 && available.width < PHONE_WIDTH
-  const scale = scaleFor(page, available)
+  const [drawn, setDrawn] = useState<Box | null>(null)
+  const overlayName = useCallback((id: string) => { const found = index(pageRef.current).get(id)?.element; return found ? itemName(found) : 'an item' }, [])
+  const drawTool = props.editing ? props.draw ?? null : null
+  useEffect(() => {
+    if (!drawTool) return
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); setDrawn(null); drawTool.onCancel() } }
+    window.addEventListener('keydown', escape, true)
+    return () => window.removeEventListener('keydown', escape, true)
+  }, [drawTool])
+  // A Compact screen reads the page as one column and a Medium screen in columns,
+  // instead of shrinking it (RULES §5b); editing on a Medium screen keeps the page.
+  const screenSize = useSyncExternalStore(subscribeScreen, screenState, () => 'wide')
+  const narrow = available.width > 0 && (available.width < PHONE_WIDTH || (screenSize === 'compact' && available.width < 640))
+  const reflow = !narrow && !props.editing && screenSize === 'medium' && available.width > 0
+  const phone = narrow || reflow
+  const fitScale = scaleFor(page, available)
+  const scale = props.zoom && !phone ? props.zoom : fitScale
+  const onFitScale = props.onFitScale
+  useEffect(() => { onFitScale?.(fitScale) }, [fitScale, onFitScale])
   const { width, height } = pageSize(page)
   const grid = frameGrid(page)
   const scrolls = page.canvas?.fit === 'width'
@@ -692,7 +1042,7 @@ export function DashboardCanvas(props: CanvasProps) {
     const current = selectionRef.current
     onSelectRef.current(additive ? current.includes(id) ? current.filter(item => item !== id) : [...current, id] : [id])
   }, [])
-  const frame = useMemo<Frame>(() => ({ scale, phone, page, widgets, selection, scope, select }), [scale, phone, page, widgets, selection, scope, select])
+  const frame = useMemo<Frame>(() => ({ scale, phone, reflow, page, widgets, selection, scope, select }), [scale, phone, reflow, page, widgets, selection, scope, select])
 
   const liveElements = useMemo(() => live ? withGeometry(elements, live) : elements, [elements, live])
   const boxes = useMemo(() => absoluteBoxes(liveElements), [liveElements])
@@ -749,10 +1099,15 @@ export function DashboardCanvas(props: CanvasProps) {
     if (!moving.length) return
     const origins = new Map(moving.map(item => [item, geometryOf(item)!]))
     const before = bounds([...origins.values()])
+    // Shapes pinned to a moving card travel with it, by the same distance.
+    const followers = new Map((mode === 'move' && parent === null ? pinnedTo(current, new Set(moving)) : [])
+      .flatMap(item => { const geometry = geometryOf(item); return geometry ? [[item, geometry] as [string, Geometry]] : [] }))
+    // Shapes, icons and lines are free of the grid: they snap only to items, with guides.
+    const loose = moving.every(item => { const hit = found.get(item)?.element; return Boolean(hit && layered(hit)) })
     const start = { x: event.clientX, y: event.clientY }
     const gridNow = frameGrid(current)
     const { width: across, height: down } = pageSize(current)
-    const others = [...otherBoxes(current, new Set(moving)), ...spacersNow.filter(item => !origins.has(item.element_id)).map(item => item.geometry)]
+    const others = [...otherBoxes(current, new Set([...moving, ...followers.keys()])), ...spacersNow.filter(item => !origins.has(item.element_id)).map(item => item.geometry)]
     const nested = parent !== null
     // A move on the page translates the moving nodes each frame: no item re-renders, so
     // a drag costs the same with 6 items or 60. Lines and guides still render.
@@ -762,14 +1117,14 @@ export function DashboardCanvas(props: CanvasProps) {
     let moved = false
     let last: PointerEvent | null = null
     let frameId = 0
-    let result: { geometry: Map<string, Geometry>; guides: Guide[] } | null = null
+    let result: { geometry: Map<string, Geometry>; guides: Guide[]; box: Box } | null = null
     const compute = (next: PointerEvent) => {
       const k = scaleRef.current || 1
       const dx = (next.clientX - start.x) / k
       const dy = (next.clientY - start.y) / k
       const free = next.altKey || next.metaKey
       const context = { grid: gridNow, width: across, height: down, others, threshold: SNAP_DISTANCE,
-        snapGrid: !free && !nested && (current.canvas?.grid?.snap ?? true),
+        snapGrid: !free && !nested && !loose && (current.canvas?.grid?.snap ?? true),
         snapElements: !free && !nested && (current.canvas?.grid?.snap_to_elements ?? true) }
       const candidate = mode === 'move' ? { ...before, x: before.x + dx, y: before.y + dy } : resizeBox(before, mode, dx, dy)
       const snapped = context.snapGrid || context.snapElements ? smartSnap(candidate, context, mode === 'move' ? 'move' : { edges: mode }) : { box: candidate, guides: [] }
@@ -780,7 +1135,10 @@ export function DashboardCanvas(props: CanvasProps) {
           ? toGeometry({ x: origin.x + box.x - before.x, y: origin.y + box.y - before.y, w: origin.w, h: origin.h }, origin.rotation ?? 0)
           : toGeometry(box, origin.rotation ?? 0))
       }
-      return { geometry, guides: snapped.guides }
+      for (const [item, origin] of followers) {
+        geometry.set(item, toGeometry(clampBox({ x: origin.x + box.x - before.x, y: origin.y + box.y - before.y, w: origin.w, h: origin.h }, current), origin.rotation ?? 0))
+      }
+      return { geometry, guides: snapped.guides, box }
     }
     const draw = () => {
       frameId = 0
@@ -788,7 +1146,7 @@ export function DashboardCanvas(props: CanvasProps) {
       result = compute(last)
       const shown = result
       if (translate) {
-        nodes ??= moving.flatMap(item => {
+        nodes ??= [...moving, ...followers.keys()].flatMap(item => {
           const node = host.current?.querySelector<HTMLElement>(`[data-element-id="${CSS.escape(item)}"]`)
           return node && node.dataset.kind !== 'connector' ? [[node, origins.get(item)!] as [HTMLElement, Geometry]] : []
         })
@@ -804,7 +1162,7 @@ export function DashboardCanvas(props: CanvasProps) {
       // One render per animation frame, committed in that frame: guides and lines,
       // the page height in 120-pixel steps, and the changed items unless they were translated.
       flushSync(() => {
-        drag.set({ guides: shown.guides, boxes: boxesNow })
+        drag.set({ guides: shown.guides, boxes: boxesNow, ...(mode === 'move' && !nested ? { at: shown.box, loose } : {}) })
         setReach(current => Math.max(current, Math.ceil(lowest / 120) * 120))
         if (!translate) setLive(shown.geometry)
       })
@@ -857,6 +1215,35 @@ export function DashboardCanvas(props: CanvasProps) {
     const rect = host.current?.getBoundingClientRect()
     if (!rect?.width) return null
     return { x: (event.clientX - rect.left) / scale, y: (event.clientY - rect.top) / scale }
+  }
+
+  // With a shape picked, a press anywhere on the page draws it, over the items too.
+  const startDraw = (event: React.PointerEvent) => {
+    if (!drawTool || event.button !== 0) return
+    const origin = pointAt(event)
+    if (!origin) return
+    event.preventDefault()
+    event.stopPropagation()
+    let rect: Box | null = null
+    const move = (next: PointerEvent) => {
+      const point = pointAt(next)
+      if (!point) return
+      let w = Math.abs(point.x - origin.x)
+      let h = Math.abs(point.y - origin.y)
+      if (next.shiftKey) { if (w / drawTool.aspect > h) h = w / drawTool.aspect; else w = h * drawTool.aspect }
+      rect = { x: Math.round(point.x < origin.x ? origin.x - w : origin.x), y: Math.round(point.y < origin.y ? origin.y - h : origin.y), w: Math.round(w), h: Math.round(h) }
+      setDrawn(rect.w * scaleRef.current < DRAG_START && rect.h * scaleRef.current < DRAG_START ? null : rect)
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      setDrawn(null)
+      suppressClick.current = true
+      const big = rect && (rect.w * scaleRef.current >= DRAG_START || rect.h * scaleRef.current >= DRAG_START)
+      drawTool.onDraw(big && rect ? { ...rect, w: Math.max(8, rect.w), h: Math.max(8, rect.h) } : null, { x: Math.round(origin.x), y: Math.round(origin.y) })
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
   }
 
   // A drag on empty page draws a marquee that selects what it touches.
@@ -928,8 +1315,32 @@ export function DashboardCanvas(props: CanvasProps) {
   const dropBox = drop ? cellRect(drop, cells.grid, cells.width) : null
   const columns = props.editing && !phone && (page.canvas?.grid?.show ?? true) ? columnEdges(grid, width) : null
 
-  return <DragContext.Provider value={drag}><FrameContext.Provider value={frame}>
-    <div ref={scroller} data-canvas-scroll='' className={cn('min-h-0 flex-1 bg-muted p-4', scrolls || phone ? 'overflow-y-auto' : 'overflow-auto')}
+  // Right-click on an item selects it (unless it is already selected) and opens the item menu.
+  const openMenu = (event: React.MouseEvent) => {
+    if (!props.editing || phone || !props.onContextMenu) return
+    const node = (event.target as HTMLElement).closest<HTMLElement>('[data-element-id]')
+    if (node && !host.current?.contains(node)) return
+    event.preventDefault()
+    const id = node?.dataset.elementId ?? null
+    if (id && !selectionRef.current.includes(id)) onSelectRef.current([id])
+    // Empty page: the page menu, for nothing selected.
+    if (!id && selectionRef.current.length) onSelectRef.current([])
+    props.onContextMenu(id, { x: event.clientX, y: event.clientY })
+  }
+  // The menu key or Shift+F10 opens the same menu for the focused item, at its corner.
+  const menuKey = (event: React.KeyboardEvent) => {
+    if (!props.editing || phone || !props.onContextMenu) return
+    if (!(event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) return
+    const node = (event.target as HTMLElement).closest<HTMLElement>('[data-element-id]')
+    const id = node?.dataset.elementId ?? null
+    event.preventDefault()
+    if (id && !selectionRef.current.includes(id)) onSelectRef.current([id])
+    const rect = (node ?? event.currentTarget).getBoundingClientRect()
+    props.onContextMenu(id, { x: rect.left + 8, y: rect.top + 8 })
+  }
+
+  return <DragContext.Provider value={drag}><ShapeLiveContext.Provider value={shapeLive}><FrameContext.Provider value={frame}>
+    <div ref={scroller} data-canvas-scroll='' className={cn('min-h-0 flex-1 bg-muted p-4', (scrolls || phone) && !props.zoom ? 'overflow-y-auto' : 'overflow-auto')}
       onClick={() => {
         if (suppressClick.current) { suppressClick.current = false; return }
         if (props.editing) { props.onSelect([]); setScope(null) }
@@ -942,14 +1353,17 @@ export function DashboardCanvas(props: CanvasProps) {
         <p className='max-w-sm type-body text-muted-foreground'>{props.editing ? 'Add a chart, KPI or text from the toolbar, or ask Astro to build one for you.' : 'Nothing has been added to this page yet.'}</p>
       </div>}
       {phone
-        ? <div ref={host} role='group' aria-label={`${page.title} canvas`} data-mode={props.editing ? 'edit' : 'view'} data-layout='phone'
-          className='nova-dataviz-canvas light flex flex-col gap-3 bg-background p-1.5 text-foreground'>
+        ? <div ref={host} role='group' aria-label={`${page.title} canvas`} data-mode={props.editing ? 'edit' : 'view'} data-layout={reflow ? 'columns' : 'phone'}
+          className={cn('nova-dataviz-canvas light gap-2 bg-background p-1.5 text-foreground', reflow ? 'grid grid-cols-4 content-start' : 'flex flex-col')}>
           {mobileOrder(page).map(element => <ElementView key={element.element_id} element={element} origin={ORIGIN}
             props={props} gesture={gesture} parent={null} z={1} live={null} boxes={element.kind === 'group' ? boxes : null} />)}
         </div>
         : <div data-canvas-frame='' className={cn('light relative isolate mx-auto shrink-0 bg-background text-foreground', !scrolls && 'rounded-sm ring-1 ring-surface-border')}
           style={{ width: width * scale, height: logicalHeight * scale, background: fillCss(page.canvas?.background) }}
           onPointerDown={props.editing ? startMarquee : undefined}
+          onPointerDownCapture={drawTool ? startDraw : undefined}
+          onContextMenu={props.editing && props.onContextMenu ? openMenu : undefined}
+          onKeyDown={props.editing && props.onContextMenu ? menuKey : undefined}
           onDragOver={dropping ? onDragOver : undefined} onDrop={dropping ? onDrop : undefined}
           onDragLeave={dropping ? event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDrop(null) } : undefined}
           onPointerMove={props.onPointer ? event => {
@@ -966,9 +1380,10 @@ export function DashboardCanvas(props: CanvasProps) {
             className='nova-dataviz-canvas absolute inset-0 isolate'>
             <ElementsLayer elements={elements} origin={ORIGIN} boxes={boxes} props={props} gesture={gesture} parent={null} live={live} />
             {spacers.map((item, index) => <ElementView key={item.element_id} element={item} origin={ORIGIN} override={live?.get(item.element_id)}
-              props={props} gesture={gesture} parent={null} z={elements.length + index + 1} live={null} boxes={null} />)}
+              props={props} gesture={gesture} parent={null} z={BAND_Z.visuals + elements.length + index + 1} live={null} boxes={null} />)}
           </div>
-          <Overlay marquee={marquee} selection={props.editing ? props.selection : []} boxes={allBoxes} scale={scale} />
+          <Overlay marquee={marquee} selection={props.editing ? props.selection : []} boxes={allBoxes} scale={scale} nameOf={overlayName} />
+          {drawTool && <DrawPreview kind={drawTool.kind} box={drawn} scale={scale} />}
           {dropBox && <div aria-hidden data-testid='drop-preview' className='nova-dataviz-drop'
             style={{ left: dropBox.x * scale, top: dropBox.y * scale, width: dropBox.w * scale, height: dropBox.h * scale }} />}
           {props.collaborators?.length ? <PresenceCursors others={props.collaborators} pageId={page.page_id} scale={scale} /> : null}
@@ -976,5 +1391,5 @@ export function DashboardCanvas(props: CanvasProps) {
             ? <NevaPointer activity={props.neva.activity} short={props.neva.short} host={host} /> : null}
         </div>}
     </div>
-  </FrameContext.Provider></DragContext.Provider>
+  </FrameContext.Provider></ShapeLiveContext.Provider></DragContext.Provider>
 }

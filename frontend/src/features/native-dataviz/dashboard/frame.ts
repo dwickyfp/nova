@@ -105,6 +105,16 @@ export function mobileHeight(element: { geometry: Geometry }): number {
   return Math.round(Math.min(640, Math.max(120, element.geometry.h)))
 }
 
+/**
+ * Columns an element takes when a Medium screen reads the page in four
+ * columns: a quarter-page item (a KPI) takes one, anything up to three
+ * quarters takes half the row, wider items the whole row.
+ */
+export function reflowSpan(element: { geometry: Geometry }, pageWidth: number): 1 | 2 | 4 {
+  const share = pageWidth > 0 ? element.geometry.w / pageWidth : 1
+  return share <= 0.3 ? 1 : share <= 0.75 ? 2 : 4
+}
+
 /** Every element's box in page pixels, group children included (they are stored relative to the group). */
 export function absoluteBoxes(elements: readonly Element[], origin = { x: 0, y: 0 }, into = new Map<string, Box>()): Map<string, Box> {
   for (const element of elements) {

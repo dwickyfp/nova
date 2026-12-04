@@ -176,7 +176,7 @@ export function MonitoringAuditTrail() {
   // label counts matches on this page instead of the server total.
   const resultLabel = searchQuery.trim()
     ? `${filteredItems.length} of ${queryItems.length} on this page`
-    : `${total} ${total === 1 ? 'event' : 'events'}`
+    : `${total.toLocaleString('en-US')} ${total === 1 ? 'event' : 'events'}`
 
   const userOptions = useMemo(() => {
     return [
@@ -384,7 +384,7 @@ export function MonitoringAuditTrail() {
                       <button
                         type='button'
                         aria-label={`Open ${item.event_type} event ${item.log_id}`}
-                        className='block max-w-full truncate text-start type-mono outline-none focus-visible:ring-2 focus-visible:ring-ring'
+                        className='block max-w-full truncate text-start type-mono text-ink-secondary outline-none focus-visible:ring-2 focus-visible:ring-ring'
                         title={item.sql_text || undefined}
                         onClick={(event) => {
                           event.stopPropagation()

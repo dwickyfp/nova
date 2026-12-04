@@ -11,6 +11,8 @@ import {
   type StoryDetail,
 } from "./newspaper-api";
 import { NewspaperPage } from "./newspaper-page";
+import { NewsTopControls } from "./news-top-controls";
+import { intelligenceApi } from "@/features/intelligence/lifecycle-api";
 import "@/styles/index.css";
 
 const series = Array.from({ length: 29 }, (_, index) => ({
@@ -100,7 +102,7 @@ function mount(props: Partial<Parameters<typeof NewspaperPage>[0]> = {}) {
   return render(
     <QueryClientProvider client={client}>
       <div className="flex h-dvh min-w-0 flex-col">
-        <NewspaperPage onOpen={vi.fn()} onAlerts={vi.fn()} onInvestigate={vi.fn()} {...props} />
+        <NewspaperPage onOpen={vi.fn()} onInvestigate={vi.fn()} {...props} />
       </div>
     </QueryClientProvider>,
   );
@@ -427,14 +429,29 @@ it("moves between edition days from the masthead", async () => {
   expect(onEdition).toHaveBeenLastCalledWith();
 });
 
-it("opens the monitor alerts desk", async () => {
+// SPEC News "Top bar actions": Monitor alerts sits in LakeStudio's top bar
+// (N1, N5), not inside the paper, so the page itself takes no alerts handler.
+it("opens the monitor alerts desk from the top bar with its open count", async () => {
   vi.spyOn(newspaperApi, "read").mockResolvedValue(paper);
+  vi.spyOn(intelligenceApi, "page").mockResolvedValue({
+    items: [
+      { id: "n1", status: "open" },
+      { id: "n2", status: "acknowledged" },
+      { id: "n3", status: "resolved" },
+    ],
+  } as unknown as Awaited<ReturnType<typeof intelligenceApi.page>>);
   const onAlerts = vi.fn();
-  const screen = await mount({ onAlerts });
-
-  await screen.getByRole("button", { name: "Monitor alerts" }).click();
-
-  expect(onAlerts).toHaveBeenCalled();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const screen = await render(
+    <QueryClientProvider client={client}>
+      <NewsTopControls onEdition={vi.fn()} onAlerts={onAlerts} alerts={false} />
+    </QueryClientProvider>,
+  );
+  const button = screen.getByRole("button", { name: /^Monitor alerts/ });
+  await expect.element(button).toHaveAttribute("aria-pressed", "false");
+  await expect.element(button).toHaveTextContent("2");
+  await button.click();
+  expect(onAlerts).toHaveBeenCalledOnce();
 });
 
 const detail: StoryDetail = {

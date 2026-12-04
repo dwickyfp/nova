@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { notebookApi } from "./api";
 
-/** CPU and memory of a ready runtime, read every 10 s for the status bar. */
+/** CPU percent and memory in MiB, used and the runtime's limit. */
+export type RuntimeMetrics = { cpu: number; used: number; total: number };
+
+/** CPU and memory of a ready runtime, read every 10 s for the status bar and the runtime popover. */
 export function useRuntimeMetrics(notebookId: string, active: boolean) {
-  const [metrics, setMetrics] = useState<{ cpu: number; used: number; total: number } | null>(null);
+  const [metrics, setMetrics] = useState<RuntimeMetrics | null>(null);
   useEffect(() => {
     if (!active) {
       setMetrics(null);

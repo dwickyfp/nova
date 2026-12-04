@@ -205,11 +205,13 @@ describe('native dashboard editor', () => {
     expect(operations).toHaveLength(0)
   })
 
-  it('returns focus to the button that opened the filters drawer', async () => {
+  it('docks the Filters pane and returns focus to the button that opened the filters drawer', async () => {
     const screen = await mount()
     await expect.element(screen.getByTestId('kpi-value')).toBeVisible()
     await screen.getByRole('button', { name: 'Edit' }).click()
-    const opener = screen.getByRole('button', { name: 'Filters', exact: true })
+    await screen.getByRole('button', { name: 'Filter', exact: true }).click()
+    await expect.element(screen.getByRole('complementary', { name: 'Filters', exact: true })).toBeVisible()
+    const opener = screen.getByRole('button', { name: 'Edit filters', exact: true })
     await opener.click()
     await expect.element(page.getByRole('dialog', { name: 'Filters', exact: true })).toBeVisible()
     await userEvent.keyboard('{Escape}')
@@ -295,7 +297,8 @@ describe('native dashboard editor', () => {
     })
     const screen = await mount()
     await expect.element(screen.getByTestId('kpi-value')).toBeVisible()
-    await screen.getByRole('button', { name: 'Download Units sold' }).click()
+    await screen.getByRole('button', { name: 'Units sold actions' }).click()
+    await page.getByRole('menuitem', { name: 'Download Units sold' }).click()
     // A KPI is text, so it has no image to download.
     await expect.element(page.getByRole('menuitem', { name: 'Data (CSV)' })).toBeVisible()
     expect(document.querySelector('[role="menuitem"][aria-label="Image (PNG)"]')).toBeNull()
@@ -352,7 +355,8 @@ describe('native dashboard editor', () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
       if (this.download) downloads.push(this.download)
     })
-    await screen.getByRole('button', { name: 'Download Units sold' }).click()
+    await screen.getByRole('button', { name: 'Units sold actions' }).click()
+    await page.getByRole('menuitem', { name: 'Download Units sold' }).click()
     await page.getByRole('menuitem', { name: 'Data (CSV)' }).click()
     await expect.poll(() => exports.length).toBe(1)
     await new Promise(resolve => setTimeout(resolve, 100))
@@ -384,10 +388,12 @@ describe('canvas authoring in the editor', () => {
     await userEvent.keyboard('{Enter}')
     await expect.element(page.getByRole('toolbar', { name: 'Add to dashboard' })).toBeVisible()
 
-    // Insert a rectangle from the Shape menu: Enter opens it on the first item.
-    await tabTo('Shape')
+    // Insert a rectangle from the shapes picker: Enter opens it with the search focused.
+    await tabTo('Shapes and icons')
     await userEvent.keyboard('{Enter}')
-    await expect.element(page.getByRole('menuitem', { name: 'Rectangle' })).toHaveFocus()
+    await expect.element(page.getByRole('textbox', { name: 'Search shapes, icons and images' })).toHaveFocus()
+    await userEvent.keyboard('Rectangle')
+    await tabTo('Rectangle')
     await userEvent.keyboard('{Enter}')
     await expect.poll(() => operations.length).toBe(1)
     const added = (lastOp().changes[0] as { op: string; elements: { element_id: string; kind: string }[] })
@@ -396,17 +402,17 @@ describe('canvas authoring in the editor', () => {
     await expect.poll(announced).toMatch(/^Added a rectangle at x \d+, y \d+$/)
 
     // The new shape is selected: Alt+Right moves it one column.
-    await expect.element(page.getByRole('menu')).not.toBeInTheDocument()
+    await expect.element(page.getByRole('textbox', { name: 'Search shapes, icons and images' })).not.toBeInTheDocument()
     await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}')
     await expect.poll(() => operations.length).toBe(2)
     expect(lastOp().changes[0]).toMatchObject({ op: 'elements.arrange', placements: [{ element_id: rect }] })
 
-    // Format it: open the panel, then the Fill list, and arrow down to Brand.
+    // Format it: the new shape opens the Shape pane. Past the Card swatch is the Fill colour list; arrow down to Brand.
     // (Not typeahead: its buffer resets after a second, so a slow run picks another colour.)
-    await tabTo('Format and layers')
-    await userEvent.keyboard('{Enter}')
-    await expect.element(page.getByRole('complementary', { name: 'Format and layers' })).toBeVisible()
+    await expect.element(page.getByRole('complementary', { name: 'Shape' })).toBeVisible()
     await tabTo('Card')
+    await userEvent.keyboard('{Tab}')
+    expect(document.activeElement?.id).toBe('shape-fill')
     await userEvent.keyboard('{Enter}')
     await expect.element(page.getByRole('option', { name: 'Brand' })).toBeVisible()
     for (let step = 0; step < 20 && document.activeElement?.textContent !== 'Brand'; step++) await userEvent.keyboard('{ArrowDown}')
@@ -417,19 +423,19 @@ describe('canvas authoring in the editor', () => {
     // Only what changed is sent; the box and flags are not cleared.
     expect(Object.keys((lastOp().changes[0] as { updates: { set: object }[] }).updates[0].set)).toEqual(['style'])
 
-    // Layers: arrow to the tab, then add the text to the selection with Shift+Enter.
-    await tabTo('Format')
-    await userEvent.keyboard('{ArrowRight}')
-    await expect.element(page.getByRole('tab', { name: 'Layers' })).toHaveAttribute('aria-selected', 'true')
+    // Layers: open the pane, then add the text to the selection with Shift+Enter on its row.
+    await tabTo('Layers', { back: true })
+    await userEvent.keyboard('{Enter}')
+    await expect.element(page.getByRole('complementary', { name: 'Layers' })).toBeVisible()
     await tabTo(/^Text /)
     await userEvent.keyboard('{Shift>}{Enter}{/Shift}')
     await expect.poll(() => document.querySelectorAll('[data-selected]').length).toBe(2)
 
-    // Connect the two from the Arrange menu, typing to reach the item.
-    await tabTo('Arrange', { back: true })
-    await userEvent.keyboard('{Enter}')
+    // Connect the two from the item menu: Shift+F10 on the rectangle, typing to reach the item.
+    await tabTo(/^Shape Rectangle 1, /)
+    await userEvent.keyboard('{Shift>}{F10}{/Shift}')
     await expect.element(page.getByRole('menu')).toBeVisible()
-    // Tabbing back past the canvas items kept both selected.
+    // Tabbing onto a canvas item kept both selected.
     expect(document.querySelectorAll('[data-selected]').length).toBe(2)
     await userEvent.keyboard('Connect')
     await expect.element(page.getByRole('menuitem', { name: 'Connect with a line' })).toHaveFocus()
@@ -438,19 +444,24 @@ describe('canvas authoring in the editor', () => {
     expect(lastOp().changes[0]).toMatchObject({ op: 'elements.add', elements: [{ kind: 'connector',
       start: { kind: 'element', element_id: rect }, end: { kind: 'element', element_id: TEXT_WIDGET } }] })
 
-    // Send the rectangle back with Alt+Down on its name in Layers, then undo that.
+    // Alt+Down on the rectangle's row in Layers: it is last in Shapes · in front, so it goes behind the visuals. Then undo that.
     await expect.element(page.getByRole('menu')).not.toBeInTheDocument()
-    await tabTo('Shape Rectangle 1')
+    await tabTo('Shape Rectangle 1', { back: true })
     await userEvent.keyboard('{Alt>}{ArrowDown}{/Alt}')
     await expect.poll(() => operations.length).toBe(5)
-    expect(lastOp().changes[0]).toMatchObject({ op: 'elements.reorder' })
-    await expect.poll(announced).toMatch(/^Rectangle 1 is now 3 of 4 from the front$/)
+    const line = (operations[3] as { changes: { elements: { element_id: string }[] }[] }).changes[0].elements[0].element_id
+    expect(lastOp().changes).toMatchObject([
+      { op: 'elements.update', updates: [{ element_id: rect, set: { layer: 'behind' } }] },
+      { op: 'elements.reorder', element_ids: [rect, KPI_WIDGET, TEXT_WIDGET, line] },
+    ])
+    await expect.poll(announced).toBe('Rectangle 1 is now 1 in Behind visuals')
     await userEvent.keyboard('{Control>}z{/Control}')
     await expect.poll(() => operations.length).toBe(6)
-    // Back to the order before the move: back to front, the KPI, the text, the rectangle, the new line.
-    const line = (operations[3] as { changes: { elements: { element_id: string }[] }[] }).changes[0].elements[0].element_id
-    expect(lastOp().changes[0]).toMatchObject({ op: 'elements.reorder', element_ids: [KPI_WIDGET, TEXT_WIDGET, rect, line] })
-    expect((operations[4] as { changes: { element_ids: string[] }[] }).changes[0].element_ids).toEqual([KPI_WIDGET, rect, TEXT_WIDGET, line])
+    // Back to the order and layer before the move: back to front, the KPI, the text, the rectangle, the new line.
+    expect(lastOp().changes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ op: 'elements.reorder', element_ids: [KPI_WIDGET, TEXT_WIDGET, rect, line] }),
+      expect.objectContaining({ op: 'elements.update', updates: [expect.objectContaining({ element_id: rect, set: expect.objectContaining({ layer: 'front' }) })] }),
+    ]))
   })
 
   const announced = () => document.querySelector('p[role="status"].sr-only')?.textContent
@@ -485,27 +496,28 @@ describe('canvas authoring in the editor', () => {
     expect(operations[2].changes).toEqual(operations[0].changes)
   })
 
-  it('aligns, locks and restacks the selection from the Arrange menu', async () => {
-    const screen = await editing()
+  it('aligns, locks and restacks the selection from the item menu', async () => {
+    await editing()
     const text = document.querySelector<HTMLElement>(`[data-element-id="${TEXT_WIDGET}"]`)!
     text.focus()
     await userEvent.keyboard('{Escape}')
     await userEvent.click(text, { position: { x: 400, y: 60 } })
     await expect.poll(() => text.hasAttribute('data-selected')).toBe(true)
 
-    await screen.getByRole('button', { name: 'Arrange' }).click()
+    await userEvent.click(text, { button: 'right', position: { x: 400, y: 60 } })
+    await page.getByRole('menuitem', { name: 'Align and space' }).click()
     await page.getByRole('menuitem', { name: 'Align right' }).click()
     await expect.poll(() => operations.length).toBe(1)
     // One item aligns with the page: its right edge on the page's right edge.
     expect(operations[0]).toMatchObject({ changes: [{ op: 'elements.arrange', placements: [{ element_id: TEXT_WIDGET, geometry: { x: 312, y: 6, w: 888 } }] }] })
     await expect.poll(announced).toBe('Aligned to the page')
 
-    await screen.getByRole('button', { name: 'Arrange' }).click()
+    await userEvent.click(text, { button: 'right', position: { x: 400, y: 60 } })
     await page.getByRole('menuitem', { name: 'Send to back' }).click()
     await expect.poll(() => operations.length).toBe(2)
     expect(operations[1]).toMatchObject({ changes: [{ op: 'elements.reorder', element_ids: [TEXT_WIDGET, KPI_WIDGET] }] })
 
-    await screen.getByRole('button', { name: 'Arrange' }).click()
+    await userEvent.click(text, { button: 'right', position: { x: 400, y: 60 } })
     await page.getByRole('menuitem', { name: 'Lock' }).click()
     await expect.poll(() => operations.length).toBe(3)
     expect(operations[2]).toMatchObject({ changes: [{ op: 'elements.update', updates: [{ element_id: TEXT_WIDGET, set: { locked: true } }] }] })
@@ -514,7 +526,7 @@ describe('canvas authoring in the editor', () => {
     await userEvent.keyboard('{Alt>}{ArrowLeft}{/Alt}')
     await expect.poll(announced).toBe('This item is locked')
     expect(operations).toHaveLength(3)
-    await screen.getByRole('button', { name: 'Arrange' }).click()
+    await userEvent.click(text, { button: 'right', position: { x: 400, y: 60 } })
     await expect.element(page.getByRole('menuitem', { name: 'Unlock' })).toBeVisible()
     await userEvent.keyboard('{Escape}')
   })
@@ -522,19 +534,27 @@ describe('canvas authoring in the editor', () => {
   it('hides the grid and turns snapping off for the page, and checks page settings before saving', async () => {
     const screen = await editing()
     await expect.poll(() => document.querySelector('[data-testid="canvas-grid"]')).not.toBeNull()
-    const show = screen.getByRole('button', { name: 'Show grid' })
-    await expect.element(show).toHaveAttribute('aria-pressed', 'true')
+    // Right-click on empty page: the page menu.
+    const frame = document.querySelector<HTMLElement>('[data-canvas-frame]')!
+    await userEvent.click(frame, { button: 'right', position: { x: 600, y: 600 } })
+    const show = page.getByRole('menuitemcheckbox', { name: 'Show grid' })
+    await expect.element(show).toHaveAttribute('aria-checked', 'true')
     await show.click()
     await expect.poll(() => operations.length).toBe(1)
     expect(operations[0]).toMatchObject({ changes: [{ op: 'page.canvas.set', page_id: PAGE, canvas: { width: 1200, grid: { show: false, snap: true, columns: 12 } } }] })
     await expect.poll(() => document.querySelector('[data-testid="canvas-grid"]')).toBeNull()
-    await expect.element(show).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(frame, { button: 'right', position: { x: 600, y: 600 } })
+    await expect.element(page.getByRole('menuitemcheckbox', { name: 'Show grid' })).toHaveAttribute('aria-checked', 'false')
+    await userEvent.keyboard('{Escape}')
 
-    await screen.getByRole('button', { name: 'Snap to grid' }).click()
+    const snap = screen.getByRole('switch', { name: 'Snap' })
+    await expect.element(snap).toBeChecked()
+    await snap.click()
     await expect.poll(() => operations.length).toBe(2)
     expect(operations[1]).toMatchObject({ changes: [{ op: 'page.canvas.set', canvas: { grid: { show: false, snap: false } } }] })
 
-    await screen.getByRole('button', { name: 'Page and grid settings' }).click()
+    // The page size beside the page tabs opens the settings.
+    await screen.getByRole('button', { name: /^Page and grid settings, page 1200 × / }).click()
     const dialog = page.getByRole('dialog', { name: 'Page and grid settings' })
     await expect.element(dialog).toBeVisible()
     const columns = dialog.getByLabelText('Columns')

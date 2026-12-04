@@ -1,4 +1,4 @@
-import { Box, ChevronRight, Cloud, Code, Copy, Eye, MessageSquare, SquareTerminal } from 'lucide-react'
+import { Box, ChevronRight, Cloud, Code, Copy, Eraser, Eye, MessageSquare, PenLine, SquareTerminal, Trash2 } from 'lucide-react'
 import {
   Collapsible,
   CollapsibleContent,
@@ -16,7 +16,7 @@ import { compactCount, EMPTY_LABEL, getNodeIcon, LOADING_LABEL, qualifiedNameOf 
 import type { ExplorerNode } from './types'
 
 /** What the right-click menu of a table, view or materialized view does (04f). */
-export type ObjectAction = 'query' | 'preview' | 'ask' | 'copy-name' | 'copy-ddl'
+export type ObjectAction = 'query' | 'preview' | 'ask' | 'copy-name' | 'copy-ddl' | 'rename' | 'truncate' | 'drop'
 
 const RELATION_TYPES = new Set(['table', 'view', 'materialized_view'])
 
@@ -89,7 +89,7 @@ function rightLabel(node: ExplorerNode, catalogLabels?: Map<string, string>): st
 // gap 6, 12 px chevron, 14 px icon, Body label in text/secondary, Caption count
 // on the right. The selected row is bg/selected with a Body/Medium label.
 const rowClass =
-  'flex h-6 w-full min-w-0 items-center gap-1.5 rounded-sm pr-2 text-left type-body text-ink-secondary transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  'flex h-6 w-full min-w-0 items-center gap-1.5 rounded-sm pr-2 text-left type-body text-ink-secondary transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:h-11 max-sm:text-sm pointer-coarse:h-11'
 
 export function TreeNodeRow({
   node,
@@ -241,7 +241,7 @@ export function TreeNodeRow({
           <ContextMenuContent className='w-[230px]'>
             <ContextMenuItem onSelect={() => onObjectAction(node, 'query')}>
               <SquareTerminal />
-              New query on {node.label}
+              New query
             </ContextMenuItem>
             <ContextMenuItem onSelect={() => onObjectAction(node, 'preview')}>
               <Eye />
@@ -261,6 +261,23 @@ export function TreeNodeRow({
                 <Code />
                 Copy CREATE statement
               </ContextMenuItem>
+            ) : null}
+            {node.type === 'table' && (node.catalog ?? 'default_catalog') === 'default_catalog' ? (
+              <>
+                <ContextMenuSeparator />
+                <ContextMenuItem onSelect={() => onObjectAction(node, 'rename')}>
+                  <PenLine />
+                  Rename…
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => onObjectAction(node, 'truncate')}>
+                  <Eraser />
+                  Truncate…
+                </ContextMenuItem>
+                <ContextMenuItem variant='destructive' onSelect={() => onObjectAction(node, 'drop')}>
+                  <Trash2 />
+                  Drop table…
+                </ContextMenuItem>
+              </>
             ) : null}
           </ContextMenuContent>
         </ContextMenu>

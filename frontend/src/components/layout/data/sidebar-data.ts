@@ -141,8 +141,15 @@ const offNavLinks: { sectionKey: string; link: NavLink }[] = [
   { sectionKey: 'develop', link: { title: 'Functions', url: '/functions', icon: FileCode } },
 ]
 
+/**
+ * Pages that belong to no section, such as Profile from the account menu. They
+ * sit under a nav URL (`/settings`) but must not mark that item as current.
+ */
+const unlistedPaths = ['/settings/profile']
+
 export function activeNavLink(href: string): { link: NavLink; section: NavSection | null } | null {
   const path = pathOf(href)
+  if (unlistedPaths.some((url) => path === url || path.startsWith(`${url}/`))) return null
   let best: { link: NavLink; section: NavSection | null } | null = null
   const consider = (link: NavLink, section: NavSection | null) => {
     const url = String(link.url)

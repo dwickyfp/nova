@@ -5,19 +5,26 @@ description: Use the Home page, the sidebar, and your account menu to reach ever
 
 ## The Home page
 
-**Home** is the first page after you sign in. It greets you and shows your
-own query activity, counted from the queries you ran:
+**Home** is the first page after you sign in. It greets you and shows what
+changed in your own work. Only you see your Home layout and your pins.
 
 | Part | What it does |
 | --- | --- |
-| Figures | **Queries today** against the same time yesterday, **Failed queries** since midnight, **Average run time** today, and **Queries this week** against the week before. Each figure's **...** menu has **View queries** and **Compare with** (**Yesterday** or **Same day last week**). |
+| Figures | **Queries today** (the queries you ran), **Rows returned** (rows your queries returned or wrote), **Failed tasks** (failed runs of task graphs your role can see) and **AI tokens** (tokens Astro and your agents used for you), each against an earlier period. Each figure's **...** menu has **View queries**, a link to the matching monitoring page, **Compare with** (**Yesterday** or **Same day last week**) and **Hide from Home**. |
 | **Query volume** | Your queries per hour today, drawn against the same day last week. |
-| **Quick actions** | **New SQL query**, **Upload files to stage**, **Browse databases**, and **Manage users**. |
-| **Recent work** | Your saved files and notebooks, newest first. **Queries** lists your recent query runs, with failed runs marked; **Notebooks** shows only notebooks. Type in **Search work and docs** to filter the list and find matching documentation pages. Click a row to open it. |
-| **Start with a template** | Ready-made examples with sample data. Click one to open it in a worksheet, then edit and run it. |
+| **Pinned** | Files, dashboards, agents and semantic views you pinned. Click **+** to search for one and pin it; click a pinned item again in that list to unpin it. You can pin up to 12 items. An item you can no longer open drops off the list. |
+| **Recent work** | Your saved files, notebooks and dashboards, newest first. **Queries** lists your recent query runs with the role each ran as, with failed runs marked; **Notebooks** and **Dashboards** show only those. Click a row to open it. |
+| **Activity** | Recent role grants, model training and task runs. Security and user administrators see everyone's; other roles see their own. |
+| **Start with a template** | Hidden at first. Ready-made examples with sample data; click one to open it in a worksheet. |
 
-**New query** at the top of the page opens a menu: **SQL file**, **Dashboard**, **Task**
-and **Upload to a stage**. **Dashboard** opens the dashboards in Studio.
+**Customize** opens **Customize Home**: switch each part on or off, drag a part
+(or use the arrow keys on its handle) to reorder it, and pick the **Metric
+period** (**Today**, **7 days** or **30 days**). **Reset to default** restores
+the first layout; **Save** keeps your changes.
+
+**New query** at the top of the page opens a menu: **SQL file**, **Notebook**,
+**Dashboard**, **Task**, **Upload to a stage** and **Ask Astro**. **Dashboard**
+opens the dashboards in Studio.
 
 ## The sidebar
 

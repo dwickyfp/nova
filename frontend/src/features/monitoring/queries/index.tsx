@@ -1,10 +1,13 @@
 import { lazy, Suspense } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import {
   LakePage,
   PAGE_TABS_LIST,
   SkeletonRows,
+  TabCount,
 } from '../components/lake-kit'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { api } from '@/lib/api-client'
 
 const MonitoringActiveQueries = lazy(() =>
   import('../active-queries').then((m) => ({ default: m.MonitoringActiveQueries })),
@@ -40,6 +43,13 @@ export function MonitoringQueries({
   tab: QueryTab
   onTabChange: (tab: QueryTab) => void
 }) {
+  // Shares the Running now view's cache, so the count fetches only while that tab is open.
+  const running = useQuery({
+    queryKey: ['monitoring', 'active-queries'],
+    queryFn: () => api.get<unknown[]>('/monitoring/queries/active'),
+    enabled: tab === 'running',
+  })
+  const runningCount = Array.isArray(running.data) ? running.data.length : null
   return (
     <Tabs
       value={tab}
@@ -54,6 +64,9 @@ export function MonitoringQueries({
             {TABS.map((item) => (
               <TabsTrigger key={item.value} value={item.value}>
                 {item.label}
+                {item.value === 'running' && runningCount !== null ? (
+                  <TabCount>{runningCount}</TabCount>
+                ) : null}
               </TabsTrigger>
             ))}
           </TabsList>

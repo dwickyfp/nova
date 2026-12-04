@@ -43,7 +43,7 @@ describe('native document transport', () => {
   it('reads an immutable revision only in the authorized draft scope', async () => {
     const snapshot = { resource_id: id(1), revision: 2, metadata_revision: 6,
       grants_revision: 1, publication_id: null, definition: { ...document,
-        schema_version: 3, description: '', datasets: [], filters: [], actions: [],
+        schema_version: 3, description: '', datasets: [], filters: [], actions: [], bookmarks: [],
         pages: document.pages.map(item => ({ ...item, elements: [], tab_order: [], legacy_spacers: [], mobile: { order: [], hidden: [] },
           canvas: { size: '16:9', width: 1280, height: 720, fit: 'page', background: null,
             grid: { columns: 12, gutter: 16, margin: 24, baseline: 8, show: true, snap: true, snap_to_elements: true } } })),

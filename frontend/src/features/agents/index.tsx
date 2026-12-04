@@ -276,7 +276,7 @@ export function AgentsPage() {
                     Sort: {SORT_LABEL[sort]}
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align='end' className='w-48'>
+                <DropdownMenuContent align='end' className='w-[200px]'>
                   <DropdownMenuLabel>Sort by</DropdownMenuLabel>
                   {(Object.keys(SORT_LABEL) as SortKey[]).map((key) => (
                     <DropdownMenuItem key={key} onSelect={() => setSort(key)}>
@@ -391,7 +391,7 @@ export function AgentsPage() {
                               <Ellipsis />
                             </Button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align='end' className='w-52'>
+                          <DropdownMenuContent align='end' className='w-[212px]'>
                             <DropdownMenuItem onSelect={() => openAgent(agent)}>
                               <Pencil />
                               Open
@@ -444,7 +444,7 @@ export function AgentsPage() {
       />
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className='sm:max-w-[520px]'>
+        <DialogContent placement='top' className='top-24 sm:max-w-[520px]'>
           <DialogHeader className='flex-row items-center gap-2.5'>
             <IconTile icon={MessageSquare} tone='lake' />
             <div className='flex flex-col gap-0.5'>

@@ -422,7 +422,7 @@ function McpServers({ open, setOpen }: { open: boolean; setOpen: (open: boolean)
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
+        <DialogContent placement='top' className='top-16 sm:max-w-[560px]'>
           <DialogHeader>
             <DialogTitle>Add MCP server</DialogTitle>
           </DialogHeader>

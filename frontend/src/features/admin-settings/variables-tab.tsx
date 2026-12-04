@@ -190,10 +190,10 @@ export function VariablesTab({ scope }: { scope: VariableScope }) {
                   <TableHead className='hidden w-[19%] sm:table-cell'>
                     {isSession ? 'Global' : 'Default'}
                   </TableHead>
-                  <TableHead className='hidden w-[130px] md:table-cell'>
+                  <TableHead className='hidden w-[120px] md:table-cell'>
                     <span className='sr-only'>State</span>
                   </TableHead>
-                  <TableHead className='w-[52px] pe-2.5'>
+                  <TableHead className='w-[56px] pe-2.5'>
                     <span className='sr-only'>Actions</span>
                   </TableHead>
                 </TableRow>
@@ -206,10 +206,10 @@ export function VariablesTab({ scope }: { scope: VariableScope }) {
                   return (
                     <TableRow key={variable.name}>
                       <TableCell className='max-w-0 ps-2.5'>
-                        <span className='block truncate type-mono'>{variable.name}</span>
+                        <span className='block truncate type-mono text-ink-secondary'>{variable.name}</span>
                       </TableCell>
                       <TableCell className='max-w-0'>
-                        <span className='block truncate type-mono' title={variable.value}>
+                        <span className='block truncate type-mono text-ink-secondary' title={variable.value}>
                           {variable.value || '—'}
                         </span>
                       </TableCell>

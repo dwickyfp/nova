@@ -22,7 +22,9 @@ charts. Like every chart, it queries with your sign-in and active role.
 ## Ask a question
 
 1. Open a dashboard. The panel header shows **Astro** and "Can read
-   and edit this dashboard".
+   and edit this dashboard". A new chat greets you, asks how it can help with
+   the dashboard by name, and lists starting points under **Ask Astro**: click
+   one to send it. **Recent chats** reopens your latest Astro conversations.
 2. If the panel is closed, click **Astro** at the top right, or **Ask
    Astro** in the dashboard header. On a phone the panel starts closed so
    the dashboard has the whole screen.

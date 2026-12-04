@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Check, ChevronDown, Filter, Link2, MousePointerClick, Plus, Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -19,7 +19,7 @@ import { useDatasetDefinition } from '../charts/chart-data'
 import { capacityDelay, capacityRetry, queuedQuery } from '../charts/query-queue'
 import { isNumeric, isTemporal } from '../charts/builder-model'
 
-import { optionContext, predicate, targetBinding, type CrossFilter, type FilterDefinition, type FilterValue } from './filter-model'
+import { defaultValue, optionContext, predicate, shownOn, targetBinding, type CrossFilter, type FilterDefinition, type FilterValue } from './filter-model'
 
 export type { CrossFilter, FilterDefinition, FilterValue }
 type Scalar = NonNullable<Cell>
@@ -75,12 +75,14 @@ function MembersControl({ filter, value, onChange, field, draft, narrowing }: Co
     </button>
   }
   return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild>
-      <Button variant='outline' size='sm' className={CHIP} aria-label={`${filter.title} filter`}>
-        <span className='truncate'><span className='text-muted-foreground'>{filter.title}</span> {describeFilterValue(value, field)}</span>
-        <ChevronDown className='text-muted-foreground' />
-      </Button>
-    </PopoverTrigger>
+    <ChipShell title={filter.title} set={Boolean(value)} onClear={() => onChange(undefined)}>
+      <PopoverTrigger asChild>
+        <button type='button' className={CHIP_TRIGGER} aria-label={`${filter.title} filter`}>
+          <span className='truncate'><span className='text-muted-foreground'>{filter.title}</span> {describeFilterValue(value, field)}</span>
+          {!value && <ChevronDown aria-hidden className='size-3 shrink-0 text-muted-foreground' />}
+        </button>
+      </PopoverTrigger>
+    </ChipShell>
     <PopoverContent align='start' className='w-72 p-0'>
       {text && <div className='flex items-center gap-2 border-b border-border px-2.5'>
         <Search className='size-[13px] text-muted-foreground' aria-hidden />
@@ -120,12 +122,14 @@ function RangeControl({ filter, value, onChange, field }: ControlProps) {
   }
   const summary = range.from || range.to ? describeFilterValue(range) : date ? 'Any time' : 'Any value'
   return <Popover>
-    <PopoverTrigger asChild>
-      <Button variant='outline' size='sm' className={CHIP} aria-label={`${filter.title} filter`}>
-        <span className='truncate'><span className='text-muted-foreground'>{filter.title}</span> {summary}</span>
-        <ChevronDown className='text-muted-foreground' aria-hidden />
-      </Button>
-    </PopoverTrigger>
+    <ChipShell title={filter.title} set={Boolean(range.from || range.to)} onClear={() => onChange(undefined)}>
+      <PopoverTrigger asChild>
+        <button type='button' className={CHIP_TRIGGER} aria-label={`${filter.title} filter`}>
+          <span className='truncate'><span className='text-muted-foreground'>{filter.title}</span> {summary}</span>
+          {!(range.from || range.to) && <ChevronDown aria-hidden className='size-3 shrink-0 text-muted-foreground' />}
+        </button>
+      </PopoverTrigger>
+    </ChipShell>
     <PopoverContent align='start' className='flex w-72 flex-col gap-2.5 p-3'>
       <div className='grid grid-cols-2 gap-2'>
         <div className='space-y-1'>
@@ -159,9 +163,11 @@ const RELATIVE_PRESETS: { label: string; value: Extract<FilterValue, { kind: 're
 function RelativeControl({ filter, value, onChange }: ControlProps) {
   const current = value?.kind === 'relative' ? RELATIVE_PRESETS.findIndex(item => JSON.stringify(item.value) === JSON.stringify(value)) : -1
   return <Select value={current >= 0 ? String(current) : 'all'} onValueChange={next => onChange(next === 'all' ? undefined : RELATIVE_PRESETS[Number(next)].value)}>
-    <SelectTrigger aria-label={`${filter.title} filter`} size='sm' className='h-[22px] w-auto gap-1 rounded-sm border-border ps-2 pe-1.5 type-caption [&_svg]:size-3'>
-      <span className='truncate'><span className='text-muted-foreground'>{filter.title}</span> <SelectValue /></span>
-    </SelectTrigger>
+    <ChipShell title={filter.title} set={Boolean(value)} onClear={() => onChange(undefined)}>
+      <SelectTrigger aria-label={`${filter.title} filter`} size='sm' className={cn(SELECT_TRIGGER, value && '[&>svg]:hidden')}>
+        <span className='truncate'><span className='text-muted-foreground'>{filter.title}</span> <SelectValue /></span>
+      </SelectTrigger>
+    </ChipShell>
     <SelectContent>
       <SelectItem value='all'>All time</SelectItem>
       {RELATIVE_PRESETS.map((item, index) => <SelectItem key={item.label} value={String(index)}>{item.label}</SelectItem>)}
@@ -181,16 +187,30 @@ function BooleanControl({ filter, value, onChange }: ControlProps) {
   const current = value?.kind === 'boolean' ? value.value === null ? 'none' : String(value.value) : 'all'
   return <Select value={current} onValueChange={next => onChange(next === 'all' ? undefined
     : { kind: 'boolean', value: next === 'none' ? null : next === 'true' })}>
-    <SelectTrigger aria-label={`${filter.title} filter`} size='sm' className='h-[22px] w-auto gap-1 rounded-sm border-border ps-2 pe-1.5 type-caption [&_svg]:size-3'>
-      <span className='truncate'><span className='text-muted-foreground'>{filter.title}</span> <SelectValue /></span>
-    </SelectTrigger>
+    <ChipShell title={filter.title} set={Boolean(value)} onClear={() => onChange(undefined)}>
+      <SelectTrigger aria-label={`${filter.title} filter`} size='sm' className={cn(SELECT_TRIGGER, value && '[&>svg]:hidden')}>
+        <span className='truncate'><span className='text-muted-foreground'>{filter.title}</span> <SelectValue /></span>
+      </SelectTrigger>
+    </ChipShell>
     <SelectContent><SelectItem value='all'>All</SelectItem><SelectItem value='true'>True</SelectItem><SelectItem value='false'>False</SelectItem><SelectItem value='none'>No value</SelectItem></SelectContent>
   </Select>
 }
 
 const NO_PARENT = 'none'
-// SPEC Filter chip / applied: 22 high, radius 6, Caption, key in muted, value in primary.
-const CHIP = 'h-[22px] max-w-72 gap-1 rounded-sm border-border bg-surface ps-2 pe-1.5 type-caption font-normal text-foreground [&_svg]:size-3'
+// SPEC Filter chip / applied: 22 high, radius 6, Caption, key in muted, value in primary, and × to clear (D2).
+const CHIP_TRIGGER = 'inline-flex h-full min-w-0 items-center gap-1 rounded-xs type-caption text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'
+const SELECT_TRIGGER = 'h-full! w-auto min-w-0 gap-1 rounded-xs border-0 bg-transparent p-0 type-caption shadow-none focus-visible:ring-2 dark:bg-transparent [&_svg]:size-3'
+
+/** The chip around a filter control: the value opens the picker, × clears it. */
+function ChipShell({ title, set, onClear, children }: { title: string; set: boolean; onClear: () => void; children: React.ReactNode }) {
+  return <span className={cn('inline-flex h-[22px] max-w-72 shrink-0 items-center gap-1 rounded-sm border border-border bg-surface ps-2', set ? 'pe-1' : 'pe-1.5')}>
+    {children}
+    {set && <button type='button' aria-label={`Clear ${title}`} onClick={onClear}
+      className='inline-flex size-4 shrink-0 items-center justify-center rounded-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring'>
+      <X aria-hidden className='size-3' />
+    </button>}
+  </span>
+}
 
 type ControlProps = {
   filter: FilterDefinition; value: FilterValue | undefined; onChange: (value: FilterValue | undefined) => void
@@ -199,7 +219,7 @@ type ControlProps = {
   narrowing?: Expression
 }
 
-function FilterControl(props: Omit<ControlProps, 'field'>) {
+export function FilterControl(props: Omit<ControlProps, 'field'>) {
   const definition = useDatasetDefinition(props.filter.field?.dataset_id, props.filter.field?.dataset_revision)
   const field = (definition.data?.fields as DatasetField[] | undefined)?.find(item => item.field_id === props.filter.field?.field_id)
   const control = { ...props, field }
@@ -212,8 +232,10 @@ function FilterControl(props: Omit<ControlProps, 'field'>) {
   }
 }
 
-export function FilterBar({ definition, values, onChange, crossFilters, onClearCross, editing, onEdit, draft, readOnly = false }: {
+export function FilterBar({ definition, values, onChange, crossFilters, onClearCross, editing, onEdit, draft, readOnly = false, canAuthor = false, selectionNoun, pageId }: {
   definition: DashboardDefinition
+  /** Show only the filters this page shows (D15 "Sync across pages"); all of them when absent. */
+  pageId?: string
   values: Record<string, FilterValue>
   onChange: (filterId: string, value: FilterValue | undefined) => void
   crossFilters: CrossFilter[]
@@ -223,9 +245,25 @@ export function FilterBar({ definition, values, onChange, crossFilters, onClearC
   draft: boolean
   /** View-only access: the published defaults are shown, never changed. */
   readOnly?: boolean
+  /** The person may edit the dashboard, so Add filter shows while viewing too (D2). */
+  canAuthor?: boolean
+  /** What a chart selection is drawn as ("bubble", "bar"), for the clear hint. */
+  selectionNoun?: string
 }) {
-  const filters = definition.filters ?? []
-  if (!filters.length && !crossFilters.length && !editing) return null
+  const filters = (definition.filters ?? []).filter(filter => !pageId || shownOn(filter, pageId))
+  // Esc clears chart selections, as the hint says; not while typing or inside a dialog.
+  useEffect(() => {
+    if (!crossFilters.length) return
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]')) return
+      onClearCross(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [crossFilters.length, onClearCross])
+  if (!filters.length && !crossFilters.length && !editing && !canAuthor) return null
   const active = Object.keys(values).length
   return <div role='toolbar' aria-label='Dashboard filters' className='flex min-h-[38px] shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-4 py-1.5'>
     <Filter className='size-[13px] shrink-0 text-muted-foreground' aria-hidden />
@@ -242,16 +280,18 @@ export function FilterBar({ definition, values, onChange, crossFilters, onClearC
       <button type='button' className='inline-flex size-4 shrink-0 items-center justify-center rounded-xs outline-none focus-visible:ring-2 focus-visible:ring-ring'
         aria-label={`Clear selection ${cross.label}`} onClick={() => onClearCross(index)}><X aria-hidden className='size-3' /></button>
     </span>)}
-    {editing && <button type='button' onClick={onEdit}
+    {(editing || canAuthor) && <button type='button' onClick={onEdit}
       className='inline-flex h-[22px] shrink-0 items-center gap-1 rounded-sm border border-dashed border-input bg-surface ps-1.5 pe-2 type-caption text-ink-secondary outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring'>
-      <Plus aria-hidden className='size-3' />{filters.length ? 'Edit filters' : 'Add filter'}
+      <Plus aria-hidden className='size-3' />{editing && filters.length ? 'Edit filters' : 'Add filter'}
     </button>}
-    <span className='ms-auto flex items-center gap-2'>
-      {readOnly && filters.length > 0 && <span className='type-caption text-muted-foreground'>Your access shows the dashboard as published</span>}
-      {!readOnly && (active > 0 || crossFilters.length > 0) && <button type='button' className='rounded-xs type-caption text-lake outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring' onClick={() => {
-        for (const filter of filters) onChange(filter.filter_id, undefined)
-        onClearCross(null)
-      }}>Reset</button>}
+    <span className='ms-auto flex min-w-0 items-center gap-2'>
+      {readOnly && filters.length > 0 && <span className='truncate type-caption text-muted-foreground'>Your access shows the dashboard as published</span>}
+      {!readOnly && crossFilters.length > 0 && <span className='truncate type-caption text-muted-foreground max-md:hidden'>Click the {selectionNoun ?? 'value'} again or press Esc to clear</span>}
+      {!readOnly && <button type='button' disabled={!active && !crossFilters.length}
+        className='shrink-0 rounded-xs type-caption text-lake outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:text-muted-foreground' onClick={() => {
+          for (const filter of filters) onChange(filter.filter_id, defaultValue(filter))
+          onClearCross(null)
+        }}>Reset</button>}
     </span>
   </div>
 }

@@ -135,7 +135,9 @@ describe('QA accessibility', { timeout: 30_000 }, () => {
     }
     // Values stay readable: not clipped to nothing and not smaller than body text.
     for (const value of screen.container.querySelectorAll<HTMLElement>('[data-testid="kpi-value"]')) {
-      expect(value.textContent).toBe('15,257')
+      // Compact as cards show it, with the full value for screen readers.
+      expect(value.querySelector('[aria-hidden]')?.textContent).toBe('15.3K')
+      expect(value.querySelector('.sr-only')?.textContent).toBe('15,257')
       expect(value.scrollWidth).toBeLessThanOrEqual(value.clientWidth)
       expect(parseFloat(getComputedStyle(value).fontSize)).toBeGreaterThanOrEqual(16)
     }
@@ -151,11 +153,20 @@ describe('QA accessibility', { timeout: 30_000 }, () => {
     await page.viewport(768, 1024)
     const screen = await mount(768, 1024)
     await expect.poll(() => screen.container.querySelectorAll('[data-testid="kpi-value"]').length).toBe(4)
-    const canvas = screen.container.querySelector<HTMLElement>('[data-canvas-frame]')!
+    // Viewing on a Medium screen reads the page in columns (RULES §5b): the four quarter-page KPIs share one row.
+    await expect.poll(() => screen.container.querySelector('[data-layout="columns"]')).not.toBeNull()
+    const kpis = WIDGETS.map(id => screen.container.querySelector<HTMLElement>(`[data-element-id="${id}"]`)!.getBoundingClientRect())
+    expect(new Set(kpis.map(box => Math.round(box.top))).size).toBe(1)
+    expect(new Set(kpis.map(box => Math.round(box.width))).size).toBe(1)
+    const notes = screen.container.querySelector<HTMLElement>(`[data-element-id="${TEXT_WIDGET}"]`)!.getBoundingClientRect()
+    expect(notes.top).toBeGreaterThanOrEqual(kpis[0].bottom - 1)
     await tabTo(screen.getByRole('button', { name: 'Edit' }).element() as HTMLElement)
     await userEvent.keyboard('{Enter}')
     const toolbar = screen.getByRole('toolbar', { name: 'Add to dashboard' })
     await expect.element(toolbar).toBeVisible()
+    // Editing keeps the page itself, scaled to fit.
+    await expect.poll(() => screen.container.querySelector('[data-canvas-frame]')).not.toBeNull()
+    const canvas = screen.container.querySelector<HTMLElement>('[data-canvas-frame]')!
     const width = canvas.getBoundingClientRect().width
     await tabTo(toolbar.getByRole('button', { name: 'KPI' }).element() as HTMLElement)
     await userEvent.keyboard('{Enter}')
@@ -170,6 +181,9 @@ describe('QA accessibility', { timeout: 30_000 }, () => {
     // Its own actions are reachable from the keyboard, including closing it.
     const close = inspector.getByRole('button', { name: 'Close inspector' }).element() as HTMLElement
     await tabTo(close)
+    // D4 names the chart on Format.
+    await tabTo(inspector.getByRole('tab', { name: 'Build' }).element() as HTMLElement)
+    await userEvent.keyboard('{ArrowRight}')
     await tabTo(inspector.getByRole('textbox', { name: 'Chart name' }).element() as HTMLElement)
     await userEvent.keyboard('Units sold by tablet')
     await tabTo(inspector.getByRole('button', { name: 'Add to dashboard' }).element() as HTMLElement, 150)
@@ -178,7 +192,7 @@ describe('QA accessibility', { timeout: 30_000 }, () => {
     await expect.element(inspector).not.toBeInTheDocument()
 
     // The page actions are named buttons reachable from the keyboard at this width.
-    for (const name of ['Chart', 'Text', 'Filters']) await tabTo(toolbar.getByRole('button', { name }).element() as HTMLElement)
+    for (const name of ['Chart', 'Text', 'Filter', 'Parameters']) await tabTo(toolbar.getByRole('button', { name, exact: true }).element() as HTMLElement)
     await tabBackTo(screen.getByRole('button', { name: 'Publish' }).element() as HTMLElement)
     await userEvent.keyboard('{Enter}')
     await expect.element(page.getByRole('dialog', { name: 'Publish changes' })).toBeVisible()

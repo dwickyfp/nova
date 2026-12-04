@@ -8,18 +8,29 @@ Endpoints:
   GET /databases/{db}/mvs/{mv}           → materialized view detail (refresh state)
   GET /databases/{db}/functions/{fn}     → function detail (definition)
   GET /databases/{db}/pipes/{pipe}       → pipe detail (state, target table)
+  GET /databases/{db}/usage              → per-table statements, readers, owner, policy badges
+  GET /databases/{db}/tables/{t}/usage   → top statements, roles, people, writes, changes
+  GET /databases/{db}/tables/{t}/access  → role grants and mask/row-filter rules
+  GET /databases/{db}/routine-loads/{n}  → routine load state, counters and partition lag
 """
 
 import logging
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
 
 from app.common.audit import write_audit_log
 from app.common.identifiers import InvalidIdentifierError, check_identifier
 from app.core.deps import get_current_user, get_user_connection
+from app.modules.access_control.service import AccessControlError
 
-from .schemas import CreateDatabaseRequest
+from .schemas import (
+    CreateDatabaseRequest,
+    DatabaseUsageResponse,
+    RoutineLoadDetailResponse,
+    TableAccessResponse,
+    TableUsageResponse,
+)
 from .service import explorer_service
 
 router = APIRouter()
@@ -339,3 +350,65 @@ async def delete_stage_file(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"success": True, "filename": filename}
+
+
+# ── Usage, access and loads (frames 04, 04d, 04n, 04r) ─────────
+
+
+@router.get("/databases/{database}/usage", response_model=DatabaseUsageResponse)
+async def get_database_usage(
+    database: str,
+    user: CurrentUser,
+    catalog: str | None = None,
+    days: Annotated[int, Query(ge=1, le=90)] = 30,
+):
+    """Per-table statement counts, readers, owners and policy badges (frame 04r)."""
+    result = await explorer_service.database_usage(database, user=user, catalog=catalog, days=days)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Database {database} not found")
+    return result
+
+
+@router.get("/databases/{database}/tables/{table}/usage", response_model=TableUsageResponse)
+async def get_table_usage(
+    database: str,
+    table: str,
+    user: CurrentUser,
+    catalog: str | None = None,
+    days: Annotated[int, Query(ge=1, le=90)] = 30,
+):
+    """Top statements, roles, people, writes and changes for one relation (frame 04)."""
+    result = await explorer_service.table_usage(
+        database, table, user=user, catalog=catalog, days=days
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Table {database}.{table} not found")
+    return result
+
+
+@router.get("/databases/{database}/tables/{table}/access", response_model=TableAccessResponse)
+async def get_table_access(
+    database: str,
+    table: str,
+    user: CurrentUser,
+    catalog: str | None = None,
+):
+    """Role grants and mask/row-filter rules covering one relation (frame 04d)."""
+    try:
+        result = await explorer_service.table_access(database, table, user=user, catalog=catalog)
+    except AccessControlError as exc:
+        raise HTTPException(status_code=503, detail="Data Access rules are unavailable") from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Table {database}.{table} not found")
+    return result
+
+
+@router.get(
+    "/databases/{database}/routine-loads/{name}", response_model=RoutineLoadDetailResponse
+)
+async def get_routine_load_detail(database: str, name: str, user: CurrentUser):
+    """A routine load into a table the caller can see, with the engine's counters (frame 04n)."""
+    result = await explorer_service.get_routine_load_detail(database, name, user=user)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Routine load {database}.{name} not found")
+    return result

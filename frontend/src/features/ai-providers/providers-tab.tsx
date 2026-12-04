@@ -553,7 +553,7 @@ export function ProvidersTab({
             />
           </div>
         ) : (
-          <ul className='flex flex-col gap-2'>
+          <ul className='flex flex-col gap-1.5'>
             {paginated.map((provider) => {
               const typeLabel =
                 PROVIDER_TYPES.find((t) => t.value === provider.type)?.label ?? provider.type

@@ -16,6 +16,12 @@ DOCUMENT = (
 )
 
 
+VERIFY_USER = {
+    "username": "alice", "active_role": "ANALYST", "roles": ["ANALYST"],
+    "session_id": "s1", "security_context_version": 1,
+}
+
+
 def row(owner="alice"):
     return {
         "skill_id": "s1",
@@ -133,13 +139,15 @@ async def test_verify_does_not_save_and_checks_owner_name_conflicts(monkeypatch)
     monkeypatch.setattr(agent_repository, "list_skills", listing)
     monkeypatch.setattr(agent_repository, "create_skill", create)
     request = personal_skills.SkillDocumentRequest(document=DOCUMENT)
-    result = await studio_router.verify_personal_skill(request, {"username": "alice"})
-    assert result == {"name": "weekly-review", "description": "Review the weekly report"}
+    result = await studio_router.verify_personal_skill(request, VERIFY_USER)
+    assert {key: result[key] for key in ("name", "description")} == {
+        "name": "weekly-review", "description": "Review the weekly report"}
+    assert [check["id"] for check in result["checks"]] == ["name", "data", "overlap", "secrets"]
     listing.assert_awaited_once_with(owner_name="alice")
     create.assert_not_awaited()
     listing.return_value = [row()]
     with pytest.raises(HTTPException) as error:
-        await studio_router.verify_personal_skill(request, {"username": "alice"})
+        await studio_router.verify_personal_skill(request, VERIFY_USER)
     assert error.value.status_code == 409
 
 

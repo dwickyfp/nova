@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Copy, Download } from "lucide-react";
+import { ChartColumn, ChevronRight, Copy, Download, Table2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/features/assistant/markdown";
@@ -108,66 +108,60 @@ const TableOutput = memo(function TableOutput({
     URL.revokeObjectURL(url);
   }
 
+  const iconButton =
+    "size-[22px] bg-surface/90 shadow-xs [&_svg:not([class*='size-'])]:size-[13px]";
+  const note = table.truncated || (table.total_rows != null && table.total_rows !== table.rows.length);
+
+  // Frame 03: a result is the grid alone, in a bordered frame (radius 8) that
+  // hugs its columns. Row count and time sit in the cell header; the view
+  // switch and copy/download show on hover or focus, over the grid's corner.
   return (
-    <div className="overflow-hidden rounded-md border border-border bg-surface">
-      <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 border-b border-divider px-2 py-1">
-        <div
-          role="tablist"
-          aria-label="Result view"
-          className="flex h-[26px] items-center rounded-sm bg-muted p-0.5"
+    <div className="group/table relative flex max-w-full flex-col gap-1 self-start">
+      <div
+        className="absolute top-1 right-1 z-10 flex items-center gap-1 rounded-md opacity-0 transition-opacity group-hover/table:opacity-100 focus-within:opacity-100"
+        title={ORIGIN_LABEL[table.origin] ?? "Result"}
+      >
+        {name ? <span className="sr-only">{name}</span> : null}
+        {actions}
+        <Button
+          size="icon-sm"
+          variant="secondary"
+          className={iconButton}
+          aria-label={view === "table" ? "Show as a chart" : "Show as a table"}
+          aria-pressed={view === "chart"}
+          title={view === "table" ? "Show as a chart" : "Show as a table"}
+          onClick={() => setView(view === "table" ? "chart" : "table")}
         >
-          {(["table", "chart"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              role="tab"
-              aria-selected={view === mode}
-              onClick={() => setView(mode)}
-              className={cn(
-                "h-[22px] rounded-xs px-2.5 type-caption outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                view === mode
-                  ? "border border-border bg-surface text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {mode === "table" ? "Table" : "Chart"}
-            </button>
-          ))}
-        </div>
-        {name ? <span className="type-mono text-lake">{name}</span> : null}
-        <span className="type-caption text-ink-secondary tabular-nums">
-          {rowCountLabel(table)}
-        </span>
-        <span className="type-caption text-muted-foreground">
-          {ORIGIN_LABEL[table.origin] ?? "Result"}
-        </span>
-        <div className="ml-auto flex items-center gap-1">
-          {actions}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Copy rows as CSV"
-            title="Copy rows as CSV"
-            onClick={() => {
-              void navigator.clipboard.writeText(toCsv(table));
-              toast.success("Rows copied");
-            }}
-          >
-            <Copy />
-          </Button>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Download rows as CSV"
-            title="Download rows as CSV"
-            onClick={download}
-          >
-            <Download />
-          </Button>
-        </div>
+          {view === "table" ? <ChartColumn /> : <Table2 />}
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="secondary"
+          className={iconButton}
+          aria-label="Copy rows as CSV"
+          title="Copy rows as CSV"
+          onClick={() => {
+            void navigator.clipboard.writeText(toCsv(table));
+            toast.success("Rows copied");
+          }}
+        >
+          <Copy />
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="secondary"
+          className={iconButton}
+          aria-label="Download rows as CSV"
+          title="Download rows as CSV"
+          onClick={download}
+        >
+          <Download />
+        </Button>
       </div>
       {view === "table" ? (
-        <div className="max-h-96 overflow-auto">
+        // Frame 03 draws the grid frame's stroke outside its rows: 1 px clear
+        // above and below.
+        <div className="my-px max-h-96 max-w-full overflow-auto rounded-md border border-border bg-surface">
           <ResultGrid
             columns={table.schema.map((column) => column.name)}
             rows={sortedRows}
@@ -193,13 +187,14 @@ const TableOutput = memo(function TableOutput({
           ) : null}
         </div>
       ) : (
-        <div className="h-96">
+        <div className="h-96 w-[min(100cqw,720px)] overflow-hidden rounded-md border border-border bg-surface">
           <ChartVisualization queryResult={chartInput} builderInitiallyCollapsed />
         </div>
       )}
-      {table.truncated && view === "chart" ? (
-        <p className="border-t border-divider px-3 py-1.5 type-caption text-muted-foreground">
-          The chart uses the rows shown in the table
+      {note ? (
+        <p className="px-0.5 type-caption text-muted-foreground">
+          {rowCountLabel(table)} · {ORIGIN_LABEL[table.origin] ?? "Result"}
+          {view === "chart" ? ". The chart uses the rows shown in the table" : ""}
         </p>
       ) : null}
     </div>
@@ -308,7 +303,7 @@ export function CellOutputs({
               <pre
                 key={index}
                 className={cn(
-                  "max-h-96 overflow-auto font-mono text-xs leading-5 break-words whitespace-pre-wrap",
+                  "max-h-96 overflow-auto type-mono break-words whitespace-pre-wrap",
                   output.name === "stderr" ? "text-warning-strong" : "text-foreground",
                 )}
               >
@@ -319,7 +314,7 @@ export function CellOutputs({
             return (
               <pre
                 key={index}
-                className="max-h-96 overflow-auto font-mono text-xs leading-5 break-words whitespace-pre-wrap text-foreground"
+                className="max-h-96 overflow-auto type-mono break-words whitespace-pre-wrap text-foreground"
               >
                 {output.text}
               </pre>

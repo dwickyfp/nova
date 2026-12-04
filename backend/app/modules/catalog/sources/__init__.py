@@ -79,7 +79,7 @@ def parse_endpoint(connector_type: str, value: str) -> Endpoint:
 #: Explorer groups of Nova's own catalog: its data plus Nova's core objects.
 NATIVE_GROUPS: tuple[str, ...] = (
     *OBJECT_GROUPS, "entities", "semantic_views", "feature_views",
-    "functions", "pipes", "stages", "tasks",
+    "functions", "pipes", "streams", "routine_loads", "stages", "tasks",
 )
 
 #: Names of catalog types no source creates: made before sources, or in raw SQL.

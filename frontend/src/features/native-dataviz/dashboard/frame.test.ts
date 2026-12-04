@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ConnectorElement, DashboardDefinition } from '../contracts'
 import {
   absoluteBoxes, boxStyle, clampBox, columnEdges, connectorPath, countElements, fillCss, findElement, frameGrid, mobileHeight,
-  mobileOrder, nudgeBox, pageSize, readingOrder, resizeBox, scaleFor, snapBox, tabOrder, themeRadius, toGeometry,
+  mobileOrder, nudgeBox, pageSize, readingOrder, reflowSpan, resizeBox, scaleFor, snapBox, tabOrder, themeRadius, toGeometry,
 } from './frame'
 import { applyLocal, inverse } from './operations'
 import { cellOf, cellRect, LEGACY_GRID, upcastPage, type Element, type Page } from './layout'
@@ -58,6 +58,12 @@ describe('page frame', () => {
     expect(order({ mobile: { order: ['icon', 'b'], hidden: ['gone', 'a'] } })).toEqual(['icon', 'b', 'inner'])
     expect(mobileHeight(text('short', 0, 0, { geometry: box(0, 0, 100, 40) }))).toBe(120)
     expect(mobileHeight(text('tall', 0, 0, { geometry: box(0, 0, 100, 2000) }))).toBe(640)
+  })
+
+  it('reflows a page for Medium screens: quarter-page items one column of four, wider items half or the whole row', () => {
+    const span = (w: number) => reflowSpan({ geometry: box(0, 0, w) }, 1200)
+    expect([span(289), span(589), span(689), span(1188)]).toEqual([1, 2, 2, 4])
+    expect(reflowSpan({ geometry: box(0, 0, 300) }, 0)).toBe(4)
   })
 
   it('places group children relative to their group and counts every item', () => {

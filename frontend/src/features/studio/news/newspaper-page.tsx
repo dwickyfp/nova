@@ -1,25 +1,34 @@
-import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, BellRing, ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { SlidersHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingLines } from "@/components/ui/loading-overlay";
-import { useAuthStore } from "@/stores/auth-store";
-import { byPriority, desk, humanize, kicker, longDate } from "./format";
-import { Highlighted } from "./highlight";
+import { cn } from "@/lib/utils";
+import { HeroChart, tickLabel } from "./charts";
+import { humanize, longDate } from "./format";
+import { newspaperApi, type InvestigationHandoff, type Newspaper, type Reaction, type Story } from "./newspaper-api";
+import { shiftDay } from "./news-top-controls";
 import {
-  newspaperApi,
-  type InvestigationHandoff,
-  type Newspaper,
-  type Reaction,
-  type Story,
-} from "./newspaper-api";
-import { Reactions } from "./reactions";
-import { chartKind } from "./chart-kind";
-import { StoryChart, TrendChart } from "./story-chart";
-import { StoryPanel } from "./story-panel";
-import { HeadFigure, NewsFailure, Severity } from "./story-parts";
+  Byline,
+  Chips,
+  CondensedMasthead,
+  Conditions,
+  DeskBar,
+  DeskSection,
+  EditionEnd,
+  InBrief,
+  Kicker,
+  Masthead,
+  Ticker,
+  clock,
+  paperFacts,
+  since,
+} from "./paper-parts";
+import { StoryPage } from "./story-page";
+import { NewsFailure } from "./story-parts";
+import { allStories, editionNumber, newspaperKey, reportNewsPlace, useNewspaper } from "./use-newspaper";
+import { YourDesks } from "./your-desks";
 
 type Props = {
   story?: string;
@@ -27,376 +36,432 @@ type Props = {
   edition?: string;
   onEdition?: (edition?: string) => void;
   onOpen: (id?: string) => void;
-  onAlerts: () => void;
   /** Open the Studio Mission the server created for a story. */
   onInvestigate: (handoff: InvestigationHandoff) => void;
   /** The agent that investigates a story; null without one, undefined while loading. */
   investigateAgentId?: string | null;
+  /** Start a Studio chat with a question about the paper. */
+  onAsk?: (prompt: string) => void;
 };
-type React_ = (id: string, reaction: Reaction | null) => void;
-const REFRESH_MS = 60_000;
 
-/**
- * One story of the edition. The whole block opens the story; the headline is
- * the keyboard target, so the block itself stays out of the tab order.
- */
-function Entry({
-  story,
-  position,
-  onOpen,
-  onReact,
-}: {
-  story: Story;
-  position: number;
-  onOpen: Props["onOpen"];
-  onReact: React_;
-}) {
-  const lead = position === 0;
-  const Heading = lead ? "h2" : "h3";
-  return (
-    <article
-      data-slot="news-entry"
-      className="group -mx-4 cursor-pointer border-t border-divider px-4 py-6 transition-colors first:border-t-0 hover:bg-subtle sm:-mx-8 sm:px-8"
-      onClick={() => onOpen(story.id)}
-    >
-      {lead && story.head !== false && (
-        <p className="mb-3 type-caption-medium text-lake">
-          Top story for you
-          {story.reason ? (
-            <span className="text-muted-foreground normal-case"> · {story.reason}</span>
-          ) : null}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="type-caption text-muted-foreground">
-          {desk(story) ? <span className="type-caption-medium text-foreground">{desk(story)} · </span> : null}
-          {kicker(story)}
-        </span>
-        <Severity story={story} />
-      </div>
-      <Heading
-        className={`mt-2 text-balance ${lead ? "type-display-small sm:type-display" : "type-display-small"}`}
-      >
-        <button
-          type="button"
-          className="rounded-sm text-left group-hover:underline focus-visible:outline focus-visible:outline-ring"
-          onClick={(event) => {
-            event.stopPropagation();
-            onOpen(story.id);
-          }}
-        >
-          {story.narrative.headline}
-        </button>
-      </Heading>
-      {lead ? (
-        <>
-          <p className="mt-2 max-w-[760px] type-reading-lead text-ink-secondary">{story.narrative.deck}</p>
-          <div className="mt-6">
-            <HeadFigure story={story} large />
-          </div>
-          <div className="mt-6">
-            <TrendChart story={story} height={260} detailed={false} />
-          </div>
-          <p className="mt-5 max-w-[760px] type-reading">
-            <Highlighted text={story.narrative.what_happened} story={story} />
-          </p>
-        </>
-      ) : (
-        <div className="mt-4 grid items-start gap-6 lg:grid-cols-5">
-          <div className="min-w-0 lg:col-span-3">
-            <HeadFigure story={story} />
-            <p className="mt-4 type-body-prose">
-              <Highlighted text={story.narrative.what_happened} story={story} />
-            </p>
-          </div>
-          <div className="min-w-0 lg:col-span-2">
-            <StoryChart story={story} kind={chartKind(story, position)} />
-          </div>
-        </div>
-      )}
-      <div className="mt-5 flex items-center justify-between gap-3">
-        <Reactions story={story} reaction={story.reaction} onReact={onReact} />
-        <p className="flex items-center gap-1 type-body-medium text-lake">
-          Read story
-          <ArrowRight
-            aria-hidden="true"
-            className="size-3.5 transition-transform group-hover:translate-x-0.5"
-          />
-        </p>
-      </div>
-    </article>
-  );
+/** The masthead's name until the deployment can name its paper. */
+export const PAPER_NAME = "News";
+
+type Range = "7 d" | "30 d" | "90 d";
+const RANGES = ["7 d", "30 d", "90 d"] as const;
+
+function value(amount: number, unit: string | null) {
+  const text = tickLabel(amount, unit);
+  return unit && unit !== "%" ? `${text} ${unit}` : text;
 }
 
-function Edition({
-  stories,
-  paper,
-  onOpen,
-  onReact,
-}: {
-  stories: Story[];
-  paper: Newspaper;
-  onOpen: Props["onOpen"];
-  onReact: React_;
-}) {
-  // Which desk the reader narrowed the edition to; every desk when null.
-  const [only, setOnly] = useState<string | null>(null);
-  if (!stories.length)
-    return (
-      <EmptyState
-        className="mt-6"
-        title="Nothing material in this edition"
-        description="No metric you can read moved beyond its threshold. The next edition is pressed on the view's schedule."
-      />
-    );
-  const desks = paper.sections
-    .map((section) => ({
-      id: section.view_id,
-      name: humanize(section.name),
-      count: stories.filter((story) => story.view_id === section.view_id).length,
-    }))
-    .filter((item) => item.count > 0);
-  const active = desks.some((item) => item.id === only) ? only : null;
-  const shown = active ? stories.filter((story) => story.view_id === active) : stories;
-  const critical = shown.filter((story) => story.severity === "critical").length;
-  return (
-    <>
-      {/* SPEC "Desks": a row of desk tabs, the reader's choice in ink, and
-          the edition's counts as status dots on the right. */}
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-divider py-2">
-        {desks.length > 1 ? (
-          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Desks">
-            <DeskTab pressed={!active} onClick={() => setOnly(null)} label="All desks" count={stories.length} />
-            {desks.map((item) => (
-              <DeskTab
-                key={item.id}
-                pressed={active === item.id}
-                onClick={() => setOnly(item.id)}
-                label={item.name}
-                count={item.count}
-              />
-            ))}
-          </div>
-        ) : null}
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 type-caption text-ink-secondary">
-          <span className="text-muted-foreground">Edition at a glance</span>
-          <span className="tabular-nums">
-            {shown.length} {shown.length === 1 ? "story" : "stories"}
-          </span>
-          <span className="inline-flex items-center gap-1.5 tabular-nums">
-            <span aria-hidden="true" className="size-1.5 rounded-full bg-status-danger" />
-            {critical} critical
-          </span>
-          <span className="inline-flex items-center gap-1.5 tabular-nums">
-            <span aria-hidden="true" className="size-1.5 rounded-full bg-status-warning" />
-            {shown.length - critical} material
-          </span>
-        </p>
-      </div>
-      <div>
-        {shown.map((story, index) => (
-          <Entry
-            key={story.id}
-            story={story}
-            position={index}
-            onOpen={onOpen}
-            onReact={onReact}
-          />
-        ))}
-      </div>
-      <p className="border-t border-foreground pt-3 type-caption text-muted-foreground">
-        End of edition · {desks.map((item) => item.name).join(" · ")}
-      </p>
-    </>
-  );
+/** What changed between the numbers on screen and a newer pressing. */
+function changes(shown: Newspaper, next: Newspaper) {
+  const before = new Map(shown.sections.flatMap((section) => (section.conditions ?? []).map((item) => [item.metric, item] as const)));
+  const moved = new Set<string>();
+  let line = "";
+  const zone = paperFacts(shown).zone;
+  for (const section of next.sections) {
+    for (const condition of section.conditions ?? []) {
+      const old = before.get(condition.metric);
+      if (!old || old.value === condition.value) continue;
+      moved.add(condition.metric);
+      if (!line) {
+        const way = condition.value > old.value ? "up" : "down";
+        line = `${condition.metric_label} is now ${value(condition.value, condition.unit)}, ${way} from ${value(old.value, old.unit)} at ${clock(paperFacts(shown).pressed, zone)}.`;
+      }
+    }
+  }
+  const ids = (paper: Newspaper) => allStories(paper).map((story) => story.id).join();
+  const newStories = ids(shown) !== ids(next);
+  if (!line && !newStories) return null;
+  const sameLead = allStories(shown)[0]?.id === allStories(next)[0]?.id;
+  return {
+    moved,
+    text: `${line || "New stories reached this edition."}${sameLead ? " The lead story still holds." : " The lead story changed."}`,
+  };
 }
 
-/** One desk tab: ink when chosen, quiet otherwise; the count follows the name. */
-function DeskTab({
-  pressed,
-  onClick,
-  label,
-  count,
-}: {
-  pressed: boolean;
-  onClick: () => void;
-  label: string;
-  count: number;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      onClick={onClick}
-      className={cn(
-        "flex h-[26px] items-center gap-1.5 rounded-md px-2.5 type-caption transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        pressed ? "bg-foreground text-background" : "text-ink-secondary hover:bg-subtle hover:text-foreground",
-      )}
-    >
-      <span className={pressed ? "type-caption-medium" : undefined}>{label}</span>
-      <span className={cn("tabular-nums", pressed ? "text-background/70" : "text-muted-foreground")}>{count}</span>
-    </button>
-  );
-}
-
-function shiftDay(value: string, days: number): string {
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day + days));
-  return date.toISOString().slice(0, 10);
-}
-
-export function NewspaperPage({
-  story,
-  edition,
-  onEdition,
-  onOpen,
-  onAlerts,
-  onInvestigate,
-  investigateAgentId,
-}: Props) {
-  const epoch = useAuthStore((state) => state.securityEpoch);
+export function NewspaperPage(props: Props) {
+  const { story, edition, onEdition, onOpen, onInvestigate, investigateAgentId, onAsk } = props;
   const client = useQueryClient();
-  const key = ["newspaper", epoch, edition ?? "latest"];
-  const paper = useQuery({
-    queryKey: key,
-    queryFn: ({ signal }) => newspaperApi.read(edition, signal),
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
-    // A new pressing appears by itself while the page is on screen; the server
-    // answers from the reader's recent access proof, so this stays cheap.
-    refetchInterval: REFRESH_MS,
-    refetchIntervalInBackground: false,
-  });
-  // The order is the one the page loaded with. A reaction marks the story at
-  // once and reshapes the order on the next load, so nothing jumps under the
-  // reader's cursor.
+  const paper = useNewspaper(edition);
+  const key = newspaperKey(paper.epoch, edition);
+  // The numbers on screen. A newer pressing of the same edition waits behind
+  // a notice so nothing moves under the reader (SPEC News N4b "Live update").
+  const [shown, setShown] = useState<Newspaper | undefined>(paper.data);
+  const [pending, setPending] = useState<{ paper: Newspaper; moved: Set<string>; text: string; at: number } | null>(null);
+  const [updated, setUpdated] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    const next = paper.data;
+    if (!next || next === shown) return;
+    if (!shown || shown.edition_date !== next.edition_date) {
+      setShown(next);
+      setPending(null);
+      setUpdated(new Set());
+      return;
+    }
+    const diff = changes(shown, next);
+    if (diff) setPending({ paper: next, ...diff, at: paper.dataUpdatedAt });
+    else setShown(next);
+  }, [paper.data, paper.dataUpdatedAt, shown]);
+
   const react = useMutation({
-    mutationFn: ({ id, reaction }: { id: string; reaction: Reaction | null }) =>
-      newspaperApi.react(id, reaction),
+    mutationFn: ({ id, reaction }: { id: string; reaction: Reaction | null }) => newspaperApi.react(id, reaction),
     onMutate: ({ id, reaction }) => {
+      const mark = (current: Newspaper | undefined) =>
+        current && {
+          ...current,
+          sections: current.sections.map((section) => ({
+            ...section,
+            stories: section.stories.map((item) => (item.id === id ? { ...item, reaction } : item)),
+          })),
+        };
       const previous = client.getQueryData<Newspaper>(key);
-      client.setQueryData<Newspaper>(key, (current) =>
-        current
-          ? {
-              ...current,
-              sections: current.sections.map((section) => ({
-                ...section,
-                stories: section.stories.map((item) =>
-                  item.id === id ? { ...item, reaction } : item,
-                ),
-              })),
-            }
-          : current,
-      );
+      client.setQueryData<Newspaper | undefined>(key, mark);
+      setShown(mark);
       return { previous };
     },
     onError: (_error, _variables, context) => {
-      if (context?.previous) client.setQueryData(key, context.previous);
+      if (!context?.previous) return;
+      client.setQueryData(key, context.previous);
+      setShown(context.previous);
     },
   });
-  const onReact: React_ = (id, reaction) => react.mutate({ id, reaction });
-  const stories = (paper.data?.sections ?? [])
-    .flatMap((section) => section.stories)
-    .sort(byPriority);
-  const pressed = paper.data?.sections
-    .map((section) => section.pressed_at)
-    .sort()
-    .pop();
+  const onReact = (id: string, reaction: Reaction | null) => react.mutate({ id, reaction });
+  const data = shown ?? paper.data;
+  const stories = useMemo(() => allStories(data), [data]);
+
+  if (story) {
+    return (
+      <StoryPage
+        key={`${paper.epoch}:${story}`}
+        id={story}
+        paper={data}
+        paperName={PAPER_NAME}
+        epoch={paper.epoch}
+        reaction={stories.find((item) => item.id === story)?.reaction}
+        onOpen={onOpen}
+        onDesk={() => onOpen(undefined)}
+        onReact={onReact}
+        onInvestigate={onInvestigate}
+        investigateAgentId={investigateAgentId}
+        onAsk={onAsk}
+      />
+    );
+  }
+  const pressed = data ? paperFacts(data) : null;
   return (
-    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-[1126px] px-4 pt-5 pb-8 sm:px-8">
-        {/* SPEC "Masthead": the edition line and its controls, the paper's
-            name centred, then a double rule. */}
-        <header className="border-b-[3px] border-double border-foreground pb-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="min-w-0 type-caption text-ink-secondary">
-            {paper.data?.edition_date
-              ? `${longDate(paper.data.edition_date)} · ${paper.data.sections.length} ${paper.data.sections.length === 1 ? "view" : "views"} covered${pressed ? ` · Pressed ${new Date(pressed).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" })}` : ""}`
-              : edition
-                ? `${longDate(edition)}${paper.isFetching ? "" : " · no edition was pressed for this day"}`
-                : "Material changes in the business, from the Semantic Views you can read."}
-            </p>
-            <div className="flex flex-wrap items-center gap-1">
-              {onEdition && (edition || paper.data?.edition_date) ? (
-                <>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() =>
-                      onEdition(shiftDay(edition ?? paper.data!.edition_date!, -1))
-                    }
-                  >
-                    <ChevronLeft aria-hidden="true" />
-                    Previous day
-                  </Button>
-                  {edition ? (
-                    <>
-                      <Button variant="ghost" size="sm" onClick={() => onEdition(shiftDay(edition, 1))}>
-                        Next day
-                        <ChevronRight aria-hidden="true" />
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={() => onEdition()}>
-                        Latest edition
-                      </Button>
-                    </>
-                  ) : null}
-                </>
-              ) : null}
-              <Button variant="outline" size="sm" onClick={onAlerts}>
-                <BellRing aria-hidden="true" />
-                Monitor alerts
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Refresh the edition"
-                onClick={() => void paper.refetch()}
-              >
-                <RefreshCw aria-hidden="true" />
-              </Button>
-            </div>
-          </div>
-          <h1 className="mt-2 text-center type-display-large">News</h1>
-        </header>
-        {react.isError && (
-          <p role="alert" className="mt-4 type-body text-destructive">
-            Your reaction could not be saved. Try again.
-          </p>
-        )}
-        {paper.isError ? (
-          <div className="mt-6">
-            <NewsFailure error={paper.error} retry={() => void paper.refetch()} />
-          </div>
-        ) : paper.isFetching && !paper.data ? (
-          <LoadingLines className="mt-6" />
-        ) : paper.data && paper.data.sections.length ? (
-          <Edition stories={stories} paper={paper.data} onOpen={onOpen} onReact={onReact} />
-        ) : (
+    <div className="relative flex min-h-0 min-w-0 flex-1">
+      {react.isError ? (
+        <p role="alert" className="absolute inset-x-0 top-0 z-30 bg-status-danger-bg px-8 py-1 type-caption text-status-danger">
+          Your reaction could not be saved. Try again.
+        </p>
+      ) : null}
+      {paper.isError && !data ? (
+        <div className="min-w-0 flex-1 p-8">
+          <NewsFailure error={paper.error} retry={() => void paper.refetch()} />
+        </div>
+      ) : !data ? (
+        <LoadingLines className="m-8 flex-1" />
+      ) : data.sections.length === 0 ? (
+        <div className="min-w-0 flex-1 p-8">
           <EmptyState
-            className="mt-6"
             title={edition ? "No edition for this day" : "No edition to read yet"}
             description={
               edition
-                ? "Nothing was pressed for this day, or your role cannot read the views it covered."
+                ? `Nothing was pressed for ${longDate(edition)}, or your role cannot read the views it covered.`
                 : "News appears after it is switched on for a Semantic View you can read and the first edition is pressed."
             }
           />
-        )}
-      </div>
-      {story && (
-        <StoryPanel
-          key={`${epoch}:${story}`}
-          id={story}
-          ids={stories.map((item) => item.id)}
-          reaction={stories.find((item) => item.id === story)?.reaction}
-          epoch={epoch}
-          onOpen={onOpen}
-          onReact={onReact}
-          onInvestigate={onInvestigate}
-          investigateAgentId={investigateAgentId}
+        </div>
+      ) : stories.length === 0 ? (
+        <div className="min-w-0 flex-1 p-8">
+          <EmptyState
+            title="Nothing material in this edition"
+            description="No change in the views your role can read passed the materiality threshold."
+          />
+        </div>
+      ) : (
+        <Paper
+          paper={data}
+          stories={stories}
+          updated={updated}
+          onOpen={(id) => onOpen(id)}
+          onPrevious={onEdition && data.edition_date ? () => onEdition(shiftDay(data.edition_date!, -1)) : undefined}
+          onSaved={() => void client.invalidateQueries({ queryKey: ["newspaper", paper.epoch] })}
         />
       )}
+      {pending ? (
+        <div
+          role="status"
+          data-slot="live-update"
+          className="absolute end-5 bottom-11 z-30 flex w-[360px] flex-col gap-1.5 rounded-xl border border-border bg-surface px-3.5 py-3 shadow-(--shadow-popover) max-sm:inset-x-4 max-sm:w-auto"
+        >
+          <div className="flex items-center gap-2">
+            <span aria-hidden="true" className="size-[7px] shrink-0 rounded-full bg-lake" />
+            <p className="min-w-0 flex-1 type-caption-medium text-foreground">
+              Updated {clock(new Date(pending.at).toISOString(), pressed?.zone)}
+            </p>
+            <button
+              type="button"
+              aria-label="Dismiss the update"
+              onClick={() => setPending(null)}
+              className="rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              <X aria-hidden="true" className="size-[13px]" />
+            </button>
+          </div>
+          <p className="type-body text-ink-secondary">{pending.text}</p>
+          <div className="flex items-center gap-3.5">
+            <button
+              type="button"
+              onClick={() => {
+                setShown(pending.paper);
+                setUpdated(pending.moved);
+                setPending(null);
+              }}
+              className="rounded-sm type-caption-medium text-lake hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              Show what changed
+            </button>
+            <button
+              type="button"
+              onClick={() => setPending(null)}
+              className="rounded-sm type-caption text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              Keep the {clock(pressed?.pressed, pressed?.zone)} numbers
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
+  );
+}
+
+/** The reader's front-page threshold; a hidden desk still raises critical stories. */
+function frontPageStories(paper: Newspaper, stories: Story[]) {
+  const threshold = paper.preferences?.front_page ?? "material";
+  const hidden = new Set(paper.sections.filter((section) => section.hidden).map((section) => section.view_id));
+  return stories.filter((story) => story.severity === "critical" || (threshold === "material" && !hidden.has(story.view_id)));
+}
+
+function deskAt(paper: Newspaper, node: HTMLElement): string | null {
+  const top = node.getBoundingClientRect().top;
+  let desk: string | null = null;
+  for (const section of node.querySelectorAll<HTMLElement>("[data-desk]")) {
+    if (section.getBoundingClientRect().top - top < 120) desk = section.dataset.desk ?? null;
+  }
+  return paper.sections.some((section) => section.view_id === desk) ? desk : null;
+}
+
+function Paper({
+  paper,
+  stories,
+  updated,
+  onOpen,
+  onPrevious,
+  onSaved,
+}: {
+  paper: Newspaper;
+  stories: Story[];
+  updated: Set<string>;
+  onOpen: (id: string) => void;
+  onPrevious?: () => void;
+  onSaved: () => void;
+}) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const masthead = useRef<HTMLDivElement>(null);
+  const [only, setOnly] = useState<string | null>(null);
+  const [place, setPlace] = useState<{ condensed: boolean; progress: number; desk: string | null }>({
+    condensed: false,
+    progress: 0,
+    desk: null,
+  });
+  const [desks, setDesks] = useState(false);
+  const [range, setRange] = useState<Range>("30 d");
+  const active = paper.sections.some((section) => section.view_id === only) ? only : null;
+  const visible = active ? stories.filter((story) => story.view_id === active) : stories;
+  const front = frontPageStories(paper, visible);
+  const lead = front[0] ?? visible[0];
+  const brief = front.filter((story) => story !== lead);
+  const read = new Set(paper.read ?? []);
+  const facts = paperFacts(paper);
+  const conditions = paper.sections.flatMap((section) => section.conditions ?? []);
+  const sections = paper.sections.filter((section) => section.stories.length && (!active || section.view_id === active));
+  const when = (story: Story) => since(paper.sections.find((section) => section.view_id === story.view_id)?.pressed_at, facts.zone);
+
+  useLayoutEffect(() => {
+    const node = scroller.current;
+    if (!node) return;
+    const onScroll = () => {
+      const max = node.scrollHeight - node.clientHeight;
+      const head = masthead.current;
+      const desk = deskAt(paper, node);
+      setPlace({
+        condensed: !!head && head.getBoundingClientRect().bottom <= node.getBoundingClientRect().top,
+        progress: max > 0 ? node.scrollTop / max : 0,
+        desk,
+      });
+      reportNewsPlace({ desk: paper.sections.find((section) => section.view_id === desk)?.name ?? null, story: null });
+    };
+    onScroll();
+    node.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      node.removeEventListener("scroll", onScroll);
+      reportNewsPlace({ desk: null, story: null });
+    };
+  }, [paper]);
+
+  const days = range === "7 d" ? 7 : range === "30 d" ? 30 : 90;
+  const overall = lead?.slice ? conditions.find((condition) => condition.metric === lead.metric) : undefined;
+  const leadName = lead ? (lead.slice?.value ?? lead.metric_label) : "";
+  const toTop = () => scroller.current?.scrollTo({ top: 0, behavior: "smooth" });
+
+  return (
+    <>
+      <div ref={scroller} data-slot="newspaper" className="relative min-h-0 min-w-0 flex-1 overflow-y-auto">
+        {place.condensed ? (
+          <div className="sticky top-0 z-20 h-0">
+            <CondensedMasthead
+              name={PAPER_NAME}
+              date={paper.edition_date}
+              desks={sections.map((section) => ({ id: section.view_id, name: humanize(section.name) }))}
+              active={place.desk}
+              progress={place.progress}
+              onDesk={(id) => {
+                if (!id) return toTop();
+                scroller.current?.querySelector(`#desk-${CSS.escape(id)}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+            />
+          </div>
+        ) : null}
+        <div data-slot="front-page" className="flex min-h-full w-full flex-col">
+          <div ref={masthead}>
+            <Masthead paper={paper} name={PAPER_NAME} number={editionNumber(paper)} />
+          </div>
+          <Conditions conditions={conditions} updated={updated} />
+          <DeskBar sections={paper.sections} stories={stories} active={active} onDesk={setOnly} />
+          <div className="flex flex-1 gap-6 px-4 pt-4 pb-6 sm:px-8 max-lg:flex-col">
+            {lead ? (
+              <article data-slot="lead-story" aria-label="Lead story" className="flex min-w-0 flex-1 flex-col gap-[9px]">
+                <Kicker story={lead} desk={`${humanize(lead.view_name ?? "")} desk`} when={when(lead)} />
+                <h2 className="type-display text-foreground">
+                  <button
+                    type="button"
+                    onClick={() => onOpen(lead.id)}
+                    className="rounded-sm text-left hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  >
+                    {lead.narrative.headline}
+                  </button>
+                </h2>
+                <p className="max-w-[740px] type-reading text-ink-secondary">{lead.narrative.deck}</p>
+                <Byline story={lead} updated={clock(facts.pressed, facts.zone)} />
+                <div className="flex flex-col gap-2 pt-1.5">
+                  <div className="flex items-center gap-2.5">
+                    <h3 className="type-caption-medium text-foreground">
+                      {lead.metric_label}
+                      {lead.slice ? ` by ${humanize(lead.slice.dimension).toLowerCase()}` : ""}
+                    </h3>
+                    <span className="flex items-center gap-3.5 max-sm:hidden">
+                      <span className="flex items-center gap-1.5">
+                        <span aria-hidden="true" className="h-0.5 w-3 rounded-[1px] bg-lake" />
+                        <span className="type-caption text-ink-secondary">{leadName}</span>
+                      </span>
+                      {overall ? (
+                        <span className="flex items-center gap-1.5">
+                          <span aria-hidden="true" className="h-0.5 w-3 rounded-[1px] bg-disabled" />
+                          <span className="type-caption text-ink-secondary">Overall</span>
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="flex-1" />
+                    <Chips
+                      label="Days shown"
+                      items={RANGES}
+                      value={range}
+                      onChange={setRange}
+                      disabled={lead.series.length <= 30 ? (["90 d"] as const) : []}
+                    />
+                  </div>
+                  <HeroChart
+                    series={lead.series.slice(-days)}
+                    comparison={overall?.series.slice(-days)}
+                    name={leadName}
+                    comparisonName="Overall"
+                    unit={lead.unit}
+                  />
+                </div>
+                <div className="flex gap-6 pt-1 max-sm:flex-col">
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <h3 className="type-caption-medium text-ink-secondary">What happened</h3>
+                    <p className="max-w-[370px] type-body-prose text-foreground">{lead.narrative.what_happened}</p>
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <h3 className="type-caption-medium text-ink-secondary">What to check</h3>
+                    <p className="max-w-[370px] type-body-prose text-foreground">{lead.narrative.what_to_check}</p>
+                  </div>
+                </div>
+              </article>
+            ) : (
+              <p className="flex-1 type-body text-muted-foreground">Nothing in this desk reaches the front page today.</p>
+            )}
+            {brief.length ? (
+              <>
+                <span aria-hidden="true" className="w-px shrink-0 self-stretch bg-border max-lg:hidden" />
+                <div className="w-[300px] shrink-0 max-lg:w-full">
+                  <InBrief stories={brief.slice(0, 5)} total={brief.length} paper={paper} onOpen={onOpen} />
+                </div>
+              </>
+            ) : null}
+          </div>
+          <Ticker stories={visible} onOpen={onOpen} />
+        </div>
+        <div data-slot="desks" className="flex w-full flex-col gap-4 px-4 pt-[18px] pb-10 sm:px-8">
+          {sections.map((section, index) => (
+            <div key={section.view_id} className={cn(index > 0 && "pt-1.5")}>
+              <DeskSection
+                section={section}
+                paper={paper}
+                read={read}
+                onOpen={onOpen}
+                onOnly={(id) => {
+                  setOnly(id);
+                  toTop();
+                }}
+                others={stories}
+                when={when}
+              />
+            </div>
+          ))}
+          <EditionEnd
+            paper={paper}
+            stories={stories}
+            read={read}
+            onOpen={onOpen}
+            onPrevious={onPrevious}
+            onTop={toTop}
+            desksButton={
+              desks ? null : (
+                <Button type="button" variant="ghost" size="sm" onClick={() => setDesks(true)}>
+                  <SlidersHorizontal aria-hidden="true" />
+                  Your desks
+                </Button>
+              )
+            }
+          />
+        </div>
+      </div>
+      {desks ? (
+        <YourDesks
+          paper={paper}
+          onClose={() => setDesks(false)}
+          onSaved={() => {
+            setDesks(false);
+            onSaved();
+          }}
+        />
+      ) : null}
+    </>
   );
 }

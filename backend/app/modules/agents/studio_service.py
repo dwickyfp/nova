@@ -15,6 +15,7 @@ No credential is read or written here; preferences are UI metadata only.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any, cast
 
@@ -44,9 +45,15 @@ _PREF_KEYS = (
     "role",
     "warehouse",
     "extended_thinking",
+    "memory_enabled",
+    "disabled_skills",
+    "disabled_connectors",
+    "connector_tools",
 )
 
-_BOOL_KEYS = {"extended_thinking"}
+_BOOL_KEYS = {"extended_thinking", "memory_enabled"}
+#: Stored as JSON text in the preference value.
+_JSON_KEYS = {"disabled_skills", "disabled_connectors", "connector_tools"}
 
 
 class StudioService:
@@ -90,6 +97,7 @@ class StudioService:
             username=username,
             roles=roles,
             active_role=user.get("active_role"),
+            default_role=user.get("default_role"),
             warehouses=warehouses,
             active_warehouse=prefs.warehouse or (warehouses[0] if warehouses else None),
             news_enabled=news_enabled,
@@ -124,6 +132,10 @@ class StudioService:
             role=_str_or_none(values.get("role")),
             warehouse=_str_or_none(values.get("warehouse")),
             extended_thinking=_bool(values.get("extended_thinking"), True),
+            memory_enabled=_bool(values.get("memory_enabled"), True),
+            disabled_skills=_names(values.get("disabled_skills")),
+            disabled_connectors=_names(values.get("disabled_connectors")),
+            connector_tools=_permissions(values.get("connector_tools")),
         )
 
     async def update_preferences(self, user: dict, patch: dict[str, Any]) -> StudioPreferences:
@@ -138,6 +150,12 @@ class StudioService:
             if key not in patch or patch[key] is None:
                 continue
             value = patch[key]
+            if key in _JSON_KEYS:
+                changes[f"{_KEY_PREFIX}{key}"] = json.dumps(
+                    sorted(set(value)) if isinstance(value, list) else dict(sorted(value.items())),
+                    separators=(",", ":"),
+                )
+                continue
             changes[f"{_KEY_PREFIX}{key}"] = (
                 "true" if value is True else "false" if value is False else str(value)
             )
@@ -165,6 +183,33 @@ def _bool(value: Any, default: bool) -> bool:
     if isinstance(value, bool):
         return value
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _json(value: Any) -> Any:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return json.loads(value)
+    except ValueError:
+        return None
+
+
+def _names(value: Any) -> list[str]:
+    items = _json(value)
+    if not isinstance(items, list):
+        return []
+    return sorted({str(item) for item in items if isinstance(item, str) and item})
+
+
+def _permissions(value: Any) -> dict[str, Any]:
+    items = _json(value)
+    if not isinstance(items, dict):
+        return {}
+    return {
+        str(key): permission
+        for key, permission in items.items()
+        if permission in ("allow", "never")
+    }
 
 
 def _choice(value: Any, allowed: tuple[str, ...], default: str) -> str:

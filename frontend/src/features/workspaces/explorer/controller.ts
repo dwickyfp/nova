@@ -8,6 +8,7 @@ export type Place = { space: WorkspaceSpace; parentPath: string };
 export type ExplorerDialog =
   | { kind: "new-folder"; place: Place }
   | { kind: "new-workspace" }
+  | { kind: "manage-workspaces" }
   | { kind: "rename"; space: WorkspaceSpace; entry: WorkspaceEntry }
   | { kind: "move"; space: WorkspaceSpace; entry: WorkspaceEntry }
   | { kind: "delete"; space: WorkspaceSpace; entry: WorkspaceEntry }

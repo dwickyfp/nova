@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import {
+  ArrowDown,
   Bookmark,
   Check,
   ChevronDown,
@@ -27,11 +28,14 @@ import {
 import { SignOutDialog } from "@/components/sign-out-dialog";
 import { UserAvatar } from "@/components/layout/nav-user";
 import type { StudioIdentity } from "@/features/agents/api";
+import { useMemorySummary } from "./capabilities-api";
 
 const focusRing =
   "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none";
 
 const THEME_LABEL = { light: "Light", dark: "Dark", system: "System" } as const;
+/** The role submenu shows about six roles, then scrolls (RULES §10b). */
+const VISIBLE_ROLES = 6;
 
 /**
  * LakeStudio's account card and menu (frame L11), pinned to the bottom of its
@@ -63,10 +67,12 @@ export function StudioAccountMenu({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [roleSearch, setRoleSearch] = useState("");
   const { theme, setTheme } = useTheme();
+  const memory = useMemorySummary(Boolean(onOpenMemory) && Boolean(identity));
 
   const username = identity?.username ?? "Loading account";
   const name = displayName || username;
   const activeRole = identity?.active_role ?? "No role";
+  const defaultRole = (identity as (StudioIdentity & { default_role?: string | null }) | undefined)?.default_role;
   const availableRoles = identity?.roles ?? [];
   const filteredRoles = availableRoles.filter((r) =>
     r.toLowerCase().includes(roleSearch.toLowerCase()),
@@ -131,7 +137,9 @@ export function StudioAccountMenu({
               <span className="min-w-0 flex-1">Role</span>
               <span className="max-w-28 truncate type-caption-medium text-ink-secondary">{activeRole}</span>
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="w-[236px]">
+            {/* L11: the submenu sits 4 px outside the menu's edge; the trigger is
+                inset by the menu's 4 px padding and 1 px border. */}
+            <DropdownMenuSubContent className="w-[236px]" sideOffset={9}>
               <label className="-mx-1 -mt-1 mb-1 flex h-[30px] items-center gap-1.5 border-b border-border px-3">
                 <Search aria-hidden="true" className="size-[13px] shrink-0 text-muted-foreground" />
                 <input
@@ -158,11 +166,20 @@ export function StudioAccountMenu({
                       onSelect={() => void handleSwitchRole(role)}
                     >
                       <span className="min-w-0 flex-1 truncate">{role}</span>
+                      {role === defaultRole ? (
+                        <span className="type-caption text-muted-foreground">Default</span>
+                      ) : null}
                       {role === activeRole ? <Check aria-hidden="true" className="text-lake" /> : null}
                     </DropdownMenuItem>
                   ))}
                 </div>
               )}
+              {filteredRoles.length > VISIBLE_ROLES ? (
+                <p className="-mx-1 -mb-1 mt-1 flex h-7 items-center gap-1.5 border-t border-divider px-3 type-caption text-muted-foreground">
+                  <ArrowDown aria-hidden="true" className="size-3 shrink-0" />
+                  {filteredRoles.length - VISIBLE_ROLES} more roles · scroll or search
+                </p>
+              ) : null}
             </DropdownMenuSubContent>
           </DropdownMenuSub>
 
@@ -173,7 +190,7 @@ export function StudioAccountMenu({
               <span className="flex-1">Appearance</span>
               <span className="type-caption text-muted-foreground">{THEME_LABEL[theme]}</span>
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="w-36">
+            <DropdownMenuSubContent className="w-36" sideOffset={9}>
               {(["light", "dark", "system"] as const).map((t) => (
                 <DropdownMenuItem key={t} onSelect={() => setTheme(t)}>
                   {t === "light" && <Sun />}
@@ -188,7 +205,10 @@ export function StudioAccountMenu({
           {onOpenMemory ? (
             <DropdownMenuItem onSelect={onOpenMemory}>
               <Bookmark />
-              Memory
+              <span className="flex-1">Memory</span>
+              {memory.data ? (
+                <span className="type-caption text-muted-foreground tabular-nums">{memory.data.count} saved</span>
+              ) : null}
             </DropdownMenuItem>
           ) : null}
 

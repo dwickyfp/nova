@@ -81,9 +81,9 @@ export const DatabaseSchemaSelector = memo(function DatabaseSchemaSelector({
         </button>
       </PopoverTrigger>
 
-      <PopoverContent align='end' className='w-[440px] p-0' sideOffset={6}>
-        <div className='border-b border-border p-1.5'>
-          <div className='flex h-[26px] items-center gap-1.5 rounded-md border border-input bg-surface px-2 focus-within:border-lake'>
+      <PopoverContent align='end' className='w-[440px] p-0' sideOffset={4}>
+        <div className='border-b border-border'>
+          <div className='flex h-[30px] items-center gap-1.5 px-2'>
             <Search aria-hidden className='size-[13px] shrink-0 text-muted-foreground' />
             <input
               autoFocus
@@ -139,7 +139,7 @@ export const DatabaseSchemaSelector = memo(function DatabaseSchemaSelector({
             })}
           </div>
         </div>
-        <div className='flex h-8 items-center gap-1.5 border-t border-border px-3'>
+        <div className='flex h-10 items-center gap-2 border-t border-border bg-subtle ps-3 pe-2'>
           <Info aria-hidden className='size-3 shrink-0 text-muted-foreground' />
           <span className='truncate type-caption text-muted-foreground'>
             {role ? `Only databases ${role} can read are listed` : 'Only databases your role can read are listed'}

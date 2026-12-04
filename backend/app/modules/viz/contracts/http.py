@@ -106,6 +106,10 @@ class RevisionSummary(Contract):
     digest: str
     author_name: str
     created_at: AwareDatetime
+    # The newest publication of this revision, when it was published (D10b).
+    publication_id: UUID | None = None
+    published_at: AwareDatetime | None = None
+    release_notes: str = Field(default="", max_length=2000)
 
 
 class GrantSummary(Contract):
@@ -134,3 +138,22 @@ class EventPage(Contract):
     events: list[DocumentEvent]
     through: Revision
     next_sequence: int = Field(ge=0, le=9_007_199_254_740_991)
+
+
+#: The most dashboards one person can keep in Favorites.
+MAX_FAVORITES = 100
+
+
+class FavoriteDashboards(Contract):
+    """The caller's own starred dashboards, most recently starred first.
+
+    Only the caller sees the list. A dashboard the caller can no longer open
+    stays listed but is never shown, because the home lists only what the
+    caller's role can see.
+    """
+
+    dashboard_ids: tuple[UUID, ...] = Field(default=(), max_length=MAX_FAVORITES)
+
+
+class FavoriteChange(Contract):
+    favorite: bool

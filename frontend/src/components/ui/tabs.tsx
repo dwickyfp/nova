@@ -113,11 +113,11 @@ function TabsList({
       className={cn(
         // underline: LakeSpace Tab (SPEC.md › Tab): 32 high, 2 px ink underline,
         // a bottom border/default line under the strip. pill: Segment (SPEC.md ›
-        // Segment): 22 high items on a muted track, the active one white with a
+        // Segment): 22 high items on a muted r7 track, the active one white with a
         // 1 px soft shadow.
         indicatorVariant === 'underline'
           ? 'group/tabs relative isolate inline-flex h-8 w-fit items-stretch justify-start gap-[18px] border-b border-border text-ink-secondary'
-          : 'group/tabs relative isolate inline-flex h-[26px] w-fit items-center justify-center gap-0.5 rounded-md bg-muted p-0.5 text-ink-secondary',
+          : 'group/tabs relative isolate inline-flex h-[26px] w-fit items-center justify-center gap-0.5 rounded-(--radius-nav) bg-muted p-0.5 text-ink-secondary',
         className
       )}
       {...props}

@@ -1,16 +1,20 @@
 import {
   type PointerEvent as ReactPointerEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import {
-  Download,
+  Copy,
   FileCode,
+  FolderOpen,
   Link,
   MoreVertical,
   NotebookPen,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
   X,
 } from "lucide-react";
@@ -68,6 +72,10 @@ export function WorkspaceTabStrip({
   onReorder,
   onRename,
   onNewFile,
+  onDuplicate,
+  onReveal,
+  pinnedIds,
+  onTogglePin,
 }: {
   tabs: Record<string, WorkspaceTabState>;
   openTabIds: string[];
@@ -80,6 +88,13 @@ export function WorkspaceTabStrip({
   onReorder: (fromId: string, toId: string) => void;
   onRename: (id: string, name: string) => Promise<boolean>;
   onNewFile: () => void;
+  /** Saves a copy beside the file and opens it. */
+  onDuplicate?: (id: string) => void;
+  /** Shows the file in the workspace panel. */
+  onReveal?: (id: string) => void;
+  /** Pinned tabs sit first, show a pin instead of ×, and stay open on Close others or Close all. */
+  pinnedIds?: ReadonlySet<string>;
+  onTogglePin?: (id: string) => void;
 }) {
   const tabElements = useRef(new Map<string, HTMLDivElement>());
   const pendingDrag = useRef<PendingDrag | null>(null);
@@ -90,8 +105,9 @@ export function WorkspaceTabStrip({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const visibleTabIds = openTabIds.filter((id) => tabs[id]);
   const closeMany = (ids: string[]) => {
-    if (onCloseMany) onCloseMany(ids);
-    else ids.forEach(onClose);
+    const closable = ids.filter((id) => !pinnedIds?.has(id));
+    if (onCloseMany) onCloseMany(closable);
+    else closable.forEach(onClose);
   };
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -342,6 +358,16 @@ export function WorkspaceTabStrip({
                         className="mx-[3px] size-1.5 rounded-full bg-muted-foreground group-hover:hidden"
                       />
                     ) : null}
+                    {pinnedIds?.has(id) ? (
+                      <button
+                        type="button"
+                        aria-label={`Unpin ${tab.title}`}
+                        className="flex size-4 items-center justify-center rounded-xs text-muted-foreground outline-none hover:bg-emphasis hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={() => onTogglePin?.(id)}
+                      >
+                        <Pin className="size-3" />
+                      </button>
+                    ) : (
                     <button
                       type="button"
                       aria-label={`Close ${tab.title}`}
@@ -353,6 +379,7 @@ export function WorkspaceTabStrip({
                     >
                       <X className="size-3" />
                     </button>
+                    )}
                   </div>
                 </div>
               </ContextMenuTrigger>
@@ -362,33 +389,22 @@ export function WorkspaceTabStrip({
                   Rename
                   <ContextMenuShortcut>F2</ContextMenuShortcut>
                 </ContextMenuItem>
+                {onDuplicate ? (
+                  <ContextMenuItem onSelect={() => onDuplicate(id)}>
+                    <Copy className="size-3.5" />
+                    Duplicate
+                  </ContextMenuItem>
+                ) : null}
                 {onCopyLink ? (
                   <ContextMenuItem onSelect={() => onCopyLink(id)}>
                     <Link className="size-3.5" />
                     Copy link
                   </ContextMenuItem>
                 ) : null}
-                {notebook ? null : (
-                  <ContextMenuItem
-                    onSelect={() => {
-                      const blob = new Blob([tab.content], { type: "text/sql" });
-                      const url = URL.createObjectURL(blob);
-                      const link = document.createElement("a");
-                      link.href = url;
-                      link.download = tab.title.endsWith(".sql")
-                        ? tab.title
-                        : `${tab.title}.sql`;
-                      link.click();
-                      URL.revokeObjectURL(url);
-                    }}
-                  >
-                    <Download className="size-3.5" />
-                    Download SQL
-                  </ContextMenuItem>
-                )}
                 <ContextMenuSeparator />
-                <ContextMenuItem inset onSelect={() => onClose(id)}>
+                <ContextMenuItem inset aria-label="Close" aria-keyshortcuts="Meta+W" onSelect={() => onClose(id)}>
                   Close
+                  <ContextMenuShortcut>⌘W</ContextMenuShortcut>
                 </ContextMenuItem>
                 <ContextMenuItem
                   inset
@@ -422,7 +438,21 @@ export function WorkspaceTabStrip({
                 </ContextMenuItem>
                 <ContextMenuItem inset onSelect={() => closeMany(visibleTabIds)}>
                   Close all tabs
+                  <ContextMenuShortcut>⇧⌘W</ContextMenuShortcut>
                 </ContextMenuItem>
+                {onReveal || onTogglePin ? <ContextMenuSeparator /> : null}
+                {onReveal ? (
+                  <ContextMenuItem onSelect={() => onReveal(id)}>
+                    <FolderOpen className="size-3.5" />
+                    Reveal in workspace
+                  </ContextMenuItem>
+                ) : null}
+                {onTogglePin ? (
+                  <ContextMenuItem onSelect={() => onTogglePin(id)}>
+                    {pinnedIds?.has(id) ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
+                    {pinnedIds?.has(id) ? "Unpin tab" : "Pin tab"}
+                  </ContextMenuItem>
+                ) : null}
               </ContextMenuContent>
             </ContextMenu>
           );
@@ -465,9 +495,18 @@ function RenamePopover({
   const extension = dot > 0 ? title.slice(dot) : "";
   const [value, setValue] = useState(stem);
   const [busy, setBusy] = useState(false);
+  // Frame 02e: the popover lines up with the tab's left edge, not the ⋮.
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [alignOffset, setAlignOffset] = useState(0);
   useEffect(() => {
     if (open) setValue(stem);
   }, [open, stem]);
+  useLayoutEffect(() => {
+    const trigger = triggerRef.current;
+    const tab = trigger?.parentElement?.parentElement;
+    if (!open || !trigger || !tab) return;
+    setAlignOffset(Math.round(tab.getBoundingClientRect().left - trigger.getBoundingClientRect().left) - 1);
+  }, [open]);
 
   async function submit() {
     const next = value.trim();
@@ -487,6 +526,7 @@ function RenamePopover({
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <button
+          ref={triggerRef}
           type="button"
           aria-label={`Options for ${title}`}
           title="Rename"
@@ -500,6 +540,7 @@ function RenamePopover({
       </PopoverTrigger>
       <PopoverContent
         align="start"
+        alignOffset={alignOffset}
         sideOffset={8}
         className="flex w-[280px] flex-col gap-2 p-3"
         onOpenAutoFocus={(event) => {

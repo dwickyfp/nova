@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Sidebar, useSidebar } from '@/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useMediaQuery } from '@/hooks/use-mobile'
 import { activeNavLink, sidebarData } from './data/sidebar-data'
 import { NavUser } from './nav-user'
 import { type NavLink, type NavSection } from './types'
@@ -148,28 +149,60 @@ function ExpandedSidebar({ activeUrl, activeSection }: { activeUrl: string | nul
   )
 }
 
-/** A 32 x 28 rail button with an ink tooltip (RULES §9, collapsed sidebar). */
+/**
+ * A 32 x 28 rail button with an ink tooltip (RULES §9, collapsed sidebar).
+ * A touch pointer gets the 44 px target of RULES §5b.
+ */
 const railItemClass = cn(
   'flex h-7 w-8 shrink-0 items-center justify-center rounded-(--radius-nav) text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground [&>svg]:size-[15px]',
+  'pointer-coarse:h-11 pointer-coarse:w-11',
   'data-[active=true]:bg-surface data-[active=true]:text-lake data-[active=true]:shadow-(--sidebar-active-shadow)',
   focusRing
 )
+
+/**
+ * Medium (640 to 1023) rail item (RULES §5b, frames T1 to T4): 76 wide, a
+ * 44 px target with the icon over a caption label, the icon on `bg/selected`
+ * when current.
+ */
+const labelledRailItemClass = cn(
+  'group/rail flex min-h-11 w-[68px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-(--radius-nav) py-1 text-ink-secondary transition-colors hover:text-foreground',
+  '[&>span:first-child]:flex [&>span:first-child]:h-6 [&>span:first-child]:w-9 [&>span:first-child]:items-center [&>span:first-child]:justify-center [&>span:first-child]:rounded-full [&_svg]:size-4',
+  'data-[active=true]:text-foreground data-[active=true]:[&>span:first-child]:bg-selected data-[active=true]:[&_svg]:text-lake',
+  focusRing
+)
+
+const MEDIUM_QUERY = '(min-width: 640px) and (max-width: 1023px)'
+const WIDE_QUERY = '(min-width: 1280px)'
+
+function RailBody({ icon: Icon, label, labelled }: { icon: React.ElementType; label: string; labelled: boolean }) {
+  if (!labelled) return <Icon aria-hidden='true' />
+  return (
+    <>
+      <span aria-hidden='true'>
+        <Icon />
+      </span>
+      <span className='max-w-full truncate px-0.5 type-caption'>{label}</span>
+    </>
+  )
+}
 
 function RailTip({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side='right'>{label}</TooltipContent>
+      <TooltipContent side='right' sideOffset={7}>{label}</TooltipContent>
     </Tooltip>
   )
 }
 
-function RailLink({ item, active }: { item: NavLink; active: boolean }) {
+function RailLink({ item, active, labelled }: { item: NavLink; active: boolean; labelled: boolean }) {
+  const className = labelled ? labelledRailItemClass : railItemClass
   return (
     <RailTip label={item.title}>
       {item.newTab ? (
-        <a href={String(item.url)} target='_blank' rel='noopener noreferrer' aria-label={`${item.title} (opens in a new tab)`} className={railItemClass}>
-          <item.icon aria-hidden='true' />
+        <a href={String(item.url)} target='_blank' rel='noopener noreferrer' aria-label={`${item.title} (opens in a new tab)`} className={className}>
+          <RailBody icon={item.icon} label={item.title} labelled={labelled} />
         </a>
       ) : (
         <Link
@@ -178,25 +211,25 @@ function RailLink({ item, active }: { item: NavLink; active: boolean }) {
           aria-label={item.title}
           aria-current={active ? 'page' : undefined}
           data-active={active}
-          className={railItemClass}
+          className={className}
         >
-          <item.icon aria-hidden='true' />
+          <RailBody icon={item.icon} label={item.title} labelled={labelled} />
         </Link>
       )}
     </RailTip>
   )
 }
 
-function RailSection({ section, activeUrl }: { section: NavSection; activeUrl: string | null }) {
+function RailSection({ section, activeUrl, labelled }: { section: NavSection; activeUrl: string | null; labelled: boolean }) {
   const current = section.items.some((item) => String(item.url) === activeUrl)
   return (
     <DropdownMenu>
       <RailTip label={section.title}>
-        <DropdownMenuTrigger aria-label={section.title} data-active={current} className={railItemClass}>
-          <section.icon aria-hidden='true' />
+        <DropdownMenuTrigger aria-label={section.title} data-active={current} className={labelled ? labelledRailItemClass : railItemClass}>
+          <RailBody icon={section.icon} label={section.title} labelled={labelled} />
         </DropdownMenuTrigger>
       </RailTip>
-      <DropdownMenuContent side='right' align='start' sideOffset={6} className='w-[200px]'>
+      <DropdownMenuContent side='right' align='start' sideOffset={8} alignOffset={-4} className='w-[212px]'>
         <DropdownMenuLabel>{section.title}</DropdownMenuLabel>
         {section.items.map((item) => {
           const active = String(item.url) === activeUrl
@@ -219,27 +252,38 @@ function RailSection({ section, activeUrl }: { section: NavSection; activeUrl: s
 function RailSidebar({ activeUrl }: { activeUrl: string | null }) {
   const { toggleSidebar } = useSidebar()
   const user = useAuthStore((state) => state.auth.user)
+  // Medium labels every rail item; below Wide the full sidebar does not open.
+  const labelled = useMediaQuery(MEDIUM_QUERY)
+  const wide = useMediaQuery(WIDE_QUERY)
   return (
-    <nav aria-label='Main' className='flex h-full min-h-0 flex-col items-center gap-0.5 pt-2.5 pb-1'>
-      <Link to='/' activeOptions={{ exact: true }} aria-label='LakeSpace home' className={cn('flex h-7 w-8 items-center justify-center rounded-md', focusRing)}>
+    <nav
+      aria-label='Main'
+      className={cn(
+        'flex h-full min-h-0 flex-col items-center pt-2.5 pb-1',
+        labelled ? 'gap-1 overflow-y-auto' : 'gap-0.5'
+      )}
+    >
+      <Link to='/' activeOptions={{ exact: true }} aria-label='LakeSpace home' className={cn('flex h-7 w-8 shrink-0 items-center justify-center rounded-md', focusRing)}>
         <Logo />
       </Link>
-      <RailTip label='Expand sidebar'>
-        <button type='button' onClick={toggleSidebar} aria-label='Expand sidebar' className={railItemClass}>
-          <PanelLeftOpen aria-hidden='true' />
-        </button>
-      </RailTip>
+      {wide ? (
+        <RailTip label='Expand sidebar'>
+          <button type='button' onClick={toggleSidebar} aria-label='Expand sidebar' className={railItemClass}>
+            <PanelLeftOpen aria-hidden='true' />
+          </button>
+        </RailTip>
+      ) : null}
       <div className='h-2 shrink-0' />
       {sidebarData.top.map((item) => (
-        <RailLink key={String(item.url)} item={item} active={String(item.url) === activeUrl} />
+        <RailLink key={String(item.url)} item={item} active={String(item.url) === activeUrl} labelled={labelled} />
       ))}
-      <div aria-hidden='true' className='my-1 h-px w-5 shrink-0 bg-input' />
+      <div aria-hidden='true' className='my-1.5 h-px w-5 shrink-0 bg-input' />
       {sidebarData.sections.map((section) => (
-        <RailSection key={section.key} section={section} activeUrl={activeUrl} />
+        <RailSection key={section.key} section={section} activeUrl={activeUrl} labelled={labelled} />
       ))}
       <div className='flex-1' />
       {sidebarData.bottom.map((item) => (
-        <RailLink key={String(item.url)} item={item} active={String(item.url) === activeUrl} />
+        <RailLink key={String(item.url)} item={item} active={String(item.url) === activeUrl} labelled={labelled} />
       ))}
       <div className='h-1.5 shrink-0' />
       <NavUser user={user} />

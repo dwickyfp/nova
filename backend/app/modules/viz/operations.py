@@ -24,6 +24,8 @@ from .canvas import (
 )
 from .contracts.commands import (
     ActionsReplace,
+    BookmarksReplace,
+    CalculationsReplace,
     DatasetsReplace,
     ElementPlacement,
     ElementsAdd,
@@ -43,6 +45,7 @@ from .contracts.commands import (
     PageRemove,
     PageRename,
     PageTabOrderSet,
+    ParametersReplace,
     Rename,
     StackAbove,
     WidgetAdd,
@@ -65,6 +68,12 @@ def apply_operation(document: DashboardDefinition, operation: Operation) -> Dash
             data["filters"] = [item.model_dump(mode="json") for item in change.filters]
         elif isinstance(change, ActionsReplace):
             data["actions"] = [item.model_dump(mode="json") for item in change.actions]
+        elif isinstance(change, BookmarksReplace):
+            data["bookmarks"] = [item.model_dump(mode="json") for item in change.bookmarks]
+        elif isinstance(change, CalculationsReplace):
+            data["calculations"] = [item.model_dump(mode="json") for item in change.calculations]
+        elif isinstance(change, ParametersReplace):
+            data["parameters"] = [item.model_dump(mode="json") for item in change.parameters]
         elif isinstance(change, DatasetsReplace):
             data["datasets"] = [item.model_dump(mode="json") for item in change.datasets]
         elif isinstance(change, PageAdd):
@@ -85,6 +94,7 @@ def apply_operation(document: DashboardDefinition, operation: Operation) -> Dash
             if isinstance(change, PageRemove):
                 pages.remove(page)
                 removed.update(_ids(page["elements"]))
+                _untooltip(pages, page["page_id"])
             elif isinstance(change, PageRename):
                 page["title"] = change.title
             elif isinstance(change, PageCanvasSet):
@@ -120,9 +130,41 @@ def apply_operation(document: DashboardDefinition, operation: Operation) -> Dash
                 removed.update(_remove(page, {str(change.widget_id)}))
     if removed:
         data["actions"] = _without_elements(data.get("actions") or [], removed, pages)
+        # A field parameter stops switching a visual that is gone.
+        data["parameters"] = [
+            {**item, "targets": [target for target in item["targets"] if target not in removed]}
+            if item.get("kind") == "fields" else item
+            for item in data.get("parameters") or []
+        ]
     for page in pages:
         _grow(page)
+    if data.get("bookmarks"):
+        data["bookmarks"] = _bookmarks_within(data)
     return DashboardDefinition.model_validate(data)
+
+
+def _bookmarks_within(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Bookmarks keep only the pages, filters and elements the document still has."""
+    page_ids = {page["page_id"] for page in data["pages"]}
+    filter_ids = {item["filter_id"] for item in data.get("filters") or []}
+    element_ids: set[str] = set()
+    for page in data["pages"]:
+        stack = list(page["elements"])
+        while stack:
+            element = stack.pop()
+            element_ids.add(element["element_id"])
+            stack.extend(element.get("children") or [])
+        element_ids.update(spacer["element_id"] for spacer in page.get("legacy_spacers") or [])
+    kept = []
+    for bookmark in data["bookmarks"]:
+        kept.append({
+            **bookmark,
+            "page_id": bookmark.get("page_id") if bookmark.get("page_id") in page_ids else None,
+            "filters": [item for item in bookmark.get("filters") or []
+                        if item["filter_id"] in filter_ids],
+            "hidden": [item for item in bookmark.get("hidden") or [] if item in element_ids],
+        })
+    return kept
 
 
 def _grow(page: dict[str, Any]) -> None:
@@ -210,11 +252,31 @@ def _remove(page: dict[str, Any], targets: set[str]) -> set[str]:
             removed |= _ids([_find(page["elements"], identity) or {"element_id": identity}])
         page["elements"] = _prune(page["elements"], removed)
         pending = _dependents(page["elements"], removed) - removed
+    _unpin(page["elements"], removed)
     page["tab_order"] = [item for item in page.get("tab_order") or [] if item not in removed]
     mobile = page.get("mobile") or {}
     page["mobile"] = {key: [item for item in mobile.get(key) or [] if item not in removed]
                       for key in ("order", "hidden")}
     return removed
+
+
+def _untooltip(pages: list[dict[str, Any]], page_id: str) -> None:
+    """Visuals that opened a removed tooltip page go back to the plain tooltip."""
+    for page in pages:
+        stack = list(page["elements"])
+        while stack:
+            element = stack.pop()
+            if element.get("tooltip_page_id") == page_id:
+                element["tooltip_page_id"] = None
+            stack.extend(element.get("children") or [])
+
+
+def _unpin(elements: list[dict[str, Any]], removed: set[str]) -> None:
+    """A shape pinned to a removed card stays where it is, no longer pinned."""
+    for element in elements:
+        if element.get("pinned_to") in removed:
+            element["pinned_to"] = None
+        _unpin(element.get("children") or [], removed)
 
 
 def _prune(elements: list[dict[str, Any]], removed: set[str]) -> list[dict[str, Any]]:

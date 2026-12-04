@@ -372,12 +372,55 @@ def test_conditional_formats_are_only_for_tables():
         "style": {"conditional_formats": [{"field_id": "revenue", "kind": "scale"}]}}
     with pytest.raises(ValidationError) as refused:
         ChartDefinition.model_validate(bar)
-    assert "tables and pivots" in str(refused.value)
+    assert "tables, pivots and KPI cards" in str(refused.value)
 
 
 def test_a_chart_without_formats_serializes_as_before():
     chart = ChartDefinition.model_validate(_table_chart())
     assert "conditional_formats" not in chart.model_dump(mode="json")["style"]
+
+
+def _kpi_chart(visual="kpi", **encoding):
+    return {**_table_chart(), "visual": visual, "encoding": {
+        "kind": "single_measure",
+        "measure": {"field_id": "revenue", "aggregation": "sum"},
+        **encoding}}
+
+
+def test_a_kpi_card_carries_its_comparison_words_polarity_trend_and_icon():
+    chart = ChartDefinition.model_validate({**_kpi_chart(
+        comparison={"field_id": "revenue_last_week", "aggregation": "sum"},
+        comparison_label="vs last week", polarity="lower_is_better",
+        trend={"field_id": "order_date", "date_grain": "week"},
+    ), "style": {"icon": "wallet", "subtitle": "Net of refunds"}})
+    dumped = chart.model_dump(mode="json")
+    assert dumped["encoding"]["comparison_label"] == "vs last week"
+    assert dumped["encoding"]["polarity"] == "lower_is_better"
+    assert dumped["encoding"]["trend"]["date_grain"] == "week"
+    assert dumped["style"]["icon"] == "wallet"
+    assert dumped["style"]["subtitle"] == "Net of refunds"
+
+
+def test_a_kpi_without_the_new_settings_serializes_as_before():
+    dumped = ChartDefinition.model_validate(_kpi_chart()).model_dump(mode="json")
+    assert not {"comparison_label", "polarity", "trend"} & set(dumped["encoding"])
+    assert not {"subtitle", "icon"} & set(dumped["style"])
+
+
+def test_a_trend_line_is_only_for_kpi_cards_and_icons_are_curated():
+    with pytest.raises(ValidationError, match="KPI cards"):
+        ChartDefinition.model_validate(_kpi_chart("gauge", trend={"field_id": "order_date"}))
+    with pytest.raises(ValidationError):
+        ChartDefinition.model_validate({**_kpi_chart(), "style": {"icon": "<svg/>"}})
+
+
+def test_a_bar_list_ranks_one_category():
+    chart = ChartDefinition.model_validate({**_table_chart(), "visual": "bar_list", "encoding": {
+        "kind": "category", "category": {"field_id": "reason"},
+        "measure": {"field_id": "refunds", "aggregation": "count"}, "max_categories": 4}})
+    assert chart.visual == "bar_list"
+    with pytest.raises(ValidationError, match="incompatible"):
+        ChartDefinition.model_validate({**_kpi_chart(), "visual": "bar_list"})
 
 
 def _linked(**action):

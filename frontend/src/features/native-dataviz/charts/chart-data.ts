@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import type { ChartDefinition, DatasetDefinition, DatasetQueryResult, FilterTree, ParameterInput, QuerySort } from '../contracts'
 import { nativeDocuments } from '../documents'
 import { applyCalculations } from './calculations'
+import { useCalculationScope, withCalculations } from './calculation-scope'
 import { cellNumber, chartQueryShape, ChartQueryError, combineFilters } from './chart-query'
 import { capacityDelay, capacityRetry, queuedQuery } from './query-queue'
 
@@ -112,17 +113,19 @@ export function totalsRequest(request: NonNullable<ReturnType<typeof chartReques
   return { ...rest, limit: 1 }
 }
 
-export function useChartData({ chart, draft, context, parameters, page, draftRef }: ChartRequestInput & { page?: TablePage | null }) {
+export function useChartData({ chart, draft, context, parameters, page, draftRef, enabled = true }: ChartRequestInput & { page?: TablePage | null; enabled?: boolean }) {
   const epoch = useAuthStore(state => state.securityEpoch)
+  const calculations = useCalculationScope()?.context
   const request = useMemo(() => {
-    const full = chartRequest({ chart, draft, context, parameters })
+    const scoped = chartRequest({ chart, draft, context, parameters })
+    const full = scoped && withCalculations(scoped, calculations)
     return full && page ? pagedRequest(full, page) : full
-  }, [chart, draft, context, parameters, page])
+  }, [chart, draft, context, parameters, page, calculations])
   const options = request ? chartDataQuery(epoch, chart, request, draftRef) : null
   return useQuery({
     queryKey: options?.queryKey ?? ['native-dataviz', 'chart-data', epoch, sourceKey(chart, draftRef), 'null'],
     queryFn: options?.queryFn ?? (() => Promise.reject(new Error('unreachable'))),
-    enabled: request !== null,
+    enabled: enabled && request !== null,
     placeholderData: keepPreviousData,
     retry: capacityRetry,
     retryDelay: capacityDelay,
@@ -153,10 +156,12 @@ export function remainderOf(result: DatasetQueryResult, totals: DatasetQueryResu
 
 export function useTableTotals({ chart, draft, context, parameters, enabled, draftRef }: ChartRequestInput & { enabled: boolean }) {
   const epoch = useAuthStore(state => state.securityEpoch)
+  const calculations = useCalculationScope()?.context
   const request = useMemo(() => {
-    const full = chartRequest({ chart, draft, context, parameters })
+    const scoped = chartRequest({ chart, draft, context, parameters })
+    const full = scoped && withCalculations(scoped, calculations)
     return full ? totalsRequest(full) : null
-  }, [chart, draft, context, parameters])
+  }, [chart, draft, context, parameters, calculations])
   return useQuery({
     queryKey: ['native-dataviz', 'chart-totals', epoch, sourceKey(chart, draftRef), JSON.stringify(request)],
     queryFn: ({ signal }) => queuedQuery(() => readRows(epoch, chart, request!, draftRef), signal),

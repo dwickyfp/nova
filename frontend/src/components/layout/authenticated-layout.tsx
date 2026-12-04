@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Outlet } from "@tanstack/react-router";
 import { getCookie } from "@/lib/cookies";
 import { api } from "@/lib/api-client";
@@ -14,6 +14,12 @@ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/layout/app-sidebar";
 import { TopBar } from "@/components/layout/top-bar";
 import { SkipToMain } from "@/components/skip-to-main";
+import { useMediaQuery } from "@/hooks/use-mobile";
+import { BottomTabBar } from "@/components/layout/bottom-tab-bar";
+
+/** RULES §5b: Wide (>= 1280) keeps the full sidebar; Medium is 640 to 1023. */
+const WIDE_QUERY = "(min-width: 1280px)";
+const MEDIUM_QUERY = "(min-width: 640px) and (max-width: 1023px)";
 
 type AuthenticatedLayoutProps = {
   children?: React.ReactNode;
@@ -40,7 +46,13 @@ function AssistantRow({ children }: { children: React.ReactNode }) {
 }
 
 export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
-  const defaultOpen = getCookie("sidebar_state") !== "false";
+  const [userOpen, setUserOpen] = useState(
+    () => getCookie("sidebar_state") !== "false",
+  );
+  // Expanded and Medium show the rail; only Wide shows the full sidebar. The
+  // person's own choice is kept for when the window is wide again.
+  const wide = useMediaQuery(WIDE_QUERY);
+  const medium = useMediaQuery(MEDIUM_QUERY);
   const accessToken = useAuthStore((state) => state.auth.accessToken);
   const user = useAuthStore((state) => state.auth.user);
   const setUser = useAuthStore((state) => state.auth.setUser);
@@ -73,20 +85,34 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
     <SearchProvider>
       <LayoutProvider>
         <AssistantProvider>
-          <SidebarProvider defaultOpen={defaultOpen}>
+          <SidebarProvider
+            open={wide ? userOpen : false}
+            onOpenChange={setUserOpen}
+            // Medium: a 76 px rail with labels plus the 8 px canvas margin.
+            style={
+              medium
+                ? ({ "--sidebar-width-icon": "84px" } as React.CSSProperties)
+                : undefined
+            }
+            // The shared sidebar shows from 768; the rail starts at 640.
+            className="sm:[&>[data-slot=sidebar]]:block sm:[&_[data-slot=sidebar-container]]:flex"
+          >
             <SkipToMain />
             <AppSidebar />
             {/* SPEC shell: the top bar sits on the canvas and every page
-                renders on one white content surface below it. */}
-            <SidebarInset className="@container/content h-svh min-w-0 overflow-hidden p-2">
+                renders on one white content surface below it. On Compact
+                (RULES §5b, P1 to P12) the page is full-bleed white above the
+                56 px tab bar. */}
+            <SidebarInset className="@container/content h-svh min-w-0 overflow-hidden p-2 max-sm:bg-surface max-sm:p-0 max-sm:pb-[calc(56px+env(safe-area-inset-bottom))]">
               <TopBar />
               <div
                 data-slot="content-surface"
-                className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-shell bg-surface shadow-sm"
+                className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-shell bg-surface shadow-sm max-sm:rounded-none max-sm:border-0 max-sm:shadow-none"
               >
                 <AssistantRow>{children ?? <Outlet />}</AssistantRow>
               </div>
             </SidebarInset>
+            <BottomTabBar />
           </SidebarProvider>
         </AssistantProvider>
       </LayoutProvider>

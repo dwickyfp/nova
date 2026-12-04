@@ -42,7 +42,7 @@ export function StudioCommandMenu({
       sideOffset={8}
       collisionPadding={8}
       data-testid="studio-command-menu"
-      className="flex w-(--radix-popover-trigger-width) max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-xl p-0 shadow-lg"
+      className="flex w-[400px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg p-0 shadow-md"
       onOpenAutoFocus={(event) => event.preventDefault()}
       onCloseAutoFocus={(event) => event.preventDefault()}
       onInteractOutside={(event) => {
@@ -56,13 +56,13 @@ export function StudioCommandMenu({
         id={listId}
         role="listbox"
         aria-label="Commands"
-        className="max-h-[min(18rem,var(--radix-popover-content-available-height))] overflow-y-auto overscroll-contain p-1.5"
+        className="max-h-[min(18rem,var(--radix-popover-content-available-height))] overflow-y-auto overscroll-contain p-1"
       >
         {groups.map((group) => (
           <div key={group} role="group" aria-labelledby={`${listId}-${group}`}>
             <div
               id={`${listId}-${group}`}
-              className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground"
+              className="flex h-6 items-end px-2 pb-0.5 type-caption text-muted-foreground"
             >
               {group}
             </div>
@@ -75,8 +75,8 @@ export function StudioCommandMenu({
                   aria-selected={index === active}
                   data-active={index === active || undefined}
                   className={cn(
-                    "cursor-pointer rounded-lg px-2.5 py-2 text-popover-foreground",
-                    "data-[active]:bg-accent",
+                    "cursor-pointer rounded-sm px-2 py-1.5 text-popover-foreground",
+                    "data-[active]:bg-muted",
                   )}
                   onMouseMove={() => {
                     if (index !== active) onActiveChange(index);
@@ -84,14 +84,14 @@ export function StudioCommandMenu({
                   onClick={() => onChoose(command)}
                 >
                   <div className="flex min-w-0 items-baseline gap-2">
-                    <span className="truncate font-mono text-sm">{command.name}</span>
+                    <span className="truncate type-body-medium">{command.name}</span>
                     {command.argumentHint ? (
-                      <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                      <span className="shrink-0 type-mono text-muted-foreground">
                         {command.argumentHint}
                       </span>
                     ) : null}
                   </div>
-                  <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                  <div className="truncate type-caption text-muted-foreground">
                     {command.description}
                   </div>
                 </div>

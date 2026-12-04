@@ -151,7 +151,7 @@ describe("Nova Intelligence", () => {
     const screen = await renderIntelligence();
     await userEvent.click(screen.getByRole("button", { name: "New index" }));
     // 17b: the form opens in a dialog; column pickers open over it.
-    const createDialog = page.getByRole("dialog", { name: "Create a search index" });
+    const createDialog = page.getByRole("dialog", { name: "New search index" });
     await expect.element(createDialog).toBeVisible();
     const onlyTheDialog = () =>
       expect.poll(() => page.getByRole("dialog").elements().length).toBe(1);

@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils'
 
 const badgeVariants = cva(
   // SPEC.md › Tag: 18 high, padding 0 6, radius 6, Caption. Status pills use StatusBadge.
-  'inline-flex h-[18px] w-fit shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-sm border border-transparent px-1.5 type-caption [&>svg]:pointer-events-none [&>svg]:size-3 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 transition-colors overflow-hidden',
+  'inline-flex h-[18px] w-fit shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-sm px-1.5 type-caption [&>svg]:pointer-events-none [&>svg]:size-3 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 transition-colors overflow-hidden',
   {
     variants: {
       variant: {
@@ -16,7 +16,7 @@ const badgeVariants = cva(
         destructive:
           'bg-status-danger-bg text-status-danger',
         outline:
-          'border-border bg-surface text-ink-secondary [a&]:hover:bg-subtle',
+          'border border-border bg-surface text-ink-secondary [a&]:hover:bg-subtle',
       },
     },
     defaultVariants: {

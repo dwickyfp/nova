@@ -1,25 +1,44 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { getCookie, setCookie } from "@/lib/cookies";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { agentsApi, studioApi } from "@/features/agents/api";
 import { api } from "@/lib/api-client";
 import { StudioChat, type StudioHandoff } from "./studio-chat";
 import { StudioSidebar, type StudioView } from "./studio-sidebar";
 import { StudioAccountMenu } from "./studio-account-menu";
 import { StudioArtifacts } from "./studio-artifacts";
+import { ArtifactSplit, ArtifactsTopAction, ArtifactsView, useArtifactTitle } from "./artifacts/artifact-views";
+import { StudioMyFiles } from "./files/my-files";
 import { StudioCapabilities } from "./studio-capabilities";
 import { StudioIntelligence } from "./studio-intelligence";
 import { NewspaperPage } from "./news/newspaper-page";
+import { NewsTopControls } from "./news/news-top-controls";
+import { useNewsCrumbs } from "./news/use-newspaper";
 import { CREATE_SKILL_COMMAND, SKILL_AUTHOR_ID } from "./skill-document";
 import { pickDefaultAgent, rememberLastAgent } from "./default-agent";
 import { DatavizWorkspace } from "./dataviz/dataviz-workspace";
 import { StudioTabSwitch, type StudioTab } from "./studio-tabs";
 import { StudioTopBar } from "./studio-top-bar";
 import { CAPABILITY_LABEL, type CapabilityTab } from "./capability-tabs";
+
+/** RULES §5b: Compact is under 640 px; under 1280 px the sidebar starts as the rail. */
+const COMPACT_QUERY = "(max-width: 639px)";
+const RAIL_QUERY = "(max-width: 1279px)";
+
+function useMedia(query: string) {
+  return useSyncExternalStore(
+    (callback) => {
+      const list = window.matchMedia(query);
+      list.addEventListener("change", callback);
+      return () => list.removeEventListener("change", callback);
+    },
+    () => window.matchMedia(query).matches,
+    () => false,
+  );
+}
 
 export function StudioApp() {
   return <StudioAppContent />;
@@ -101,13 +120,20 @@ function StudioAppContent() {
   const [sidebarOpen, setSidebarOpen] = useState(
     () => getCookie("sidebar_state") !== "false",
   );
-  const isMobile = useIsMobile();
+  const isMobile = useMedia(COMPACT_QUERY);
+  const railFirst = useMedia(RAIL_QUERY);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const visibleSidebarOpen = isMobile ? mobileSidebarOpen : sidebarOpen;
+  // Medium and Expanded open on the rail; expanding it there is not remembered.
+  const [railExpanded, setRailExpanded] = useState(false);
+  const visibleSidebarOpen = isMobile ? mobileSidebarOpen : railFirst ? railExpanded : sidebarOpen;
 
   const toggleSidebar = () => {
     if (isMobile) {
       setMobileSidebarOpen((open) => !open);
+      return;
+    }
+    if (railFirst) {
+      setRailExpanded((open) => !open);
       return;
     }
     setSidebarOpen((prev) => {
@@ -141,6 +167,8 @@ function StudioAppContent() {
     if (
       view !== "chat" ||
       search.thread ||
+      // "Edit with AI" (AR10b) starts a new chat beside the artifact.
+      search.mention ||
       !threadsQuery.isSuccess ||
       freshChat
     )
@@ -163,6 +191,7 @@ function StudioAppContent() {
   }, [
     freshChat,
     navigate,
+    search.mention,
     search.thread,
     search.tab,
     requestedAgentId,
@@ -294,20 +323,26 @@ function StudioAppContent() {
   const refreshIdentity = () =>
     queryClient.invalidateQueries({ queryKey: ["studio", "settings"] });
   const activeThread = threads.find((thread) => thread.thread_id === activeThreadId);
+  const artifactTitle = useArtifactTitle(view === "artifacts" ? search.artifact : undefined);
+  const newsCrumbs = useNewsCrumbs(view === "news" && (search.desk === "alerts" || !!search.item));
   const crumbs =
     tab === "dataviz"
       ? ["Dataviz"]
       : view === "chat"
         ? [activeThread?.title || "New chat"]
         : view === "news"
-          ? ["News"]
+          ? newsCrumbs
           : view === "capabilities"
             ? ["Capabilities", CAPABILITY_LABEL[capabilityTab]]
-            : ["Dashboards"];
+            : view === "artifacts"
+              ? search.artifact ? ["Artifacts", artifactTitle ?? "Artifact"] : ["Artifacts"]
+              : view === "files"
+                ? ["My files"]
+                : ["Dashboards"];
 
   return (
     <div
-      className="relative flex h-dvh w-full gap-2 overflow-hidden bg-background p-2 text-foreground max-md:gap-0 max-md:p-0"
+      className="relative flex h-dvh w-full gap-2 overflow-hidden bg-background p-2 text-foreground max-sm:gap-0 max-sm:p-0 sm:max-lg:gap-0 sm:max-lg:ps-0"
       onKeyDown={(event) => {
         if (event.key === "Escape") setMobileSidebarOpen(false);
       }}
@@ -379,12 +414,27 @@ function StudioAppContent() {
           onIdentityChange={refreshIdentity}
           onOpenMenu={isMobile ? () => setMobileSidebarOpen(true) : undefined}
         >
+          {tab === "agent" && view === "artifacts" && !search.artifact ? <ArtifactsTopAction /> : null}
+          {tab === "agent" && view === "news" && !search.story ? (
+            <NewsTopControls
+              edition={search.edition}
+              alerts={search.desk === "alerts" || !!search.item}
+              onEdition={(edition) => navigate({ to: "/studio", search: { view: "news", edition }, replace: true })}
+              onAlerts={() =>
+                navigate({
+                  to: "/studio",
+                  search: search.desk === "alerts" || search.item ? { view: "news" } : { view: "news", desk: "alerts" },
+                  replace: true,
+                })
+              }
+            />
+          ) : null}
           <StudioTabSwitch tab={tab} onSelect={selectTab} />
         </StudioTopBar>
       <main
         aria-label={tab === "dataviz" ? "LakeStudio Dataviz" : view === "chat" ? "LakeStudio chat" : view}
         data-slot="content-surface"
-        className="@container/studio relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-shell bg-surface shadow-(--shadow-surface) max-md:rounded-none max-md:border-x-0 max-md:border-b-0"
+        className="@container/studio relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-shell bg-surface shadow-(--shadow-surface) max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0"
       >
         {needsRole ? (
           <div role="status" className="flex shrink-0 flex-wrap items-center justify-center gap-x-2 gap-y-1 border-b border-divider px-4 py-2 type-caption text-muted-foreground">
@@ -428,6 +478,7 @@ function StudioAppContent() {
         ) : null}
         <div className={tab === "agent" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
         {view === "chat" ? (
+          <ArtifactSplit artifactId={search.artifact} mentioned={Boolean(search.mention)}>
           <StudioChat
             agent={agent}
             agents={agents}
@@ -447,9 +498,10 @@ function StudioAppContent() {
               // refresh before the next message still returns here.
               navigate({
                 to: "/studio",
+                // An artifact open beside the chat stays open.
                 search: id
-                  ? { agent: agentId ?? undefined, thread: id }
-                  : { agent: agentId ?? undefined },
+                  ? { agent: agentId ?? undefined, thread: id, artifact: search.artifact }
+                  : { agent: agentId ?? undefined, artifact: search.artifact },
                 replace: true,
               });
             }}
@@ -460,13 +512,19 @@ function StudioAppContent() {
             recentChats={threads.slice(0, 3)}
             onOpenThread={(id) => void selectThread(id)}
           />
+          </ArtifactSplit>
         ) : view === "news" && !search.item && search.desk !== "alerts" ? (
           <NewspaperPage
             story={search.story}
             edition={search.edition}
             onEdition={(edition) => navigate({ to: "/studio", search: { view: "news", edition }, replace: true })}
             onOpen={(story) => navigate({ to: "/studio", search: { view: "news", story, edition: search.edition }, replace: true })}
-            onAlerts={() => navigate({ to: "/studio", search: { view: "news", desk: "alerts" }, replace: true })}
+            onAsk={(prompt) => {
+              setInitialPrompt(prompt);
+              setFreshChat(true);
+              setNewChatNonce((value) => value + 1);
+              navigate({ to: "/studio", search: { agent: pickDefaultAgent(agents) ?? undefined }, replace: true });
+            }}
             investigateAgentId={agentsQuery.isSuccess ? defaultAgentId : undefined}
             onInvestigate={(next) => {
               setHandoff({ threadId: next.thread_id, missionId: next.mission_id, prompt: next.prompt });
@@ -487,8 +545,19 @@ function StudioAppContent() {
 
               navigate({ to: "/studio", search: { agent: pickDefaultAgent(agents) ?? undefined }, replace: true });
             }} />
-        ) : view === "artifacts" || view === "dashboards" ? (
-          <StudioArtifacts onSelectAgent={selectAgent} />
+        ) : view === "artifacts" ? (
+          <ArtifactsView artifactId={search.artifact} />
+        ) : view === "files" ? (
+          <StudioMyFiles />
+        ) : view === "dashboards" ? (
+          <StudioArtifacts onSelectAgent={selectAgent}
+            onAsk={(prompt) => {
+              // D2 Ask Astro: a new chat that starts with the question about this dashboard.
+              setInitialPrompt(prompt);
+              setFreshChat(true);
+              setNewChatNonce((value) => value + 1);
+              navigate({ to: "/studio", search: { agent: pickDefaultAgent(agents) ?? undefined }, replace: true });
+            }} />
         ) : (
           <StudioCapabilities
             tab={capabilityTab}

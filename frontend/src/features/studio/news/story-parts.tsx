@@ -54,11 +54,11 @@ export function HeadFigure({ story, large = false }: { story: Story; large?: boo
   return (
     <div data-slot="head-figure">
       <p
-        className={`font-medium tracking-tight tabular-nums ${large ? "text-5xl" : "text-3xl"}`}
+        className={`tabular-nums ${large ? "type-display-large" : "type-display"}`}
       >
         {formatValue(story.after, story.unit, true)}
       </p>
-      <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-sm">
+      <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 type-body">
         <span
           data-tone={tone(story)}
           className={`inline-flex items-center gap-1 font-medium tabular-nums ${TONE_TEXT[tone(story)]}`}

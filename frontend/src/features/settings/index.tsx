@@ -25,6 +25,7 @@ import {
 } from "@/features/monitoring/components/lake-kit";
 import { DialogTitleRow } from "@/features/monitoring/components/lake-overlays";
 import { cn } from "@/lib/utils";
+import { usePageBreadcrumb } from "@/components/layout/page-breadcrumb";
 
 type Profile = {
   username: string;
@@ -33,8 +34,12 @@ type Profile = {
   email: string;
 };
 
+/** Profile is not an Admin page, so it names its own trail instead of the route prefix. */
+const PROFILE_TRAIL = ["LakeSpace", "Profile"];
+
 export function SettingsPage() {
   const username = useAuthStore((state) => state.auth.user?.username);
+  usePageBreadcrumb(PROFILE_TRAIL);
   const profile = useQuery({
     queryKey: ["account-profile", username],
     queryFn: () => api.get<Profile>("/auth/profile"),
@@ -187,7 +192,7 @@ function ChangePasswordDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent placement="top" className="top-[140px]">
+      <DialogContent placement="top" className="top-[140px] sm:max-w-[460px]">
         <form onSubmit={(event) => void submit(event)} className="contents">
           <DialogTitleRow
             tile={<IconTile icon={KeyRound} tone="lake" />}

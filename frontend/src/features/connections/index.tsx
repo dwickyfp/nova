@@ -123,7 +123,7 @@ export function ConnectionsPage() {
         />
       </Header>
 
-      <Main fluid className='flex flex-col gap-3'>
+      <Main fluid className='flex flex-col gap-4'>
         {isLoading ? (
           <LoadingLines rows={4} />
         ) : forbidden ? (
@@ -188,7 +188,7 @@ export function ConnectionsPage() {
                 {filter === 'attention' ? 'Every connection has its credentials.' : 'No connection is ready yet.'}
               </p>
             ) : (
-              <ul aria-label='Connections' className='flex flex-col gap-2'>
+              <ul aria-label='Connections' className='flex flex-col gap-1.5'>
                 {shown.map((connection) => (
                   <ConnectionRow
                     key={connection.name}
@@ -204,7 +204,7 @@ export function ConnectionsPage() {
               </ul>
             )}
 
-            <div className='flex flex-wrap items-center gap-3 rounded-xl bg-subtle px-3.5 py-3'>
+            <div className='flex flex-wrap items-center gap-2.5 rounded-xl bg-subtle px-3.5 py-3'>
               <span
                 aria-hidden='true'
                 className='flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-ink-secondary [&>svg]:size-4'
@@ -305,7 +305,7 @@ function ConnectionRow({
   const loads = isLoadSource(connection)
 
   return (
-    <li className='relative grid min-h-[52px] grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-xl border border-border bg-surface px-3.5 py-2 md:grid-cols-[28px_minmax(180px,1.4fr)_170px_minmax(0,1fr)_minmax(0,1fr)_150px_22px] xl:grid-cols-[28px_minmax(240px,1.4fr)_200px_minmax(0,1fr)_minmax(0,1fr)_150px_22px]'>
+    <li className='relative grid min-h-[52px] grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-x-3.5 gap-y-2 rounded-xl border border-border bg-surface ps-3 pe-2.5 py-2 md:grid-cols-[28px_minmax(180px,1.4fr)_170px_minmax(0,1fr)_minmax(0,1fr)_150px_22px] xl:grid-cols-[28px_minmax(240px,1.4fr)_200px_minmax(0,1fr)_minmax(0,1fr)_150px_22px]'>
       <SourceTile type={connection.connector_type} />
       <div className='flex min-w-0 flex-col items-start'>
         <button
@@ -352,7 +352,7 @@ function ConnectionRow({
             <Ellipsis />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align='end'>
+        <DropdownMenuContent align='end' className='w-[220px]'>
           {loads ? (
             <DropdownMenuItem onClick={onRoles}>
               <Users />

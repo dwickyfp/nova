@@ -49,6 +49,7 @@ from app.modules.intelligence.decisions import (
     operate_decision,
 )
 from app.modules.intelligence.engine import MODELS, ChatInvestigationRequest, intelligence_service
+from app.modules.intelligence.newsroom_contracts import NewsPreferences
 from app.modules.intelligence.public_projections import (
     PUBLIC_RECORD_MODELS,
     PublicContextNode,
@@ -294,6 +295,31 @@ async def read_newspaper(user: NewsUser, edition: date | None = None):
     return await newsroom_service.newspaper(user, day=edition)
 
 
+@router.get("/newspaper/editions")
+async def read_editions(
+    user: NewsUser, month: Annotated[str, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+):
+    """The edition days of one month ("YYYY-MM") for the edition picker."""
+    from app.modules.intelligence.newsroom import newsroom_service
+
+    return await newsroom_service.editions(user, month=date.fromisoformat(f"{month}-01"))
+
+
+@router.get("/newspaper/preferences")
+async def read_news_preferences(user: NewsUser):
+    from app.modules.intelligence.newsroom import newsroom_service
+
+    return await newsroom_service.preferences_for(user)
+
+
+@router.put("/newspaper/preferences")
+async def save_news_preferences(body: NewsPreferences, user: NewsUser):
+    """Save the reader's own desk order, hidden desks and front-page threshold."""
+    from app.modules.intelligence.newsroom import newsroom_service
+
+    return await newsroom_service.set_preferences(user, body)
+
+
 @router.get("/stories/{story_id}")
 async def read_story(story_id: Annotated[str, Path(max_length=64)], user: NewsUser):
     from app.modules.intelligence.newsroom import newsroom_service
@@ -303,6 +329,14 @@ async def read_story(story_id: Annotated[str, Path(max_length=64)], user: NewsUs
 
 class StoryReaction(Contract):
     reaction: Literal["like", "dislike"] | None = None
+
+
+@router.post("/stories/{story_id}/read")
+async def mark_story_read(story_id: Annotated[str, Path(max_length=64)], user: NewsUser):
+    """Record that the reader opened the story; it counts toward the end of the edition."""
+    from app.modules.intelligence.newsroom import newsroom_service
+
+    return await newsroom_service.mark_read(story_id, user)
 
 
 @router.put("/stories/{story_id}/feedback")

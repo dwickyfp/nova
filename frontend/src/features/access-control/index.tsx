@@ -608,7 +608,7 @@ function PolicyTable({
                 {onSelect ? (
                   <button
                     type="button"
-                    className="max-w-full truncate text-start type-mono text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="max-w-full truncate text-start type-mono text-ink-secondary outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={(event) => {
                       event.stopPropagation();
                       onSelect(policy);
@@ -617,7 +617,7 @@ function PolicyTable({
                     {policy.name}
                   </button>
                 ) : (
-                  <span className="type-mono text-foreground">{policy.name}</span>
+                  <span className="type-mono text-ink-secondary">{policy.name}</span>
                 )}
               </TableCell>
               <TableCell>

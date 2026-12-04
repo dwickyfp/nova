@@ -8,6 +8,7 @@ import logging
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from decimal import Decimal
 from hashlib import sha256
 from typing import Any, Literal
 from uuid import UUID, uuid5
@@ -46,6 +47,9 @@ from app.sql_frontend.read_queries import (
 )
 
 from .aggregate import plan_aggregate
+from .calc import CalcError
+from .calculated import Calculations, dataset_calculations
+from .canvas import upcast_dashboard
 from .contracts.authoring import (
     DashboardDatasetCreate,
     DatasetCreate,
@@ -64,7 +68,14 @@ from .contracts.authoring import (
     SqlInspection,
     SqlSelection,
 )
+from .contracts.calculations import (
+    CalculationCheck,
+    CalculationProblem,
+    CalculationResult,
+)
 from .contracts.common import LogicalType
+from .contracts.dashboards import DashboardDefinition
+from .contracts.dashboards_v2 import DashboardDefinitionV2
 from .contracts.datasets import (
     DatasetDefinition,
     DatasetField,
@@ -73,7 +84,15 @@ from .contracts.datasets import (
     SemanticSource,
     SqlSource,
 )
-from .contracts.queries import MAX_QUERY_OFFSET, DatasetQueryRequest, DatasetQueryResult
+from .contracts.queries import (
+    MAX_QUERY_OFFSET,
+    DatasetQueryRequest,
+    DatasetQueryResult,
+    QueryContext,
+    QueryDimension,
+    QueryMeasure,
+    QuerySort,
+)
 from .document_service import (
     current_session,
     document_admission,
@@ -85,6 +104,8 @@ from .preview import PreviewRows
 from .semantic_grain import MetricGrainError, SemanticGrain, plan_semantic_grain
 
 SOURCE_TIMEOUT_SECONDS = 30
+#: The name a formula being written takes while it is checked and previewed.
+DRAFT_FIELD = "__draft"
 
 logger = logging.getLogger(__name__)
 
@@ -426,7 +447,8 @@ class NativeDatasetService:
             return await self._admitted_query(user, identity, request)
 
     async def _admitted_query(
-        self, user: Mapping[str, Any], identity: UUID, request: DatasetQueryRequest
+        self, user: Mapping[str, Any], identity: UUID, request: DatasetQueryRequest,
+        draft_formula: tuple[str | None, str] | None = None,
     ) -> DatasetQueryResult:
         async with document_admission(user, action="QUERY", identity=identity):
             try:
@@ -435,7 +457,7 @@ class NativeDatasetService:
                     asyncio.timeout(SOURCE_TIMEOUT_SECONDS),
                     held_engine_session(user),
                 ):
-                    return await self._query(user, identity, request)
+                    return await self._query(user, identity, request, draft_formula)
             except TimeoutError:
                 raise NovaException("Dataset query timed out", status_code=504) from None
             except SQLFrontendError:
@@ -461,14 +483,62 @@ class NativeDatasetService:
                 snapshot = {"revision": request.revision, "definition": definition}
         return snapshot
 
+    async def _dashboard(
+        self, user: Mapping[str, Any], context: QueryContext,
+    ) -> DashboardDefinition:
+        """The dashboard a query reads calculated fields from, read as the caller."""
+        async with document_transaction(
+            user, action="READ", identity=context.dashboard_id, read_only=True,
+        ) as repository:
+            await repository.require_kind(context.dashboard_id, "dashboard")
+            snapshot = await repository.read(
+                context.dashboard_id, draft=context.draft, revision=context.revision,
+            )
+        document = snapshot["definition"]
+        if isinstance(document, DashboardDefinitionV2):
+            document = upcast_dashboard(document)
+        if (not isinstance(document, DashboardDefinition)
+                or snapshot["revision"] != context.revision):
+            raise NovaException("Document not found", status_code=404)
+        return document
+
+    async def _calculations(
+        self, user: Mapping[str, Any], document: DatasetDefinition, context: QueryContext,
+        draft_formula: tuple[str | None, str] | None = None,
+    ) -> Calculations:
+        dashboard = await self._dashboard(user, context)
+        if all(item.dataset_id != document.dataset_id for item in dashboard.datasets):
+            raise NovaException("The dashboard does not use this dataset", status_code=422)
+        inputs = {item.parameter_id: Decimal(item.value.value) for item in context.what_if}
+        try:
+            calculations = dataset_calculations(dashboard, document, inputs)
+            if draft_formula is not None:
+                name, formula = draft_formula
+                calculations.formulas = {
+                    **{key: value for key, value in calculations.formulas.items() if key != name},
+                    DRAFT_FIELD: formula,
+                }
+        except (CalcError, SemanticError) as error:
+            raise NovaException(str(error), status_code=422) from None
+        return calculations
+
     async def _query(
-        self, user: Mapping[str, Any], identity: UUID, request: DatasetQueryRequest
+        self, user: Mapping[str, Any], identity: UUID, request: DatasetQueryRequest,
+        draft_formula: tuple[str | None, str] | None = None,
     ) -> DatasetQueryResult:
         snapshot = await self._query_snapshot(user, identity, request)
         document = snapshot["definition"]
         if not isinstance(document, DatasetDefinition) or snapshot["revision"] != request.revision:
             raise NovaException("Document not found", status_code=404)
         selection = self._selection(document)
+        calculations = None
+        if request.context is not None:
+            if isinstance(selection, SemanticInspect):
+                raise NovaException(
+                    "Calculated fields over a semantic dataset belong in the semantic model",
+                    status_code=422,
+                )
+            calculations = await self._calculations(user, document, request.context, draft_formula)
         parameters = bind_parameters(document.parameters, request.parameters)
         await self._verify_preview_source(user, document, selection)
         execution: ObjectInspect | SqlInspect
@@ -503,6 +573,7 @@ class NativeDatasetService:
             len(inner), plan_aggregate, inner, fields, request,
             dataset_id=str(identity),
             reserved_parameters={spec.name for spec in parameters.specs} if parameters else set(),
+            calculations=calculations,
         )
         specs = (*(parameters.specs if parameters else ()), *plan.specs)
         values = (*(parameters.values if parameters else ()), *plan.values)
@@ -533,6 +604,50 @@ class NativeDatasetService:
             rows=tuple(sink.values), truncated=sink.has_more, offset=request.offset,
             next_offset=next_offset if sink.has_more and next_offset <= MAX_QUERY_OFFSET else None,
         )
+
+    async def check_calculation(
+        self, user: Mapping[str, Any], identity: UUID, request: CalculationCheck,
+    ) -> CalculationResult:
+        """Check a formula as the caller writes it, and preview it when it is valid.
+
+        The analyzer reports the first problem with its position. A valid
+        formula is previewed through the governed query as the caller's role.
+        """
+        with dataviz_read("query"):
+            snapshot = await self._query_snapshot(user, identity, DatasetQueryRequest(
+                revision=request.revision, draft=request.draft,
+                measures=(QueryMeasure(aggregation="count"),)))
+            document = snapshot["definition"]
+            if not isinstance(document, DatasetDefinition):
+                raise NovaException("Document not found", status_code=404)
+            calculations = await self._calculations(user, document, request.context)
+            try:
+                checked = calculations.check(request.formula, name=request.name)
+            except CalcError as error:
+                return CalculationResult(valid=False, problem=CalculationProblem(
+                    message=error.message[:500], start=max(0, error.start),
+                    end=max(0, error.end)))
+            level: Literal["row", "aggregate"] = (
+                "aggregate" if checked.info.level == "aggregate" else "row")
+            result = CalculationResult(
+                valid=True, returns=checked.returns, level=level,
+                references=tuple(checked.info.references[:64]),
+            )
+            if checked.info.data_type != "number":
+                return result
+            measure = QueryMeasure(field_id=f"calc:{DRAFT_FIELD}",
+                                   aggregation="agg" if level == "aggregate" else "sum")
+            by = request.preview_by
+            preview = DatasetQueryRequest(
+                revision=request.revision, draft=request.draft, context=request.context,
+                dimensions=(QueryDimension(field_id=by),) if by else (),
+                measures=(measure,),
+                sort=(QuerySort(column="m0", direction="desc"),) if by else (),
+                limit=3,
+            )
+            rows = await self._admitted_query(
+                user, identity, preview, (request.name, request.formula))
+            return result.model_copy(update={"preview": rows})
 
     async def query_statement(
         self, user: Mapping[str, Any], *, identity: UUID, database: str, sql: str,

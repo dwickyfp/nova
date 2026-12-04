@@ -367,7 +367,7 @@ function RevokeRoleContent({
         title={
           fixed ? `Revoke ${role} from ${user.username}?` : "Revoke role"
         }
-        description={`Take one role away from ${user.username}.`}
+        description={`${user.username} loses this role on their next query.`}
       />
       {fixed ? (
         <PropertyList

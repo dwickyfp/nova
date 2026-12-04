@@ -1,4 +1,4 @@
-import { FileCode, FileSpreadsheet, Inbox, NotebookPen, type LucideIcon } from "lucide-react";
+import { FileCode, FileSpreadsheet, Inbox, LayoutDashboard, NotebookPen, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   Table,
@@ -22,6 +22,7 @@ const typeMeta: Record<RecentType, { label: string; icon: LucideIcon }> = {
   query: { label: "SQL", icon: FileCode },
   notebook: { label: "Notebook", icon: NotebookPen },
   file: { label: "Data file", icon: FileSpreadsheet },
+  dashboard: { label: "Dashboard", icon: LayoutDashboard },
 };
 
 const frame = "overflow-hidden rounded-xl border border-border bg-surface";
@@ -94,7 +95,7 @@ export function RecentWorkTable({
   );
 }
 
-/** The user's own query runs: Query, Database, Rows, Time, Ran. */
+/** Frame 01c: the user's own query runs: Query, Run as, Rows, Time, Ran. */
 export function QueryRunsTable({
   runs,
   loading,
@@ -116,7 +117,7 @@ export function QueryRunsTable({
         <TableHeader>
           <TableRow className="hover:bg-transparent">
             <TableHead>Query</TableHead>
-            <TableHead className="w-[120px]">Database</TableHead>
+            <TableHead className="w-[120px]">Run as</TableHead>
             <TableHead className="w-[80px] text-right">Rows</TableHead>
             <TableHead className="w-[80px] text-right">Time</TableHead>
             <TableHead className="w-[90px]">Ran</TableHead>
@@ -136,7 +137,7 @@ export function QueryRunsTable({
               >
                 <TableCell className="h-10 max-w-0 truncate type-mono">{compactSql(run.sql_text)}</TableCell>
                 <TableCell className="h-10 max-w-[120px] truncate type-mono text-ink-secondary">
-                  {run.database_name || "—"}
+                  {run.active_role || "—"}
                 </TableCell>
                 <TableCell className={cn("h-10 text-right tabular-nums", failed && "text-status-danger")}>
                   {failed ? "Failed" : run.rows_affected === null || run.rows_affected === undefined ? "—" : run.rows_affected.toLocaleString()}

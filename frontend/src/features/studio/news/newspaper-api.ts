@@ -8,6 +8,45 @@ export type StoryDriver = {
   before: number;
   after: number;
   change: number;
+  /** The value on the edition weekday, oldest week first, ending on the edition day. */
+  weeks?: number[];
+};
+/** One governed query the reader reproduced before the story existed for them. */
+export type VerificationCheck = {
+  metric: string;
+  metric_label: string;
+  dimension: string | null;
+  dimension_label: string | null;
+  scope: "total" | "slice" | "group";
+  rows: number;
+};
+/** A whole-view total of one News metric on the edition day. */
+export type Condition = {
+  metric: string;
+  metric_label: string;
+  unit: string | null;
+  value: number;
+  before: number;
+  change: number;
+  relative_change: number | null;
+  impact: "favorable" | "unfavorable" | "neutral" | null;
+  series: SeriesPoint[];
+};
+/** The reader's own arrangement of the paper ("Your desks"). */
+export type NewsPreferences = {
+  version: 1;
+  order: string[];
+  hidden: string[];
+  front_page: "critical" | "material";
+  learn: boolean;
+};
+export type EditionDay = {
+  date: string;
+  number: number | null;
+  /** Counts and lead appear only for editions the reader has proven recently. */
+  critical: number | null;
+  material: number | null;
+  lead: { headline: string; severity: "warning" | "critical" } | null;
 };
 export type BusinessRule = {
   source: "metric" | "dimension" | "view" | "threshold";
@@ -55,6 +94,9 @@ export type Story = {
   reason?: string;
   /** The Semantic View the story comes from; the desk it belongs to. */
   view_name?: string;
+  /** How many governed queries the reader reproduced for this story. */
+  verified_queries?: number;
+  verification?: VerificationCheck[];
 };
 export type Reaction = "like" | "dislike";
 
@@ -120,17 +162,34 @@ export type InvestigationHandoff = {
   agent_id: string;
   prompt: string;
 };
-export type StoryDetail = Story & { view_name: string; pressed_at: string };
+export type StoryDetail = Story & {
+  view_name: string;
+  pressed_at: string;
+  edition_number?: number | null;
+};
 export type NewspaperSection = {
   view_id: string;
   name: string;
   edition_date: string;
   pressed_at: string;
+  /** The view's running edition number; absent on editions pressed before numbering. */
+  number?: number | null;
+  /** Governed queries the reader reproduced for this view's edition. */
+  checks?: number;
+  timezone?: string | null;
+  next_edition_at?: string | null;
+  /** The reader hid this desk; its critical stories still reach the front page. */
+  hidden?: boolean;
+  conditions?: Condition[];
   stories: Story[];
 };
 export type Newspaper = {
   edition_date: string | null;
+  edition_number?: number | null;
   sections: NewspaperSection[];
+  /** Story ids this reader opened in this edition. */
+  read?: string[];
+  preferences?: NewsPreferences;
 };
 
 export const newspaperApi = {
@@ -138,6 +197,22 @@ export const newspaperApi = {
     api.get<Newspaper>(
       `/intelligence/newspaper${edition ? `?edition=${encodeURIComponent(edition)}` : ""}`,
       signal,
+    ),
+  /** The edition days of one month ("YYYY-MM") for the edition picker. */
+  editions: (month: string, signal?: AbortSignal) =>
+    api.get<{ month: string; days: EditionDay[] }>(
+      `/intelligence/newspaper/editions?month=${encodeURIComponent(month)}`,
+      signal,
+    ),
+  preferences: (signal?: AbortSignal) =>
+    api.get<NewsPreferences>("/intelligence/newspaper/preferences", signal),
+  savePreferences: (preferences: NewsPreferences) =>
+    api.put<NewsPreferences>("/intelligence/newspaper/preferences", preferences),
+  /** Record that the reader opened a story; it counts toward the end of the edition. */
+  markRead: (id: string) =>
+    api.post<{ id: string; read: boolean }>(
+      `/intelligence/stories/${encodeURIComponent(id)}/read`,
+      {},
     ),
   react: (id: string, reaction: Reaction | null) =>
     api.put<{ id: string; reaction: Reaction | null }>(

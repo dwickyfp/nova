@@ -25,6 +25,8 @@ function dimension(item: ChartDimension) {
 }
 
 function measure(item: ChartMeasure) {
+  // A calculated field whose formula aggregates on its own is read as written ("agg").
+  if (item.aggregation === 'agg' && item.field_id.startsWith('calc:')) return { field_id: item.field_id, aggregation: 'agg' as const }
   if (!(SUPPORTED_AGGREGATIONS as readonly string[]).includes(item.aggregation)) {
     throw new ChartQueryError('This aggregation is not available for native charts yet.')
   }

@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from 'react'
 import {
-  AreaChart, Calendar, ChartBar, ChartColumn, ChartLine, ChartSpline, ChevronDown, Filter, Gauge, Grid3x3, Hash, Layers, LayoutTemplate,
-  Map as MapIcon, Percent, PieChart, Plus, ScatterChart, Search, Sigma, Table2, TableProperties, Tag, Waypoints, X,
+  AreaChart, Calendar, ChartBar, ChartColumn, ChartLine, ChartSpline, ChevronDown, ChevronUp, Filter, GripVertical, Gauge, Grid3x3, Hash, Layers, LayoutTemplate,
+  Map as MapIcon, Percent, PieChart, Plus, ScatterChart, Search, Sigma, SquareFunction, Table2, TableProperties, Tag, Waypoints, X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
-import type { ChartDefinition, ConditionalFormat, DatasetField, DatasetReferenceSummary } from '../contracts'
+import type { CalculatedField, ChartDefinition, ConditionalFormat, DatasetField, DatasetReferenceSummary } from '../contracts'
 import { Segmented } from '../lake-kit'
 import { useDatasetDefinition } from './chart-data'
 import {
@@ -17,6 +17,7 @@ import {
   switchVisual, toChart, VISUALS, type BuilderDimension, type BuilderMeasure, type BuilderState, type Visual,
 } from './builder-model'
 import { CALCULATION_LABELS, type CalculationKind } from './calculations'
+import { isAggregateFormula } from './calculation-scope'
 import { humanize, type DateGrain, type SupportedAggregation } from './chart-query'
 import { NativeChart } from './native-chart'
 
@@ -28,6 +29,28 @@ const VISUAL_ICONS: Record<string, typeof Hash> = {
 }
 const GRAINS: DateGrain[] = ['day', 'week', 'month', 'quarter', 'year']
 const NONE = '__none__'
+const CALC = 'calc:'
+const aggregateFormulas = new Map<string, boolean>()
+
+/** A dashboard calculated field shown beside the dataset's own fields; queries name it `calc:<name>`. */
+function calculatedFields(calculations: CalculatedField[], datasetId: string): DatasetField[] {
+  return calculations.filter(item => item.dataset_id === datasetId).map(item => {
+    aggregateFormulas.set(`${CALC}${item.name}`, isAggregateFormula(item.formula))
+    return { field_id: `${CALC}${item.name}`, name: item.name, source_column: item.name, logical_type: 'decimal',
+      physical_type: 'calculated', semantic_role: 'measure', nullable: true }
+  })
+}
+/** "Net revenue by city": the measures by the first grouping field, for a chart not named yet. */
+function suggestedTitle(state: BuilderState, fields: DatasetField[]): string {
+  const name = (id: string) => fields.find(field => field.field_id === id)?.name ?? ''
+  const measures = state.measures.map(item => name(item.field_id)).filter(Boolean)
+  const by = state.dimensions[0] ? name(state.dimensions[0].field_id) : ''
+  const what = measures.length > 2 ? `${measures.slice(0, 2).join(', ')} and more` : measures.join(' and ')
+  return ([what, by && `by ${by.toLowerCase()}`].filter(Boolean).join(' ') || (VISUALS.find(item => item.value === state.visual)?.label ?? 'Chart')).slice(0, 256)
+}
+const isCalc = (field?: DatasetField) => Boolean(field?.field_id.startsWith(CALC))
+const measureAggregation = (field?: DatasetField): BuilderMeasure['aggregation'] =>
+  field && isCalc(field) && aggregateFormulas.get(field.field_id) ? 'agg' : defaultAggregation(field)
 /** SPEC field well: 28 high, radius 7, strong border, a 13 px icon, Body name and a Caption detail. */
 const WELL = 'flex h-7 min-w-0 items-center rounded-(--radius-nav) border border-input bg-surface focus-within:border-lake'
 /** A select that sits inside a well and draws no box of its own. */
@@ -35,6 +58,7 @@ const BARE = 'h-full min-w-0 rounded-none border-0 bg-transparent shadow-none fo
 
 function FieldIcon({ field }: { field?: DatasetField }) {
   if (!field) return null
+  if (isCalc(field)) return <SquareFunction className='size-[13px] shrink-0 text-lake' aria-hidden />
   const Icon = isNumeric(field) ? Sigma : isTemporal(field) ? Calendar : Tag
   return <Icon className={cn('size-[13px] shrink-0', isNumeric(field) ? 'text-lake' : 'text-muted-foreground')} aria-hidden />
 }
@@ -120,14 +144,15 @@ function MeasureRow({ label, fields, value, onChange, onRemove, combo, calculabl
   return <div className='flex min-w-0 flex-col gap-[5px]'>
     <Well label={label} htmlFor={id}>
       <div className={WELL}>
-        <Select value={value.field_id} onValueChange={field_id => onChange({ ...value, field_id, aggregation: defaultAggregation(fields.find(f => f.field_id === field_id)) })}>
+        <Select value={value.field_id} onValueChange={field_id => onChange({ ...value, field_id, aggregation: measureAggregation(fields.find(f => f.field_id === field_id)) })}>
           <SelectTrigger id={id} className={cn(BARE, 'flex-1 ps-2 pe-1.5 [&>svg:last-child]:hidden')}><SelectValue placeholder='Choose a field' /></SelectTrigger>
           <FieldOptions fields={fields} />
         </Select>
-        <Select value={value.aggregation} onValueChange={aggregation => onChange({ ...value, aggregation: aggregation as SupportedAggregation })}>
-          <SelectTrigger aria-label={`${label} aggregation`} className={cn(BARE, 'shrink-0 gap-1 ps-1 pe-1.5 type-caption text-muted-foreground [&_svg]:size-[11px]')}><SelectValue /></SelectTrigger>
-          <SelectContent>{aggregations.map(item => <SelectItem key={item} value={item}>{AGGREGATION_LABELS[item]}</SelectItem>)}</SelectContent>
-        </Select>
+        {value.aggregation === 'agg' ? <span className='shrink-0 ps-1 pe-2 type-caption text-muted-foreground'>Calculated</span>
+          : <Select value={value.aggregation} onValueChange={aggregation => onChange({ ...value, aggregation: aggregation as SupportedAggregation })}>
+            <SelectTrigger aria-label={`${label} aggregation`} className={cn(BARE, 'shrink-0 gap-1 ps-1 pe-1.5 type-caption text-muted-foreground [&_svg]:size-[11px]')}><SelectValue /></SelectTrigger>
+            <SelectContent>{aggregations.map(item => <SelectItem key={item} value={item}>{AGGREGATION_LABELS[item]}</SelectItem>)}</SelectContent>
+          </Select>}
         {onRemove && <RemoveButton label={label} onClick={onRemove} />}
       </div>
     </Well>
@@ -162,16 +187,30 @@ const TONE_LABELS: Record<NonNullable<ConditionalFormat['tone']>, string> = {
   accent: 'Blue', positive: 'Green', negative: 'Red', warning: 'Amber',
 }
 const OPERATOR_LABELS: Record<NonNullable<ConditionalFormat['operator']>, string> = {
-  gt: 'Above', gte: 'At least', lt: 'Below', lte: 'At most', eq: 'Equal to',
+  gt: 'Above', gte: 'At least', lt: 'Below', lte: 'At most', eq: 'Equal to', between: 'Between',
+}
+const EFFECT_LABELS: Record<NonNullable<ConditionalFormat['effect']>, string> = {
+  fill: 'Shade the cell', value: 'Colour the value', border_and_value: 'Border and value',
+}
+const SYMBOLS: Record<NonNullable<ConditionalFormat['operator']>, string> = { gt: '>', gte: '≥', lt: '<', lte: '≤', eq: '=', between: 'between' }
+
+function DecimalInput({ label, value, onChange }: { label: string; value?: string; onChange: (value: string) => void }) {
+  return <Input aria-label={label} inputMode='decimal' className='h-[22px] w-16 px-1.5 type-mono' value={value ?? ''}
+    onChange={event => {
+      const text = event.target.value.replace(/[^0-9.-]/g, '')
+      if (/^-?\d*\.?\d*$/.test(text)) onChange(text === '' || text === '-' ? '0' : text)
+    }} />
 }
 
 /** Shading rules for table and pivot values (D14): a colour scale, or a highlight when a value passes a limit. */
-function FormatRules({ state, fields, onChange }: { state: BuilderState; fields: DatasetField[]; onChange: (formats: ConditionalFormat[]) => void }) {
+function FormatRules({ state, fields, onChange, rulesOnly }: { state: BuilderState; fields: DatasetField[]; onChange: (formats: ConditionalFormat[]) => void; rulesOnly?: boolean }) {
   const measures = state.measures.filter((item, index, all) => all.findIndex(other => other.field_id === item.field_id) === index)
   const name = (fieldId: string) => fields.find(field => field.field_id === fieldId)?.name ?? fieldId
   const update = (index: number, change: Partial<ConditionalFormat>) =>
     onChange(state.formats.map((item, i) => i === index ? { ...item, ...change } as ConditionalFormat : item))
   if (!measures.length) return <p className='type-caption text-muted-foreground'>Add a value first; formatting shades values.</p>
+  // D14: a KPI card takes rules only, run top to bottom, and the first match wins.
+  if (rulesOnly) return <KpiRules state={state} measures={measures} name={name} update={update} onChange={onChange} />
   return <div className='flex flex-col gap-2'>
     {state.formats.length > 0 && <p className='type-caption text-muted-foreground'>Each rule shades one value. A later rule wins where two apply.</p>}
     {state.formats.map((format, index) => <div key={index} className='flex flex-col gap-1.5 rounded-md border border-border bg-surface p-2'>
@@ -192,15 +231,13 @@ function FormatRules({ state, fields, onChange }: { state: BuilderState; fields:
           <SelectContent><SelectItem value='scale'>Colour scale</SelectItem><SelectItem value='rule'>Highlight when</SelectItem></SelectContent>
         </Select>
         {format.kind === 'rule' && <>
-          <Select value={format.operator ?? 'gt'} onValueChange={operator => update(index, { operator: operator as ConditionalFormat['operator'] })}>
+          <Select value={format.operator ?? 'gt'} onValueChange={operator => update(index, betweenChange(format, operator as NonNullable<ConditionalFormat['operator']>))}>
             <SelectTrigger size='sm' aria-label='Comparison' className='w-[5.5rem] rounded-sm type-caption'><SelectValue /></SelectTrigger>
             <SelectContent>{Object.entries(OPERATOR_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
           </Select>
-          <Input aria-label='Limit' inputMode='decimal' className='h-[22px] w-16 px-1.5 type-mono' value={format.value?.value ?? ''}
-            onChange={event => {
-              const text = event.target.value.replace(/[^0-9.-]/g, '')
-              if (/^-?\d*\.?\d*$/.test(text)) update(index, { value: { type: 'decimal', value: text === '' || text === '-' ? '0' : text } })
-            }} />
+          <DecimalInput label='Limit' value={format.value?.value} onChange={value => update(index, { value: { type: 'decimal', value } })} />
+          {format.operator === 'between' && <DecimalInput label='Upper limit' value={format.maximum?.value}
+            onChange={value => update(index, { maximum: { type: 'decimal', value } })} />}
         </>}
         <Select value={format.tone ?? 'accent'} onValueChange={tone => update(index, { tone: tone as ConditionalFormat['tone'] })}>
           <SelectTrigger size='sm' aria-label='Colour' className='w-[4.75rem] rounded-sm type-caption'><SelectValue /></SelectTrigger>
@@ -213,6 +250,78 @@ function FormatRules({ state, fields, onChange }: { state: BuilderState; fields:
     {state.formats.length < 16 && <Button variant='ghost' size='sm' className='self-start'
       onClick={() => onChange([...state.formats, { field_id: measures[0].field_id, kind: 'scale', tone: 'accent' }])}>
       <Plus />Add formatting
+    </Button>}
+  </div>
+}
+
+/** Switching to Between needs an upper limit; leaving it drops the upper limit. */
+function betweenChange(format: ConditionalFormat, operator: NonNullable<ConditionalFormat['operator']>): Partial<ConditionalFormat> {
+  return operator === 'between' ? { operator, maximum: format.maximum ?? format.value ?? { type: 'decimal', value: '0' } } : { operator, maximum: null }
+}
+
+/** D14 conditional formatting for a KPI card: rules on one value, run top to bottom; the first match wins. */
+function KpiRules({ state, measures, name, update, onChange }: {
+  state: BuilderState; measures: BuilderMeasure[]; name: (fieldId: string) => string
+  update: (index: number, change: Partial<ConditionalFormat>) => void; onChange: (formats: ConditionalFormat[]) => void
+}) {
+  const based = state.formats[0]?.field_id ?? measures[0].field_id
+  const basedId = useId()
+  const move = (index: number, by: number) => {
+    const next = [...state.formats]
+    const [item] = next.splice(index, 1)
+    next.splice(index + by, 0, item)
+    onChange(next)
+  }
+  return <div className='flex flex-col gap-2.5'>
+    <div className='grid grid-cols-2 gap-2'>
+      <div className='flex min-w-0 flex-col gap-1'>
+        <Label htmlFor={basedId} className='type-caption text-muted-foreground'>Based on</Label>
+        <Select value={based} onValueChange={field_id => onChange(state.formats.map(item => ({ ...item, field_id })))}>
+          <SelectTrigger id={basedId} size='sm' className='w-full rounded-(--radius-nav) type-mono'><SelectValue /></SelectTrigger>
+          <SelectContent>{measures.map(item => <SelectItem key={item.field_id} value={item.field_id}>{name(item.field_id)}</SelectItem>)}</SelectContent>
+        </Select>
+      </div>
+      <div className='flex min-w-0 flex-col gap-1'>
+        <span className='type-caption text-muted-foreground'>Format by</span>
+        <span className='flex h-[26px] items-center rounded-(--radius-nav) border border-input px-2 type-body text-foreground'>Rules</span>
+      </div>
+    </div>
+    <p className='type-caption text-muted-foreground'>Rules run top to bottom. The first match wins.</p>
+    {state.formats.map((format, index) => <div key={index} role='group' aria-label={`Rule ${index + 1}`}
+      className='flex flex-col gap-1.5 rounded-lg border border-border bg-surface p-2'>
+      <div className='flex items-center gap-1.5'>
+        <GripVertical aria-hidden className='size-3.5 shrink-0 text-muted-foreground' />
+        <span className='min-w-0 flex-1 truncate type-mono text-foreground'>
+          {name(format.field_id)} {SYMBOLS[format.operator ?? 'gt']} {format.value?.value ?? '0'}{format.operator === 'between' ? ` and ${format.maximum?.value ?? '0'}` : ''}
+        </span>
+        <Button variant='ghost' size='icon-sm' aria-label='Move rule up' disabled={index === 0} onClick={() => move(index, -1)}><ChevronUp /></Button>
+        <Button variant='ghost' size='icon-sm' aria-label='Remove rule' onClick={() => onChange(state.formats.filter((_, i) => i !== index))}><X /></Button>
+      </div>
+      <div className='flex flex-wrap items-center gap-1.5'>
+        <Select value={format.operator ?? 'gt'} onValueChange={operator => update(index, betweenChange(format, operator as NonNullable<ConditionalFormat['operator']>))}>
+          <SelectTrigger size='sm' aria-label='Comparison' className='w-[5.5rem] rounded-sm type-caption'><SelectValue /></SelectTrigger>
+          <SelectContent>{Object.entries(OPERATOR_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
+        </Select>
+        <DecimalInput label='Limit' value={format.value?.value} onChange={value => update(index, { value: { type: 'decimal', value } })} />
+        {format.operator === 'between' && <DecimalInput label='Upper limit' value={format.maximum?.value}
+          onChange={value => update(index, { maximum: { type: 'decimal', value } })} />}
+      </div>
+      <div className='flex items-center gap-1.5'>
+        <Select value={format.tone ?? 'negative'} onValueChange={tone => update(index, { tone: tone as ConditionalFormat['tone'] })}>
+          <SelectTrigger size='sm' aria-label='Colour' className='w-[4.75rem] rounded-sm type-caption'><SelectValue /></SelectTrigger>
+          <SelectContent>{Object.entries(TONE_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>
+            <span aria-hidden className='size-2.5 rounded-[3px]' style={{ backgroundColor: `var(--${TONE_TOKENS[value as keyof typeof TONE_TOKENS]})` }} />{label}
+          </SelectItem>)}</SelectContent>
+        </Select>
+        <Select value={format.effect ?? 'fill'} onValueChange={effect => update(index, { effect: effect as ConditionalFormat['effect'] })}>
+          <SelectTrigger size='sm' aria-label='Effect' className='min-w-0 flex-1 rounded-sm type-caption'><SelectValue /></SelectTrigger>
+          <SelectContent>{Object.entries(EFFECT_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
+        </Select>
+      </div>
+    </div>)}
+    {state.formats.length < 16 && <Button variant='ghost' size='sm' className='self-start'
+      onClick={() => onChange([...state.formats, { field_id: based, kind: 'rule', operator: 'gt', value: { type: 'decimal', value: '0' }, tone: 'negative', effect: 'border_and_value' }])}>
+      <Plus />Add rule
     </Button>}
   </div>
 }
@@ -256,6 +365,11 @@ type InspectorProps = {
   draft?: { fields: DatasetField[]; draftRef: string; saveLabel: string }
   /** Show the Data pane of the dataset's fields beside the Build pane (D4); the caller gives it 222 px. */
   fieldsPane?: boolean
+  /**
+   * The dashboard's calculated fields (D5). They are listed in the Data pane
+   * and used as `calc:<name>`; `onNew` opens the formula editor for a dataset.
+   */
+  calculated?: { fields: CalculatedField[]; onNew: (dataset: { id: string; revision: number }) => void }
 }
 
 /** Configure and style one native chart; the preview runs the same governed query as the canvas. */
@@ -274,11 +388,13 @@ export function ChartInspector(props: InspectorProps) {
     : definition.isPending ? <p role='status' className='p-3.5 type-body text-muted-foreground'>Loading dataset fields…</p>
       : definition.isError ? <p role='alert' className='p-3.5 type-body text-muted-foreground'>This dataset is unavailable with your current role.</p>
         : null
-  if (note || !dataset || !definition.data) return <aside aria-label='Chart inspector' className='flex h-full min-h-0 w-full min-w-0 flex-col bg-surface'>
+  const own = definition.data?.fields as DatasetField[] | undefined
+  if (note || !dataset || !definition.data || !own) return <aside aria-label='Chart inspector' className='flex h-full min-h-0 w-full min-w-0 flex-col bg-surface'>
     <PaneHead title={dataset ? title : 'Chart'} onClose={props.onClose} />
     {note}
   </aside>
-  return <Builder key={`${dataset.id}:${dataset.revision}`} {...props} title={title} fields={definition.data.fields as DatasetField[]}
+  return <Builder key={`${dataset.id}:${dataset.revision}`} {...props} title={title}
+    fields={[...own, ...calculatedFields(props.calculated?.fields ?? [], dataset.id)]}
     dataset={dataset} onDataset={setDataset} />
 }
 
@@ -297,7 +413,7 @@ function PaneHead({ title, onClose, tab, onTab, draft }: { title: string; onClos
   </div>
 }
 
-function Builder({ datasets, chart, initialVisual, saving, error, onSave, onClose, fields, dataset, onDataset, draft, title, fieldsPane }: InspectorProps & {
+function Builder({ datasets, chart, initialVisual, saving, error, onSave, onClose, fields, dataset, onDataset, draft, title, fieldsPane, calculated }: InspectorProps & {
   title: string; fields: DatasetField[]; dataset: { id: string; revision: number }; onDataset: (value: { id: string; revision: number }) => void
 }) {
   const [state, setState] = useState<BuilderState>(() => chart && chart.dataset_id === dataset.id
@@ -309,8 +425,10 @@ function Builder({ datasets, chart, initialVisual, saving, error, onSave, onClos
   const datasetId = useId()
   const set = (changes: Partial<BuilderState>) => setState(current => ({ ...current, ...changes }))
   const kind = kindOf(state.visual)
-  const gap = missing(state)
-  const preview = useMemo(() => gap && gap !== 'Name the chart' ? null : toChart({ ...state, title: state.title || 'Preview' }), [state, gap])
+  // D4 names a chart in Format; an unnamed chart is called after its fields.
+  const named = useMemo(() => ({ ...state, title: state.title.trim() || suggestedTitle(state, fields) }), [state, fields])
+  const gap = missing(named)
+  const preview = useMemo(() => gap ? null : toChart(named), [named, gap])
   const numeric = fields.filter(isNumeric)
   const dimensionLabels = kind === 'cartesian' ? ['X axis', 'Second X field'] : kind === 'category' ? ['Category']
     : kind === 'heatmap' ? ['Columns', 'Rows'] : kind === 'flow' ? ['From', 'To'] : kind === 'hierarchy' ? ['Level 1', 'Level 2', 'Level 3']
@@ -319,7 +437,7 @@ function Builder({ datasets, chart, initialVisual, saving, error, onSave, onClos
   const maxMeasures = kind === 'cartesian' ? 4 : kind === 'table' ? 8 : kind === 'single_measure' ? 2 : 1
   const fieldWells = kind !== 'map' && kind !== 'scatter' && kind !== 'distribution'
   const dimensionOf = (field: DatasetField): BuilderDimension => ({ field_id: field.field_id, date_grain: isTemporal(field) ? 'month' : null })
-  const measureOf = (field: DatasetField): BuilderMeasure => ({ field_id: field.field_id, aggregation: defaultAggregation(field), series: 'line', axis: 'left' })
+  const measureOf = (field: DatasetField): BuilderMeasure => ({ field_id: field.field_id, aggregation: measureAggregation(field), series: 'line', axis: 'left' })
   const addDimension = () => {
     const used = new Set(state.dimensions.map(item => item.field_id))
     const field = fields.find(item => !used.has(item.field_id) && !isNumeric(item)) ?? fields.find(item => !used.has(item.field_id))
@@ -356,19 +474,16 @@ function Builder({ datasets, chart, initialVisual, saving, error, onSave, onClos
   return <aside aria-label='Chart inspector' className='flex h-full min-h-0 w-full min-w-0 bg-surface'>
     <div className='flex min-h-0 min-w-0 flex-1 flex-col'>
       <PaneHead title={title} onClose={onClose} tab={tab} onTab={setTab} draft={Boolean(draft)} />
-      <div className='shrink-0 border-b border-divider px-3 pb-3'>
+      {/* An edited chart shows its changes on the canvas when saved; a new chart has no place there yet, so it previews here. */}
+      {!chart && <div className='shrink-0 border-b border-divider px-3 pb-3'>
         <div className='flex h-36 min-h-0 flex-col rounded-lg border border-border bg-subtle p-2'>
           {preview ? <NativeChart chart={preview} draft draftRef={draft?.draftRef} /> : <p className='m-auto type-caption text-muted-foreground'>{gap}</p>}
         </div>
-      </div>
+      </div>}
       {tab === 'build' ? <div role='tabpanel' aria-label='Build' className='min-h-0 flex-1 overflow-y-auto'>
-        <div className='flex flex-col gap-3 border-b border-divider p-3'>
-          <Well label='Chart name' htmlFor={titleId}>
-            <Input id={titleId} value={state.title} maxLength={256} placeholder='Revenue by region'
-              onChange={event => set({ title: event.target.value })} />
-          </Well>
-          {!fieldsPane && datasetSelect && <Well label='Dataset' htmlFor={datasetId}>{datasetSelect}</Well>}
-        </div>
+        {!fieldsPane && datasetSelect && <div className='flex flex-col gap-3 border-b border-divider p-3'>
+          <Well label='Dataset' htmlFor={datasetId}>{datasetSelect}</Well>
+        </div>}
         <div className='flex flex-col gap-2 border-b border-divider px-3 pt-1 pb-3'>
           <span id={`${titleId}-visual`} className='type-caption text-muted-foreground'>Visual type</span>
           <div role='radiogroup' aria-labelledby={`${titleId}-visual`} className='grid grid-cols-4 gap-1'>
@@ -481,6 +596,12 @@ function Builder({ datasets, chart, initialVisual, saving, error, onSave, onClos
           </Well>
         </div>
       </div> : <div role='tabpanel' aria-label='Format' className='min-h-0 flex-1 overflow-y-auto'>
+        <Group title='Title'>
+          <Well label='Chart name' htmlFor={titleId}>
+            <Input id={titleId} value={state.title} maxLength={256} placeholder={suggestedTitle(state, fields) || 'Revenue by region'}
+              onChange={event => set({ title: event.target.value })} />
+          </Well>
+        </Group>
         <Group title='Display'>
           <Toggle label='Show title' checked={state.showTitle} onChange={showTitle => set({ showTitle })} />
           <Toggle label='Show legend' checked={state.showLegend} onChange={showLegend => set({ showLegend })} />
@@ -493,8 +614,8 @@ function Builder({ datasets, chart, initialVisual, saving, error, onSave, onClos
             <SelectContent><SelectItem value='neutral'>Neutral, highlight differences</SelectItem><SelectItem value='categorical'>Categorical</SelectItem><SelectItem value='single_tone'>Single tone</SelectItem></SelectContent>
           </Select>
         </Group>
-        {kind === 'table' && <Group title='Conditional formatting'>
-          <FormatRules state={state} fields={fields} onChange={formats => set({ formats })} />
+        {(kind === 'table' || state.visual === 'kpi') && <Group title='Conditional formatting'>
+          <FormatRules state={state} fields={fields} rulesOnly={state.visual === 'kpi'} onChange={formats => set({ formats })} />
         </Group>}
         <Group title='Number format'>
           <div className='flex gap-1.5'>
@@ -512,23 +633,30 @@ function Builder({ datasets, chart, initialVisual, saving, error, onSave, onClos
       <footer className='flex min-h-12 shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-3 py-2.5'>
         {(error || gap) && <p role={error ? 'alert' : 'status'} className={cn('me-auto min-w-0 type-caption', error ? 'text-status-danger' : 'text-muted-foreground')}>{error ?? gap}</p>}
         <Button disabled={Boolean(gap) || saving || (state.number.kind === 'currency' && state.number.currency.length !== 3)}
-          onClick={() => onSave(toChart(state))}>{saving ? 'Saving…' : draft ? draft.saveLabel : chart ? 'Save chart' : 'Add to dashboard'}</Button>
+          onClick={() => onSave(toChart(named))}>{saving ? 'Saving…' : draft ? draft.saveLabel : chart ? 'Save chart' : 'Add to dashboard'}</Button>
       </footer>
     </div>
-    {fieldsPane && <DataPane fields={fields} source={datasetSelect || null} placeFor={placeFor} />}
+    {fieldsPane && <DataPane fields={fields} source={datasetSelect || null} placeFor={placeFor}
+      onNewField={calculated && !draft ? () => calculated.onNew(dataset) : undefined} />}
   </aside>
 }
 
 /** D4 Data pane: the dataset, a field search and its measures and dimensions. Choosing a field adds it where it fits. */
-function DataPane({ fields, source, placeFor }: { fields: DatasetField[]; source: React.ReactNode; placeFor: (field: DatasetField) => (() => void) | null }) {
+function DataPane({ fields, source, placeFor, onNewField }: {
+  fields: DatasetField[]; source: React.ReactNode; placeFor: (field: DatasetField) => (() => void) | null; onNewField?: () => void
+}) {
   const [query, setQuery] = useState('')
   const shown = fields.filter(field => field.name.toLowerCase().includes(query.trim().toLowerCase()))
   const groups = [
+    // D4 lists calculated fields with the measures, marked by their function icon.
     { title: 'Measures', icon: Sigma, items: shown.filter(isNumeric) },
     { title: 'Dimensions', icon: Tag, items: shown.filter(field => !isNumeric(field)) },
   ]
   return <section aria-label='Data' className='flex min-h-0 w-[222px] shrink-0 flex-col border-l border-border'>
-    <h3 className='flex h-10 shrink-0 items-center ps-3 pe-2 type-body-medium text-foreground'>Data</h3>
+    <div className='flex h-10 shrink-0 items-center ps-3 pe-1.5'>
+      <h3 className='flex-1 type-body-medium text-foreground'>Data</h3>
+      {onNewField && <Button variant='ghost' size='icon-sm' aria-label='New calculated field' title='New calculated field' onClick={onNewField}><SquareFunction /></Button>}
+    </div>
     {source && <div className='shrink-0'>{source}</div>}
     <div className='flex h-9 shrink-0 items-center px-2.5'>
       <div className='relative w-full'>

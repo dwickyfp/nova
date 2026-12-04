@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/lib/api-client";
 import { notebookApi } from "./api";
 import { useNotebookEvents, type NotebookEvent } from "./stream";
+import type { WorkspaceSpace } from "../explorer/api";
 import type {
   CellKind,
   CellOutput,
   ExecutionStatus,
   NotebookCell,
   NotebookEdit,
+  NotebookEntry,
   RunMode,
   RuntimeInfo,
   RuntimeLimits,
@@ -61,6 +63,8 @@ export function isStale(
 export function useNotebook(notebookId: string) {
   const [cells, setCells] = useState<NotebookCell[]>([]);
   const [title, setTitle] = useState("");
+  const [entry, setEntry] = useState<NotebookEntry | null>(null);
+  const [space, setSpace] = useState<WorkspaceSpace | null>(null);
   // A notebook in a workspace shared with this person to view: they run it, they do not edit it.
   const [viewOnly, setViewOnly] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -99,6 +103,8 @@ export function useNotebook(notebookId: string) {
       pendingEdits.current = [];
       setCells(doc.notebook.cells);
       setTitle(doc.entry.name);
+      setEntry(doc.entry);
+      setSpace(doc.space ?? null);
       setViewOnly(doc.space?.permission === "view");
       setSaveState("saved");
       setMovedStale(new Set());
@@ -189,6 +195,7 @@ export function useNotebook(notebookId: string) {
       try {
         const response = await notebookApi.edit(notebookId, revisionRef.current, edits);
         revisionRef.current = response.notebook.revision;
+        setEntry(response.entry);
         const revisions = new Map(
           response.notebook.cells.map((cell) => [cell.id, cell.source_revision]),
         );
@@ -655,6 +662,8 @@ export function useNotebook(notebookId: string) {
     loadError,
     reload: load,
     title,
+    entry,
+    space,
     viewOnly,
     cells,
     saveState,

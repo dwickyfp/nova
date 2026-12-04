@@ -12,6 +12,8 @@ export type QueryRun = {
   database_name: string | null;
   schema_name: string | null;
   file_id: string | null;
+  /** The role the query ran as. */
+  active_role?: string | null;
 };
 
 export type QueryHistoryResponse = { items: QueryRun[]; total: number };
@@ -36,7 +38,7 @@ export type WorkspaceTreeResponse = {
   }[];
 };
 
-export type RecentType = "query" | "notebook" | "file";
+export type RecentType = "query" | "notebook" | "file" | "dashboard";
 
 export type RecentWorkItem = {
   id: string;
@@ -47,7 +49,12 @@ export type RecentWorkItem = {
   sortTime: number;
   fileId: string | null;
   sql: string | null;
+  /** A dashboard opens in Studio's Dataviz tab. */
+  dashboard?: { id: string; space: string };
 };
+
+/** A dashboard the caller's role can open, from the Dataviz document list. */
+export type RecentDashboard = { id: string; title: string; updatedAt: string; space: { id: string; name: string } };
 
 export const RECENT_WORK_LIMIT = 10;
 /** The most runs one history page returns; the chart counts at most this many. */
@@ -176,10 +183,12 @@ export function workspaceEntryType(name: string): RecentType {
 export function buildRecentWorkItems({
   workspace,
   queryHistory,
+  dashboards = [],
   now = Date.now(),
 }: {
   workspace?: WorkspaceTreeResponse;
   queryHistory?: QueryHistoryResponse;
+  dashboards?: RecentDashboard[];
   now?: number;
 }): RecentWorkItem[] {
   const workspaceItems: RecentWorkItem[] =
@@ -214,7 +223,19 @@ export function buildRecentWorkItems({
       };
     }) ?? [];
 
-  return [...workspaceItems, ...queryItems]
+  const dashboardItems: RecentWorkItem[] = dashboards.map((item) => ({
+    id: `dashboard:${item.id}`,
+    title: item.title,
+    type: "dashboard" as const,
+    location: `Studio / ${item.space.name}`,
+    edited: formatRelativeTime(item.updatedAt, now),
+    sortTime: toTime(item.updatedAt),
+    fileId: null,
+    sql: null,
+    dashboard: { id: item.id, space: item.space.id },
+  }));
+
+  return [...workspaceItems, ...queryItems, ...dashboardItems]
     .sort((a, b) => b.sortTime - a.sortTime || a.title.localeCompare(b.title))
     .slice(0, RECENT_WORK_LIMIT);
 }

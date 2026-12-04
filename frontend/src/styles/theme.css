@@ -34,6 +34,9 @@
   /* Logo mark waves (SPEC "Logo mark"). Part of the mark, so the same in dark. */
   --logo-wave-top: #FFFFFF;
   --logo-wave-bottom: #5B9BFF;
+  /* RULES §4 and §10b: the favourite star and the shape adjust diamonds are
+     the only yellow. Not in tokens.json, so it is defined here; same in dark. */
+  --accent-star: #EAB308;
   --status-success: #15803D;
   --status-success-bg: #ECFDF3;
   --status-warning: #B45309;
@@ -368,6 +371,7 @@
   --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-brand: var(--brand);
+  --color-star: var(--accent-star);
   --color-brand-foreground: var(--brand-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);

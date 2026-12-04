@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
-import { Eye, LayoutDashboard, Pencil, Plus, Search, X } from 'lucide-react'
+import { Ellipsis, ExternalLink, Eye, LayoutDashboard, Pencil, Plus, Search, Star, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -16,6 +18,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { nativeDocuments } from '../documents'
 import { FilterChip, InitialsAvatar, SectionHead, Segmented } from '../lake-kit'
 import { useDashboards, type DashboardEntry } from './hooks'
+import { FavoriteStar, useFavorites } from './favorites'
 
 type Scope = 'all' | 'shared' | 'drafts'
 
@@ -34,6 +37,7 @@ export function editedLabel(iso: string, now = Date.now()) {
 /** D1 Dashboards · Home: search, scope, Space and Owner filters, then the dashboards as cards. */
 export function DashboardHome({ onOpen }: { onOpen: (entry: { dashboardId: string; workspaceId: string }) => void }) {
   const { entries, spaces, pending, error, refetch } = useDashboards()
+  const favorites = useFavorites()
   const me = useAuthStore(state => state.auth.user?.username ?? '')
   const [search, setSearch] = useState('')
   const [scope, setScope] = useState<Scope>('all')
@@ -55,6 +59,10 @@ export function DashboardHome({ onOpen }: { onOpen: (entry: { dashboardId: strin
     && (!space || item.space.id === space) && (!owner || item.owner_name === owner))
   const narrowed = Boolean(query || scope !== 'all' || space || owner)
   const chosenSpace = usedSpaces.find(item => item.id === space)
+  // Favorites follow the same search and filters, in the order they were starred.
+  // A dashboard the role can no longer see is never shown, even if it is starred.
+  const starred = favorites.ids.flatMap(id => visible.find(item => item.resource_id === id) ?? [])
+  const cardProps = { me, onOpen, isFavorite: favorites.has, onFavorite: favorites.toggle }
 
   return <div className='@container/home flex min-h-0 flex-1 flex-col'>
     <div className='shrink-0 px-5 pt-4 pb-3.5 @max-md/home:px-4'>
@@ -63,7 +71,7 @@ export function DashboardHome({ onOpen }: { onOpen: (entry: { dashboardId: strin
         actions={<Button onClick={() => setCreating(true)}><Plus />New dashboard</Button>} />
     </div>
     <div className='flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pt-1 pb-5 @max-md/home:px-4'>
-      <div role='toolbar' aria-label='Find dashboards' className='flex min-h-[26px] flex-wrap items-center gap-2'>
+      <div role='toolbar' aria-label='Find dashboards' className='flex min-h-[26px] shrink-0 flex-wrap items-center gap-2'>
         <div className='relative w-full sm:w-[220px]'>
           <Search aria-hidden className='pointer-events-none absolute top-1/2 left-2 size-[13px] -translate-y-1/2 text-muted-foreground' />
           <Input aria-label='Search dashboards' placeholder='Search dashboards' value={search} onChange={event => setSearch(event.target.value)}
@@ -83,20 +91,33 @@ export function DashboardHome({ onOpen }: { onOpen: (entry: { dashboardId: strin
 
       {pending ? <div role='status' aria-label='Loading dashboards' className='flex flex-col gap-3'>
         <SectionHead title='All dashboards' />
-        <div className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3.5'>
+        <div className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),372px))] gap-3.5'>
           {Array.from({ length: 6 }, (_, i) => <div key={i} className='h-[205px] rounded-xl border border-border bg-subtle' />)}
         </div>
       </div> : error ? <EmptyState variant='error' title='Dashboards are unavailable' description='They could not be loaded with your current access.'
         action={<Button variant='outline' onClick={refetch}>Try again</Button>} />
-        : <section aria-labelledby='all-dashboards' className='flex flex-col gap-3'>
+        : <>
+        {favorites.ready && (starred.length > 0
+          ? <section aria-labelledby='favorite-dashboards' className='flex flex-col gap-3'>
+            <SectionHead id='favorite-dashboards' title='Favorites' count={starred.length} note='Only you see your favorites' />
+            <ul className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),372px))] gap-3.5'>
+              {starred.map(item => <li key={item.resource_id}><FavoriteCard item={item} {...cardProps} /></li>)}
+            </ul>
+          </section>
+          : !favorites.ids.length && !narrowed && visible.length > 0 && <p className='flex min-h-11 items-center gap-2 rounded-lg border border-dashed border-input px-3 type-body text-ink-secondary'>
+            <Star aria-hidden className='mx-[5px] size-3.5 shrink-0 text-disabled' strokeWidth={1.6} />
+            Star a dashboard to keep it in Favorites, above All dashboards. Only you see your favorites.
+          </p>)}
+        <section aria-labelledby='all-dashboards' className='flex flex-col gap-3'>
           <SectionHead id='all-dashboards' title='All dashboards' count={visible.length} />
           {!visible.length ? <EmptyState icon={LayoutDashboard} title={narrowed ? 'No dashboards match' : 'No dashboards yet'}
             description={narrowed ? 'Try another name, or clear a filter.' : 'Create a dashboard, add data and build charts, or ask Astro to build one with you. Every chart runs with your current role.'}
             action={!narrowed ? <Button onClick={() => setCreating(true)}><Plus />New dashboard</Button> : undefined} />
-            : <ul className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3.5 @max-md/home:flex @max-md/home:flex-col @max-md/home:gap-0'>
-              {visible.map(item => <li key={item.resource_id}><DashboardCard item={item} me={me} onOpen={onOpen} /></li>)}
+            : <ul className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),372px))] gap-3.5 @max-md/home:flex @max-md/home:flex-col @max-md/home:gap-0'>
+              {visible.map(item => <li key={item.resource_id}><DashboardCard item={item} {...cardProps} /></li>)}
             </ul>}
-        </section>}
+        </section>
+      </>}
     </div>
     {creating && <CreateDashboard spaces={spaces.filter(item => item.permission !== 'view')} onClose={() => setCreating(false)}
       onCreated={entry => { setCreating(false); refetch(); onOpen(entry) }} />}
@@ -164,29 +185,78 @@ function Thumbnail({ id }: { id: string }) {
   </span>
 }
 
-/** A small page schematic for the phone list (M10): 64 × 48, radius 6. */
-function MiniThumbnail({ id }: { id: string }) {
+/** A small page schematic: 64 × 48 in the phone list (M10), 76 × 48 in Favorites (D1); radius 6. */
+function MiniThumbnail({ id, favorite = false }: { id: string; favorite?: boolean }) {
   const tone = toneOf(id)
-  return <span aria-hidden className='light hidden h-12 w-16 shrink-0 flex-col overflow-hidden rounded-sm border border-border bg-subtle @max-md/home:flex'>
-    <span className={cn('h-2.5 shrink-0', tone.head)} />
-    <span className='flex flex-1 items-end justify-center gap-[3px] pb-1.5'>
+  return <span aria-hidden className={cn('light h-12 shrink-0 flex-col overflow-hidden rounded-sm border border-divider bg-subtle',
+    favorite ? 'flex w-[76px]' : 'hidden w-16 @max-md/home:flex')}>
+    <span className={cn('shrink-0', favorite ? 'h-[9px]' : 'h-2.5', tone.head)} />
+    {favorite && <span className='flex gap-[3px] px-[5px] pt-1'>
+      {Array.from({ length: 3 }, (_, i) => <span key={i} className='h-2 w-5 rounded-[2px] bg-surface' />)}
+    </span>}
+    {favorite ? <span className='relative flex flex-1 items-end gap-[3px] px-2 pb-1.5'>
+      {BARS.slice(0, 5).map((height, i) => <span key={i} className={cn('w-[5px] rounded-[1px]', tone.bar)} style={{ height: height / 2.6 }} />)}
+      <svg viewBox='0 0 76 27' className='absolute inset-0 size-full'>
+        <path d='M46 17L54 12L61 14L70 6' fill='none' stroke={tone.line} strokeWidth='1.5' />
+      </svg>
+    </span> : <span className='flex flex-1 items-end justify-center gap-[3px] pb-1.5'>
       {BARS.slice(3, 9).map((height, i) => <span key={i} className={cn('w-[5px] rounded-[1px]', tone.bar)} style={{ height: height / 2 }} />)}
-    </span>
+    </span>}
   </span>
 }
 
-function DashboardCard({ item, me, onOpen }: { item: DashboardEntry; me: string; onOpen: (entry: { dashboardId: string; workspaceId: string }) => void }) {
-  const published = Boolean(item.current_publication_id)
-  const ownedBy = item.owner_name === me ? 'Owned by you' : `Owned by ${item.owner_name}`
-  // Wide: a card with a page schematic. Phone (M10): a list row with a small schematic and one caption line.
+type CardProps = {
+  item: DashboardEntry; me: string; onOpen: (entry: { dashboardId: string; workspaceId: string }) => void
+  isFavorite: (id: string) => boolean; onFavorite: (id: string, favorite: boolean) => void
+}
+
+/** Opens the dashboard; it covers the whole card, while the star and the menu sit above it. */
+function OpenLink({ item, onOpen, className }: Pick<CardProps, 'item' | 'onOpen'> & { className?: string }) {
   return <button type='button' onClick={() => onOpen({ dashboardId: item.resource_id, workspaceId: item.workspace_id })}
-    className={cn('flex w-full flex-col overflow-hidden rounded-xl border border-border bg-surface text-left outline-none transition-colors hover:border-input focus-visible:ring-2 focus-visible:ring-ring',
-      '@max-md/home:min-h-[72px] @max-md/home:flex-row @max-md/home:items-center @max-md/home:gap-3 @max-md/home:rounded-none @max-md/home:border-x-0 @max-md/home:border-t-0 @max-md/home:border-divider @max-md/home:py-3 @max-md/home:hover:border-divider')}>
+    className={cn('min-w-0 truncate text-start outline-none after:absolute after:inset-0 after:rounded-[inherit] after:content-[""] focus-visible:after:ring-2 focus-visible:after:ring-ring', className)}>
+    {item.title}
+  </button>
+}
+
+/** The card's `…` menu: open it, or star and unstar it. */
+function CardMenu({ item, onOpen, isFavorite, onFavorite }: Omit<CardProps, 'me'>) {
+  const favorite = isFavorite(item.resource_id)
+  return <DropdownMenu>
+    <DropdownMenuTrigger asChild>
+      <Button variant='ghost' size='icon-sm' className='relative z-10 shrink-0' aria-label={`More for ${item.title}`}><Ellipsis /></Button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align='end' className='min-w-48'>
+      <DropdownMenuItem onSelect={() => onOpen({ dashboardId: item.resource_id, workspaceId: item.workspace_id })}><ExternalLink />Open</DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => onFavorite(item.resource_id, !favorite)}>
+        <Star />{favorite ? 'Remove from favorites' : 'Add to favorites'}
+      </DropdownMenuItem>
+    </DropdownMenuContent>
+  </DropdownMenu>
+}
+
+function OwnerAvatar({ item, me }: { item: DashboardEntry; me: string }) {
+  const ownedBy = item.owner_name === me ? 'Owned by you' : `Owned by ${item.owner_name}`
+  return <span className='relative z-10 shrink-0' title={ownedBy}>
+    <InitialsAvatar name={item.owner_name} />
+    <span className='sr-only'>{ownedBy}</span>
+  </span>
+}
+
+function DashboardCard({ item, me, onOpen, isFavorite, onFavorite }: CardProps) {
+  const published = Boolean(item.current_publication_id)
+  const favorite = isFavorite(item.resource_id)
+  // Wide: a card with a page schematic. Phone (M10): a list row with a small schematic and one caption line.
+  return <article className={cn('relative flex w-full flex-col overflow-hidden rounded-xl border border-border bg-surface text-left transition-colors hover:border-input',
+    '@max-md/home:min-h-[72px] @max-md/home:flex-row @max-md/home:items-center @max-md/home:gap-3 @max-md/home:rounded-none @max-md/home:border-x-0 @max-md/home:border-t-0 @max-md/home:border-divider @max-md/home:py-3 @max-md/home:hover:border-divider')}>
     <span className='contents @max-md/home:hidden'><Thumbnail id={item.resource_id} /></span>
     <MiniThumbnail id={item.resource_id} />
     <span className='flex flex-col gap-1.5 border-t border-border px-3 pt-2.5 pb-3 @max-md/home:hidden'>
-      <span className='flex h-6 min-w-0 items-center type-body-medium text-foreground'><span className='truncate'>{item.title}</span></span>
-      <span className='flex min-w-0 items-center gap-1.5'>
+      <span className='flex h-6 min-w-0 items-center gap-1 type-body-medium text-foreground'>
+        <OpenLink item={item} onOpen={onOpen} className='flex-1' />
+        <FavoriteStar title={item.title} on={favorite} onChange={next => onFavorite(item.resource_id, next)} className='relative z-10' />
+        <CardMenu item={item} onOpen={onOpen} isFavorite={isFavorite} onFavorite={onFavorite} />
+      </span>
+      <span className='flex h-6 min-w-0 items-center gap-1.5'>
         <StatusBadge tone={published ? 'success' : 'neutral'}>{published ? 'Published' : 'Draft'}</StatusBadge>
         <span className='inline-flex h-[18px] min-w-0 items-center rounded-sm bg-muted px-1.5 type-caption text-ink-secondary'>
           <span className='truncate'>{spaceName(item.space)}</span>
@@ -195,20 +265,32 @@ function DashboardCard({ item, me, onOpen }: { item: DashboardEntry; me: string;
           {item.editable ? <Pencil aria-hidden className='size-[11px]' /> : <Eye aria-hidden className='size-[11px]' />}
           {item.editable ? 'Can edit' : 'View only'}
         </span>
-        <span className='ms-auto shrink-0' title={ownedBy}>
-          <InitialsAvatar name={item.owner_name} />
-          <span className='sr-only'>{ownedBy}</span>
-        </span>
+        <span className='ms-auto' />
+        <OwnerAvatar item={item} me={me} />
       </span>
-      <time dateTime={item.updated_at} className='type-caption text-muted-foreground tabular-nums'>{editedLabel(item.updated_at)}</time>
+      <time dateTime={item.updated_at} className='block h-3.5 type-caption text-muted-foreground tabular-nums'>{editedLabel(item.updated_at)}</time>
     </span>
     <span className='hidden min-w-0 flex-1 flex-col gap-0.5 @max-md/home:flex'>
-      <span className='truncate type-body text-foreground'>{item.title}</span>
+      <OpenLink item={item} onOpen={onOpen} className='type-body text-foreground' />
       <span className='truncate type-caption text-muted-foreground'>
         {spaceName(item.space)} · {published ? 'published' : 'draft'} · {editedLabel(item.updated_at).toLowerCase()}
       </span>
     </span>
-  </button>
+    <FavoriteStar title={item.title} on={favorite} onChange={next => onFavorite(item.resource_id, next)} className='relative z-10 hidden @max-md/home:inline-flex' />
+  </article>
+}
+
+/** D1 Favorites: a 64 px row card with a small schematic, the space and last edit, and the star. */
+function FavoriteCard({ item, me, onOpen, onFavorite }: CardProps) {
+  return <article className='relative flex h-16 min-w-0 items-center gap-2.5 rounded-lg border border-border bg-surface px-2 transition-colors hover:border-input'>
+    <MiniThumbnail id={item.resource_id} favorite />
+    <span className='flex min-w-0 flex-1 flex-col gap-0.5'>
+      <OpenLink item={item} onOpen={onOpen} className='type-body-medium text-foreground' />
+      <span className='truncate type-caption text-muted-foreground'>{spaceName(item.space)} · {editedLabel(item.updated_at)}</span>
+    </span>
+    <OwnerAvatar item={item} me={me} />
+    <FavoriteStar title={item.title} on onChange={next => onFavorite(item.resource_id, next)} className='relative z-10' />
+  </article>
 }
 
 function CreateDashboard({ spaces, onClose, onCreated }: {

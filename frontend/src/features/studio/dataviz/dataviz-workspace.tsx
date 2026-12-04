@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, MessageSquarePlus, Sparkle, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import type { DatavizTurnContext } from "@/features/agents/api";
+import { agentsApi, type DatavizTurnContext } from "@/features/agents/api";
 import type { NativeDashboardContext } from "@/features/native-dataviz/dashboard/editor";
 import { NativeDataviz } from "@/features/native-dataviz/native-dataviz";
 import { StudioChat } from "../studio-chat";
-import { DATAVIZ_ASSISTANT } from "./assistant-agent";
+import { DATAVIZ_ASSISTANT, DATAVIZ_ASSISTANT_ID } from "./assistant-agent";
 
 const PANEL_KEY = "nova.dataviz.assistant";
 const MIN_WIDTH = 320;
 const MAX_WIDTH = 640;
-const DEFAULT_WIDTH = 400;
+// D6: the Astro pane is 388 wide beside a dashboard.
+const DEFAULT_WIDTH = 388;
 
 function readPanel(): { open: boolean; width: number } {
   try {
@@ -64,6 +66,27 @@ export function DatavizWorkspace({
   const [askPrompt, setAskPrompt] = useState("");
   const nativeContext = useRef<NativeDashboardContext | null>(null);
   const [dashboardOpen, setDashboardOpen] = useState(false);
+  const [dashboardId, setDashboardId] = useState<string | null>(null);
+  // D6 names the open dashboard; its title comes from the document the editor already read.
+  const queryClient = useQueryClient();
+  const [dashboardTitle, setDashboardTitle] = useState<string | null>(null);
+  useEffect(() => {
+    if (!dashboardId) { setDashboardTitle(null); return; }
+    const find = () => {
+      const match = queryClient.getQueriesData<{ definition?: { title?: string } }>({ queryKey: ["native-dataviz", "dashboard"] })
+        .find(([key, data]) => key.includes(dashboardId) && data?.definition?.title);
+      setDashboardTitle(match?.[1]?.definition?.title ?? null);
+    };
+    find();
+    return queryClient.getQueryCache().subscribe(find);
+  }, [dashboardId, queryClient]);
+  // Recent Astro chats for the empty state (D6).
+  const recent = useQuery({
+    queryKey: ["studio", "dataviz-threads"],
+    queryFn: () => agentsApi.listThreads(DATAVIZ_ASSISTANT_ID),
+    enabled: panel.open,
+    retry: false,
+  });
 
   // On a phone the panel covers the dashboard, so it starts closed there and
   // the remembered open/closed choice belongs to wider screens.
@@ -80,6 +103,7 @@ export function DatavizWorkspace({
   const onNativeContext = useCallback((context: NativeDashboardContext | null) => {
     nativeContext.current = context;
     setDashboardOpen(Boolean(context));
+    setDashboardId(context?.dashboard_id ?? null);
   }, []);
   // Read fresh when a message is sent, so the assistant always edits what is on screen.
   const turnContext = useCallback(
@@ -247,6 +271,9 @@ export function DatavizWorkspace({
                 newChatNonce={newChatNonce}
                 datavizContext={turnContext}
                 initialPrompt={askPrompt}
+                dashboardTitle={dashboardTitle}
+                recentChats={recent.data?.threads ?? []}
+                onOpenThread={setThreadId}
               />
             </div>
           </aside>

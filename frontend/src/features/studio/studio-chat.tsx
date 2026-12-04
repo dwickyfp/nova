@@ -2,6 +2,7 @@ import { useClientDaypart } from "./use-client-daypart";
 import { threadTitle } from "./thread-title";
 import { relativeUpdatedAt } from "./thread-time";
 import { GREETING } from "./greeting";
+import { DatavizGreeting } from "./dataviz/dataviz-greeting";
 import {
   memo,
   useCallback,
@@ -90,6 +91,8 @@ import { parseStudioRecord } from "./runtime/protocol";
 import type { ArtifactEventRecord } from "./runtime/artifacts/api";
 import { ArtifactProvider, ArtifactSidePanel, SaveSuggestion } from "./runtime/artifacts/artifact-views";
 import { artifactScope } from "./runtime/artifacts/scope";
+import { STUDIO_HANDOFF_EVENT, takeChatHandoffs } from "./studio-handoff";
+import { errorText, fileBlob } from "./files/api";
 
 function activity(detail: NativeDashboardActivity) {
   window.dispatchEvent(new CustomEvent(NATIVE_DASHBOARD_ACTIVITY, { detail }));
@@ -142,6 +145,7 @@ export function StudioChat({
   noAgents = false,
   variant = "full",
   datavizContext,
+  dashboardTitle = null,
   recentChats = [],
   onOpenThread,
 }: {
@@ -170,6 +174,8 @@ export function StudioChat({
   variant?: "full" | "panel";
   /** Read when a message is sent: the dashboard on screen in Dataviz. */
   datavizContext?: () => DatavizTurnContext | null;
+  /** `panel`: the dashboard open beside Astro, named in its greeting (D6). */
+  dashboardTitle?: string | null;
 }) {
   const queryClient = useQueryClient();
   const selectComposerAgent = async (id: string) => {
@@ -690,6 +696,36 @@ export function StudioChat({
   }, [send]);
   const askFollowUp = useCallback((question: string) => void sendRef.current(question), []);
 
+  // Hand-offs from My files ("Attach to chat", "Ask in new chat") and from an
+  // artifact's "Ask Astro about this…": files join the composer's attachments
+  // and a question lands in the composer for the person to send.
+  useEffect(() => {
+    let live = true;
+    const take = () => {
+      for (const handoff of takeChatHandoffs()) {
+        if (handoff.kind === "ask") {
+          setInput(handoff.text);
+          textareaRef.current?.focus();
+          continue;
+        }
+        void Promise.all(handoff.files.map(async (file) => new File([await fileBlob(file.id)], file.name)))
+          .then((files) => {
+            if (!live) return;
+            const list = new DataTransfer();
+            for (const file of files) list.items.add(file);
+            void addFiles(list.files);
+          })
+          .catch((error: unknown) => toast.error(errorText(error)));
+      }
+    };
+    take();
+    window.addEventListener(STUDIO_HANDOFF_EVENT, take);
+    return () => {
+      live = false;
+      window.removeEventListener(STUDIO_HANDOFF_EVENT, take);
+    };
+  }, [addFiles]);
+
   // Every run (a sent message, a reconnected run, a reconsider pass) registers
   // its server run here, so Stop cancels whichever one is streaming. A run not
   // yet accepted is cancelled the moment its id arrives.
@@ -938,7 +974,7 @@ export function StudioChat({
               "mx-auto w-full",
               variant === "panel" ? "px-3 sm:px-4" : "max-w-[752px] px-4",
               variant === "panel"
-                ? welcome ? "my-auto shrink-0 py-6" : "py-6"
+                ? welcome ? "shrink-0 pt-6 pb-6" : "py-6"
                 : welcome ? "pt-10 pb-5 sm:pt-[72px]" : "pt-6 pb-3",
             )}
           >
@@ -962,7 +998,10 @@ export function StudioChat({
             ) : variant === "panel" && (empty || !agent) ? (
               <DatavizGreeting
                 displayName={displayName}
+                dashboardTitle={dashboardTitle}
                 onPick={agent ? (text) => void send(text) : undefined}
+                recentChats={recentChats}
+                onOpenThread={onOpenThread}
               />
             ) : empty || !agent ? (
               <div className="flex flex-col items-center gap-[18px]">
@@ -1302,45 +1341,6 @@ function NoAgentState() {
         <Link to="/agents">Go to Agents</Link>
       </Button>
     </div>
-  );
-}
-
-/**
- * Astro's empty state beside a dashboard: what it can do here, then three
- * starting points. Quiet on purpose; the dashboard is the subject.
- */
-function DatavizGreeting({
-  onPick,
-}: {
-  displayName?: string | null;
-  onPick?: (text: string) => void;
-}) {
-  const questions = [
-    "What does this dashboard show?",
-    "Which region changed the most this month?",
-    "Add a chart of revenue by month",
-  ];
-  return (
-    <section aria-label="Dataviz assistant" className="py-2">
-      <h1 className="type-title-section text-foreground">Work on this dashboard with Astro</h1>
-      <p className="mt-1 type-caption text-muted-foreground">
-        Ask about its numbers, or ask for a chart, filter or layout change. Astro shows each change before saving it.
-      </p>
-      {onPick ? (
-        <div className="mt-3 grid gap-1.5">
-          {questions.map((question) => (
-            <button
-              key={question}
-              type="button"
-              onClick={() => onPick(question)}
-              className="flex min-h-8 items-center rounded-md border bg-card px-2.5 py-1.5 text-left type-body text-ink-secondary transition-colors hover:bg-subtle hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              {question}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </section>
   );
 }
 

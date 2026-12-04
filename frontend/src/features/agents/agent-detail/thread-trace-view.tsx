@@ -194,14 +194,15 @@ export function ThreadTraceView({
   return (
     <FullScreen>
       <TraceHeader trace={trace} onClose={onClose} />
-      <div className="flex shrink-0 border-b border-border px-4 py-2 lg:hidden"><div className="inline-flex h-[26px] items-center gap-0.5 rounded-[7px] bg-muted p-0.5">
+      <div className="flex shrink-0 border-b border-border px-4 py-2 lg:hidden"><div className="inline-flex h-[26px] items-center gap-0.5 rounded-[7px] bg-muted p-0.5 max-sm:h-11 max-sm:w-full max-sm:rounded-[10px]">
         {(["conversation", "thread", "detail"] as const).map((pane) => (
           <button
             key={pane}
             type="button"
             onClick={() => setMobilePane(pane)}
             className={cn(
-              "h-[22px] rounded-sm px-2 capitalize transition-colors",
+              // Compact (RULES §5b, P11): a full-width control with 40 px segments.
+              "h-[22px] rounded-sm px-2 capitalize transition-colors max-sm:h-10 max-sm:flex-1 max-sm:rounded-lg max-sm:text-sm",
               mobilePane === pane
                 ? "bg-surface type-caption-medium text-foreground shadow-[0_1px_2px_rgba(24,24,27,0.08)]"
                 : "type-caption text-ink-secondary hover:text-foreground",
@@ -217,7 +218,8 @@ export function ThreadTraceView({
           data-testid="conversation-pane-shell"
           data-collapsed={collapsedPanes.conversation}
           className={cn(
-            "nova-trace-pane min-h-0 min-w-0 flex-1 flex-col lg:flex lg:flex-[5]",
+            // O2: the conversation pane is 460 wide, Thread details fills the rest.
+            "nova-trace-pane min-h-0 min-w-0 flex-1 flex-col lg:flex lg:data-[collapsed=false]:!grow-0 lg:data-[collapsed=false]:!basis-[460px]",
             mobilePane === "conversation" ? "flex" : "hidden",
           )}
         >
@@ -240,7 +242,7 @@ export function ThreadTraceView({
           data-testid="thread-pane-shell"
           data-collapsed={collapsedPanes.thread}
           className={cn(
-            "nova-trace-pane min-h-0 min-w-0 flex-1 flex-col lg:flex lg:flex-[4]",
+            "nova-trace-pane min-h-0 min-w-0 flex-1 flex-col lg:flex",
             mobilePane === "thread" ? "flex" : "hidden",
           )}
         >
@@ -264,7 +266,8 @@ export function ThreadTraceView({
           data-testid="detail-pane-shell"
           data-collapsed={collapsedPanes.detail}
           className={cn(
-            "nova-trace-pane min-h-0 min-w-0 flex-1 flex-col lg:flex lg:flex-[4]",
+            // O2: Trace detail is 360 wide.
+            "nova-trace-pane min-h-0 min-w-0 flex-1 flex-col lg:flex lg:data-[collapsed=false]:!grow-0 lg:data-[collapsed=false]:!basis-[360px]",
             mobilePane === "detail" ? "flex" : "hidden",
           )}
         >
@@ -304,7 +307,7 @@ function TraceHeader({
   onClose: () => void;
 }) {
   return (
-    <header className="flex min-h-[50px] shrink-0 items-center justify-between gap-3 border-b border-border py-1.5 ps-3 pe-3">
+    <header className="flex min-h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border py-1.5 ps-3 pe-3">
       <div className="flex min-w-0 items-center gap-2">
         <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Back">
           <ChevronLeft />
@@ -539,6 +542,9 @@ function TimelineRow({
   onClick: () => void;
 }) {
   const Icon = nodeIcon(node);
+  // O3b: a guard refusal is a warning, a failed step is danger.
+  const refused = node.detailKind === "guard" && node.status === "failed";
+  const failed = node.status === "failed" && !refused;
   const left =
     turnDuration && node.startedOffsetMs != null
       ? Math.min(100, (node.startedOffsetMs / turnDuration) * 100)
@@ -571,8 +577,8 @@ function TimelineRow({
         <span
           className={cn(
             "grid size-6 shrink-0 place-items-center rounded-md border border-border bg-surface text-ink-secondary",
-            node.status === "failed" &&
-              "border-status-danger text-status-danger",
+            failed && "border-status-danger text-status-danger",
+            refused && "border-status-warning bg-status-warning-bg text-status-warning",
           )}
         >
           <Icon className="size-3.5" />
@@ -581,7 +587,8 @@ function TimelineRow({
           <span
             className={cn(
               "block truncate type-body text-foreground",
-              node.status === "failed" && "text-status-danger",
+              failed && "text-status-danger",
+              refused && "text-status-warning",
             )}
           >
             {sentenceCase(node.label)}
@@ -590,7 +597,8 @@ function TimelineRow({
             <span
               className={cn(
                 "block truncate type-caption text-muted-foreground",
-                node.status === "failed" && "text-status-danger",
+                failed && "text-status-danger",
+                refused && "text-status-warning",
               )}
             >
               {node.description}
@@ -606,7 +614,7 @@ function TimelineRow({
           <span
             className={cn(
               "absolute top-0 h-full rounded-full",
-              node.status === "failed" ? "bg-status-danger" : "bg-ink-secondary",
+              failed ? "bg-status-danger" : refused ? "bg-status-warning" : "bg-ink-secondary",
             )}
             style={{ left: `${left}%`, width: `${width}%` }}
           />
@@ -774,7 +782,12 @@ function StepSummary({ group, node }: { group: TraceGroup; node: TraceNode }) {
   return (
     <div className="border-b pb-3">
       <div className="flex items-center justify-between gap-3">
-        <StateBadge status={node.status} />
+        {node.detailKind === "guard" && node.status === "failed" ? (
+          // O3b: a guard refusal reads as Refused, in the warning tone.
+          <StateBadge status={node.status} tone="warning">Refused</StateBadge>
+        ) : (
+          <StateBadge status={node.status} />
+        )}
         <span className="text-xs tabular-nums text-muted-foreground">
           {node.durationMs != null
             ? formatDuration(node.durationMs)
@@ -1393,7 +1406,7 @@ function buildGroup(
       nodes.push({
         id: `${baseId}:guard:${stepIndex}`,
         turnId: assistant.message_id,
-        label: `Guard: ${step.rule_id}`,
+        label: `Guard · ${step.rule_id}`,
         description: `${step.action}${step.tool_name ? ` · ${step.tool_name}` : ""}`,
         status: step.action === "blocked" ? "failed" : "done",
         depth: 1,

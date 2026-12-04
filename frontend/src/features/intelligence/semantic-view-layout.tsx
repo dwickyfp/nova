@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { Columns3, Layers, Sigma, X } from 'lucide-react'
+import { Columns3, Layers, Search, Sigma, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -250,8 +250,12 @@ export function SemanticViewLayout({
   }
 
   const toolbar = (placeholder: string) => <div className='flex flex-wrap items-center gap-2'>
-    <Input type='search' aria-label={placeholder} placeholder={placeholder} value={search}
-      onChange={(event) => setSearch(event.target.value)} className='h-[26px] w-full sm:w-[220px]' />
+    {/* Frame 15: the search field leads with a search icon. */}
+    <div className='relative w-full sm:w-[220px]'>
+      <Search aria-hidden='true' className='pointer-events-none absolute start-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground' />
+      <Input type='search' aria-label={placeholder} placeholder={placeholder} value={search}
+        onChange={(event) => setSearch(event.target.value)} className='h-[26px] w-full ps-7' />
+    </div>
     {datasets.length > 1 ? <Select value={table} onValueChange={setTable}>
       <SelectTrigger size='sm' aria-label='Table' className='w-auto gap-1.5'>
         <span className='text-muted-foreground'>Table</span><SelectValue />

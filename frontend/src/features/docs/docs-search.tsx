@@ -84,6 +84,7 @@ export function DocsSearch({ className }: { className?: string }) {
       <Dialog open={open} onOpenChange={setOpen}>
         {/* Same overlay as 80 Command menu: 600 wide, 120 from the top. */}
         <DialogContent
+          placement='center'
           showCloseButton={false}
           className='top-[120px] flex max-h-[min(560px,calc(100dvh-140px))] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[600px] data-[state=closed]:zoom-out-100 data-[state=open]:zoom-in-100'
         >

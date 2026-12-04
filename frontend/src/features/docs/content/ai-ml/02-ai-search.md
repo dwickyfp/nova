@@ -30,7 +30,7 @@ and **Hybrid (text + meaning)** are unavailable for that index.
 
 ## Create an index
 
-1. Click **New index**. The **Create a search index** dialog opens.
+1. Click **New index**. The **New search index** dialog opens.
 2. Enter **Index name** using letters, numbers and underscores.
 3. Choose a database and table in **Source relation**.
 4. Select **Key columns** that uniquely identify a source row.

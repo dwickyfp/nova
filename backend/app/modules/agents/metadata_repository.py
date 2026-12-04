@@ -1179,6 +1179,55 @@ class AgentMetadataRepository:
             (owner, agent_id, role, limit, offset),
         )
 
+    async def list_role_memories(
+        self, owner: str, role: str, limit: int, offset: int
+    ) -> list[dict[str, Any]]:
+        """Every memory the owner keeps under ``role``, across their agents."""
+        await self._bound()
+        return await self._all(
+            "SELECT * FROM nova_meta.config_agent_memories WHERE user_name=%s "
+            "AND role_name=%s ORDER BY updated_at DESC,memory_id DESC LIMIT %s OFFSET %s",
+            (owner, role, limit, offset),
+        )
+
+    async def count_role_memories(self, owner: str, role: str) -> int:
+        await self._bound()
+        row = await self._one(
+            "SELECT count(*) AS total FROM nova_meta.config_agent_memories "
+            "WHERE user_name=%s AND role_name=%s",
+            (owner, role),
+        )
+        return int(row["total"]) if row else 0
+
+    async def get_role_memory(
+        self, memory_id: str, owner: str, role: str
+    ) -> dict[str, Any] | None:
+        await self._bound()
+        return await self._one(
+            "SELECT * FROM nova_meta.config_agent_memories WHERE memory_id=%s "
+            "AND user_name=%s AND role_name=%s",
+            (memory_id, owner, role),
+        )
+
+    async def skill_use_frames(
+        self, owner: str, role: str, days: int
+    ) -> list[tuple[str, str]]:
+        """Tool-part frames that loaded a skill in the owner's runs under ``role``.
+
+        The run journal keeps each delivered frame; a skill load opens a tool
+        part that names ``skill_name``. Bounded, so a busy account stays cheap.
+        """
+        await self._bound()
+        rows = await self._all(
+            "SELECT e.run_id,e.frame FROM nova_meta.config_agent_run_events e "
+            "JOIN nova_meta.config_agent_runs r ON r.run_id=e.run_id "
+            "WHERE r.owner_name=%s AND r.role_name=%s "
+            "AND r.started_at >= now() - make_interval(days => %s) "
+            "AND strpos(e.frame, '\"skill_name\"') > 0 LIMIT 20000",
+            (owner, role, days),
+        )
+        return [(str(row["run_id"]), str(row["frame"])) for row in rows]
+
     async def scoped_memory_revisions(
         self, memory_id: str, owner: str, agent_id: str, role: str
     ) -> list[dict[str, Any]]:

@@ -8,6 +8,7 @@ import { defineNevaCapability } from '@/features/assistant/surface-registry'
 import { toast } from 'sonner'
 import {
   Cable,
+  ChevronLeft,
   ListFilter,
   Loader2,
   PanelLeftOpen,
@@ -57,6 +58,7 @@ import { CatalogSearch } from './catalog-search'
 import type { SearchHit } from './catalog-metadata-api'
 import { ExplorerDetail } from './explorer-detail'
 import { TreeNodeRow, type ObjectAction } from './tree-node-row'
+import { TableActionDialog, type TableActionTarget } from './table-actions'
 import type { TableTab } from './table-detail'
 import type {
   CatalogsResponse,
@@ -104,6 +106,8 @@ interface ResizableSidebarProps {
   onSearchSelect: (hit: SearchHit) => void
   catalogLabels: Map<string, string>
   activeRole: string | null
+  /** Compact (RULES §5b): the tree is a full-width page, hidden while an object is pushed. */
+  compactHidden: boolean
 }
 
 function ResizableExplorerSidebar({
@@ -129,6 +133,7 @@ function ResizableExplorerSidebar({
   onSearchSelect,
   catalogLabels,
   activeRole,
+  compactHidden,
 }: ResizableSidebarProps) {
   const [catalogSearchOpen, setCatalogSearchOpen] = useState(false)
   const [width, setWidth] = useState(defaultWidth)
@@ -216,6 +221,8 @@ function ResizableExplorerSidebar({
         aria-label='Catalogs'
         className={cn(
           'flex min-h-0 shrink-0 flex-col overflow-hidden border-r border-border bg-surface',
+          'max-sm:w-full! max-sm:border-r-0',
+          compactHidden && 'max-sm:hidden',
           (animating || !isResizing.current) && 'transition-[width] duration-200 ease-in-out',
         )}
         style={{ width: `${width}px` }}
@@ -351,7 +358,7 @@ function ResizableExplorerSidebar({
       {/* Resize handle */}
       <div
         onMouseDown={handleMouseDown}
-        className='group relative z-10 -ml-1 w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-lake/30 active:bg-lake/50'
+        className='group relative z-10 -ml-1 w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-lake/30 active:bg-lake/50 max-sm:hidden'
       >
         <div className='absolute inset-y-0 -right-1 -left-1' />
       </div>
@@ -372,7 +379,14 @@ export function DatabaseExplorerPage() {
   const [searchQuery, setSearchQuery] = useState('')
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
   const [selectedId, setSelectedId] = useState('')
-  const [tableTab, setTableTab] = useState<TableTab>('columns')
+  // Compact (RULES §5b, P2 to P4): the tree and the object are pushed pages.
+  // Choosing in the tree pushes the object; Back returns to the tree.
+  const [compactPane, setCompactPane] = useState<'tree' | 'object'>('tree')
+  const selectFromTree = useCallback((id: string) => {
+    setSelectedId(id)
+    setCompactPane('object')
+  }, [])
+  const [tableTab, setTableTab] = useState<TableTab>('insights')
   const [isRefreshing, setIsRefreshing] = useState(false)
 
   // Create Stage dialog state
@@ -763,6 +777,18 @@ export function DatabaseExplorerPage() {
       { label: 'Write a query', prompt: 'Write a SQL query for this object.' },
     ],
   })
+  const [tableAction, setTableAction] = useState<TableActionTarget | null>(null)
+  const handleTableActionDone = (target: TableActionTarget) => {
+    const key = `default_catalog/${target.database}`
+    void queryClient.invalidateQueries({ queryKey: ['explorer-db', securityEpoch, key] })
+    void queryClient.invalidateQueries({ queryKey: ['explorer-table', securityEpoch, 'default_catalog', target.database, target.table] })
+    setDbCache((prev) => {
+      const next = new Map(prev)
+      next.delete(key)
+      return next
+    })
+    if (target.kind !== 'truncate') setSelectedId('')
+  }
   // 04f: right-click on a table, view or materialized view in the tree.
   const handleObjectAction = (node: ExplorerNode, action: ObjectAction) => {
     const name = qualifiedNameOf(node)
@@ -775,6 +801,10 @@ export function DatabaseExplorerPage() {
     } else if (action === 'ask') {
       setSelectedId(node.id)
       void askNeva(`Explain what ${name} holds and how to query it.`)
+    } else if (action === 'rename' || action === 'truncate' || action === 'drop') {
+      const cached = dbCache.get(`default_catalog/${node.database ?? ''}`)
+      const summary = cached?.tables.find((table) => table.name === node.label)
+      setTableAction({ kind: action, database: node.database ?? '', table: node.label, rowCount: summary?.row_count ?? null })
     } else if (action === 'copy-ddl') {
       const catalog = node.catalog ?? 'default_catalog'
       void queryClient
@@ -822,7 +852,7 @@ export function DatabaseExplorerPage() {
           expandedIds={expandedIds}
           selectedId={selectedId}
           toggleExpanded={toggleExpanded}
-          setSelectedId={setSelectedId}
+          setSelectedId={selectFromTree}
           dbLoading={dbLoading}
           activeDb={activeDb?.key ?? null}
           handleRefresh={handleRefresh}
@@ -832,10 +862,27 @@ export function DatabaseExplorerPage() {
           onSearchSelect={handleSearchSelect}
           catalogLabels={catalogLabels}
           activeRole={activeRole}
+          compactHidden={compactPane === 'object'}
         />
 
         {/* Content */}
-        <section aria-label='Object' className='flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto'>
+        <section
+          aria-label='Object'
+          className={cn(
+            'flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto',
+            compactPane === 'tree' && 'max-sm:hidden'
+          )}
+        >
+          <div className='flex shrink-0 items-center border-b border-divider px-1 sm:hidden'>
+            <Button
+              variant='ghost'
+              className='h-11 gap-1.5 px-2.5 type-body text-ink-secondary'
+              onClick={() => setCompactPane('tree')}
+            >
+              <ChevronLeft aria-hidden='true' className='size-5' />
+              Catalogs
+            </Button>
+          </div>
           <ExplorerDetail
             node={selectedNode}
             tableDetail={tableDetail}
@@ -885,6 +932,14 @@ export function DatabaseExplorerPage() {
           if (!open) setDropCatalogTarget(null)
         }}
         onDropped={handleCatalogChanged}
+      />
+
+      <TableActionDialog
+        target={tableAction}
+        onOpenChange={(open) => {
+          if (!open) setTableAction(null)
+        }}
+        onDone={handleTableActionDone}
       />
 
       {/* Create Stage Dialog */}

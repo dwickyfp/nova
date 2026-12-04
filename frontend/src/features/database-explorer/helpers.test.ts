@@ -173,9 +173,11 @@ describe('buildDatabaseChildren', () => {
   it('keeps every LakeSpace group, in tree order, for the internal catalog', () => {
     const children = buildDatabaseChildren(objects(), 'default_catalog', NATIVE_OBJECT_GROUPS)
     expect(children.map((g) => g.label)).toEqual([
-      'Tables', 'Views', 'Materialized views', 'Pipes', 'Stages', 'Tasks', 'Functions',
-      'Semantic views', 'Entities', 'Feature views',
+      'Tables', 'Views', 'Materialized views', 'Streams', 'Pipes', 'Routine loads', 'Stages', 'Tasks',
+      'Functions', 'Semantic views', 'Entities', 'Feature views',
     ])
+    // An older backend sends no streams or routine loads: the groups show empty.
+    expect(children.find((g) => g.label === 'Streams')?.children?.[0].label).toBe(EMPTY_LABEL)
     expect(children.find((g) => g.label === 'Pipes')?.children?.[0].label).toBe(EMPTY_LABEL)
   })
 

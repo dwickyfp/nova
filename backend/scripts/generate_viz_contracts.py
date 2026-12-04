@@ -26,6 +26,13 @@ from app.modules.viz.contracts.authoring import (
     SqlInspect,
     SqlInspection,
 )
+from app.modules.viz.contracts.calculations import (
+    CalculationCheck,
+    CalculationDraft,
+    CalculationDraftRequest,
+    CalculationResult,
+    FunctionDoc,
+)
 from app.modules.viz.contracts.charts import ChartDefinition
 from app.modules.viz.contracts.commands import (
     DeleteRequest,
@@ -43,6 +50,8 @@ from app.modules.viz.contracts.http import (
     DocumentSnapshot,
     DocumentSummary,
     EventPage,
+    FavoriteChange,
+    FavoriteDashboards,
     GrantState,
     OperationReceipt,
     RevisionSummary,
@@ -88,6 +97,13 @@ class NativeContracts(BaseModel):
     grant_state: GrantState
     operation_receipt: OperationReceipt
     revision_summary: RevisionSummary
+    favorite_dashboards: FavoriteDashboards
+    favorite_change: FavoriteChange
+    calculation_check: CalculationCheck
+    calculation_result: CalculationResult
+    calculation_draft_request: CalculationDraftRequest
+    calculation_draft: CalculationDraft
+    function_doc: FunctionDoc
     contract_version: int = Field(default=3)
 
 

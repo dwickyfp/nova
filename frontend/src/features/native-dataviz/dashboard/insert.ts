@@ -1,8 +1,9 @@
-import type { ElementPatch, ElementStyle, GradientFill, IconElement, ImageFill, PageCanvas, ShapeElement, SolidFill } from '../contracts'
+import type { ConnectorElement, ElementPatch, ElementStyle, GradientFill, IconElement, ImageFill, PageCanvas, ShapeElement, SolidFill } from '../contracts'
 import { index } from './authoring'
 import { chosen, type Command } from './commands'
 import { absoluteBoxes, clampBox, columnEdges, frameGrid, pageSize, tabOrder, toGeometry, type Box } from './frame'
 import type { Element, Page } from './layout'
+import { SHAPES } from './shapes'
 
 /**
  * Commands that add items, format them and order them: the Insert tools, the
@@ -19,14 +20,7 @@ export type Fill = SolidFill | GradientFill | ImageFill
 const FLAGS = { locked: false, hidden: false, decorative: false }
 const none = (message: string): Command => ({ changes: null, message })
 
-export const SHAPE_NAMES: Record<ShapeKind, string> = {
-  rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', pill: 'Pill', triangle: 'Triangle',
-}
-
-/** Sizes for new items, in page pixels. A line is wide and thin; the rest are tiles. */
-const SHAPE_SIZE: Record<ShapeKind, { w: number; h: number }> = {
-  rect: { w: 240, h: 160 }, ellipse: { w: 160, h: 160 }, line: { w: 240, h: 16 }, pill: { w: 200, h: 48 }, triangle: { w: 160, h: 140 },
-}
+export const SHAPE_NAMES = Object.fromEntries(Object.entries(SHAPES).map(([kind, spec]) => [kind, spec.name])) as Record<ShapeKind, string>
 const ICON_SIZE = 48
 
 /** Whether two boxes come closer than `gap` (touching counts when the gap is above zero). */
@@ -60,18 +54,50 @@ function added(page: Page, element: Element, message: string): Command {
   return { changes: [{ op: 'elements.add', page_id: page.page_id, elements: [element] }], select: [element.element_id], message }
 }
 
-export function addShapeCommand(page: Page, shape: ShapeKind, id: string): Command {
-  const size = SHAPE_SIZE[shape]
-  const box = freeSpot(page, size.w, size.h)
+/**
+ * A new shape. It goes on the front layer, above every visual, at a free spot
+ * or at the box drawn on the page. Block arrows, stars and banners start in
+ * the first chart colour with light words; callouts in the brand colour; the
+ * rest look like a card.
+ */
+export function addShapeCommand(page: Page, shape: ShapeKind, id: string, drawn?: Box): Command {
+  const spec = SHAPES[shape]
+  const box = drawn ? clampBox(drawn, page) : freeSpot(page, spec.w, spec.h)
   const count = (page.elements ?? []).filter(item => item.kind === 'shape' && (item.shape ?? 'rect') === shape).length
-  // A line is drawn with its outline; a tile looks like a card (card fill, border,
-  // card radius), so it reads on the page grid in both themes.
+  const group = spec.group
+  const bold = group === 'Block arrows' || group === 'Stars and banners'
   const style: ElementStyle = shape === 'line'
     ? { stroke: { token: 'foreground', width: 2, dash: 'solid' } }
-    : { fill: { kind: 'solid', token: 'card', opacity: 100 }, stroke: { token: 'border', width: 1, dash: 'solid' }, radius: shape === 'rect' ? 8 : 0 }
-  const element = { kind: 'shape', element_id: id, name: `${SHAPE_NAMES[shape]} ${count + 1}`, ...FLAGS, decorative: true,
-    geometry: toGeometry(box), shape, style } as Element
-  return added(page, element, `Added a ${SHAPE_NAMES[shape].toLowerCase()} at x ${box.x}, y ${box.y}`)
+    : bold ? { fill: { kind: 'solid', token: 'chart-1', opacity: 100 } }
+      : group === 'Callouts' ? { fill: { kind: 'solid', token: 'brand', opacity: 100 } }
+        : { fill: { kind: 'solid', token: 'card', opacity: 100 }, stroke: { token: 'border', width: 1, dash: 'solid' }, radius: shape === 'rect' ? 8 : 0 }
+  const words = bold || group === 'Callouts'
+  const element = { kind: 'shape', element_id: id, name: `${spec.name} ${count + 1}`, ...FLAGS, decorative: true,
+    geometry: toGeometry(box), shape, style, layer: 'front',
+    ...(words ? { text_style: { size: 13, token: 'card', align: 'center' } } : {}) } as Element
+  return added(page, element, `Added a ${spec.name.toLowerCase()} at x ${box.x}, y ${box.y}`)
+}
+
+/** The connectors the Insert picker offers: a line or arrow between two points, attached to cards by dragging its ends. */
+export const CONNECTORS = {
+  line: { name: 'Line', head: 'none', tail: 'none', curve: 'straight', dash: 'solid' },
+  arrow: { name: 'Arrow', head: 'arrow', tail: 'none', curve: 'straight', dash: 'solid' },
+  double: { name: 'Double arrow', head: 'arrow', tail: 'arrow', curve: 'straight', dash: 'solid' },
+  elbow: { name: 'Elbow arrow', head: 'arrow', tail: 'none', curve: 'elbow', dash: 'solid' },
+  curved: { name: 'Curved arrow', head: 'arrow', tail: 'none', curve: 'arc', dash: 'solid' },
+  dashed: { name: 'Dashed arrow', head: 'arrow', tail: 'none', curve: 'straight', dash: 'dash' },
+} as const
+export type ConnectorKind = keyof typeof CONNECTORS
+
+export function addConnectorCommand(page: Page, kind: ConnectorKind, id: string, drawn?: Box): Command {
+  const spec = CONNECTORS[kind]
+  const box = drawn ? clampBox(drawn, page) : freeSpot(page, 200, 120)
+  const count = (page.elements ?? []).filter(item => item.kind === 'connector').length
+  const element = { kind: 'connector', element_id: id, name: `${spec.name} ${count + 1}`, ...FLAGS, decorative: true, geometry: toGeometry(box),
+    start: { kind: 'point', x: box.x, y: box.y + box.h }, end: { kind: 'point', x: box.x + box.w, y: box.y },
+    head: spec.head, tail: spec.tail, curve: spec.curve, layer: 'front',
+    style: { stroke: { token: 'foreground', width: 2, dash: spec.dash } } } as Element
+  return added(page, element, `Added a ${spec.name.toLowerCase()}. Drag its ends onto cards to attach them`)
 }
 
 /** A readable name from an icon's saved name: 'shopping-cart' is 'Shopping cart'. */
@@ -84,7 +110,7 @@ export function addIconCommand(page: Page, icon: IconName, id: string): Command 
   const box = freeSpot(page, ICON_SIZE, ICON_SIZE)
   // An icon starts decorative: a label makes it something a screen reader announces.
   const element = { kind: 'icon', element_id: id, name: iconWords(icon), ...FLAGS, decorative: true,
-    geometry: toGeometry(box), icon, label: '', style: { stroke: { token: 'foreground', width: 2, dash: 'solid' } } } as Element
+    geometry: toGeometry(box), icon, layer: 'front', label: '', style: { stroke: { token: 'foreground', width: 2, dash: 'solid' } } } as Element
   return added(page, element, `Added the ${iconWords(icon).toLowerCase()} icon at x ${box.x}, y ${box.y}`)
 }
 
@@ -104,7 +130,7 @@ export function connectCommand(page: Page, selection: readonly string[], id: str
   const count = (page.elements ?? []).filter(item => item.kind === 'connector').length
   const element = { kind: 'connector', element_id: id, name: `Line ${count + 1}`, ...FLAGS, decorative: true, geometry: toGeometry(bounds),
     start: { kind: 'element', element_id: items[0].id, side: 'auto' }, end: { kind: 'element', element_id: items[1].id, side: 'auto' },
-    head: 'arrow', curve: 'straight', style: { stroke: { token: 'muted-foreground', width: 2, dash: 'solid' } } } as Element
+    head: 'arrow', curve: 'straight', layer: 'front', style: { stroke: { token: 'muted-foreground', width: 2, dash: 'solid' } } } as Element
   const names = items.map(item => itemName(item.element!))
   return added(page, element, `Connected ${names[0]} to ${names[1]}`)
 }
@@ -223,4 +249,128 @@ export function itemName(element: Element): string {
 /** What kind of item this is, in words: Chart, Text, Shape. */
 export function kindName(element: Element): string {
   return KIND_NAMES[element.kind ?? ''] ?? 'Item'
+}
+
+// ── Layers: shapes in front, visuals, behind visuals, background ───────
+
+/** Where an item stacks. Shapes saved before layers existed stack among the visuals, in page order. */
+export type Band = 'front' | 'visuals' | 'behind' | 'background'
+export const BANDS: { band: Band; label: string }[] = [
+  { band: 'front', label: 'Shapes · in front' }, { band: 'visuals', label: 'Visuals' },
+  { band: 'behind', label: 'Behind visuals' }, { band: 'background', label: 'Background' },
+]
+/** The z-index each band starts at; a page holds at most 150 items, so bands never meet. */
+export const BAND_Z: Record<Band, number> = { background: 0, behind: 200, visuals: 400, front: 600 }
+
+const LAYERED = new Set(['shape', 'icon', 'connector'])
+export const layered = (element: Element): element is ShapeElement | IconElement | ConnectorElement => LAYERED.has(element.kind ?? '')
+
+export function bandOf(element: Element): Band {
+  return layered(element) ? element.layer ?? 'visuals' : 'visuals'
+}
+
+/** Top-level items by band, front first within each band, as the Layers pane lists them. */
+export function bands(page: Page): Record<Band, Element[]> {
+  const out: Record<Band, Element[]> = { front: [], visuals: [], behind: [], background: [] }
+  for (const element of [...(page.elements ?? [])].reverse()) out[bandOf(element)].push(element)
+  return out
+}
+
+const BAND_WORDS: Record<Exclude<Band, 'visuals'>, string> = { front: 'in front of the visuals', behind: 'behind the visuals', background: 'to the background' }
+
+/** Put shapes, icons and lines in front of the visuals, behind them, or in the page background. */
+export function bandCommand(page: Page, selection: readonly string[], band: Exclude<Band, 'visuals'>): Command {
+  const items = chosen(page, selection).flatMap(item => item.element && item.parent === null && layered(item.element) ? [item.element] : [])
+  if (!items.length) return none('Only shapes, icons and lines on the page can change layer')
+  const moving = items.filter(item => item.layer !== band)
+  if (!moving.length) return none(band === 'front' ? 'Already in front of every visual' : `Already ${BAND_WORDS[band]}`)
+  const plural = moving.length === 1 ? 'the shape' : `${moving.length} shapes`
+  return { changes: [{ op: 'elements.update', page_id: page.page_id, updates: moving.map(item => ({ element_id: item.element_id, set: { layer: band } })) }],
+    message: `Moved ${plural} ${BAND_WORDS[band]}` }
+}
+
+/** Pin a shape to the card under it, so it moves with the card; or unpin it. */
+export function pinCommand(page: Page, id: string, to: string | null | 'under'): Command {
+  const found = index(page)
+  const item = found.get(id)
+  if (!item || item.element.kind !== 'shape') return none('Only a shape can be pinned to a card')
+  if (to === null) {
+    if (!item.element.pinned_to) return none('This shape is not pinned')
+    return { changes: [{ op: 'elements.update', page_id: page.page_id, updates: [{ element_id: id, set: { pinned_to: null } }] }], message: 'Unpinned the shape' }
+  }
+  let target = to
+  if (to === 'under') {
+    const box = item.box
+    const overlap = (other: Box) => Math.max(0, Math.min(box.x + box.w, other.x + other.w) - Math.max(box.x, other.x))
+      * Math.max(0, Math.min(box.y + box.h, other.y + other.h) - Math.max(box.y, other.y))
+    const cards = [...found.values()].filter(entry => entry.parent === null && bandOf(entry.element) === 'visuals' && !layered(entry.element) && entry.element.kind !== 'group')
+      .map(entry => ({ id: entry.element.element_id, area: overlap(entry.box) })).filter(entry => entry.area > 0).sort((a, b) => b.area - a.area)
+    if (!cards.length) return none('Move the shape over a card to pin it to that card')
+    target = cards[0].id
+  }
+  const card = found.get(target)
+  if (!card || target === id) return none('Pick another item to pin the shape to')
+  return { changes: [{ op: 'elements.update', page_id: page.page_id, updates: [{ element_id: id, set: { pinned_to: target } }] }],
+    message: `Pinned the shape to ${itemName(card.element)}. It moves with the card` }
+}
+
+/** Shapes pinned to any of these items, which follow them when they move. */
+export function pinnedTo(page: Page, ids: ReadonlySet<string>): string[] {
+  return (page.elements ?? []).filter(item => item.kind === 'shape' && item.pinned_to && ids.has(item.pinned_to) && !ids.has(item.element_id) && !item.locked)
+    .map(item => item.element_id)
+}
+
+/** Turn snapping on or off for the page (the Snap switch). */
+export function snapCommand(page: Page, on: boolean): Command {
+  const { width, height } = pageSize(page)
+  const canvas: PageCanvas = { size: 'custom', fit: 'page', background: null, ...(page.canvas ?? {}), width, height,
+    grid: { ...frameGrid(page), show: page.canvas?.grid?.show ?? true, snap: on, snap_to_elements: on } }
+  return { changes: [{ op: 'page.canvas.set', page_id: page.page_id, canvas }], message: on ? 'Snapping on' : 'Snapping off' }
+}
+
+// ── Clipboard: Cut, Copy and Paste on the canvas ──────────────────────
+
+/** Copied items, kept in this tab only; pasting gives them new IDs. */
+let clipboard: Element[] = []
+
+export function copyCommand(page: Page, selection: readonly string[]): Command {
+  const top = chosen(page, selection).flatMap(item => item.element && item.parent === null && item.element.kind !== 'annotation' ? [item.element] : [])
+  if (!top.length) return none('Select an item on the page to copy it')
+  clipboard = structuredClone(top)
+  return { changes: null, message: top.length === 1 ? `Copied ${itemName(top[0])}` : `Copied ${top.length} items` }
+}
+
+export const canPaste = () => clipboard.length > 0
+
+export function pasteCommand(page: Page, newId: () => string): Command {
+  if (!clipboard.length) return none('Copy an item first')
+  const ids = new Map<string, string>()
+  const remember = (element: Element) => { ids.set(element.element_id, newId()); if (element.kind === 'group') element.children.forEach(remember) }
+  clipboard.forEach(remember)
+  const offset = frameGrid(page).baseline * 2
+  const present = new Set(index(page).keys())
+  const copy = (element: Element, outer: boolean): Element => {
+    const moved = outer ? clampBox({ ...element.geometry, x: element.geometry.x + offset, y: element.geometry.y + offset }, page) : element.geometry
+    const base = { ...element, element_id: ids.get(element.element_id)!, geometry: { ...element.geometry, ...moved } } as Element
+    if (base.kind === 'group') return { ...base, children: base.children.map(child => copy(child, false)) as typeof base.children }
+    if (base.kind === 'connector') {
+      // An end joins the copy of its item, stays on the item if it is on this page, or stays where it was drawn.
+      const end = (point: typeof base.start): typeof base.start => {
+        if (!('element_id' in point)) return point
+        const mapped = ids.get(point.element_id) ?? point.element_id
+        if (ids.has(point.element_id) || present.has(mapped)) return { ...point, element_id: mapped }
+        const box = absoluteBoxes(clipboard).get(point.element_id) ?? element.geometry
+        return { kind: 'point', x: Math.round(box.x + box.w / 2), y: Math.round(box.y + box.h / 2) }
+      }
+      return { ...base, start: end(base.start), end: end(base.end) }
+    }
+    if (base.kind === 'shape' && base.pinned_to) {
+      const pin = ids.get(base.pinned_to) ?? (present.has(base.pinned_to) ? base.pinned_to : null)
+      return { ...base, pinned_to: pin }
+    }
+    return base
+  }
+  const elements = clipboard.map(item => copy(item, true))
+  return { changes: [{ op: 'elements.add', page_id: page.page_id, elements }], select: elements.map(item => item.element_id),
+    message: elements.length === 1 ? `Pasted ${itemName(elements[0])}` : `Pasted ${elements.length} items` }
 }

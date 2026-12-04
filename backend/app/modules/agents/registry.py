@@ -223,8 +223,17 @@ async def add_custom_tools(
             registry.register(CustomToolRunner(tool))
 
 
-async def add_mcp_tools(registry: ToolRegistry, agent: dict[str, Any]) -> None:
-    """Register only explicitly selected, enabled HTTP connector tools."""
+async def add_mcp_tools(
+    registry: ToolRegistry,
+    agent: dict[str, Any],
+    *,
+    blocked_servers: frozenset[str] = frozenset(),
+    blocked_tools: frozenset[str] = frozenset(),
+) -> None:
+    """Register only explicitly selected, enabled HTTP connector tools.
+
+    Connectors and tools the caller turned off in Capabilities are skipped.
+    """
     selected = {
         value.split(":", 1)[1]
         for value in (agent.get("default_tools") or [])
@@ -241,11 +250,17 @@ async def add_mcp_tools(registry: ToolRegistry, agent: dict[str, Any]) -> None:
         for server in await agent_repository.list_mcp_servers(owner_name="__nova__")
     }
     for tool in tools:
-        if tool["tool_id"] not in selected or not tool.get("is_enabled"):
+        if (
+            tool["tool_id"] not in selected
+            or not tool.get("is_enabled")
+            or tool["tool_id"] in blocked_tools
+        ):
             continue
         source = str(tool.get("source") or "")
         if not source.startswith("mcp:"):
             continue
         server = servers.get(source.split(":", 1)[1])
+        if server and server["server_id"] in blocked_servers:
+            continue
         if server and server.get("is_active") and server.get("transport") == "http":
             registry.register(McpToolRunner(server, tool))

@@ -37,8 +37,10 @@ from app.common.audit import write_audit_log
 from app.common.crypto import EncryptionError, encrypt
 from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
+from app.core.metadata_db import MetadataPermissionDenied
 from app.modules.agents import mcp_client, observability, tool_catalog
 from app.modules.agents.access import access_fingerprint, has_verified_access
+from app.modules.agents import capability_center
 from app.modules.agents.artifact_repository import artifact_repository
 from app.modules.agents.personal_skills import (
     SkillDocumentRequest,
@@ -107,7 +109,16 @@ async def update_studio_settings(
     body: StudioPreferencesUpdate,
     user: dict = Depends(get_current_user),
 ):
-    return await studio_service.update_preferences(user, body.model_dump(exclude_unset=True))
+    try:
+        return await studio_service.update_preferences(
+            user, body.model_dump(exclude_unset=True)
+        )
+    except MetadataPermissionDenied as exc:
+        # The Capabilities switches are new preference keys; until the metadata
+        # update that admits them is applied, saving one is refused by RLS.
+        raise HTTPException(
+            503, "This setting cannot be saved yet. Ask your administrator to update Nova."
+        ) from exc
 
 
 async def _verified_agents(agents: list[dict], *, role: str, user: dict) -> list[dict]:
@@ -205,7 +216,7 @@ async def upload_personal_skill(body: SkillDocumentRequest, user: dict = Depends
 @router.post("/studio/skills/verify")
 async def verify_personal_skill(
     body: SkillDocumentRequest, user: dict = Depends(get_current_user)
-) -> dict[str, str]:
+) -> dict[str, object]:
     from app.modules.assistant.skill_registry import skill_library
 
     try:
@@ -217,7 +228,14 @@ async def verify_personal_skill(
     existing = await agent_repository.list_skills(owner_name=user["username"])
     if any(row["name"] == fields["name"] for row in existing):
         raise HTTPException(409, "You already have a skill with this name.")
-    return {"name": fields["name"], "description": fields["description"]}
+    from app.modules.agents.personal_skills import verify_checks
+
+    role = session_security(user).active_role
+    return {
+        "name": fields["name"],
+        "description": fields["description"],
+        "checks": await verify_checks(fields, user, role),
+    }
 
 
 @router.put("/studio/skills/{skill_id}", response_model=SkillView)
@@ -229,6 +247,91 @@ async def update_personal_skill(
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return SkillView(**await save_skill(fields, user=user, skill_id=skill_id))
+
+
+# ── Studio Capabilities (C1–C4): skills, connectors, memory ───────────────
+
+
+@router.get("/studio/capabilities/skills", response_model=capability_center.SkillCatalog)
+async def capability_skills(user: dict = Depends(get_current_user)):
+    """The caller's skills and the built-in skills, with their switch and 30-day use."""
+    return await capability_center.skill_catalog(user, session_security(user).active_role)
+
+
+@router.get(
+    "/studio/capabilities/connectors", response_model=capability_center.ConnectorCatalog
+)
+async def capability_connectors(user: dict = Depends(get_current_user)):
+    """Administrator-registered connectors, their tools and the caller's switches."""
+    return await capability_center.connector_catalog(user)
+
+
+@router.get("/studio/memories", response_model=capability_center.MemoryPage)
+async def list_studio_memories(
+    offset: int = 0, limit: int = 50, user: dict = Depends(get_current_user)
+):
+    """Every memory the caller keeps under the active role, across agents."""
+    return await capability_center.memory_page(
+        user, session_security(user).active_role, offset=offset, limit=limit
+    )
+
+
+@router.get("/studio/memories/summary", response_model=capability_center.MemorySummary)
+async def studio_memory_summary(user: dict = Depends(get_current_user)):
+    """How many things Astro remembers, and whether chats use memory."""
+    return await capability_center.memory_summary(user, session_security(user).active_role)
+
+
+@router.post("/studio/memories", status_code=201)
+async def add_studio_memory(
+    body: capability_center.MemoryCreate, user: dict = Depends(get_current_user)
+) -> dict[str, str]:
+    memory_id = await capability_center.add_memory(
+        user, session_security(user).active_role, body
+    )
+    await _audit_memory(user, "CREATE", memory_id)
+    return {"memory_id": memory_id}
+
+
+@router.patch("/studio/memories/{memory_id}", status_code=204)
+async def edit_studio_memory(
+    memory_id: str,
+    body: capability_center.MemoryUpdate,
+    user: dict = Depends(get_current_user),
+) -> None:
+    await capability_center.edit_memory(user, session_security(user).active_role, memory_id, body)
+    await _audit_memory(user, "UPDATE", memory_id)
+
+
+@router.delete("/studio/memories/{memory_id}", status_code=204)
+async def delete_studio_memory(memory_id: str, user: dict = Depends(get_current_user)) -> None:
+    if not await capability_center.delete_memory(
+        user, session_security(user).active_role, memory_id
+    ):
+        raise HTTPException(404, "Memory not found")
+    await _audit_memory(user, "DELETE", memory_id)
+
+
+@router.delete("/studio/memories")
+async def clear_studio_memories(user: dict = Depends(get_current_user)) -> dict[str, int]:
+    """Clear all memory: every memory under the active role, in every chat and agent."""
+    role = session_security(user).active_role
+    removed = await capability_center.clear_memory(user, role)
+    await _audit_memory(user, "DELETE_ALL", role)
+    return {"removed": removed}
+
+
+async def _audit_memory(user: dict, action: str, object_name: str) -> None:
+    await write_audit_log(
+        event_type="AGENT_MEMORY",
+        user_name=user["username"],
+        action=action,
+        object_type="AGENT_MEMORY",
+        object_name=object_name,
+        status="SUCCESS",
+        session_id=user.get("session_id"),
+        active_role=user.get("active_role"),
+    )
 
 
 def _current_role(user: dict) -> str | None:

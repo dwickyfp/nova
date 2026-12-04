@@ -386,8 +386,13 @@ class NotebookRuntimeWorker:
             )
         if runtime.nova_attached:
             runtime.nova_error = ""
+        python = result.get("python")
+        runtime.python_version = python if isinstance(python, str) else ""
         await state.update(
-            runtime.id, nova_attached=runtime.nova_attached, nova_error=runtime.nova_error
+            runtime.id,
+            nova_attached=runtime.nova_attached,
+            nova_error=runtime.nova_error,
+            python_version=runtime.python_version,
         )
         return result
 

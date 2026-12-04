@@ -4,7 +4,8 @@ import { render } from "vitest-browser-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StudioCapabilities } from "./studio-capabilities";
 import { SkillEditor } from "./skill-editor";
-import { SkillUpload } from "./skill-upload";
+import { api } from "@/lib/api-client";
+import { capabilitiesApi } from "./capabilities-api";
 import { extractSkillDraft } from "./skill-document";
 import { MAX_SKILL_BYTES } from "./skill-document";
 import "@/styles/index.css";
@@ -12,12 +13,8 @@ import "@/styles/index.css";
 const mocks = vi.hoisted(() => ({
   personal: vi.fn(),
   upload: vi.fn(),
-  verify: vi.fn(),
   update: vi.fn(),
   remove: vi.fn(),
-  capabilities: vi.fn(),
-  listMemories: vi.fn(),
-  deleteMemory: vi.fn(),
 }));
 vi.mock("@/features/agents/api", () => ({
   agentsApi: mocks,
@@ -35,21 +32,32 @@ const skill = {
   source: "user",
 };
 
-const readyCapability = {
-  available: true,
-  status: "AVAILABLE",
-  reason_code: "READY",
+const mineRow = {
+  skill_id: "s1",
+  name: "weekly-review",
+  description: "Review weekly reports",
+  source: "mine" as const,
+  shared_with: null,
+  read_only: false,
+  enabled: true,
+  used_30d: 12,
 };
-const runtime = {
-  business_workflow: readyCapability,
-  actions: readyCapability,
-  quality: readyCapability,
-  analysis_workspace: {
-    available: false,
-    status: "BLOCKED_BY_INFRASTRUCTURE",
-    reason_code: "ISOLATED_EXECUTOR_UNAVAILABLE",
-    executor_available: false,
-  },
+const builtinRow = {
+  ...mineRow,
+  skill_id: null,
+  name: "make-a-chart",
+  description: "Draw a chart from a result",
+  source: "builtin" as const,
+  read_only: true,
+  used_30d: 0,
+};
+const passed = {
+  name: "weekly-review",
+  description: "Review weekly reports",
+  checks: [
+    { id: "name", status: "ok", title: "Name and description", detail: "Clear enough for Astro to pick it" },
+    { id: "secrets", status: "ok", title: "Secrets", detail: "No keys, passwords or tokens found" },
+  ],
 };
 
 function wrap(children: React.ReactNode) {
@@ -59,30 +67,43 @@ function wrap(children: React.ReactNode) {
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <div className="flex min-h-dvh flex-col">{children}</div>
+      <div className="flex h-dvh flex-col">{children}</div>
     </QueryClientProvider>
   );
 }
 
 describe("Studio personal capabilities", () => {
+  let skills: ReturnType<typeof vi.spyOn>;
+  let verify: ReturnType<typeof vi.fn>;
   beforeEach(() => {
     vi.resetAllMocks();
-    mocks.personal.mockResolvedValue({ skills: [], count: 0 });
-    mocks.capabilities.mockResolvedValue({
+    vi.restoreAllMocks();
+    skills = vi
+      .spyOn(capabilitiesApi, "skills")
+      .mockResolvedValue({ skills: [], count: 0, usage_days: 30 });
+    vi.spyOn(capabilitiesApi, "connectors").mockResolvedValue({
       connectors: [
         {
           server_id: "c1",
           name: "Company docs",
           description: "Internal documentation",
-          is_active: true,
+          status: "listed",
+          enabled: true,
+          tools: [],
         },
       ],
+      count: 1,
+      can_manage: false,
     });
+    vi.spyOn(capabilitiesApi, "memorySummary").mockResolvedValue({ count: 0, enabled: true });
+    vi.spyOn(capabilitiesApi, "savePreferences").mockResolvedValue({});
+    verify = vi.fn().mockResolvedValue(passed);
+    vi.spyOn(api, "post").mockImplementation((path: string, body?: unknown) => {
+      if (path === "/agents/studio/skills/verify") return verify((body as { document: string }).document);
+      return Promise.reject(new Error(`Unexpected POST ${path}`));
+    });
+    mocks.personal.mockResolvedValue({ skills: [skill], count: 1 });
     mocks.upload.mockResolvedValue(skill);
-    mocks.verify.mockResolvedValue({
-      name: skill.name,
-      description: skill.description,
-    });
     mocks.update.mockResolvedValue(skill);
     mocks.remove.mockResolvedValue(undefined);
   });
@@ -90,8 +111,14 @@ describe("Studio personal capabilities", () => {
     document.documentElement.classList.remove("dark");
   });
 
+  async function openUpload() {
+    const screen = await render(wrap(<StudioCapabilities onCreateWithChat={vi.fn()} />));
+    await userEvent.click(screen.getByRole("button", { name: "Upload a skill", exact: true }));
+    await expect.element(page.getByRole("complementary", { name: "Verify your skill" })).toBeVisible();
+    return screen;
+  }
+
   it("offers skills, connectors and memory only", async () => {
-    mocks.capabilities.mockResolvedValue({ connectors: [], runtime });
     const screen = await render(
       wrap(<StudioCapabilities onCreateWithChat={vi.fn()} />),
     );
@@ -119,11 +146,14 @@ describe("Studio personal capabilities", () => {
       screen.getByRole("button", { name: "Upload a skill", exact: true }),
     );
     await expect
-      .element(page.getByRole("button", { name: "Verify skill", exact: true }))
-      .toBeVisible();
+      .element(page.getByRole("button", { name: "Save skill", exact: true }))
+      .toBeDisabled();
     await userEvent.click(
       page.getByRole("button", { name: "Cancel", exact: true }),
     );
+    await expect
+      .element(screen.getByText("Get started with skills"))
+      .toBeVisible();
     await userEvent.click(
       screen.getByRole("tab", { name: /^MCP Connectors/ }),
     );
@@ -143,27 +173,15 @@ describe("Studio personal capabilities", () => {
       .toBeVisible();
   });
 
-  it("filters user skills, opens and saves an edit, and confirms deletion", async () => {
-    mocks.personal.mockResolvedValue({
-      skills: [
-        skill,
-        {
-          ...skill,
-          skill_id: "builtin:x",
-          name: "platform-secret",
-          source: "builtin",
-        },
-      ],
-    });
+  it("filters skills, opens and saves an edit, turns a skill off and confirms deletion", async () => {
+    skills.mockResolvedValue({ skills: [mineRow, builtinRow], count: 2, usage_days: 30 });
     const screen = await render(
       wrap(<StudioCapabilities onCreateWithChat={vi.fn()} />),
     );
     await expect
       .element(screen.getByText("weekly-review", { exact: true }))
       .toBeVisible();
-    await expect
-      .element(screen.getByText("platform-secret"))
-      .not.toBeInTheDocument();
+    await expect.element(screen.getByText("make-a-chart", { exact: true })).toBeVisible();
     await userEvent.fill(
       screen.getByRole("textbox", { name: "Search skills" }),
       "missing",
@@ -175,6 +193,9 @@ describe("Studio personal capabilities", () => {
       screen.getByRole("textbox", { name: "Search skills" }),
       "",
     );
+    await userEvent.click(screen.getByRole("switch", { name: "Use make-a-chart in your chats" }));
+    await expect.poll(() => vi.mocked(capabilitiesApi.savePreferences).mock.calls.length).toBe(1);
+    expect(capabilitiesApi.savePreferences).toHaveBeenCalledWith({ disabled_skills: ["make-a-chart"] });
     await userEvent.click(screen.getByText("weekly-review", { exact: true }));
     await userEvent.fill(
       page.getByRole("textbox", { name: "SKILL.md" }),
@@ -230,81 +251,66 @@ describe("Studio personal capabilities", () => {
     await expect.poll(() => close.mock.calls.length).toBe(1);
   });
 
-  it("uploads a real Markdown file for review before saving", async () => {
-    const screen = await render(
-      wrap(<StudioCapabilities onCreateWithChat={vi.fn()} />),
-    );
-    await userEvent.click(
-      screen.getByRole("button", { name: "Upload a skill", exact: true }),
-    );
+  it("verifies an uploaded SKILL.md before saving the exact document", async () => {
+    await openUpload();
     await expect
-      .element(page.getByRole("button", { name: "Verify skill", exact: true }))
+      .element(page.getByRole("button", { name: "Save skill", exact: true }))
       .toBeDisabled();
     await userEvent.upload(
-      screen.getByLabelText("Upload SKILL.md"),
+      page.getByLabelText("Upload SKILL.md"),
       new File([documentText], "SKILL.md", { type: "text/markdown" }),
     );
-    await expect
-      .element(page.getByRole("button", { name: "Verify skill", exact: true }))
-      .toBeEnabled();
-    await userEvent.click(
-      page.getByRole("button", { name: "Verify skill", exact: true }),
-    );
-    await expect
-      .element(page.getByText("Verification complete", { exact: true }))
-      .toBeVisible();
-    expect(mocks.verify).toHaveBeenCalledWith(documentText);
+    await expect.element(page.getByText("Name and description", { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("textbox", { name: "Name" })).toHaveValue("weekly-review");
+    await expect.element(page.getByRole("textbox", { name: "Description" })).toHaveValue("Review weekly reports");
+    expect(verify).toHaveBeenCalledOnce();
+    const checked = verify.mock.calls[0][0] as string;
+    expect(checked).toContain("name: weekly-review");
+    expect(checked).toContain("Ask for a report. Summarize changes.");
     expect(mocks.upload).not.toHaveBeenCalled();
-    await userEvent.click(
-      page.getByRole("button", { name: "Complete", exact: true }),
-    );
+    await userEvent.click(page.getByRole("button", { name: "Save skill", exact: true }));
     await expect.poll(() => mocks.upload.mock.calls.length).toBe(1);
-    expect(mocks.upload).toHaveBeenCalledWith(documentText);
+    expect(mocks.upload).toHaveBeenCalledWith(checked);
+    await expect.element(page.getByText("Get started with skills")).toBeVisible();
   });
 
-  it("keeps failed verification retryable and resets verification when going back", async () => {
-    const close = vi.fn();
-    await render(wrap(<SkillUpload onClose={close} />));
-    await userEvent.upload(
-      page.getByLabelText("Upload SKILL.md"),
-      new File(["bad"], "SKILL.md"),
-    );
-    mocks.verify.mockRejectedValueOnce(new Error("Add YAML frontmatter."));
-    await userEvent.click(
-      page.getByRole("button", { name: "Verify skill", exact: true }),
-    );
-    await expect
-      .element(page.getByRole("alert"))
-      .toHaveTextContent("Add YAML frontmatter.");
-    expect(mocks.upload).not.toHaveBeenCalled();
+  it("asks for a new check after an edit and keeps a failed check retryable", async () => {
+    verify.mockRejectedValueOnce(new Error("Add YAML frontmatter."));
+    await openUpload();
     await userEvent.upload(
       page.getByLabelText("Upload SKILL.md"),
       new File([documentText], "SKILL.md"),
     );
-    await userEvent.click(
-      page.getByRole("button", { name: "Verify skill", exact: true }),
-    );
+    await expect.element(page.getByText("Add YAML frontmatter.")).toBeVisible();
     await expect
-      .element(page.getByText("Verification complete", { exact: true }))
-      .toBeVisible();
-    await userEvent.click(page.getByText("Review SKILL.md", { exact: true }));
+      .element(page.getByRole("button", { name: "Save skill", exact: true }))
+      .toBeDisabled();
+    await userEvent.click(page.getByRole("button", { name: "Check again" }));
+    await expect.element(page.getByText("Name and description", { exact: true })).toBeVisible();
     await expect
-      .element(page.getByText(documentText, { exact: true }))
-      .toBeVisible();
-    await userEvent.click(
-      page.getByRole("button", { name: "Back", exact: true }),
-    );
+      .element(page.getByRole("button", { name: "Save skill", exact: true }))
+      .toBeEnabled();
+    await userEvent.fill(page.getByRole("textbox", { name: "Description" }), "Review the weekly report");
     await expect
-      .element(page.getByRole("button", { name: "Verify skill", exact: true }))
+      .element(page.getByText("You changed the skill. Check again before you save."))
       .toBeVisible();
-    await userEvent.click(
-      page.getByRole("button", { name: "Cancel", exact: true }),
-    );
-    expect(close).toHaveBeenCalledOnce();
+    await expect
+      .element(page.getByRole("button", { name: "Save skill", exact: true }))
+      .toBeDisabled();
+    await userEvent.click(page.getByRole("button", { name: "Check again" }));
+    await expect
+      .element(page.getByRole("button", { name: "Save skill", exact: true }))
+      .toBeEnabled();
+    expect(verify.mock.calls.at(-1)?.[0]).toContain('description: "Review the weekly report"');
+    await userEvent.click(page.getByRole("button", { name: "Remove SKILL.md" }));
+    await expect
+      .element(page.getByRole("button", { name: "Save skill", exact: true }))
+      .toBeDisabled();
+    expect(mocks.upload).not.toHaveBeenCalled();
   });
 
   it("accepts 25 MB files and rejects files above the limit", async () => {
-    await render(wrap(<SkillUpload onClose={vi.fn()} />));
+    await openUpload();
     const contents = new Uint8Array(MAX_SKILL_BYTES + 1).fill(120);
     // Attach the 25 MB files in the page: userEvent.upload ships each one
     // through the browser driver, which alone can exceed the test timeout.
@@ -319,34 +325,30 @@ describe("Studio personal capabilities", () => {
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent("25 MB or smaller");
-    await expect
-      .element(page.getByRole("button", { name: "Verify skill", exact: true }))
-      .toBeDisabled();
+    expect(verify).not.toHaveBeenCalled();
     chooseFile(new File([contents.subarray(0, MAX_SKILL_BYTES)], "SKILL.md"));
+    await expect.poll(() => verify.mock.calls.length).toBe(1);
+    expect((verify.mock.calls[0][0] as string).length).toBeGreaterThanOrEqual(MAX_SKILL_BYTES);
+    chooseFile(new File(["x"], "notes.md"));
     await expect
-      .element(page.getByRole("button", { name: "Verify skill", exact: true }))
-      .toBeEnabled();
-    await userEvent.click(
-      page.getByRole("button", { name: "Verify skill", exact: true }),
-    );
-    await expect.poll(() => mocks.verify.mock.calls.length).toBe(1);
-    expect(mocks.verify.mock.calls[0][0].length).toBe(MAX_SKILL_BYTES);
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("Choose one file named SKILL.md.");
   });
 
-  it("renders the upload modal in both themes and at mobile widths", async () => {
-    await render(wrap(<SkillUpload onClose={vi.fn()} />));
+  it("lays out Upload a skill in both themes, with Save reachable at phone width", async () => {
+    await openUpload();
+    await userEvent.upload(
+      page.getByLabelText("Upload SKILL.md"),
+      new File([documentText], "SKILL.md"),
+    );
     for (const theme of ["light", "dark"]) {
       document.documentElement.classList.toggle("dark", theme === "dark");
       for (const width of [375, 1440]) {
         await page.viewport(width, 900);
-        await expect.element(page.getByRole("dialog")).toBeVisible();
-        await expect
-          .poll(
-            () =>
-              getComputedStyle(document.querySelector('[role="dialog"]')!)
-                .opacity,
-          )
-          .toBe("1");
+        const save = page.getByRole("button", { name: "Save skill", exact: true });
+        await expect.element(save).toBeEnabled();
+        (save.element() as HTMLElement).scrollIntoView();
+        await expect.element(save).toBeInViewport();
         expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
         await page.screenshot({
           path: `__screenshots__/nova-skill-upload-${theme}-${width}.png`,
@@ -357,7 +359,7 @@ describe("Studio personal capabilities", () => {
 
   it("shows a loading state, then an error with a working retry", async () => {
     let reject!: (error: Error) => void;
-    mocks.personal.mockReturnValueOnce(
+    skills.mockReturnValueOnce(
       new Promise((_resolve, rejectPromise) => {
         reject = rejectPromise;
       }),
@@ -419,9 +421,10 @@ describe("Studio personal capabilities", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Upload a skill", exact: true }),
     );
-    await expect.element(page.getByRole("dialog")).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("complementary", { name: "Verify your skill" })).toBeVisible();
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(1440);
+    await userEvent.click(page.getByRole("button", { name: "Cancel", exact: true }));
+    await expect.element(screen.getByText("Get started with skills")).toBeVisible();
   });
 
   it("extracts only a complete fenced skill draft", () => {

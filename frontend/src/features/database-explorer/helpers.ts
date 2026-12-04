@@ -6,7 +6,9 @@ import {
   Folder,
   FolderOpen,
   HardDrive,
+  History,
   Layers,
+  Radio,
   Sigma,
   Split,
   Table,
@@ -14,6 +16,7 @@ import {
   Workflow,
 } from 'lucide-react'
 import type {
+  TableActionTarget,
   CatalogInfo,
   DatabaseObjectsResponse,
   ExplorerNode,
@@ -51,6 +54,8 @@ export function getNodeIcon(type: ExplorerNodeType) {
     case 'materialized_view': return Table2
     case 'function': return Sigma
     case 'pipe': return Split
+    case 'stream': return History
+    case 'routine_load': return Radio
     case 'stage': return HardDrive
     case 'task': return Workflow
     case 'entity': return Fingerprint
@@ -62,6 +67,7 @@ export function getNodeIcon(type: ExplorerNodeType) {
 export function getNodeTypeLabel(type: ExplorerNodeType) {
   switch (type) {
     case 'materialized_view': return 'Materialized view'
+    case 'routine_load': return 'Routine load'
     case 'semantic_view': return 'Semantic view'
     case 'feature_view': return 'Feature view'
     default: return type.charAt(0).toUpperCase() + type.slice(1)
@@ -292,6 +298,28 @@ export const OBJECT_GROUP_DEFS: Record<string, GroupDef> = {
       ],
     })),
   },
+  streams: {
+    idSuffix: 'streams', itemIdPart: 'stream', label: 'Streams', type: 'stream',
+    items: (data) => (data.streams ?? []).map((s) => ({
+      id: s.name, name: s.name,
+      metadata: [
+        { label: 'Source', value: s.source },
+        { label: 'Mode', value: s.mode },
+        ...(s.owner_role ? [{ label: 'Owner', value: s.owner_role }] : []),
+      ],
+    })),
+  },
+  routine_loads: {
+    idSuffix: 'routine-loads', itemIdPart: 'routine-load', label: 'Routine loads', type: 'routine_load',
+    items: (data) => (data.routine_loads ?? []).map((r) => ({
+      id: r.name, name: r.name,
+      metadata: [
+        { label: 'State', value: r.state },
+        { label: 'Target', value: r.table_name },
+        { label: 'Topic', value: r.topic },
+      ],
+    })),
+  },
   stages: {
     idSuffix: 'stages', itemIdPart: 'stage', label: 'Stages', type: 'stage',
     items: (data) => data.stages.map((s) => ({
@@ -319,11 +347,11 @@ export const OBJECT_GROUP_DEFS: Record<string, GroupDef> = {
 
 /**
  * Groups of LakeSpace's own catalog in tree order (RULES 10a): Tables, Views,
- * Materialized views, Pipes, Stages, Tasks, Functions, Semantic views,
+ * Materialized views, Streams, Pipes, Routine loads, Stages, Tasks, Functions, Semantic views,
  * Entities and Feature views.
  */
 export const NATIVE_OBJECT_GROUPS = [
-  'tables', 'views', 'materialized_views', 'pipes', 'stages', 'tasks', 'functions',
+  'tables', 'views', 'materialized_views', 'streams', 'pipes', 'routine_loads', 'stages', 'tasks', 'functions',
   'semantic_views', 'entities', 'feature_views',
 ]
 
@@ -432,4 +460,16 @@ export function qualifiedNameOf(node: ExplorerNode | null): string | null {
   if (node.type === 'group' || !node.database) return null
   const name = node.type === 'stage' ? `@${node.label}` : node.label
   return node.type === 'stage' ? name : `${catalog}.${node.database}.${name}`
+}
+
+function quoteIdentifier(identifier: string) {
+  return `\`${identifier.replace(/`/g, '``')}\``
+}
+
+/** The statement a table action runs as the caller; the SQL frontend and Ranger decide. */
+export function tableActionSql(target: TableActionTarget, newName = ''): string {
+  const relation = `${quoteIdentifier(target.database)}.${quoteIdentifier(target.table)}`
+  if (target.kind === 'drop') return `DROP TABLE ${relation}`
+  if (target.kind === 'truncate') return `TRUNCATE TABLE ${relation}`
+  return `ALTER TABLE ${relation} RENAME ${quoteIdentifier(newName)}`
 }

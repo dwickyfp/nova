@@ -185,10 +185,10 @@ export function ToolCallCard({
             : "border-border",
       )}
     >
-      <div className="flex min-h-[38px] min-w-0 items-center gap-2 ps-2 pe-1.5 py-1">
+      <div className="flex min-h-[38px] min-w-0 items-center gap-2 ps-2 pe-1.5 py-[3px]">
         <span
           aria-hidden="true"
-          className="grid size-[22px] shrink-0 place-items-center rounded-md bg-subtle text-ink-secondary"
+          className="grid size-[22px] shrink-0 place-items-center rounded-sm bg-subtle text-ink-secondary"
         >
           <ToolIcon className="size-3" />
         </span>

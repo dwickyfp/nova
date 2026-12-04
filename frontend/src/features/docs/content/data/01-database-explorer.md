@@ -13,13 +13,15 @@ description: Find catalogs, databases, tables, views, and stages, read their col
   next to the name;
 - each catalog holds **databases** (also called schemas);
 - each database holds **Tables**, **Views**, **Materialized views**,
-  **Pipes**, **Stages**, **Tasks**, **Functions**, and LakeSpace objects such as
+  **Streams**, **Pipes**, **Routine loads**, **Stages**, **Tasks**,
+  **Functions**, and LakeSpace objects such as
   **Semantic views**, **Entities** and **Feature views**, each with a count.
   Databases in other catalogs show only **Tables**, **Views**, and
   **Materialized views**. A table shows its row count next to its name.
 
 Nothing on this page changes your data, except creating a stage, adding a
-catalog, and editing business metadata.
+catalog, editing business metadata, and renaming, truncating or dropping a
+table from its right-click menu.
 
 ## Before you start
 
@@ -50,26 +52,57 @@ Right-click a table, view or materialized view in the tree for a menu:
 
 | Action | What it does |
 | --- | --- |
-| **New query on** *name* | Opens `SELECT * ... LIMIT 100` for it in a SQL editor. |
+| **New query** | Opens `SELECT * ... LIMIT 100` for it in a SQL editor. |
 | **Preview data** | Opens the object on its **Data preview** tab. |
 | **Ask Astro about** *name* | Opens the object and asks Astro what it holds and how to query it. |
 | **Copy name** | Copies its full name. |
 | **Copy CREATE statement** | (Tables) Copies the statement that creates the table. |
+| **Rename…** | (LakeSpace tables) Asks for a new name and renames the table. |
+| **Truncate…** | (LakeSpace tables) Deletes every row and keeps the table. Type the table's name to confirm. |
+| **Drop table…** | (LakeSpace tables) Lists what reads from the table and stops working, then deletes the table. Type the table's name to confirm. An administrator can restore a dropped table for 24 hours by default. |
+
+Rename, truncate and drop run as your active role. If your role may not change
+the table, or the table is protected, LakeSpace shows the reason and changes
+nothing.
 
 ## Table details
 
-Click a table to see its model, row count, size and number of columns under
-its name. **Query** opens `SELECT * ... LIMIT 100` for it in a SQL editor, and
-its **...** menu also has **Copy CREATE statement**. The table has four tabs:
+Click a table to see its model, row count, size, number of columns and when it
+was last written under its name. **Ask Astro** asks Astro what the table holds;
+**Query** opens `SELECT * ... LIMIT 100` for it in a SQL editor, and its **...**
+menu also has **Copy CREATE statement**. The table has these tabs:
 
+- **Insights** (LakeSpace tables): over the last 30 days, **Top queries**,
+  **Top roles reading this table** and **Top people and agents**, with
+  **Classification** (sensitive columns, tags and masks), **Lineage**,
+  **Storage and writes** (rows written per day) and **Changes** (tags,
+  descriptions and owners edited). Security and user administrators see
+  everyone's queries; other roles see their own.
 - **Columns**: every column with its type, whether it may be empty, its
   default, its description and its key (for example **Primary key** or
   **Partition**). Type in **Search columns** to narrow the list.
 - **Data preview**: the first 10 rows. **Open in editor** opens the preview
   query in a SQL editor; **Refresh** loads the rows again.
+- **Lineage**: the objects this table was filled from and the objects filled
+  from it, one step each way.
+- **Access** (LakeSpace tables): **Who can use this table** (each role, its
+  privileges, and whether it has them directly, through another role or from a
+  database or catalog rule) and **Rules on this table** (masks and row
+  filters). Security administrators see every role; other roles see what
+  applies to their active role. **Open in Data Access** opens the rules.
+- **DDL**: the `CREATE TABLE` statement, with **Copy** and **Open in editor**.
 - **Details**: **Business metadata** and the table's **Properties**
   (distribution, buckets, sort key, partition key, storage properties).
-- **DDL**: the `CREATE TABLE` statement, with **Copy** and **Open in editor**.
+
+Click a group such as **Tables** or **Functions** to see its objects as a
+table you can search. **Tables** in a LakeSpace database adds each table's
+model, rows, size, queries and readers over 30 days, last write, owner and
+whether a mask or row filter applies.
+
+A **stream** shows whether it is readable, the changes waiting since it was
+last consumed, its bookmark and its recent consumers; **Read changes** opens a
+query on it. A **routine load** shows its state, rows loaded and rejected,
+how far behind each partition is, and its settings.
 
 Views and materialized views show their definition (the query behind them).
 Materialized views also show their refresh type, whether they are active,

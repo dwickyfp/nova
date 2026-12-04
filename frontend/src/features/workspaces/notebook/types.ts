@@ -20,8 +20,14 @@ export type NotebookDocument = {
   cells: NotebookCell[];
 };
 
+/** The file entry, with the times the workspace keeps for it. */
+export type NotebookEntry = WorkspaceEntry & {
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
 export type NotebookResponse = {
-  entry: WorkspaceEntry;
+  entry: NotebookEntry;
   notebook: NotebookDocument;
   /** The workspace it lives in, with this person's permission there. */
   space?: WorkspaceSpace | null;
@@ -69,6 +75,10 @@ export type RuntimeInfo = {
   error?: string | null;
   reason?: string | null;
   current_execution?: string | null;
+  /** Seconds since the epoch when the runtime became ready. */
+  ready_at?: number | null;
+  /** The kernel's Python version, reported when it started (for example 3.12.7). */
+  python_version?: string | null;
 };
 
 export type RuntimeLimits = {

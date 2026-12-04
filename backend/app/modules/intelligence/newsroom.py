@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -43,10 +44,12 @@ from app.modules.intelligence.metadata_repository import user_actor
 from app.modules.intelligence.newsroom_cache import proof_cache
 from app.modules.intelligence.newsroom_contracts import (
     BusinessRule,
+    Condition,
     Driver,
     Edition,
     Narrative,
     NewsConfig,
+    NewsPreferences,
     NewsSettings,
     ProofGroup,
     SeriesPoint,
@@ -55,6 +58,7 @@ from app.modules.intelligence.newsroom_contracts import (
     StorySlice,
 )
 from app.modules.intelligence.newsroom_feedback import feedback_store, rank
+from app.modules.intelligence.newsroom_preferences import DefaultPreferences, preference_store
 from app.modules.intelligence.schedules import configure_schedule
 from app.modules.intelligence.semantic_views import semantic_view_service
 from app.modules.ml_engine.analysis import detect_change
@@ -307,6 +311,74 @@ def story_highlights(story: Story) -> list[dict]:
     ] + [{"text": text, "kind": "subject"} for text in subjects]
 
 
+def edition_conditions(
+    config: NewsConfig,
+    ir: SemanticModelIR,
+    groups: list[ProofGroup],
+    parsed: dict[str, GroupRows],
+    day: date,
+    polarity: Mapping[str, str],
+) -> list[Condition]:
+    """The whole-view total of each News metric on ``day``, with its proof."""
+    conditions = []
+    baseline_dates = [day - timedelta(weeks=week) for week in range(1, config.baseline_weeks + 1)]
+    for group in groups:
+        rows = parsed.get(group.key)
+        if rows is None or group.dimension is not None:
+            continue
+        series = rows.series.get(None)
+        if not series or day not in series:
+            continue
+        digest, count = rows.digest(None)
+        if count < 1:
+            continue
+        value = series[day][0]
+        before = median([series.get(item, (0.0, 0))[0] for item in baseline_dates])
+        metric = ir.metric(group.metric)
+        conditions.append(
+            Condition(
+                metric=group.metric,
+                metric_label=label(group.metric),
+                unit=(metric.unit if metric else None) or None,
+                value=value,
+                before=before,
+                change=value - before,
+                relative_change=(value - before) / abs(before) if before else None,
+                impact=impact(polarity.get(group.metric), value - before),
+                series=[
+                    SeriesPoint(date=item, value=amount, count=records)
+                    for item, (amount, records) in sorted(series.items())
+                ][-64:],
+                proof=StoryProof(group_key=group.key, scope="total", digest=digest, rows=count),
+            )
+        )
+    return conditions[:3]
+
+
+def verification(story: Story) -> list[dict]:
+    """The governed queries a reader reproduced to see the story, by what they read."""
+    checks = []
+    for proof in story.proofs:
+        dimension = (
+            story.slice.dimension
+            if proof.scope == "slice" and story.slice
+            else story.drivers[0].dimension
+            if proof.scope == "group" and story.drivers
+            else None
+        )
+        checks.append(
+            {
+                "metric": story.metric,
+                "metric_label": story.metric_label,
+                "dimension": dimension,
+                "dimension_label": label(dimension) if dimension else None,
+                "scope": proof.scope,
+                "rows": proof.rows,
+            }
+        )
+    return checks
+
+
 def story_slots(story: Story, config: NewsConfig) -> dict[str, str]:
     """Every number a narrative may state, already formatted from proven rows."""
     weekday = story.edition_date.strftime("%A")
@@ -440,6 +512,8 @@ def public_story(story: Story) -> dict:
         "semantic_version": story.semantic.version,
         "confidence": story.confidence.label,
         "highlights": story_highlights(story),
+        "verified_queries": len(story.proofs),
+        "verification": verification(story),
     }
 
 
@@ -530,6 +604,7 @@ class NewsroomService:
         judge=None,
         feedback=feedback_store,
         cache=None,
+        preferences=None,
     ):
         self.service = service
         self.semantic = semantic
@@ -539,6 +614,7 @@ class NewsroomService:
         self.judge = judge
         self.feedback = feedback
         self.cache = cache
+        self.preferences = preferences if preferences is not None else DefaultPreferences()
 
     # ── Settings ────────────────────────────────────────────────────────────
 
@@ -712,6 +788,11 @@ class NewsroomService:
                             before=before,
                             after=after,
                             change=after - before,
+                            weeks=[
+                                series.get(item, (0.0, 0))[0]
+                                for item in reversed(candidate.baseline_dates)
+                            ]
+                            + [after],
                         )
                     )
                 drivers = sorted(drivers, key=lambda item: -abs(item.change))[:8]
@@ -802,7 +883,16 @@ class NewsroomService:
         polarity = await self._polarity(view_id, ref, config, ir, scope, budget)
         async with metadata_lock(f"newsroom:{view_id}"):
             prior = await self.repository.get("editions", edition_id, scope, Edition)
+            number = prior.number if prior is not None else None
+            if prior is None:
+                latest = await self.repository.latest_edition(view_id, scope, Edition)
+                if latest is None:
+                    number = 1
+                elif latest.edition_date < day:
+                    number = (latest.number or 0) + 1
             edition = Edition(
+                number=number,
+                conditions=edition_conditions(config, ir, groups, parsed, day, polarity),
                 polarity=polarity,
                 id=edition_id,
                 scope=scope,
@@ -1074,8 +1164,8 @@ class NewsroomService:
 
     async def _visible(
         self, view: dict, user: dict, day: date | None, *, only: str | None = None
-    ) -> tuple[Edition, list[Story]] | None:
-        """The stories of one view that this reader proves, or ``None``."""
+    ) -> tuple[Edition, list[Story], list[Condition]] | None:
+        """The stories and conditions of one view that this reader proves, or ``None``."""
         config = self._stored_config(view)
         if not view.get("news_enabled") or config is None or not config.execution_user:
             return None
@@ -1110,39 +1200,72 @@ class NewsroomService:
             stories = await self.repository.edition_stories(
                 edition.story_ids, edition.scope, Story, actor=user_actor(user)
             )
-        return edition, sorted(
-            (story for story in stories if self._proven(story, digests)),
-            key=lambda story: story.rank,
+        conditions = [
+            condition
+            for condition in edition.conditions
+            if digests.get((condition.proof.group_key, "total", None))
+            == (condition.proof.digest, condition.proof.rows)
+        ]
+        return (
+            edition,
+            sorted(
+                (story for story in stories if self._proven(story, digests)),
+                key=lambda story: story.rank,
+            ),
+            conditions,
         )
 
     async def newspaper(self, user: dict, *, day: date | None = None) -> dict:
         views = (await self.semantic.news_views())[:_MAX_VIEWS]
+        preferences = await self.preferences.get(user)
         # Each view is proven on its own budget, so the views are read side by side.
         found = await asyncio.gather(*(self._visible(view, user, day) for view in views))
         significance = await _significance(
             [story for result in found if result for story in result[1]], user
         )
-        sections = [
-            {
-                "view_id": view["id"],
-                "name": view["name"],
-                "edition_date": edition.edition_date.isoformat(),
-                "pressed_at": edition.pressed_at.isoformat(),
-                "stories": [
-                    public_story(story)
-                    | {"view_name": view["name"]}
-                    | ({"significance": significance[story.id]} if story.id in significance else {})
-                    for story in stories
-                ],
-            }
-            for view, (edition, stories) in (
-                (view, result) for view, result in zip(views, found, strict=True) if result
+        hidden = set(preferences.hidden)
+        sections = []
+        for view, result in zip(views, found, strict=True):
+            if not result:
+                continue
+            edition, stories, conditions = result
+            config = self._stored_config(view)
+            sections.append(
+                {
+                    "view_id": view["id"],
+                    "name": view["name"],
+                    "edition_date": edition.edition_date.isoformat(),
+                    "pressed_at": edition.pressed_at.isoformat(),
+                    "number": edition.number,
+                    "checks": len(edition.groups),
+                    "timezone": config.timezone if config else None,
+                    # The next day closes at the end of the following window; the
+                    # first cycle after that presses its edition.
+                    "next_edition_at": (edition.window.end + timedelta(days=1)).isoformat(),
+                    "hidden": view["id"] in hidden,
+                    "conditions": [
+                        condition.model_dump(mode="json", exclude={"proof"})
+                        for condition in conditions
+                    ],
+                    "stories": [
+                        public_story(story)
+                        | {"view_name": view["name"]}
+                        | (
+                            {"significance": significance[story.id]}
+                            if story.id in significance
+                            else {}
+                        )
+                        for story in stories
+                    ],
+                }
             )
-        ]
+        # The reader's desk order; desks they never placed keep the edition's order.
+        place = {view_id: index for index, view_id in enumerate(preferences.order)}
+        sections.sort(key=lambda section: place.get(section["view_id"], len(place)))
         # One order across every view the reader can see; the first is their head story.
         ranked = rank(
             [story for section in sections for story in section["stories"]],
-            await self.feedback.rows(user),
+            await self.feedback.rows(user) if preferences.learn else [],
         )
         for section in sections:
             section["stories"] = [
@@ -1150,12 +1273,113 @@ class NewsroomService:
             ]
         shown = sum(len(section["stories"]) for section in sections)
         await self._audit_read(user, "READ_NEWSPAPER", "newspaper", "SUCCESS", "ALLOW", shown)
+        edition_date = max((section["edition_date"] for section in sections), default=None)
+        read = (
+            await self.preferences.read(user, date.fromisoformat(edition_date))
+            if edition_date
+            else set()
+        )
+        visible = {story["id"] for story in ranked}
+        numbers = [section["number"] for section in sections if section["number"]]
         return {
-            "edition_date": max(
-                (section["edition_date"] for section in sections), default=None
-            ),
+            "edition_date": edition_date,
+            "edition_number": max(numbers, default=None),
             "sections": sections,
+            "read": sorted(read & visible),
+            "preferences": preferences.model_dump(mode="json"),
         }
+
+    async def editions(self, user: dict, *, month: date) -> dict:
+        """The edition days of one month across the views this reader may read.
+
+        A day lists its edition number. Its critical and material counts and its
+        lead headline appear only when the reader has a current proof of that
+        edition (they opened it recently), so the calendar never reveals a story
+        the reader has not proven.
+        """
+        start = month.replace(day=1)
+        end = (start + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+        days: dict[str, dict] = {}
+        for view in (await self.semantic.news_views())[:_MAX_VIEWS]:
+            config = self._stored_config(view)
+            if not view.get("news_enabled") or config is None or not config.execution_user:
+                continue
+            scope = Scope(
+                principal=config.execution_user,
+                active_role=config.execution_role,
+                security_context_version=1,
+            )
+            editions = await self.repository.editions_between(
+                view["id"], scope, start, end, Edition, actor=user_actor(user)
+            )
+            if not editions:
+                continue
+            try:
+                await self.service.authorize_semantic(
+                    editions[-1].semantic, user, budget=CycleBudget()
+                )
+            except HTTPException:
+                continue
+            for edition in editions:
+                entry = days.setdefault(
+                    edition.edition_date.isoformat(),
+                    {
+                        "date": edition.edition_date.isoformat(),
+                        "number": None,
+                        "critical": None,
+                        "material": None,
+                        "lead": None,
+                    },
+                )
+                if edition.number:
+                    entry["number"] = max(entry["number"] or 0, edition.number)
+                cached = (
+                    await self.cache.get(user, view["id"], edition)
+                    if self.cache is not None and self.cache.enabled
+                    else None
+                )
+                if not cached or not cached["readable"]:
+                    continue
+                stories = [
+                    story
+                    for story in await self.repository.edition_stories(
+                        edition.story_ids, edition.scope, Story, actor=user_actor(user)
+                    )
+                    if self._proven(story, cached["digests"])
+                ]
+                critical = sum(story.severity == "critical" for story in stories)
+                entry["critical"] = (entry["critical"] or 0) + critical
+                entry["material"] = (entry["material"] or 0) + len(stories) - critical
+                if stories:
+                    lead = min(
+                        stories, key=lambda story: (story.severity != "critical", story.rank)
+                    )
+                    if entry["lead"] is None or (
+                        lead.severity == "critical" and entry["lead"]["severity"] != "critical"
+                    ):
+                        entry["lead"] = {
+                            "headline": lead.narrative.headline,
+                            "severity": lead.severity,
+                        }
+        await self._audit_read(user, "READ_EDITIONS", "newspaper", "SUCCESS", "ALLOW", len(days))
+        return {
+            "month": start.isoformat()[:7],
+            "days": [days[key] for key in sorted(days)],
+        }
+
+    async def preferences_for(self, user: dict) -> dict:
+        return (await self.preferences.get(user)).model_dump(mode="json")
+
+    async def set_preferences(self, user: dict, preferences: NewsPreferences) -> dict:
+        saved = await self.preferences.save(user, preferences)
+        await self._audit_read(user, "SET_NEWS_PREFERENCES", "newspaper", "SUCCESS", "ALLOW", 0)
+        return saved.model_dump(mode="json")
+
+    async def mark_read(self, story_id: str, user: dict) -> dict:
+        """Remember that the reader opened a story they can read now."""
+        story = await self.story(story_id, user)
+        await self.preferences.mark(user, date.fromisoformat(story["edition_date"]), story["id"])
+        return {"id": story["id"], "read": True}
 
     async def _proven_story(self, story_id: str, user: dict):
         """The story, its view and edition when ``user`` reproduces every proof now."""
@@ -1185,6 +1409,7 @@ class NewsroomService:
         return public_story(story) | {
             "view_name": view["name"],
             "pressed_at": edition.pressed_at.isoformat(),
+            "edition_number": edition.number,
         }
 
     async def react(self, story_id: str, reaction: str | None, user: dict) -> dict:
@@ -1239,4 +1464,6 @@ async def _model_judge(ir, metric):
     return await judge_polarity(ir, metric)
 
 
-newsroom_service = NewsroomService(writer=_model_writer, judge=_model_judge, cache=proof_cache)
+newsroom_service = NewsroomService(
+    writer=_model_writer, judge=_model_judge, cache=proof_cache, preferences=preference_store
+)

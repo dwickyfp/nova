@@ -586,3 +586,98 @@ def test_ungrouping_keeps_what_the_group_hid_or_locked():
     assert (child.geometry.x, child.geometry.y, child.hidden, child.locked) == (120, 130, True,
                                                                               True)
     assert after.pages[0].tab_order == ()
+
+
+# ── Shapes on the canvas: kinds, handles, text, pins and layers ────────
+
+SHAPES_GOLDEN = FIXTURES.parent / "viz_dashboards_v3" / "canvas-shapes.json"
+
+
+def test_shape_fields_are_additive_so_stored_revisions_dump_unchanged():
+    # Every v3 golden written before shapes gained kinds, handles, text, pins and
+    # layers still dumps byte for byte: the new fields leave a default unwritten.
+    for path in GOLDEN:
+        stored = load(path.with_suffix(".v3.json"))
+        assert DashboardDefinition.model_validate(stored).model_dump(mode="json") == stored
+        assert "layer" not in json.dumps(stored)
+
+
+def test_the_shapes_golden_reads_back_as_itself():
+    stored = load(SHAPES_GOLDEN)
+    document = parse_document("dashboard", stored)
+    assert json.loads(json.dumps(document.model_dump(mode="json"), sort_keys=True)) == stored
+    elements = {item["name"]: item for item in stored["pages"][0]["elements"]}
+    assert elements["Header shape"]["layer"] == "background"
+    assert elements["Arrow · +6.4% vs LW"]["adjust"] == [30, 50]
+    assert elements["Arrow · +6.4% vs LW"]["layer"] == "front"
+    assert "layer" not in elements["KPI · Orders"]
+    assert elements["Callout · Promo week"]["geometry"]["rotation"] == 15
+    assert elements["Connector · drives"]["label"] == "drives"
+
+
+def block_arrow(**extra: Any) -> dict[str, Any]:
+    return {"kind": "shape", "element_id": ident(),
+            "geometry": {"x": 10, "y": 10, "w": 200, "h": 80}, "shape": "arrow-right", **extra}
+
+
+@pytest.mark.parametrize("bad", [
+    {"adjust": [101, 0]}, {"adjust": [1, 2, 3]}, {"shape": "cloud"},
+    {"geometry": {"x": 0, "y": 0, "w": 10, "h": 10, "rotation": 360}},
+    {"text_style": {"size": 4}}, {"layer": "top"},
+])
+def test_shape_values_are_bounded(bad):
+    with pytest.raises(ValidationError):
+        v3(page(block_arrow(**bad)))
+
+
+def test_a_shape_pins_only_to_another_item_and_holds_plain_words():
+    chart = visual()
+    words = {"runs": [{"kind": "text", "text": "Up"}]}
+    v3(page(chart, block_arrow(pinned_to=chart["element_id"], text=words)))
+    lonely = block_arrow()
+    with pytest.raises(ValidationError, match="pinned only"):
+        v3(page(chart, {**lonely, "pinned_to": lonely["element_id"]}))
+    with pytest.raises(ValidationError, match="pinned only"):
+        v3(page(chart, block_arrow(pinned_to=ident())))
+    value = {"element_id": chart["element_id"], "measure_id": "m"}
+    bound = {"runs": [{"kind": "value", "value": value}]}
+    with pytest.raises(ValidationError, match="plain words"):
+        v3(page(chart, block_arrow(text=bound)))
+
+
+def test_operations_set_layers_handles_and_pins_and_removal_unpins():
+    chart = visual()
+    arrow = block_arrow()
+    document = v3(page(chart, arrow))
+    page_id = str(document.pages[0].page_id)
+    updated = apply_operation(document, Operation.model_validate({
+        "operation_id": ident(), "expected_revision": 1, "changes": [{
+            "op": "elements.update", "page_id": page_id, "updates": [{
+                "element_id": arrow["element_id"],
+                "set": {"layer": "behind", "adjust": [40, 60], "pinned_to": chart["element_id"],
+                        "text": {"runs": [{"kind": "text", "text": "+6.4%"}]},
+                        "text_style": {"size": 13, "token": "card", "align": "start"},
+                        "geometry": {"x": 10, "y": 10, "w": 200, "h": 80, "rotation": 30}}}]}]}))
+    moved = updated.pages[0].elements[1]
+    assert (moved.layer, moved.adjust, str(moved.pinned_to), moved.geometry.rotation) == (
+        "behind", (40, 60), chart["element_id"], 30)
+    removed = apply_operation(updated, Operation.model_validate({
+        "operation_id": ident(), "expected_revision": 2, "changes": [{
+            "op": "elements.remove", "page_id": page_id, "element_ids": [chart["element_id"]]}]}))
+    survivor = removed.pages[0].elements[0]
+    assert survivor.element_id == moved.element_id and survivor.pinned_to is None
+    assert "pinned_to" not in survivor.model_dump(mode="json")
+
+
+def test_connector_ends_and_labels():
+    first, second = visual(), visual(x=500)
+    line = {"kind": "connector", "element_id": ident(),
+            "geometry": {"x": 0, "y": 0, "w": 10, "h": 10},
+            "start": {"kind": "element", "element_id": first["element_id"], "side": "s"},
+            "end": {"kind": "element", "element_id": second["element_id"], "side": "n"},
+            "tail": "dot", "label": "drives", "label_at": "end", "label_fill": "muted",
+            "layer": "behind"}
+    connector = v3(page(first, second, line)).pages[0].elements[2]
+    assert connector.model_dump(mode="json")["tail"] == "dot"
+    with pytest.raises(ValidationError):
+        v3(page(first, second, {**line, "label": "x" * 121}))

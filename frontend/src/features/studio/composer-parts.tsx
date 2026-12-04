@@ -1,0 +1,253 @@
+import type { ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Bookmark,
+  Check,
+  ChevronDown,
+  Cpu,
+  Database,
+  File,
+  FileImage,
+  FileSpreadsheet,
+  FileText,
+  Folder,
+  Paperclip,
+  RefreshCcw,
+  Sheet,
+  Upload,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import type { SelectedModel } from "@/features/assistant/assistant-provider";
+import { listModelOptions } from "@/features/assistant/model-client";
+import { useMemorySummary } from "./capabilities-api";
+import { TILE, type TileTone } from "./capability-parts";
+
+/**
+ * The composer's toolbar pieces (frames L1–L5, F4): the 26 px pills, the
+ * memory indicator, the Attach menu and the 220 × 44 file cards.
+ */
+
+/** Kit `pill`: 26 high, radius 7, padding 0 6 0 7, gap 5, a 13 px icon, Caption and an 11 px chevron. */
+export const PILL =
+  "flex h-[26px] min-w-0 items-center gap-[5px] rounded-(--radius-nav) border border-border bg-surface ps-[7px] pe-1.5 type-caption text-ink-secondary transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60 data-[state=open]:bg-subtle";
+
+/** The model picker. "Default model" lets the administrator's default answer. */
+export function ModelPicker({
+  model,
+  onModel,
+  disabled,
+}: {
+  model: SelectedModel;
+  onModel: (model: SelectedModel) => void;
+  disabled: boolean;
+}) {
+  const { data: options = [] } = useQuery({
+    queryKey: ["assistant-model-options"],
+    queryFn: listModelOptions,
+    staleTime: 60_000,
+  });
+  const current = model
+    ? options.find((option) => option.providerId === model.providerId && option.model === model.model)
+    : undefined;
+  const label = model ? (current?.label ?? model.model) : "Default model";
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" disabled={disabled} aria-label={`Model: ${label}`} className={PILL}>
+          <Cpu aria-hidden="true" className="size-[13px] shrink-0" />
+          <span className="truncate">{label}</span>
+          <ChevronDown aria-hidden="true" className="size-[11px] shrink-0 text-muted-foreground" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-[236px]">
+        <DropdownMenuLabel>Model</DropdownMenuLabel>
+        <DropdownMenuItem onSelect={() => onModel(null)}>
+          <Cpu aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate">Default model</span>
+          {!model ? <Check aria-hidden="true" className="text-lake" /> : null}
+        </DropdownMenuItem>
+        {options.map((option) => {
+          const on = model?.providerId === option.providerId && model.model === option.model;
+          return (
+            <DropdownMenuItem
+              key={`${option.providerId}::${option.model}`}
+              onSelect={() => onModel({ providerId: option.providerId, model: option.model })}
+            >
+              <Cpu aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate" title={`${option.label} · ${option.providerName}`}>
+                {option.label}
+              </span>
+              <span className="type-caption text-muted-foreground">{option.providerName}</span>
+              {on ? <Check aria-hidden="true" className="text-lake" /> : null}
+            </DropdownMenuItem>
+          );
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * RULES §10b: a quiet memory indicator. Hover says how many things Astro
+ * remembers; a click opens Capabilities › Memory.
+ */
+export function MemoryIndicator({ onOpen }: { onOpen?: () => void }) {
+  const summary = useMemorySummary();
+  if (!summary.data) return null;
+  const { count, enabled } = summary.data;
+  const tip = !enabled
+    ? "Memory is off for your chats"
+    : count === 1
+      ? "Astro remembers 1 thing about you"
+      : `Astro remembers ${count.toLocaleString("en-US")} things about you`;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={tip}
+          onClick={onOpen}
+          className="flex h-[26px] shrink-0 items-center gap-1 rounded-(--radius-nav) px-[7px] type-caption text-muted-foreground tabular-nums transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <Bookmark aria-hidden="true" className="size-[13px]" />
+          {enabled ? count.toLocaleString("en-US") : "Off"}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" sideOffset={8}>
+        {tip}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Frame F4: the composer's Attach menu. */
+export function AttachMenu({
+  disabled,
+  myFilesCount,
+  onUpload,
+  onMyFiles,
+  onStage,
+}: {
+  disabled: boolean;
+  myFilesCount: number | null;
+  onUpload: () => void;
+  onMyFiles: () => void;
+  onStage: () => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-7 rounded-(--radius-nav) text-ink-secondary data-[state=open]:ring-2 data-[state=open]:ring-ring max-sm:size-11"
+          disabled={disabled}
+          aria-label="Attach"
+        >
+          <Paperclip aria-hidden="true" className="size-3.5" />
+        </Button>
+      </DropdownMenuTrigger>
+      {/* Kit popMenu at x 486, y 648, 236 wide: 8 px above the composer, 5 px left of Attach. */}
+      <DropdownMenuContent side="top" align="start" sideOffset={76} alignOffset={-5} className="w-[236px]">
+        <DropdownMenuItem onSelect={onUpload}>
+          <Upload aria-hidden="true" />
+          <span className="min-w-0 flex-1">Upload from computer</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onMyFiles}>
+          <Folder aria-hidden="true" />
+          <span className="min-w-0 flex-1">From My files</span>
+          {myFilesCount !== null ? (
+            <span className="type-caption text-muted-foreground tabular-nums">
+              {myFilesCount === 1 ? "1 file" : `${myFilesCount.toLocaleString("en-US")} files`}
+            </span>
+          ) : null}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onStage}>
+          <Database aria-hidden="true" />
+          <span className="min-w-0 flex-1">From a stage</span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export type FileKind = { icon: ReactNode; tone: TileTone };
+
+/** Type tile by file name: green for tables, rose for documents, lake for images, slate otherwise. */
+export function fileKind(name: string, className = "size-[15px]"): FileKind {
+  const lower = name.toLowerCase();
+  if (/\.(csv|tsv)$/.test(lower)) return { icon: <FileSpreadsheet aria-hidden="true" className={className} />, tone: "green" };
+  if (/\.(xlsx|xls)$/.test(lower)) return { icon: <Sheet aria-hidden="true" className={className} />, tone: "green" };
+  if (/\.(pdf|docx?|md|txt)$/.test(lower)) return { icon: <FileText aria-hidden="true" className={className} />, tone: "rose" };
+  if (/\.(png|jpe?g|webp|gif)$/.test(lower)) return { icon: <FileImage aria-hidden="true" className={className} />, tone: "lake" };
+  return { icon: <File aria-hidden="true" className={className} />, tone: "slate" };
+}
+
+/**
+ * Kit `fileChip`: 220 × 44, radius 9, padding 0 4 0 6, gap 8; a 30 px type
+ * tile (radius 7, 15 px icon), the name in Body/Medium over a Caption line,
+ * and a ghost 22 px remove (or retry, on an error) button.
+ */
+export function FileCard({
+  name,
+  meta,
+  error = false,
+  progress,
+  onRemove,
+  onRetry,
+  disabled,
+}: {
+  name: string;
+  meta: string;
+  error?: boolean;
+  /** 0–1 while the file is still being read. */
+  progress?: number;
+  onRemove?: () => void;
+  onRetry?: () => void;
+  disabled?: boolean;
+}) {
+  const kind = fileKind(name);
+  return (
+    <div
+      data-testid="composer-file"
+      className={cn(
+        "flex h-11 w-[220px] max-w-full shrink-0 items-center gap-2 rounded-[9px] border ps-1.5 pe-1",
+        error ? "border-status-danger bg-status-danger-bg" : "border-border bg-surface",
+      )}
+    >
+      <span className={cn("flex size-[30px] shrink-0 items-center justify-center rounded-[7px]", TILE[kind.tone])}>
+        {kind.icon}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-px">
+        <span className="truncate type-body-medium text-foreground" title={name}>{name}</span>
+        <span className={cn("truncate type-caption", error ? "text-status-danger" : "text-muted-foreground")} title={meta}>
+          {meta}
+        </span>
+        {progress !== undefined ? (
+          <span aria-hidden="true" className="h-[3px] w-full overflow-hidden rounded-[2px] bg-muted">
+            <span className="block h-full rounded-[2px] bg-lake" style={{ width: `${Math.round(progress * 100)}%` }} />
+          </span>
+        ) : null}
+      </span>
+      {error && onRetry ? (
+        <Button variant="ghost" size="icon-sm" aria-label={`Try ${name} again`} disabled={disabled} onClick={onRetry} className="shrink-0 text-ink-secondary">
+          <RefreshCcw aria-hidden="true" />
+        </Button>
+      ) : onRemove ? (
+        <Button variant="ghost" size="icon-sm" aria-label={`Remove ${name}`} disabled={disabled} onClick={onRemove} className="shrink-0 text-ink-secondary">
+          <X aria-hidden="true" />
+        </Button>
+      ) : null}
+    </div>
+  );
+}

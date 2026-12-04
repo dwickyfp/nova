@@ -7,6 +7,8 @@ export type ExplorerNodeType =
   | 'materialized_view'
   | 'function'
   | 'pipe'
+  | 'stream'
+  | 'routine_load'
   | 'stage'
   | 'task'
   | 'entity'
@@ -59,6 +61,8 @@ export type TableSummary = {
   row_count: number | null
   data_size: number | null
   create_time: string | null
+  /** When the engine last wrote to the table. */
+  update_time?: string | null
 }
 
 export type ViewSummary = {
@@ -197,6 +201,10 @@ export type DatabaseObjectsResponse = {
   materialized_views: MVSummary[]
   functions: FunctionSummary[]
   pipes: PipeSummary[]
+  /** Change streams of Nova's catalog the caller may read. */
+  streams?: StreamSummary[]
+  /** Routine loads whose target table the caller can see. */
+  routine_loads?: RoutineLoadSummary[]
   stages: StageSummary[]
   tasks: TaskSummary[]
   entities: EntitySummary[]
@@ -259,4 +267,67 @@ export type TableDetailResponse = {
   object_type?: string
   /** The source's own name for the kind (`Dynamic table`, `Foreign table`, ...). */
   kind?: string | null
+  /** When the engine last wrote to the table. */
+  update_time?: string | null
 }
+
+export type RankedItem = { label: string; count: number }
+
+/** `/explorer/databases/{db}/tables/{t}/usage`: `own` when the role reads only its own audit rows. */
+export type TableUsageResponse = {
+  days: number
+  scope: 'all' | 'own'
+  total_queries: number
+  readers: number
+  top_queries: RankedItem[]
+  top_roles: RankedItem[]
+  top_people: RankedItem[]
+  writes_per_day: { day: string; value: number }[]
+  changes: { text: string; user_name: string | null; event_time: string }[]
+}
+
+export type TableUsageRow = { name: string; queries: number; readers: number; owner: string | null; policies: string[] }
+
+export type DatabaseUsageResponse = { days: number; scope: 'all' | 'own'; tables: TableUsageRow[] }
+
+export type TableAccessResponse = {
+  scope: 'all' | 'own'
+  grants: { role: string; privileges: string[]; how: string; members: number | null; granted_by: string | null }[]
+  rules: { name: string; kind: string; target: string; roles: string[]; except_roles: string[]; edited: string | null }[]
+}
+
+export type StreamSummary = {
+  name: string
+  source: string
+  mode: string
+  owner_role: string | null
+  status: string
+  created_at: string | null
+}
+
+export type RoutineLoadSummary = {
+  name: string
+  table_name: string
+  connection_name: string
+  topic: string
+  data_format: string
+  owner_role: string
+  state: string
+}
+
+export type RoutineLoadDetailResponse = RoutineLoadSummary & {
+  database: string
+  engine_state: string | null
+  pause_reason: string | null
+  loaded_rows: number | null
+  error_rows: number | null
+  received_bytes: number | null
+  partitions: { partition: string; lag: number | null }[]
+  error_urls: string[]
+  reason_of_state_changed: string | null
+  create_ddl: string | null
+  created_at: string | null
+}
+
+export type TableActionKind = 'drop' | 'truncate' | 'rename'
+export type TableActionTarget = { kind: TableActionKind; database: string; table: string; rowCount?: number | null }

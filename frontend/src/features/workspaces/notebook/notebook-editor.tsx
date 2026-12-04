@@ -14,26 +14,35 @@ import {
 } from "@dnd-kit/sortable";
 import {
   Boxes,
+  CalendarClock,
+  ChartColumn,
   ChevronDown,
   Code,
   Database,
   Download,
   Ellipsis,
-  Eraser,
+  FileText,
   Keyboard,
-  ListEnd,
-  ListOrdered,
-  ListStart,
+  Link,
   ListTree,
-  PanelRight,
+  MessageSquare,
+  PanelBottom,
+  PanelLeft,
   Play,
-  Plus,
   RotateCcw,
-  Square,
+  Settings,
+  Trash2,
   Type,
-  Undo2,
   Variable,
+  X,
 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { formatDistanceToNowStrict } from "date-fns";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { RoleMenuItems } from "@/components/layout/role-menu";
+import { UserAvatar } from "@/components/layout/nav-user";
+import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -57,15 +66,20 @@ import { AddToDatavizButton } from "@/features/studio/dataviz/add-to-dataviz";
 import { cn } from "@/lib/utils";
 import { RewriteReview } from "../rewrite-review";
 import { notebookApi } from "./api";
-import { cellForFile, isLive, NOVA_TABLE_MIME } from "./helpers";
+import { cellForFile, columnKind, isLive, NOVA_TABLE_MIME } from "./helpers";
+import { notebookHtml, notebookTaskSql } from "./export";
+import { ShareDialog } from "../explorer/share-dialog";
+import { workspaceApi } from "../explorer/api";
+import { DescribedItem } from "../explorer/new-item-button";
 import { NotebookCellView, type CellCommand } from "./cell";
 import type { CellKeyAction } from "./cell-editor";
 import { RuntimeControl } from "./runtime-control";
 import { memoryLabel, useRuntimeMetrics } from "./runtime-metrics";
 import { NotebookNevaSurface, type CellProposal } from "./neva";
 import { NotebookSidePanel, type SidePanelTab } from "./side-panel";
-import type { CellKind, CellOutput, NotebookCell, RunMode, SqlEngine } from "./types";
-import { useNotebook, type NotebookModel } from "./use-notebook";
+import type { CellKind, CellOutput, NotebookCell, RunMode, RuntimeLimits, SqlEngine } from "./types";
+import { insertPoint } from "./insert-point";
+import { useNotebook, type CellRun, type NotebookModel } from "./use-notebook";
 
 const SAVE_LABEL: Record<NotebookModel["saveState"], string> = {
   saved: "Saved",
@@ -79,8 +93,36 @@ function quoteIdentifier(name: string) {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `\`${name.replace(/`/g, "``")}\``;
 }
 
-export function NotebookEditor({ notebookId }: { notebookId: string }) {
+/** "2 min ago" for the byline under the notebook's heading. */
+function editedAgo(iso: string | null | undefined) {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  if (Date.now() - date.getTime() < 60_000) return "just now";
+  return `${formatDistanceToNowStrict(date)
+    .replace(/ minutes?/, " min")
+    .replace(/ hours?/, " h")
+    .replace(/ seconds?/, " s")} ago`;
+}
+
+export function NotebookEditor({
+  notebookId,
+  filePanelOpen = true,
+  onToggleFilePanel,
+  onDeleted,
+}: {
+  notebookId: string;
+  /** Whether the workspace file panel is open, for the status bar toggle. */
+  filePanelOpen?: boolean;
+  onToggleFilePanel?: () => void;
+  /** Called with the notebook's id after it is deleted, so its tab closes. */
+  onDeleted?: (entryIds: string[]) => void;
+}) {
   const model = useNotebook(notebookId);
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const user = useAuthStore((state) => state.auth.user);
+  const sessionRole = user?.activeRole ?? "";
   const {
     cells,
     runs,
@@ -98,6 +140,10 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
   const [announcement, setAnnouncement] = useState("");
   const [width, setWidth] = useState(0);
   const [proposal, setProposal] = useState<CellProposal | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const lastKey = useRef<{ key: string; at: number } | null>(null);
   const askNeva = useRef<((prompt: string) => void) | null>(null);
@@ -196,9 +242,19 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
         case "clear":
           model.clearOutputs(cellId);
           break;
+        case "collapse":
+          setCollapsed((current) => {
+            const next = new Set(current);
+            if (next.has(cellId)) next.delete(cellId);
+            else next.add(cellId);
+            return next;
+          });
+          break;
         case "ask-neva":
           askNeva.current?.(
-            `Explain why cell ${index + 1} failed and propose a fix for it.`,
+            runs[cellId]?.status === "failed"
+              ? `Explain why cell ${index + 1} failed and propose a fix for it.`
+              : `Help me with cell ${index + 1}: explain what it does and suggest an improvement.`,
           );
           break;
         case "delete": {
@@ -284,6 +340,11 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
       const index = activeId ? cells.findIndex((c) => c.id === activeId) : -1;
       const cell = index >= 0 ? cells[index] : null;
       const now = Date.now();
+      if (event.key === "Enter" && event.shiftKey && meta) {
+        event.preventDefault();
+        if (canRun && cells.length) void runCells("all");
+        return;
+      }
       if (event.key === "Enter" && event.shiftKey && cell) {
         event.preventDefault();
         onCellKey(cell.id, "run-next");
@@ -294,7 +355,12 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
         onCellKey(cell.id, "run");
         return;
       }
-      if (meta && event.shiftKey && cell && canEdit && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      if (meta && event.key === "Backspace" && cell && canEdit) {
+        event.preventDefault();
+        command(cell.id, "delete");
+        return;
+      }
+      if ((event.altKey || (meta && event.shiftKey)) && cell && canEdit && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
         event.preventDefault();
         const up = event.key === "ArrowUp";
         if (up ? index > 0 : index < cells.length - 1) command(cell.id, up ? "move-up" : "move-down");
@@ -325,9 +391,9 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
       } else if (key === "b") {
         event.preventDefault();
         addCell("python", index + 1);
-      } else if (cell && (key === "m" || key === "y" || key === "s")) {
+      } else if (cell && (key === "m" || key === "y" || key === "p" || key === "s")) {
         event.preventDefault();
-        model.updateCell(cell.id, { kind: key === "m" ? "markdown" : key === "y" ? "python" : "sql" });
+        model.updateCell(cell.id, { kind: key === "m" ? "markdown" : key === "s" ? "sql" : "python" });
       } else if (cell && key === "d") {
         event.preventDefault();
         if (lastKey.current?.key === "d" && now - lastKey.current.at < 600) {
@@ -340,7 +406,7 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
       }
       lastKey.current = { key, at: now };
     },
-    [activeId, addCell, announce, canEdit, cells, command, model, onCellKey, select],
+    [activeId, addCell, announce, canEdit, canRun, cells, command, model, onCellKey, runCells, select],
   );
 
   // ── Drag and drop: cells, data files and catalog tables ────────────────
@@ -461,6 +527,65 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
     }
   }
 
+  async function restartAndRunAll() {
+    try {
+      await model.restartRuntime();
+      await runCells("all");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The kernel could not restart");
+    }
+  }
+
+  function exportHtml() {
+    const blob = new Blob([notebookHtml(model.title, cells, runs)], { type: "text/html" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${model.title.replace(/\.ipynb$/i, "") || "notebook"}.html`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function copyLink() {
+    const url = new URL(window.location.href);
+    url.search = "";
+    url.searchParams.set("file", notebookId);
+    void navigator.clipboard.writeText(url.toString());
+    toast.success("Link copied");
+  }
+
+  async function scheduleAsTask() {
+    await model.flush();
+    let packages: string[] = [];
+    try {
+      const response = await queryClient.fetchQuery({
+        queryKey: ["notebook-packages", notebookId],
+        queryFn: () => notebookApi.packages(notebookId),
+      });
+      packages = response.requested.map((item) => item.name);
+    } catch {
+      // The task can still be written; packages are listed when known.
+    }
+    void navigate({
+      to: "/workspaces",
+      search: { q: notebookTaskSql(model.title, cells, packages) },
+    });
+  }
+
+  async function deleteNotebook() {
+    try {
+      await model.flush();
+      await workspaceApi.remove(notebookId);
+      if (model.space) {
+        await queryClient.invalidateQueries({ queryKey: ["workspace-space-tree", model.space.id] });
+      }
+      toast.success(`${model.title} deleted`);
+      onDeleted?.([notebookId]);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The notebook could not be deleted");
+    }
+  }
+
   const focusCell = useCallback(
     (cellId: string) => {
       select(cellId, false);
@@ -541,7 +666,12 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
   );
 
   const narrow = width > 0 && width < 900;
+  const author = model.space?.owner || user?.username || "";
+  const edited = editedAgo(model.entry?.updated_at);
+  const headingCell = cells[0]?.kind === "markdown" ? cells[0].id : null;
+  const insertAfter = insertPoint(cells, runs);
   const metrics = useRuntimeMetrics(notebookId, ready);
+  const codeCells = cells.filter((cell) => cell.kind !== "markdown").length;
   const runningCount = Object.values(runs).filter(
     (run) => run.status === "running" || run.status === "queued",
   ).length;
@@ -562,20 +692,41 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
     );
   }
 
+  const byline = (
+    <span className="flex items-center gap-2">
+      <UserAvatar name={author} className="size-5" />
+      <span className="type-caption text-muted-foreground">
+        {author}
+        {edited ? ` · edited ${edited}` : ""}
+      </span>
+    </span>
+  );
+
   return (
     <div className="@container/editor relative flex min-h-0 flex-1 flex-col">
-      <div className="flex h-[38px] shrink-0 items-center gap-1.5 border-b border-divider pr-2 pl-2.5">
+      {/* Frame 03 toolbar: 38 high, padding 0 8 0 10, gap 6. */}
+      <div
+        role="toolbar"
+        aria-label="Notebook toolbar"
+        className="flex h-[38px] shrink-0 items-center gap-1.5 border-b border-divider pr-2 pl-2.5"
+      >
         <RuntimeControl
+          notebookId={notebookId}
           runtime={runtime}
           limits={model.limits}
+          metrics={metrics}
           anyRunning={anyRunning}
+          packageEvents={model.packageEvents}
           onStart={model.startRuntime}
           onStop={model.stopRuntime}
           onRestart={model.restartRuntime}
+          onInterrupt={async () => {
+            await model.cancel();
+          }}
         />
         <button
           type="button"
-          className="flex h-6 shrink-0 items-center gap-1 rounded-sm px-1.5 type-caption text-ink-secondary outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex h-6 shrink-0 items-center gap-[5px] rounded-sm px-1.5 type-caption text-ink-secondary outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
           aria-label="Packages"
           aria-pressed={panel === "packages"}
           onClick={() => setPanel((current) => (current === "packages" ? null : "packages"))}
@@ -586,7 +737,7 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
         </button>
         <span
           className={cn(
-            "min-w-0 truncate px-1 type-caption",
+            "min-w-0 truncate type-caption",
             model.saveState === "conflict" || model.saveState === "error"
               ? "text-destructive"
               : "text-muted-foreground",
@@ -596,157 +747,103 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
           {model.viewOnly ? "View only, you can run it" : SAVE_LABEL[model.saveState]}
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          {runtime.active_role ? (
-            <span
-              className="hidden h-6 items-center gap-1.5 rounded-sm border border-border px-2 type-caption text-foreground @3xl/editor:flex"
-              title={`Data is read as ${runtime.active_role}`}
-            >
-              <span aria-hidden className="size-1.5 rounded-full bg-status-success" />
-              {runtime.active_role}
-            </span>
+          {/*
+            The session role, as in the SQL editor: the runtime reads data as
+            this role, so switching it here switches it everywhere.
+          */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={`Active role: ${sessionRole || "No role"}`}
+                title="The role this notebook reads data as"
+                className="hidden h-[26px] shrink-0 items-center gap-[5px] rounded-[7px] border border-border bg-surface pr-1.5 pl-2 outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring @3xl/editor:flex"
+              >
+                <span aria-hidden className="size-1.5 rounded-full bg-status-success" />
+                <span className="type-caption text-ink-secondary">{sessionRole || "No role"}</span>
+                <ChevronDown aria-hidden className="size-[11px] text-muted-foreground" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" sideOffset={6} className="w-56">
+              <RoleMenuItems />
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {model.space && model.space.permission === "owner" ? (
+            <Button size="sm" variant="secondary" onClick={() => setShareOpen(true)}>
+              Share
+            </Button>
           ) : null}
           <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Undo the last cell change"
-            title="Undo the last cell change"
-            disabled={!model.canUndo}
-            onClick={() => {
-              const label = model.undo();
-              if (label) announce(`Undid: ${label}`);
-            }}
+            size="sm"
+            disabled={!canRun || !cells.length}
+            aria-keyshortcuts="Shift+Meta+Enter Shift+Control+Enter"
+            onClick={() => void runCells("all")}
           >
-            <Undo2 />
+            <Play />
+            Run all
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="secondary" disabled={!canEdit}>
-                <Plus />
-                Add cell
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => addCell("python", cells.length)}>
-                <Code />
-                Python
-                <DropdownMenuShortcut>Y</DropdownMenuShortcut>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => addCell("sql", cells.length)}>
-                <Database />
-                SQL
-                <DropdownMenuShortcut>S</DropdownMenuShortcut>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => addCell("markdown", cells.length)}>
-                <Type />
-                Markdown
-                <DropdownMenuShortcut>M</DropdownMenuShortcut>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          {anyRunning ? (
-            <Button size="sm" variant="secondary" onClick={() => void model.cancel()}>
-              <Square />
-              Stop
-            </Button>
-          ) : (
-            <div className="flex h-6 items-stretch overflow-hidden rounded-[7px] bg-primary text-primary-foreground">
               <Button
-                size="sm"
-                className="h-6 rounded-none"
-                disabled={!canRun || !cells.length}
-                onClick={() => void runCells("all")}
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Notebook menu"
+                title="Notebook menu"
+                className="data-[state=open]:ring-2 data-[state=open]:ring-lake"
               >
-                <Play />
-                Run all
-              </Button>
-              <span aria-hidden className="w-px bg-primary-foreground/25" />
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button size="sm" className="h-6 w-[22px] rounded-none px-0" aria-label="More ways to run" disabled={!canRun}>
-                    <ChevronDown />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-64">
-                  <DropdownMenuItem onSelect={() => void runCells("all", undefined, "continue")}>
-                    <ListOrdered />
-                    Run all, continue after errors
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={!activeId}
-                    onSelect={() => activeId && void runCells("above", activeId)}
-                  >
-                    <ListStart />
-                    Run cells above the selected one
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={!activeId}
-                    onSelect={() => activeId && void runCells("below", activeId)}
-                  >
-                    <ListEnd />
-                    Run selected and below
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => model.clearOutputs()}>
-                    <Eraser />
-                    Clear all outputs
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="icon-sm" variant="ghost" aria-label="Notebook menu" title="Notebook menu">
                 <Ellipsis />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-60">
-              <DropdownMenuItem onSelect={() => setPanel("outline")}>
-                <ListTree />
-                Outline
+            <DropdownMenuContent align="end" sideOffset={6} className="w-[230px]">
+              <DropdownMenuItem disabled={!canRun || !cells.length} onSelect={() => void runCells("all")}>
+                <Play />
+                Run all
+                <DropdownMenuShortcut>⇧⌘↵</DropdownMenuShortcut>
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setPanel("variables")}>
-                <Variable />
-                Variables
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setPanel("packages")}>
-                <Boxes />
-                Packages
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => void exportNotebook()}>
-                <Download />
-                Download as .ipynb
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setShortcutsOpen(true)}>
-                <Keyboard />
-                Keyboard shortcuts
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem disabled={!model.canUndo} onSelect={() => {
-                const label = model.undo();
-                if (label) announce(`Undid: ${label}`);
-              }}>
-                <Undo2 />
-                Undo the last cell change
-                <DropdownMenuShortcut>⌘Z</DropdownMenuShortcut>
+              <DropdownMenuItem
+                disabled={!canRun || !cells.length || !ready}
+                onSelect={() => void restartAndRunAll()}
+              >
+                <RotateCcw />
+                Restart and run all
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => model.clearOutputs()}>
-                <Eraser />
+                <X />
                 Clear all outputs
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={!cells.length} onSelect={() => void scheduleAsTask()}>
+                <CalendarClock />
+                Schedule as a task
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void exportNotebook()}>
+                <Download />
+                Export as .ipynb
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={exportHtml}>
+                <FileText />
+                Export as HTML
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={copyLink}>
+                <Link />
+                Copy link
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
+                <Settings />
+                Notebook settings
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant="destructive"
+                disabled={!canEdit}
+                onSelect={() => setDeleteOpen(true)}
+              >
+                <Trash2 />
+                Delete notebook
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button
-            size="icon-sm"
-            variant={panel ? "secondary" : "ghost"}
-            aria-label="Outline, variables and packages"
-            title="Outline, variables and packages"
-            aria-pressed={!!panel}
-            onClick={() => setPanel((current) => (current ? null : "variables"))}
-          >
-            <PanelRight />
-          </Button>
         </div>
       </div>
 
@@ -826,6 +923,8 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
                         count={cells.length}
                         run={runs[cell.id]}
                         stale={stale.has(cell.id)}
+                        collapsed={collapsed.has(cell.id)}
+                        byline={cell.id === headingCell ? byline : undefined}
                         active={activeId === cell.id}
                         editing={activeId === cell.id && editing}
                         canEdit={canEdit}
@@ -848,7 +947,18 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
                           onApplyAndRun={() => applyProposal(true)}
                         />
                       ) : null}
-                      <InsertBar disabled={!canEdit} onInsert={(kind) => addCell(kind, index + 1)} />
+                      <InsertBar
+                        inFlow={cell.id === insertAfter}
+                        disabled={!canEdit}
+                        role={runtime.active_role || sessionRole}
+                        chartSource={chartSourceBefore(cells, runs, index + 1)}
+                        onInsert={(kind, source) => addCell(kind, index + 1, source)}
+                        onAskAstro={() =>
+                          askNeva.current?.(
+                            `Write a new cell to add after cell ${index + 1} of this notebook. Ask me what it should do if that is not clear.`,
+                          )
+                        }
+                      />
                     </div>
                   ))}
                 </SortableContext>
@@ -863,7 +973,7 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
         </div>
         {!panel && cells.length ? (
           <nav aria-label="Outline" className="hidden w-[168px] shrink-0 flex-col gap-0.5 overflow-y-auto border-l border-divider px-3 py-[18px] @4xl/editor:flex">
-            <span className="mb-1.5 type-caption text-muted-foreground">Outline</span>
+            <span className="mb-2 type-caption text-muted-foreground">Outline</span>
             {outline.map((item) => (
               <button
                 key={item.id}
@@ -902,16 +1012,47 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
         ) : null}
       </div>
 
-      <div className="flex h-7 shrink-0 items-center gap-1.5 border-t border-divider bg-subtle px-3 type-caption text-muted-foreground">
-        <span className="min-w-0 truncate">
-          {cells.length} {cells.length === 1 ? "cell" : "cells"}
-          {runningCount ? ` · ${runningCount} running` : ""}
-        </span>
-        {metrics ? (
-          <span className="ml-auto shrink-0 tabular-nums">
-            CPU {Math.round(metrics.cpu)}% · MEM {memoryLabel(metrics.used)} of {memoryLabel(metrics.total)}
-          </span>
+      {/* Frame 03 status bar: 28 high, padding 0 6, panel toggles, counts and runtime use, shortcuts. */}
+      <div
+        role="status"
+        aria-label="Notebook status"
+        className="flex h-7 shrink-0 items-center gap-1 border-t border-border bg-subtle px-1.5"
+      >
+        {onToggleFilePanel ? (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={filePanelOpen ? "Collapse file panel" : "Expand file panel"}
+            aria-expanded={filePanelOpen}
+            onClick={onToggleFilePanel}
+          >
+            <PanelLeft />
+          </Button>
         ) : null}
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={panel ? "Hide variables and packages" : "Show variables and packages"}
+          aria-expanded={!!panel}
+          onClick={() => setPanel((current) => (current ? null : "variables"))}
+        >
+          <PanelBottom />
+        </Button>
+        <span className="flex-1" />
+        <span className="min-w-0 truncate pr-1.5 type-caption text-muted-foreground tabular-nums">
+          {codeCells} {codeCells === 1 ? "cell" : "cells"}
+          {runningCount ? ` · ${runningCount} running` : ""}
+          {metrics ? ` · CPU ${Math.round(metrics.cpu)}% · MEM ${memoryLabel(metrics.used)}` : ""}
+        </span>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Keyboard shortcuts"
+          title="Keyboard shortcuts"
+          onClick={() => setShortcutsOpen(true)}
+        >
+          <Keyboard />
+        </Button>
       </div>
       <div aria-live="polite" className="sr-only">
         {announcement}
@@ -929,6 +1070,34 @@ export function NotebookEditor({ notebookId }: { notebookId: string }) {
         registerAsk={registerAsk}
       />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        limits={model.limits}
+        onPanel={(tab) => {
+          setSettingsOpen(false);
+          setPanel(tab);
+        }}
+        onShortcuts={() => {
+          setSettingsOpen(false);
+          setShortcutsOpen(true);
+        }}
+      />
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        destructive
+        title={`Delete ${model.title}?`}
+        desc="The notebook and its saved outputs are deleted, and its runtime stops. This cannot be undone."
+        confirmText="Delete notebook"
+        handleConfirm={() => {
+          setDeleteOpen(false);
+          void deleteNotebook();
+        }}
+      />
+      {shareOpen ? (
+        <ShareDialog space={model.space} onOpenChange={(open) => !open && setShareOpen(false)} />
+      ) : null}
     </div>
   );
 }
@@ -964,37 +1133,192 @@ function ProposalReview({
   );
 }
 
+/**
+ * Python code that charts the nearest named SQL result above `index`: the
+ * first text column against the first numeric one. Null when there is none.
+ */
+function chartSourceBefore(
+  cells: NotebookCell[],
+  runs: Record<string, CellRun>,
+  index: number,
+): string | null {
+  for (let i = Math.min(index, cells.length) - 1; i >= 0; i -= 1) {
+    const cell = cells[i];
+    if (cell.kind !== "sql" || !cell.name) continue;
+    const run = runs[cell.id];
+    const table = run?.status === "succeeded" ? run.outputs.find((o) => o.type === "table") : undefined;
+    if (!table || table.type !== "table") continue;
+    const columns = table.table.schema;
+    const x = columns.find((c) => columnKind(c.type) !== "number") ?? columns[0];
+    const y = columns.find((c) => columnKind(c.type) === "number" && c !== x);
+    if (!x || !y) continue;
+    const quote = (name: string) => `'${name.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+    return `${cell.name}.df().plot.bar(x=${quote(x.name)}, y=${quote(y.name)})`;
+  }
+  return null;
+}
+
+/**
+ * The row between cells (frames 03 and 03b): a line, Python, SQL and Markdown,
+ * and a line. It shows on hover or focus over the 8 px gap and opens the
+ * Insert cell menu, which also charts a result or asks Astro for a cell.
+ */
 function InsertBar({
+  inFlow,
   onInsert,
+  onAskAstro,
   disabled,
+  role,
+  chartSource,
 }: {
-  onInsert: (kind: CellKind) => void;
+  inFlow: boolean;
+  onInsert: (kind: CellKind, source?: string) => void;
+  onAskAstro: () => void;
   disabled: boolean;
+  role: string;
+  chartSource: string | null;
 }) {
-  const kinds = [
-    ["python", "Python", Code],
-    ["sql", "SQL", Database],
-    ["markdown", "Markdown", Type],
-  ] as const;
+  const [open, setOpen] = useState(false);
   return (
-    <div className="group/insert flex h-6 items-center gap-1.5 px-3 opacity-0 transition-opacity focus-within:opacity-100 hover:opacity-100">
-      <div className="h-px flex-1 bg-border" />
-      {kinds.map(([kind, label, Icon]) => (
-        <Button
-          key={kind}
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={disabled}
-          aria-label={`Add a ${label} cell here`}
-          onClick={() => onInsert(kind)}
-        >
-          <Icon />
-          {label}
-        </Button>
-      ))}
-      <div className="h-px flex-1 bg-border" />
+    <div className={cn("relative", inFlow ? "h-10" : "h-2")}>
+      <div
+        className={cn(
+          "absolute inset-x-0 top-1/2 z-10 flex h-6 -translate-y-1/2 items-center gap-1.5 px-3 transition-opacity",
+          inFlow || open ? "opacity-100" : "opacity-0 focus-within:opacity-100 hover:opacity-100",
+        )}
+      >
+        <div className="h-px flex-1 bg-border" />
+        <DropdownMenu open={open} onOpenChange={setOpen}>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label="Add a cell here"
+              className="flex h-6 items-center gap-1.5 rounded-[7px] outline-none focus-visible:ring-2 focus-visible:ring-lake disabled:opacity-50 data-[state=open]:ring-2 data-[state=open]:ring-lake"
+            >
+              {(
+                [
+                  ["Python", Code],
+                  ["SQL", Database],
+                  ["Markdown", Type],
+                ] as const
+              ).map(([label, Icon]) => (
+                <span
+                  key={label}
+                  className="flex h-[22px] items-center gap-1 rounded-[7px] pr-2 pl-1.5 type-caption-medium text-ink-secondary hover:bg-muted hover:text-foreground"
+                >
+                  <Icon className="size-3" />
+                  {label}
+                </span>
+              ))}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="center" sideOffset={6} className="w-[300px]">
+            <DescribedItem
+              icon={Code}
+              label="Python"
+              description="Code with lakespace.connect()"
+              shortcut="P"
+              onSelect={() => onInsert("python")}
+            />
+            <DescribedItem
+              icon={Database}
+              label="SQL"
+              description={role ? `Query as ${role}, output as a table` : "Query your data, output as a table"}
+              shortcut="S"
+              onSelect={() => onInsert("sql")}
+            />
+            <DescribedItem
+              icon={Type}
+              label="Markdown"
+              description="Headings, notes and links"
+              shortcut="M"
+              onSelect={() => onInsert("markdown")}
+            />
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              disabled={!chartSource}
+              onSelect={() => chartSource && onInsert("python", chartSource)}
+            >
+              <ChartColumn />
+              Chart from a result
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onAskAstro}>
+              <MessageSquare />
+              Ask Astro to write a cell
+              <DropdownMenuShortcut>⌘J</DropdownMenuShortcut>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <div className="h-px flex-1 bg-border" />
+      </div>
     </div>
+  );
+}
+
+function SettingsDialog({
+  open,
+  onOpenChange,
+  limits,
+  onPanel,
+  onShortcuts,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  limits: RuntimeLimits | null;
+  onPanel: (tab: SidePanelTab) => void;
+  onShortcuts: () => void;
+}) {
+  const rows: Array<[string, string]> = limits
+    ? [
+        ["CPU", limits.cpu],
+        ["Memory", limits.memory.replace("Gi", " GB").replace("Mi", " MB")],
+        ["Stops after", `${Math.round(limits.idle_timeout_seconds / 60)} min without a run`],
+        ["Longest cell run", `${Math.round(limits.cell_timeout_seconds / 60)} min`],
+        ["Rows shown in a result", limits.preview_rows.toLocaleString("en-US")],
+      ]
+    : [];
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Notebook settings</DialogTitle>
+          <DialogDescription>
+            The runtime limits your administrator set, and the notebook&apos;s panels.
+          </DialogDescription>
+        </DialogHeader>
+        {rows.length ? (
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 type-body">
+            {rows.map(([label, value]) => (
+              <div key={label} className="contents">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="text-foreground tabular-nums">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p className="type-body text-muted-foreground">Runtime limits are not available yet.</p>
+        )}
+        <div className="flex flex-wrap gap-1.5">
+          <Button size="sm" variant="secondary" onClick={() => onPanel("variables")}>
+            <Variable />
+            Variables
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => onPanel("packages")}>
+            <Boxes />
+            Packages
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => onPanel("outline")}>
+            <ListTree />
+            Outline
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onShortcuts}>
+            <Keyboard />
+            Keyboard shortcuts
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -1006,8 +1330,10 @@ const SHORTCUTS: Array<[string, string]> = [
   ["Enter", "Edit the selected cell"],
   ["↑ ↓", "Select the cell above or below"],
   ["A / B", "Add a Python cell above / below"],
-  ["Y / S / M", "Make the cell Python / SQL / Markdown"],
-  ["D D", "Delete the cell"],
+  ["P / S / M", "Make the cell Python / SQL / Markdown"],
+  ["Alt ↑ ↓", "Move the cell up or down"],
+  ["Ctrl Backspace", "Delete the cell (or D D)"],
+  ["Shift Ctrl Enter", "Run all cells"],
   ["Ctrl Z", "Undo the last cell change"],
 ];
 

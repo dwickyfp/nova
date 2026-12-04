@@ -79,7 +79,7 @@ export function AgentObservabilityTab({ agentId }: { agentId: string }) {
             <div className='line-clamp-1 type-body text-foreground'>
               {row.original.first_input || 'No input recorded'}
             </div>
-            <div className='font-mono text-xs text-muted-foreground'>
+            <div className='truncate type-caption text-muted-foreground'>
               {row.original.thread_id.slice(0, 8)}
             </div>
           </div>

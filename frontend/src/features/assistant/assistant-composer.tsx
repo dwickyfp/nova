@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowUp, FileCode, FileText, ImageIcon, Paperclip, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -66,6 +66,13 @@ export function AssistantComposer({
     !readingFiles &&
     Boolean(onSendMessage);
   const attached = attachments ?? [];
+  // 02x: a newly attached selection leaves the caret waiting in the text area.
+  const attachedCount = attached.length;
+  const lastAttachedCount = useRef(attachedCount);
+  useEffect(() => {
+    if (attachedCount > lastAttachedCount.current) fieldRef.current?.focus();
+    lastAttachedCount.current = attachedCount;
+  }, [attachedCount]);
 
   const addFiles = async (list: FileList) => {
     setFileError(null);
@@ -141,8 +148,10 @@ export function AssistantComposer({
                       {attachment.fileName || "selection"}
                     </span>
                     <span className="shrink-0 type-caption text-muted-foreground tabular-nums">
-                      {attachment.endLine - attachment.startLine + 1}
-                      {" ln"}
+                      {attachment.startLine === attachment.endLine
+                        ? `line ${attachment.startLine}`
+                        : `lines ${attachment.startLine}–${attachment.endLine}`}
+                      {attachment.schema ? ` · ${attachment.schema}` : ""}
                     </span>
                     {onRemoveAttachment ? (
                       <button
@@ -197,7 +206,7 @@ export function AssistantComposer({
           aria-label="Message Astro"
           disabled={disabled || !onSendMessage}
           className={cn(
-            "field-sizing-content max-h-40 min-h-[62px] w-full resize-none bg-transparent px-1 pt-0.5 type-body leading-5 text-foreground",
+            "field-sizing-content max-h-40 min-h-[60px] w-full resize-none bg-transparent px-1 pt-0.5 type-body leading-5 text-foreground",
             "outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed",
           )}
           onKeyDown={(event) => {
@@ -261,7 +270,7 @@ export function AssistantComposer({
           {fileError}
         </p>
       ) : null}
-      <p className="text-center type-caption text-muted-foreground">
+      <p className="py-px text-center type-caption text-muted-foreground">
         Astro can make mistakes. Double-check what matters.
       </p>
     </div>

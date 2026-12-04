@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Check, Search } from 'lucide-react'
 import { useSwitchRole } from '@/hooks/use-switch-role'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 import {
   DropdownMenuItem,
@@ -47,7 +48,7 @@ export function RoleMenuItems() {
               <DropdownMenuItem
                 key={role}
                 title={role}
-                className={active ? 'bg-selected focus:bg-selected' : undefined}
+                className={cn('h-8', active && 'bg-muted focus:bg-muted')}
                 onSelect={() => void switchRole(role)}
               >
                 <span className='min-w-0 flex-1 truncate'>{role}</span>

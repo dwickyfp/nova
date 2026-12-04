@@ -80,7 +80,7 @@ export function AssistantEmptyState({
     <div className="flex w-full min-w-0 flex-1 flex-col gap-3">
       <div className="h-5 shrink-0" aria-hidden="true" />
       <AstroMark size="lg" />
-      <h2 className="mt-0.5 type-title-page text-foreground">
+      <h2 className="mt-3.5 type-title-page text-foreground">
         {GREETING[daypart]}
         {name ? `, ${name}` : ""}
       </h2>

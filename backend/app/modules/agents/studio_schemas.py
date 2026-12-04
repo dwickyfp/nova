@@ -16,6 +16,9 @@ from app.core.studio_capabilities import StudioRuntimeCapabilities
 from app.modules.assistant.schemas import utc_datetime
 
 StudioTheme = Literal["light", "dark", "system"]
+#: What one connector tool may do in the caller's chats. Studio runs connector
+#: tools without asking (owner decision), so there is no "ask" setting.
+ConnectorToolPermission = Literal["allow", "never"]
 
 
 class StudioIdentity(BaseModel):
@@ -24,6 +27,8 @@ class StudioIdentity(BaseModel):
     username: str
     roles: list[str] = Field(default_factory=list)
     active_role: str | None = None
+    #: The role a new session starts in; the account menu marks it "Default".
+    default_role: str | None = None
     warehouses: list[str] = Field(default_factory=list)
     active_warehouse: str | None = None
     #: Administrator-enabled access to Studio News; the News routes enforce it.
@@ -42,6 +47,15 @@ class StudioPreferences(BaseModel):
     warehouse: str | None = None
     #: Whether the thinking/plan trace is shown by default in a new chat.
     extended_thinking: bool = True
+    #: Capabilities › Memory "Use memory in chats": off means chats neither
+    #: read saved memories nor save new ones.
+    memory_enabled: bool = True
+    #: Skill names the caller turned off for their own chats.
+    disabled_skills: list[str] = Field(default_factory=list)
+    #: Connector server IDs the caller turned off for their own chats.
+    disabled_connectors: list[str] = Field(default_factory=list)
+    #: Per connector tool ID: "never" keeps it out of the caller's chats.
+    connector_tools: dict[str, ConnectorToolPermission] = Field(default_factory=dict)
 
 
 class StudioSettingsResponse(BaseModel):
@@ -58,6 +72,19 @@ class StudioPreferencesUpdate(BaseModel):
     role: str | None = Field(default=None, max_length=128)
     warehouse: str | None = Field(default=None, max_length=128)
     extended_thinking: bool | None = None
+    memory_enabled: bool | None = None
+    disabled_skills: list[str] | None = Field(default=None, max_length=500)
+    disabled_connectors: list[str] | None = Field(default=None, max_length=200)
+    connector_tools: dict[str, ConnectorToolPermission] | None = Field(
+        default=None, max_length=2000
+    )
+
+    @field_validator("disabled_skills", "disabled_connectors")
+    @classmethod
+    def short_names(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None and any(not item or len(item) > 128 for item in value):
+            raise ValueError("Each name must be 1 to 128 characters.")
+        return value
 
 
 class StudioCapabilities(BaseModel):

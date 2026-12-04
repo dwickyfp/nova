@@ -38,6 +38,26 @@ export async function downloadEntry(entry: Pick<WorkspaceEntry, "id" | "name">):
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Store files from the person's computer in a workspace folder, one request per file. */
+export async function uploadFiles(space: string, parentPath: string, files: File[]): Promise<WorkspaceEntry[]> {
+  const stored: WorkspaceEntry[] = [];
+  for (const file of files) {
+    const body = new FormData();
+    body.set("space", space);
+    body.set("parent_path", parentPath);
+    body.set("file", file, file.name);
+    const response = await fetch(`${apiBase()}/workspaces/files/upload`, {
+      method: "POST",
+      headers: authHeaders(),
+      body,
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(`${file.name}: ${errorDetail(payload?.detail, "The file could not be uploaded.")}`);
+    stored.push(payload.entry as WorkspaceEntry);
+  }
+  return stored;
+}
+
 export const workspaceApi = {
   spaces: () => api.get<{ spaces: WorkspaceSpace[] }>("/workspaces/spaces"),
   createSpace: (name: string) => api.post<{ space: WorkspaceSpace }>("/workspaces/spaces", { name }),

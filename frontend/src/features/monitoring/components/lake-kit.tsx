@@ -726,7 +726,7 @@ export function InlineStat({
 }) {
   const empty = value === '—' || value === null || value === undefined
   return (
-    <div className={cn('flex w-[72px] shrink-0 flex-col', className)}>
+    <div className={cn('flex h-9 w-[72px] shrink-0 flex-col', className)}>
       <span className='truncate type-caption text-muted-foreground'>{label}</span>
       <span
         className={cn(
@@ -792,7 +792,7 @@ export function ListRow({
       data-slot='list-row'
       data-selected={selected ? 'true' : undefined}
       className={cn(
-        'relative flex min-h-[52px] items-center gap-3.5 rounded-xl border py-2 ps-3 pe-2.5',
+        'relative flex min-h-[52px] items-center gap-3.5 rounded-xl border py-[7px] ps-3 pe-2.5',
         selected ? 'border-lake bg-selected' : 'border-border bg-surface',
         onOpen && 'hover:bg-subtle',
         className
@@ -858,7 +858,7 @@ export function StatsStrip({ items, className }: { items: StatItem[]; className?
         <div
           key={item.label}
           className={cn(
-            'flex min-w-0 flex-1 flex-col gap-0.5 px-4 py-3',
+            'flex min-w-0 flex-1 flex-col gap-0.5 px-4 py-[11px]',
             index > 0 && 'sm:border-l sm:border-divider'
           )}
         >

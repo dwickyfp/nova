@@ -64,7 +64,7 @@ export function loadEcharts() {
       charts.BarChart, charts.LineChart, charts.PieChart, charts.ScatterChart, charts.HeatmapChart,
       charts.FunnelChart, charts.TreemapChart, charts.SankeyChart, charts.GaugeChart, charts.BoxplotChart,
       components.GridComponent, components.TooltipComponent, components.LegendComponent,
-      components.VisualMapComponent, components.MarkLineComponent, components.MarkAreaComponent,
+      components.VisualMapComponent, components.MarkLineComponent, components.MarkAreaComponent, components.MarkPointComponent,
       components.DataZoomComponent, components.AriaComponent, renderers.CanvasRenderer,
     ])
     return core

@@ -9,9 +9,16 @@ from pydantic import AwareDatetime, Field, model_validator
 
 from .common import Contract, Name, Permission, Revision
 from .dashboards import (
+    MAX_BOOKMARKS,
+    MAX_CALCULATIONS,
     MAX_ELEMENTS_PER_PAGE,
+    MAX_PARAMETERS,
+    Bookmark,
+    ButtonState,
+    CalculatedField,
     ChartOverrides,
     ChartReference,
+    DashboardParameter,
     DatasetReference,
     DatumAnchor,
     Element,
@@ -20,10 +27,14 @@ from .dashboards import (
     Geometry,
     IconName,
     Interaction,
+    Layer,
     MobileProjection,
     Page,
     PageCanvas,
     RichText,
+    ShapeKind,
+    ShapeTextStyle,
+    ThemeToken,
 )
 from .dashboards_v2 import DashboardWidget, Layout, PageV2
 from .filters import FilterDefinition, FilterTree
@@ -98,6 +109,25 @@ class ActionsReplace(Contract):
     actions: tuple[Interaction, ...] = Field(max_length=64)
 
 
+class BookmarksReplace(Contract):
+    op: Literal["bookmarks.replace"] = "bookmarks.replace"
+    bookmarks: tuple[Bookmark, ...] = Field(max_length=MAX_BOOKMARKS)
+
+
+class CalculationsReplace(Contract):
+    """Replace the dashboard's calculated fields (D5); the server checks each formula."""
+
+    op: Literal["calculations.replace"] = "calculations.replace"
+    calculations: tuple[CalculatedField, ...] = Field(max_length=MAX_CALCULATIONS)
+
+
+class ParametersReplace(Contract):
+    """Replace the dashboard's what-if and field parameters (D18)."""
+
+    op: Literal["parameters.replace"] = "parameters.replace"
+    parameters: tuple[DashboardParameter, ...] = Field(max_length=MAX_PARAMETERS)
+
+
 class DatasetsReplace(Contract):
     op: Literal["datasets.replace"] = "datasets.replace"
     datasets: tuple[DatasetReference, ...] = Field(max_length=128)
@@ -141,7 +171,14 @@ class ElementPatch(Contract):
     asset_id: UUID | None = None
     alt: str | None = None
     fit: Literal["contain", "cover"] | None = None
-    shape: Literal["rect", "ellipse", "line", "pill", "triangle"] | None = None
+    shape: ShapeKind | None = None
+    adjust: tuple[Annotated[int, Field(strict=True, ge=0, le=100)], ...] | None = None
+    text_style: ShapeTextStyle | None = None
+    pinned_to: UUID | None = None
+    layer: Layer | None = None
+    tail: Literal["none", "arrow", "dot"] | None = None
+    label_at: Literal["start", "middle", "end"] | None = None
+    label_fill: ThemeToken | None = None
     icon: IconName | None = None
     label: str | None = None
     start: Endpoint | None = None
@@ -150,6 +187,13 @@ class ElementPatch(Contract):
     curve: Literal["straight", "arc", "elbow"] | None = None
     target: DatumAnchor | None = None
     placement: Literal["auto", "n", "e", "s", "w"] | None = None
+    states: tuple[ButtonState, ...] | None = Field(default=None, min_length=1, max_length=4)
+    tooltip: str | None = None
+    selected_fill: ThemeToken | None = None
+    selected_text: ThemeToken | None = None
+    tooltip_page_id: UUID | None = None
+    parameter_id: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+    result: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 
     @model_validator(mode="after")
     def not_empty(self) -> Self:
@@ -243,6 +287,7 @@ class PageMobileSet(Contract):
 Change = Annotated[
     LayoutChange | WidgetAdd | WidgetReplace | WidgetRemove | PageAdd | PageRemove
     | PageRename | PageOrder | Rename | FiltersReplace | ActionsReplace | DatasetsReplace
+    | BookmarksReplace | CalculationsReplace | ParametersReplace
     | ElementsAdd | ElementsUpdate | ElementsRemove | ElementsArrange | ElementsReorder
     | ElementsGroup | ElementsUngroup | PageCanvasSet | PageTabOrderSet | PageMobileSet,
     Field(discriminator="op"),

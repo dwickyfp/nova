@@ -88,7 +88,12 @@ class AgentService:
         return agent
 
     async def build_loop_inputs(
-        self, agent: dict[str, Any]
+        self,
+        agent: dict[str, Any],
+        *,
+        disabled_skills: frozenset[str] = frozenset(),
+        blocked_connectors: frozenset[str] = frozenset(),
+        blocked_tools: frozenset[str] = frozenset(),
     ) -> tuple[ToolRegistry, str, int, int | None]:
         """Return ``(registry, system_prompt, time_budget_seconds, token_budget)``.
 
@@ -101,6 +106,10 @@ class AgentService:
         is clamped to a sane range: a context budget below the skill prompt cost
         would make every turn overflow, and one above the model window defeats
         the purpose.
+
+        ``disabled_skills``, ``blocked_connectors`` and ``blocked_tools`` are the
+        caller's Capabilities switches: those skills, connectors and connector
+        tools stay out of this turn. They only narrow what the agent offers.
         """
         from app.modules.agents.skill_author import SKILL_AUTHOR_ID
 
@@ -121,7 +130,9 @@ class AgentService:
             }
         registry = build_registry(agent)
         await add_custom_tools(registry, agent)
-        await add_mcp_tools(registry, agent)
+        await add_mcp_tools(
+            registry, agent, blocked_servers=blocked_connectors, blocked_tools=blocked_tools
+        )
 
         from app.modules.agents.tools.describe_agent import DescribeAgentTool
 
@@ -216,6 +227,21 @@ class AgentService:
             skill_bodies = [
                 registry.skill_definitions[name].prompt_body() for name in requested_skills
             ]
+        if disabled_skills:
+            requested_skills = [name for name in requested_skills if name not in disabled_skills]
+            discoverable_skills = [
+                name for name in discoverable_skills if name not in disabled_skills
+            ]
+            skill_bodies = [
+                registry.skill_definitions[name].prompt_body()
+                for name in requested_skills
+                if name in registry.skill_definitions
+            ]
+            registry.skill_definitions = {
+                name: definition
+                for name, definition in registry.skill_definitions.items()
+                if name not in disabled_skills
+            }
         registry.default_skills = tuple(requested_skills)
         registry.discoverable_skills = tuple(discoverable_skills)
         policy = agent.get("harness_policy")

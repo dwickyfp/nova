@@ -724,7 +724,9 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
     await clickBar(BAR_WIDGET, 0, 10) // filter the dashboard to East
     await expect.element(screen.getByRole('button', { name: 'Clear selection East' })).toBeVisible()
     await expect.poll(() => item(UNITS_WIDGET).querySelector('[data-updating]')).not.toBeNull()
-    await screen.getByRole('button', { name: 'Download Units by region' }).click()
+    // D9: Export data sits in the visual's ⋯ menu.
+    await screen.getByRole('button', { name: 'Units by region actions' }).click()
+    await page.getByRole('menuitem', { name: 'Download Units by region' }).click()
     await page.getByRole('menuitem', { name: 'Image (PNG)' }).click()
     // While the filtered result is still on its way, nothing is checked or saved.
     await wait(600)

@@ -1130,7 +1130,7 @@ class QueryService:
         columns = (
             "log_id", "query_id", "event_time", "user_name", "object_name", "action",
             "sql_text", "status", "duration_ms", "rows_affected", "error_message",
-            "file_id", "database_name", "schema_name", "session_id",
+            "file_id", "database_name", "schema_name", "session_id", "active_role",
         )
         async with scoped_transaction(read_only=True) as scope:
             reader = AuditReader(scope.connection)

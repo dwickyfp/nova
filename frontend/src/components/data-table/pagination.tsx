@@ -15,10 +15,11 @@ type DataTablePaginationProps<TData> = {
 }
 
 const pagerButton =
-  'inline-flex size-[22px] items-center justify-center rounded-md border border-input bg-surface text-foreground outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 max-sm:size-11'
+  'inline-flex size-[22px] items-center justify-center rounded-md border border-input bg-surface text-ink-secondary outline-none hover:bg-subtle hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 max-sm:size-11'
 
 /**
- * The LakeSpace table footer: a 36 px row under the table with the row range,
+ * The LakeSpace table footer (SPEC Patterns › Table › Footer): a 36 px row
+ * under the table with "Showing 1–3 of 41",
  * rows per page, "Page x of y" and 22 px previous and next buttons.
  */
 export function DataTablePagination<TData>({
@@ -40,7 +41,7 @@ export function DataTablePagination<TData>({
       )}
     >
       <span className='type-caption text-muted-foreground tabular-nums'>
-        {first}–{last} of {total}
+        Showing {first}–{last} of {total}
       </span>
       <span className='flex-1' />
       <span className='type-caption text-muted-foreground max-sm:hidden'>

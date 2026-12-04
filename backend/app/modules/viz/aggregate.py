@@ -10,6 +10,7 @@ import calendar
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from app.sql_frontend.binding.starrocks import _identifier
@@ -29,6 +30,9 @@ from .contracts.common import (
 from .contracts.datasets import DatasetField
 from .contracts.filters import And, Expression, Not, Or, Predicate, RelativeWindow
 from .contracts.queries import DatasetQueryRequest, QueryColumn
+
+if TYPE_CHECKING:
+    from .calculated import Calculations
 
 NUMERIC = {"integer", "decimal", "float"}
 TEMPORAL = {"date", "timestamp"}
@@ -324,6 +328,7 @@ def plan_aggregate(
     dataset_id: str,
     reserved_parameters: set[str],
     now: datetime | None = None,
+    calculations: Calculations | None = None,
 ) -> AggregatePlan:
     by_id = {item.field_id: item for item in fields}
     select: list[str] = []
@@ -349,6 +354,27 @@ def plan_aggregate(
     measures: dict[str, list[tuple[str, DatasetField]]] = {}
     for index, measure in enumerate(request.measures):
         source = None
+        if measure.field_id is not None and measure.field_id.startswith("calc:"):
+            # A dashboard calculated field, lowered from its checked formula.
+            if calculations is None:
+                raise SemanticError("A calculated field is read through its dashboard")
+            name = measure.field_id[len("calc:"):]
+            calc_sql, calc_type = calculations.measure(name, measure.aggregation)
+            key = f"m{index}"
+            select.append(f"{calc_sql} AS `{key}`")
+            columns.append(QueryColumn(
+                key=key, name=name, logical_type=calc_type, role="measure",
+                field_id=measure.field_id, aggregation=measure.aggregation,
+            ))
+            outputs.append(DatasetField(
+                field_id=key, name=key, source_column=key, logical_type=calc_type,
+                physical_type="DECIMAL(38,9)" if calc_type == "decimal" else (
+                    "BIGINT" if calc_type == "integer" else calc_type.upper()),
+                semantic_role="measure", nullable=True,
+            ))
+            continue
+        if measure.aggregation == "agg":
+            raise SemanticError("Only a calculated field aggregates by itself")
         if measure.field_id is not None:
             source = by_id.get(measure.field_id)
             if source is None:

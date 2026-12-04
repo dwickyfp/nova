@@ -146,6 +146,14 @@ def validate_chart_binding(chart: ChartDefinition, dataset: DatasetDefinition) -
                 raise ValueError("A dimension requires a scalar dataset field")
             if node.date_grain and source.logical_type not in {"date", "timestamp"}:
                 raise ValueError("Date bucketing requires a temporal field")
+        elif isinstance(node, Measure) and node.field_id.startswith("calc:"):
+            # A dashboard calculated field: the dashboard that shows the chart
+            # checks the formula and that the field exists (calculated.py).
+            if node.aggregation not in {"agg", "sum", "avg", "min", "max", "count",
+                                        "count_distinct"}:
+                raise ValueError("A calculated field takes its own or a basic aggregation")
+            if node.format.kind == "currency" and node.format.currency is None:
+                raise ValueError("Currency formatting requires an explicit currency")
         elif isinstance(node, Measure):
             source = resolve(node.field_id)
             if isinstance(source, Metric):
@@ -194,7 +202,8 @@ def validate_chart_binding(chart: ChartDefinition, dataset: DatasetDefinition) -
     for item in chart.sort:
         resolve(item.field_id)
     for identity in chart.tooltip.fields:
-        resolve(identity)
+        if not identity.startswith("calc:"):
+            resolve(identity)
     if chart.encoding.kind == "cartesian" and any(len(units) > 1 for units in measures.values()):
         raise ValueError("Measures with different units require separate axes")
 

@@ -82,6 +82,43 @@ class ProofGroup(Contract):
     plan: dict[str, Any]
 
 
+class SeriesPoint(Contract):
+    date: date
+    value: float
+    count: int = Field(ge=0)
+
+
+class StoryProof(Contract):
+    """Rows a reader must reproduce exactly before the story exists for them."""
+
+    group_key: str = Field(min_length=1, max_length=64)
+    #: ``total`` and ``group`` cover every row of the query; ``slice`` covers one value.
+    scope: Literal["total", "slice", "group"]
+    value: str | None = Field(default=None, max_length=256)
+    digest: str = Field(min_length=64, max_length=64)
+    rows: int = Field(ge=1, le=MAX_PROOF_ROWS)
+
+
+class Condition(Contract):
+    """One headline number of the view on the edition day ("business conditions").
+
+    It is the whole-view total of a News metric, kept with the proof of the
+    query it came from; a reader sees it only after reproducing that proof.
+    """
+
+    metric: str = Field(min_length=1, max_length=128)
+    metric_label: str = Field(min_length=1, max_length=160)
+    unit: str | None = Field(default=None, max_length=32)
+    value: float
+    #: The matched-weekday median over the baseline weeks.
+    before: float
+    change: float
+    relative_change: float | None = None
+    impact: Literal["favorable", "unfavorable", "neutral"] | None = None
+    series: list[SeriesPoint] = Field(min_length=1, max_length=64)
+    proof: StoryProof
+
+
 class Edition(Record):
     semantic: SemanticRef
     edition_date: date
@@ -99,28 +136,16 @@ class Edition(Record):
     polarity: dict[str, Literal["better", "worse", "neutral"]] = Field(default_factory=dict)
     #: Coverage notes for managers. Never contains story counts or slice values.
     warnings: list[str] = Field(default_factory=list, max_length=12)
-
-
-class StoryProof(Contract):
-    """Rows a reader must reproduce exactly before the story exists for them."""
-
-    group_key: str = Field(min_length=1, max_length=64)
-    #: ``total`` and ``group`` cover every row of the query; ``slice`` covers one value.
-    scope: Literal["total", "slice", "group"]
-    value: str | None = Field(default=None, max_length=256)
-    digest: str = Field(min_length=64, max_length=64)
-    rows: int = Field(ge=1, le=MAX_PROOF_ROWS)
+    #: The view's running edition count: the day's first pressing takes the next
+    #: number and later pressings of that day keep it. Absent on older editions.
+    number: int | None = Field(default=None, ge=1)
+    #: Whole-view totals of each News metric on the edition day.
+    conditions: list[Condition] = Field(default_factory=list, max_length=3)
 
 
 class StorySlice(Contract):
     dimension: str = Field(min_length=1, max_length=128)
     value: str = Field(min_length=1, max_length=256)
-
-
-class SeriesPoint(Contract):
-    date: date
-    value: float
-    count: int = Field(ge=0)
 
 
 class Driver(Contract):
@@ -129,6 +154,9 @@ class Driver(Contract):
     before: float
     after: float
     change: float
+    #: The value on the edition weekday over the baseline weeks and the edition
+    #: day, oldest first; proven by the story's ``group`` proof.
+    weeks: list[float] = Field(default_factory=list, max_length=9)
 
 
 class BusinessRule(Contract):
@@ -172,3 +200,21 @@ class Story(Record):
     narrative_source: Literal["template", "model"] = "template"
     narrative_model: str | None = Field(default=None, max_length=256)
     dedup_key: str = Field(min_length=64, max_length=64)
+
+
+class NewsPreferences(Contract):
+    """One reader's own arrangement of their paper ("Your desks").
+
+    Preferences only reorder or quiet stories the reader already proves; they
+    never widen what a reader can see, and a hidden desk still raises its
+    critical stories on the front page.
+    """
+
+    version: Literal[1] = 1
+    #: Semantic View ids in the reader's order; unknown or unlisted desks follow.
+    order: list[str] = Field(default_factory=list, max_length=64)
+    hidden: list[str] = Field(default_factory=list, max_length=64)
+    #: Which stories may lead or sit "In brief" on the front page.
+    front_page: Literal["critical", "material"] = "material"
+    #: Whether "More like this" and "Less like this" reorder the reader's paper.
+    learn: bool = True

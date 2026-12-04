@@ -49,12 +49,17 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
-  placement = 'center',
+  placement = 'anchored',
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
-  /** `top` anchors a tall dialog 56 px from the top, as the wizard frames do. */
-  placement?: 'center' | 'top'
+  /**
+   * `anchored` (the default) puts the dialog 120 px from the top from the sm
+   * breakpoint up, as the design's dialog() helper does, and keeps it inside
+   * the viewport. `top` anchors a tall wizard 56 px from the top. `center`
+   * centres it vertically.
+   */
+  placement?: 'anchored' | 'center' | 'top'
 }) {
   return (
     <DialogPortal data-slot='dialog-portal'>
@@ -66,6 +71,8 @@ function DialogContent({
         data-flush={/(^|\s)(p|px)-0(\s|$)/.test(className ?? '') || undefined}
         className={cn(
           'group/dialog fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-3.5 overflow-hidden rounded-3xl border border-border bg-surface px-5 pb-[18px] shadow-xl duration-200 sm:max-w-[480px] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
+          placement === 'anchored' &&
+            'sm:top-[120px] sm:max-h-[calc(100dvh-136px)] sm:translate-y-0 sm:overflow-y-auto sm:data-[state=closed]:zoom-out-100 sm:data-[state=open]:zoom-in-100',
           placement === 'top' &&
             'top-14 translate-y-0 data-[state=closed]:zoom-out-100 data-[state=open]:zoom-in-100',
           className

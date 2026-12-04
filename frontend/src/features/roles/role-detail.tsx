@@ -594,7 +594,7 @@ export function RoleDetailPage({ name }: { name: string }) {
                             key={`${privilege.PRIVILEGE_TYPE}-${privilege.OBJECT_TYPE}-${privilege.OBJECT_DATABASE}-${privilege.OBJECT_NAME}-${index}`}
                           >
                             <TableCell className='max-w-0 ps-2.5'>
-                              <span className='block truncate type-mono'>
+                              <span className='block truncate type-mono text-ink-secondary'>
                                 {privilegeObject(privilege)}
                               </span>
                             </TableCell>

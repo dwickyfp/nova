@@ -1180,7 +1180,7 @@ export function Users() {
                               <MoreHorizontal />
                             </Button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-[212px]">
+                          <DropdownMenuContent align="end" className="w-[214px]">
                             <DropdownMenuItem
                               onSelect={() =>
                                 navigate({

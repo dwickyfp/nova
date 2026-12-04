@@ -15,7 +15,17 @@ import {
   weekWindow,
 } from "./home-data";
 import { HomeMetrics } from "./home-metrics";
+import { activitySentence } from "./home-api";
 import { QueryRunsTable } from "./recent-work";
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children, to, search: _search, ...props }: React.ComponentProps<"a"> & { to: string; search?: unknown }) => (
+    <a href={to} {...props}>
+      {children}
+    </a>
+  ),
+  useNavigate: () => vi.fn(),
+}));
 
 const NOW = new Date(2026, 11, 1, 10, 30, 0);
 
@@ -84,31 +94,42 @@ function client() {
 describe("HomeMetrics", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("shows the user's own figures with a trend against yesterday", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = new URL(String(input), window.location.origin);
-      const from = new Date(url.searchParams.get("date_from") ?? "").getTime();
-      const isToday = from === todayWindow(NOW).from.getTime();
-      const isWeek = from === weekWindow(NOW).from.getTime();
-      const body = isToday
-        ? { total: 120, avg_duration_ms: 150, error_count: 1, success_count: 119, error_rate: 0.01 }
-        : isWeek
-          ? { total: 700, avg_duration_ms: 150, error_count: 3, success_count: 697, error_rate: 0 }
-          : { total: 100, avg_duration_ms: 200, error_count: 3, success_count: 97, error_rate: 0.03 };
-      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
-    });
+  const summary = {
+    period: "today",
+    compare: "previous",
+    window_start: "2026-12-01T00:00:00Z",
+    window_end: "2026-12-01T10:30:00Z",
+    queries: { value: 120, previous: 100 },
+    rows: { value: 4200, previous: null },
+    failed_tasks: { value: 1, previous: 3 },
+    ai_tokens: { value: 1840000, previous: 1640000 },
+  };
+
+  it("shows the four figures from the home summary with their trends", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(JSON.stringify(summary), { status: 200, headers: { "Content-Type": "application/json" } }),
+    );
     const onViewQueries = vi.fn();
+    const onHide = vi.fn();
     await render(
       <QueryClientProvider client={client()}>
-        <HomeMetrics now={NOW} onViewQueries={onViewQueries} />
+        <HomeMetrics
+          period="today"
+          compare="previous"
+          hidden={[]}
+          onCompare={() => {}}
+          onHide={onHide}
+          onViewQueries={onViewQueries}
+        />
       </QueryClientProvider>,
     );
     await expect.element(page.getByText("120", { exact: true })).toBeVisible();
     await expect.element(page.getByText("+20%")).toBeVisible();
+    await expect.element(page.getByText("Rows returned")).toBeVisible();
+    // A failed-task drop is good news, shown as a count.
     await expect.element(page.getByText("−2", { exact: true })).toBeVisible();
-    await expect.element(page.getByText("150 ms")).toBeVisible();
-    await expect.element(page.getByText("−25%")).toBeVisible();
-    await expect.element(page.getByText("700", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("AI tokens")).toBeVisible();
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/home/summary?period=today&compare=previous");
 
     // A metric card is 108 px high (SPEC "Metric card").
     const card = document.querySelector<HTMLElement>("[data-slot=home-metric]")!;
@@ -117,18 +138,41 @@ describe("HomeMetrics", () => {
     await userEvent.click(page.getByRole("button", { name: "Figure options" }).first());
     await userEvent.click(page.getByRole("menuitem", { name: "View queries" }));
     expect(onViewQueries).toHaveBeenCalled();
+    await userEvent.click(page.getByRole("button", { name: "Figure options" }).first());
+    await userEvent.click(page.getByRole("menuitem", { name: "Hide from Home" }));
+    expect(onHide).toHaveBeenCalledWith("queries");
   });
 
-  it("says so when the history cannot be read", async () => {
+  it("leaves out hidden figures and says so when the summary cannot be read", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(JSON.stringify({ detail: "nope" }), { status: 500, headers: { "Content-Type": "application/json" } }),
     );
     await render(
       <QueryClientProvider client={client()}>
-        <HomeMetrics now={NOW} onViewQueries={() => {}} />
+        <HomeMetrics
+          period="7d"
+          compare="previous"
+          hidden={["ai_tokens"]}
+          onCompare={() => {}}
+          onHide={() => {}}
+          onViewQueries={() => {}}
+        />
       </QueryClientProvider>,
     );
-    await expect.element(page.getByText("Could not load your query history").first()).toBeVisible();
+    await expect.element(page.getByText("Could not load this figure").first()).toBeVisible();
+    await expect.element(page.getByText("Queries, 7 days")).toBeVisible();
+    expect(document.querySelectorAll("[data-slot=home-metric]").length).toBe(3);
+  });
+});
+
+describe("activitySentence", () => {
+  it("names who acted, and a task run by its task", () => {
+    expect(
+      activitySentence({ id: "1", user_name: "sara", text: "granted FINANCE to maya", kind: "security_admin", event_time: "" }),
+    ).toBe("Sara granted FINANCE to maya");
+    expect(
+      activitySentence({ id: "2", user_name: "svc", text: "daily_revenue_rollup finished", kind: "task_graph_run", event_time: "" }),
+    ).toBe("daily_revenue_rollup finished");
   });
 });
 
@@ -141,11 +185,12 @@ describe("QueryRunsTable", () => {
         hasError={false}
         onSelect={onSelect}
         runs={[
-          { log_id: "1", query_id: "1", event_time: new Date().toISOString(), sql_text: "SELECT 1", status: "ERROR", duration_ms: 53, rows_affected: null, database_name: "sales_db", schema_name: null, file_id: null },
+          { log_id: "1", query_id: "1", event_time: new Date().toISOString(), sql_text: "SELECT 1", status: "ERROR", duration_ms: 53, rows_affected: null, database_name: "sales_db", schema_name: null, file_id: null, active_role: "ANALYST" },
         ]}
       />,
     );
     await expect.element(page.getByText("Failed")).toBeVisible();
+    await expect.element(page.getByText("ANALYST")).toBeVisible();
     await userEvent.click(page.getByText("SELECT 1"));
     expect(onSelect).toHaveBeenCalled();
   });

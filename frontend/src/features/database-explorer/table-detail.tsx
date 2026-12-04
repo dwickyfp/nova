@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { Columns3, Copy, FileCode, HardDrive, Rows3, Search, Terminal, Table } from 'lucide-react'
+import { Clock3, Columns3, Copy, FileCode, HardDrive, MessageSquare, Rows3, Search, Terminal, Table } from 'lucide-react'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -18,9 +18,12 @@ import { compactCount, formatBytes, formatModel, getNodeTypeLabel, qualifiedName
 import { DetailCard, ObjectBody, ObjectHeader, PropertyList, type Fact } from './object-header'
 import { PreviewDataTab } from './preview-data-tab'
 import { SqlCodeBlock } from './sql-code-block'
+import { AccessTab, InsightsTab, LineageTab } from './table-insights'
+import { useAssistant } from '@/features/assistant/assistant-provider'
+import { formatRelativeTime } from '@/features/dashboard/home-data'
 import type { ColumnInfo, ExplorerNode, TableDetailResponse } from './types'
 
-export type TableTab = 'columns' | 'preview' | 'details' | 'ddl'
+export type TableTab = 'insights' | 'columns' | 'preview' | 'lineage' | 'access' | 'ddl' | 'details'
 
 /** The engine's key marker for a column, as a Tag label. */
 function keyLabel(column: ColumnInfo, partitionKey: string | null): string | null {
@@ -41,15 +44,17 @@ function Tag({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * A table (or a source catalog's relation): frames 04a Columns, 04b Data
- * preview, 04e DDL. Business metadata, properties and lineage sit on Details.
+ * A table (or a source catalog's relation): frames 04 Insights, 04a Columns,
+ * 04b Data preview, 04c Lineage, 04d Access, 04e DDL. Business metadata and
+ * properties sit on Details. Insights and Access read Nova's own catalog, so a
+ * source catalog's relation opens on Columns.
  */
 export function TableDetail({
   node,
   tableDetail,
   isSourceRelation,
   sourceLabel,
-  tab,
+  tab: requestedTab,
   onTabChange,
   onQuery,
 }: {
@@ -62,6 +67,9 @@ export function TableDetail({
   onQuery?: (sql: string) => void
 }) {
   const [columnFilter, setColumnFilter] = useState('')
+  const { askNeva } = useAssistant()
+  const tab: TableTab =
+    isSourceRelation && (requestedTab === 'insights' || requestedTab === 'access') ? 'columns' : requestedTab
   const catalog = node.catalog ?? 'default_catalog'
   const qualified = qualifiedNameOf(node) ?? tableDetail.name
   const kind = isSourceRelation ? tableDetail.kind || getNodeTypeLabel(node.type) : 'Table'
@@ -76,6 +84,7 @@ export function TableDetail({
     ...(tableDetail.row_count != null ? [{ icon: Rows3, label: `${compactCount(tableDetail.row_count)} rows` }] : []),
     ...(!isSourceRelation && tableDetail.data_size ? [{ icon: HardDrive, label: formatBytes(tableDetail.data_size) }] : []),
     { icon: Columns3, label: `${tableDetail.columns.length} columns` },
+    ...(tableDetail.update_time ? [{ icon: Clock3, label: `Updated ${formatRelativeTime(tableDetail.update_time)}` }] : []),
   ]
 
   const needle = columnFilter.trim().toLowerCase()
@@ -115,25 +124,48 @@ export function TableDetail({
           ) : null
         }
         actions={
-          onQuery ? (
-            <Button size='sm' onClick={() => onQuery(`SELECT *\nFROM ${qualified}\nLIMIT 100;`)}>
-              <Terminal />
-              Query
+          <>
+            <Button variant='outline' size='sm' onClick={() => void askNeva(`Explain what ${qualified} holds and how to query it.`)}>
+              <MessageSquare />
+              Ask Astro
             </Button>
-          ) : null
+            {onQuery ? (
+              <Button size='sm' onClick={() => onQuery(`SELECT *\nFROM ${qualified}\nLIMIT 100;`)}>
+                <Terminal />
+                Query
+              </Button>
+            ) : null}
+          </>
         }
       />
 
       <Tabs value={tab} onValueChange={(value) => onTabChange(value as TableTab)} className='gap-0'>
         <TabsList aria-label='Table views' className='w-full px-5'>
+          {isSourceRelation ? null : <TabsTrigger value='insights'>Insights</TabsTrigger>}
           <TabsTrigger value='columns'>
             Columns
             <span className='type-caption text-muted-foreground tabular-nums'>{tableDetail.columns.length}</span>
           </TabsTrigger>
           <TabsTrigger value='preview'>Data preview</TabsTrigger>
-          <TabsTrigger value='details'>Details</TabsTrigger>
+          <TabsTrigger value='lineage'>Lineage</TabsTrigger>
+          {isSourceRelation ? null : <TabsTrigger value='access'>Access</TabsTrigger>}
           {ddl ? <TabsTrigger value='ddl'>DDL</TabsTrigger> : null}
+          <TabsTrigger value='details'>Details</TabsTrigger>
         </TabsList>
+
+        {isSourceRelation ? null : (
+          <TabsContent value='insights'>
+            <InsightsTab catalog={catalog} detail={tableDetail} onTab={onTabChange} />
+          </TabsContent>
+        )}
+        <TabsContent value='lineage'>
+          <LineageTab catalog={catalog} detail={tableDetail} />
+        </TabsContent>
+        {isSourceRelation ? null : (
+          <TabsContent value='access'>
+            <AccessTab detail={tableDetail} />
+          </TabsContent>
+        )}
 
         <TabsContent value='columns'>
           <ObjectBody>

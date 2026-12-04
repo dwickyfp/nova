@@ -404,9 +404,28 @@ export function CodeCard({
               void run(true, password);
             }}
           >
-            <pre className="max-h-48 overflow-auto rounded-xl border border-border bg-subtle px-3 py-2 font-mono text-[11px] leading-[18px] whitespace-pre-wrap text-foreground">
-              {code}
-            </pre>
+            {/* A5b: the statement as a numbered, highlighted code card. */}
+            <div className="flex max-h-48 overflow-auto rounded-xl border border-border bg-subtle py-2">
+              <div
+                aria-hidden="true"
+                className="sticky start-0 w-[37px] shrink-0 bg-subtle text-end font-mono text-[11px] leading-[18px] text-muted-foreground tabular-nums select-none"
+              >
+                {lines.map((_, index) => (
+                  <div key={index}>{index + 1}</div>
+                ))}
+              </div>
+              <pre className="min-w-0 flex-1 ps-4 pe-3 font-mono text-[11px] leading-[18px] whitespace-pre-wrap text-foreground">
+                {highlighted ? (
+                  <code
+                    className="hljs font-mono"
+                    // Highlighted markup comes from the fixed language grammars.
+                    dangerouslySetInnerHTML={{ __html: highlighted }}
+                  />
+                ) : (
+                  <code className="font-mono">{code}</code>
+                )}
+              </pre>
+            </div>
             {runAs.length ? (
               <p className="flex items-center gap-1.5 type-caption text-ink-secondary">
                 <UserCog aria-hidden="true" className="size-[13px] text-muted-foreground" />

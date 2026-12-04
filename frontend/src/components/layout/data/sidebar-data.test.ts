@@ -66,4 +66,9 @@ describe('sidebar navigation', () => {
     expect(activeNavLink('/workspaces?tab=1')?.link.title).toBe('Workspaces')
     expect(activeNavLink('/unknown')).toBeNull()
   })
+
+  it('marks no item current on Profile, which sits under /settings', () => {
+    expect(activeNavLink('/settings/profile')).toBeNull()
+    expect(activeNavLink('/settings')?.link.title).toBe('Admin Settings')
+  })
 })

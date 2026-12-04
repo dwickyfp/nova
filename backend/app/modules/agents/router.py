@@ -2096,9 +2096,24 @@ async def send_agent_message(
         )
     user_name = user["username"]
     thread_row = await _require_agent_thread(thread_id, agent_id, user_name)
-    learning_enabled = agent_id != SKILL_AUTHOR_ID and await assistant_repository.learning_enabled(
-        thread_id, user_name=user_name)
-    registry, system_prompt, budget, token_budget = await agent_service.build_loop_inputs(agent)
+    from app.modules.agents.studio_service import studio_service
+
+    # Capabilities switches: memory, skills and connector tools the caller
+    # turned off stay out of their own chats.
+    personal = await studio_service.get_preferences(user)
+    learning_enabled = (
+        personal.memory_enabled
+        and agent_id != SKILL_AUTHOR_ID
+        and await assistant_repository.learning_enabled(thread_id, user_name=user_name)
+    )
+    registry, system_prompt, budget, token_budget = await agent_service.build_loop_inputs(
+        agent,
+        disabled_skills=frozenset(personal.disabled_skills),
+        blocked_connectors=frozenset(personal.disabled_connectors),
+        blocked_tools=frozenset(
+            tool for tool, permission in personal.connector_tools.items() if permission == "never"
+        ),
+    )
 
     runtime = thread_store.register(
         thread_id=thread_id,
@@ -2153,11 +2168,21 @@ async def send_agent_message(
                     dashboard_tools = native_dataviz.TOOL_NAMES
         system_prompt += await _business_terms_note(body.content, user, bound_view_ids(agent))
         try:
-            memories = await memory_repository.list(
-                user_name=user_name,
-                agent_id=agent_id,
-                role_name=security.active_role,
-            )
+            from app.modules.agents.memory import ALL_CHATS_AGENT
+
+            memories = []
+            if personal.memory_enabled:
+                memories = await memory_repository.list(
+                    user_name=user_name,
+                    agent_id=agent_id,
+                    role_name=security.active_role,
+                )
+                # "All chats" memories apply in every agent's chats.
+                memories += await memory_repository.list(
+                    user_name=user_name,
+                    agent_id=ALL_CHATS_AGENT,
+                    role_name=security.active_role,
+                )
             selected = await select_relevant_memories(memories, body.content)
             from app.modules.agents.memory import governed_memories, shared_memories
 

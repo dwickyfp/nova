@@ -1,17 +1,17 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
+  Activity,
   ArrowDownRight,
   ArrowUpRight,
-  CalendarRange,
+  Cpu,
+  Database,
   Ellipsis,
+  EyeOff,
   Minus,
   Terminal,
-  Timer,
-  TriangleAlert,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
-import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,22 +24,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  formatCount,
-  formatDuration,
-  formatPercent,
-  formatSignedCount,
-  percentChange,
-  todayWindow,
-  weekWindow,
-  windowParams,
-  type QueryStats,
-  type Window,
-} from "./home-data";
+import { formatCount, formatPercent, formatSignedCount, percentChange } from "./home-data";
+import { useHomeSummary, type Compare, type Figure, type MetricId, type Period } from "./home-api";
 
 type Tone = "lake" | "green" | "amber" | "teal";
-type Compare = "yesterday" | "last-week";
-/** good: a rise is good news; bad: a rise is bad news (failures, run time). */
+/** good: a rise is good news; bad: a rise is bad news (failures). */
 type Polarity = "good" | "bad";
 
 const tileClass: Record<Tone, string> = {
@@ -49,112 +38,139 @@ const tileClass: Record<Tone, string> = {
   teal: "bg-tile-teal-bg text-tile-teal",
 };
 
-function statsKey(window: Window) {
-  return ["dashboard", "query-stats", window.from.getTime(), window.to.getTime()];
-}
+const periodLabel: Record<Period, string> = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
 
-function useStats(window: Window, enabled = true) {
-  return useQuery<QueryStats>({
-    queryKey: statsKey(window),
-    queryFn: () => api.get<QueryStats>(`/query/history/stats?${windowParams(window)}`),
-    enabled,
-    staleTime: 60_000,
-  });
+type MetricDef = {
+  id: MetricId;
+  title: (period: Period) => string;
+  icon: LucideIcon;
+  tone: Tone;
+  polarity: Polarity;
+  /** Failures change by a count; the other figures by a percentage. */
+  delta: "count" | "percent";
+  open: { label: string; to: string };
+  viewQueries?: boolean;
+};
+
+const METRICS: MetricDef[] = [
+  {
+    id: "queries",
+    title: (period) => (period === "today" ? "Queries today" : `Queries, ${period === "7d" ? "7" : "30"} days`),
+    icon: Terminal,
+    tone: "lake",
+    polarity: "good",
+    delta: "percent",
+    open: { label: "Open in Monitoring", to: "/monitoring/queries" },
+    viewQueries: true,
+  },
+  {
+    id: "rows",
+    title: () => "Rows returned",
+    icon: Database,
+    tone: "green",
+    polarity: "good",
+    delta: "percent",
+    open: { label: "Open in Monitoring", to: "/monitoring/queries" },
+    viewQueries: true,
+  },
+  {
+    id: "failed_tasks",
+    title: () => "Failed tasks",
+    icon: Workflow,
+    tone: "amber",
+    polarity: "bad",
+    delta: "count",
+    open: { label: "Open in Tasks", to: "/tasks" },
+  },
+  {
+    id: "ai_tokens",
+    title: () => "AI tokens",
+    icon: Cpu,
+    tone: "teal",
+    polarity: "good",
+    delta: "percent",
+    open: { label: "Open in AI Monitoring", to: "/monitoring/ai" },
+  },
+];
+
+function footerFor(def: MetricDef, period: Period, compare: Compare): string {
+  if (def.id === "queries") {
+    if (period !== "today") return `vs the ${period === "7d" ? "7" : "30"} days before`;
+    return compare === "last_week" ? "vs same day last week" : "vs yesterday";
+  }
+  if (def.id === "failed_tasks" && period === "today") return "Since 00:00";
+  return periodLabel[period];
 }
 
 /**
- * Four headline figures from the signed-in user's own query history
- * (`/query/history/stats`), each against an earlier window.
+ * Four headline figures from `/home/summary`: the caller's own queries, rows,
+ * failed task runs on graphs they can see, and AI tokens, each against an
+ * earlier window.
  */
-export function HomeMetrics({ now, onViewQueries }: { now: Date; onViewQueries: () => void }) {
-  const [compare, setCompare] = useState<Compare>("yesterday");
-  const today = useStats(todayWindow(now));
-  const yesterday = useStats(todayWindow(now, 1), compare === "yesterday");
-  const lastWeekDay = useStats(todayWindow(now, 7), compare === "last-week");
-  const week = useStats(weekWindow(now));
-  const previousWeek = useStats(weekWindow(now, true));
-
-  const baseline = compare === "yesterday" ? yesterday : lastWeekDay;
-  const compareLabel = compare === "yesterday" ? "vs yesterday" : "vs same day last week";
-  const t = today.data;
-  const b = baseline.data;
-
-  const menu = (
-    <MetricMenu
-      compare={compare}
-      onCompare={setCompare}
-      onViewQueries={onViewQueries}
-    />
-  );
+export function HomeMetrics({
+  period,
+  compare,
+  hidden,
+  onCompare,
+  onHide,
+  onViewQueries,
+}: {
+  period: Period;
+  compare: Compare;
+  hidden: MetricId[];
+  onCompare: (value: Compare) => void;
+  onHide: (id: MetricId) => void;
+  onViewQueries: () => void;
+}) {
+  const summary = useHomeSummary(period, period === "today" ? compare : "previous");
+  const shown = METRICS.filter((def) => !hidden.includes(def.id));
+  if (shown.length === 0) return null;
 
   return (
-    <section aria-label="Your query figures" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      <MetricCard
-        title="Queries today"
-        icon={Terminal}
-        tone="lake"
-        loading={today.isLoading}
-        failed={today.isError}
-        value={t ? formatCount(t.total) : undefined}
-        trend={t && b ? percentTrend(t.total, b.total, "good") : undefined}
-        footer={compareLabel}
-        menu={menu}
-      />
-      <MetricCard
-        title="Failed queries"
-        icon={TriangleAlert}
-        tone="amber"
-        loading={today.isLoading}
-        failed={today.isError}
-        value={t ? formatCount(t.error_count) : undefined}
-        trend={t && b ? countTrend(t.error_count - b.error_count, "bad") : undefined}
-        footer="Since 00:00"
-        menu={menu}
-      />
-      <MetricCard
-        title="Average run time"
-        icon={Timer}
-        tone="green"
-        loading={today.isLoading}
-        failed={today.isError}
-        value={t ? formatDuration(t.total ? t.avg_duration_ms : null) : undefined}
-        trend={
-          t?.avg_duration_ms && b?.avg_duration_ms && t.total && b.total
-            ? percentTrend(t.avg_duration_ms, b.avg_duration_ms, "bad")
-            : undefined
-        }
-        footer="Today"
-        menu={menu}
-      />
-      <MetricCard
-        title="Queries this week"
-        icon={CalendarRange}
-        tone="teal"
-        loading={week.isLoading}
-        failed={week.isError}
-        value={week.data ? formatCount(week.data.total) : undefined}
-        trend={
-          week.data && previousWeek.data
-            ? percentTrend(week.data.total, previousWeek.data.total, "good")
-            : undefined
-        }
-        footer="Last 7 days"
-        menu={<MetricMenu onViewQueries={onViewQueries} />}
-      />
+    <section
+      aria-label="Your figures"
+      className={cn("grid grid-cols-2 gap-2 sm:gap-3", shown.length >= 4 ? "xl:grid-cols-4" : "xl:grid-cols-3")}
+    >
+      {shown.map((def) => {
+        const figure = summary.data?.[def.id];
+        return (
+          <MetricCard
+            key={def.id}
+            title={def.title(period)}
+            icon={def.icon}
+            tone={def.tone}
+            loading={summary.isLoading}
+            failed={summary.isError}
+            value={figure?.value === null || figure === undefined ? undefined : formatCount(figure.value)}
+            trend={figure ? trendOf(figure, def) : undefined}
+            footer={footerFor(def, period, compare)}
+            menu={
+              <MetricMenu
+                def={def}
+                compare={period === "today" ? compare : undefined}
+                onCompare={onCompare}
+                onHide={() => onHide(def.id)}
+                onViewQueries={onViewQueries}
+              />
+            }
+          />
+        );
+      })}
     </section>
   );
 }
 
 type Trend = { label: string; direction: "up" | "down" | "flat"; tone: "success" | "danger" | "neutral" };
 
-function percentTrend(current: number, previous: number, polarity: Polarity): Trend | undefined {
-  const change = percentChange(current, previous);
+function trendOf(figure: Figure, def: MetricDef): Trend | undefined {
+  if (figure.value === null || figure.previous === null) return undefined;
+  if (def.delta === "count") {
+    const delta = figure.value - figure.previous;
+    return trendFrom(delta, formatSignedCount(delta), def.polarity);
+  }
+  const change = percentChange(figure.value, figure.previous);
   if (change === null) return undefined;
-  return trendFrom(change, formatPercent(change), polarity);
-}
-
-function countTrend(delta: number, polarity: Polarity): Trend {
-  return trendFrom(delta, formatSignedCount(delta), polarity);
+  return trendFrom(change, formatPercent(change), def.polarity);
 }
 
 function trendFrom(change: number, label: string, polarity: Polarity): Trend {
@@ -214,8 +230,13 @@ function MetricCard({
         {loading ? (
           <span aria-label="Loading" className="h-5 w-20 animate-pulse rounded-xs bg-muted" />
         ) : (
-          <p className={cn("min-w-0 flex-1 truncate type-figure-large", failed || !value ? "text-muted-foreground" : "text-foreground")}>
-            {failed ? "—" : value ?? "—"}
+          <p
+            className={cn(
+              "min-w-0 flex-1 truncate type-figure-large",
+              failed || !value ? "text-muted-foreground" : "text-foreground",
+            )}
+          >
+            {failed ? "—" : (value ?? "—")}
           </p>
         )}
         {trend && TrendIcon && !loading && !failed ? (
@@ -231,20 +252,23 @@ function MetricCard({
         ) : null}
       </div>
       <div className="h-px bg-divider" />
-      <p className="truncate type-caption text-muted-foreground">
-        {failed ? "Could not load your query history" : footer}
-      </p>
+      <p className="truncate type-caption text-muted-foreground">{failed ? "Could not load this figure" : footer}</p>
     </article>
   );
 }
 
+/** Frame 01d: view, open, compare and hide. */
 function MetricMenu({
+  def,
   compare,
   onCompare,
+  onHide,
   onViewQueries,
 }: {
+  def: MetricDef;
   compare?: Compare;
-  onCompare?: (value: Compare) => void;
+  onCompare: (value: Compare) => void;
+  onHide: () => void;
   onViewQueries: () => void;
 }) {
   return (
@@ -254,21 +278,34 @@ function MetricMenu({
           <Ellipsis />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52">
-        <DropdownMenuItem onSelect={onViewQueries}>
-          <Terminal />
-          View queries
+      <DropdownMenuContent align="end" className="w-[210px]">
+        {def.viewQueries ? (
+          <DropdownMenuItem onSelect={onViewQueries}>
+            <Terminal />
+            View queries
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuItem asChild>
+          <Link to={def.open.to}>
+            <Activity />
+            {def.open.label}
+          </Link>
         </DropdownMenuItem>
-        {compare && onCompare ? (
+        {compare ? (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuLabel>Compare with</DropdownMenuLabel>
             <DropdownMenuRadioGroup value={compare} onValueChange={(value) => onCompare(value as Compare)}>
-              <DropdownMenuRadioItem value="yesterday">Yesterday</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="last-week">Same day last week</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="previous">Yesterday</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="last_week">Same day last week</DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
           </>
         ) : null}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onHide}>
+          <EyeOff />
+          Hide from Home
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

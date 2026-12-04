@@ -19,6 +19,7 @@ from .schemas import (
     CatalogsResponse,
     ColumnInfo,
     DatabaseObjectsResponse,
+    DatabaseUsageResponse,
     EntitySummary,
     FeatureViewSummary,
     FunctionDetailResponse,
@@ -28,11 +29,16 @@ from .schemas import (
     PartitionInfo,
     PipeDetailResponse,
     PipeSummary,
+    RoutineLoadDetailResponse,
+    RoutineLoadSummary,
     SemanticViewSummary,
     StageSummary,
+    StreamSummary,
+    TableAccessResponse,
     TableDetailResponse,
     TableProperties,
     TableSummary,
+    TableUsageResponse,
     TaskSummary,
     ViewDetailResponse,
     ViewSummary,
@@ -122,6 +128,8 @@ class ExplorerService:
             # schema before its registrations' connection or prefix is read.
             stages_raw = await stage_service.list_stages(actor_for(user), database=database)
             tasks_raw = await explorer_repo.list_tasks(database)
+            streams_raw = await _visible_streams(user, database)
+            routine_raw = await _visible_routine_loads(user, database, base_tables)
         else:
             # A source catalog only provides data: its relations, sorted into
             # the kinds its source reported at the last sync.
@@ -139,6 +147,7 @@ class ExplorerService:
             views_raw = by_kind["view"]
             mvs_raw = by_kind["materialized_view"]
             funcs_raw, pipes_raw, stages_raw, tasks_raw = [], [], [], []
+            streams_raw, routine_raw = [], []
         entities, semantic_views, feature_views = [], [], []
         if internal:
             entities = [
@@ -166,6 +175,7 @@ class ExplorerService:
                     row_count=t.get("row_count"),
                     data_size=t.get("data_size"),
                     create_time=t.get("create_time"),
+                    update_time=t.get("update_time"),
                 )
                 for t in tables_raw
             ],
@@ -227,6 +237,8 @@ class ExplorerService:
                 )
                 for t in tasks_raw
             ],
+            streams=[StreamSummary(**row) for row in streams_raw],
+            routine_loads=[RoutineLoadSummary(**row) for row in routine_raw],
             entities=[
                 EntitySummary(
                     id=entity.id, name=entity.name, schema_name=entity.schema_name,
@@ -253,6 +265,8 @@ class ExplorerService:
                 "pipes": len(pipes_raw),
                 "stages": len(stages_raw),
                 "tasks": len(tasks_raw),
+                "streams": len(streams_raw),
+                "routine_loads": len(routine_raw),
                 "entities": len(entities),
                 "semantic_views": len(semantic_views),
                 "feature_views": len(feature_views),
@@ -330,6 +344,7 @@ class ExplorerService:
             ],
             row_count=raw.get("row_count"),
             data_size=raw.get("data_size"),
+            update_time=raw.get("update_time"),
         )
 
     async def get_view_detail(
@@ -374,12 +389,139 @@ class ExplorerService:
             return None
         return PipeDetailResponse(**raw)
 
+    async def relation_visible(
+        self, user: dict, database: str, name: str, catalog: str | None = None
+    ) -> bool:
+        """Whether the caller's engine session lists this table or view."""
+        return name in await self._visible_relations(user, database, catalog or INTERNAL_CATALOG)
+
+    async def table_usage(
+        self, database: str, table: str, *, user: dict, catalog: str | None = None, days: int = 30
+    ) -> TableUsageResponse | None:
+        scoped = catalog or INTERNAL_CATALOG
+        if not await self.relation_visible(user, database, table, scoped):
+            return None
+        from .usage import table_usage
+
+        return await table_usage(user, scoped, database, table, days)
+
+    async def table_access(
+        self, database: str, table: str, *, user: dict, catalog: str | None = None
+    ) -> TableAccessResponse | None:
+        scoped = catalog or INTERNAL_CATALOG
+        if not await self.relation_visible(user, database, table, scoped):
+            return None
+        from .access import table_access
+
+        return await table_access(user, scoped, database, table)
+
+    async def database_usage(
+        self, database: str, *, user: dict, catalog: str | None = None, days: int = 30
+    ) -> DatabaseUsageResponse | None:
+        scoped = catalog or INTERNAL_CATALOG
+        if database not in await visibility.visible_databases(user, scoped, caller_metadata):
+            return None
+        relations = await self._visible_relations(user, database, scoped)
+        tables = sorted(name for name, kind in relations.items() if kind == "BASE TABLE")
+        from app.modules.catalog.metadata import metadata_repo
+        from app.modules.catalog.securables import relation_id
+
+        from .access import policy_badges
+        from .usage import database_usage
+
+        ids = {relation_id(scoped, database, name): name for name in tables}
+        owners: dict[str, str | None] = {}
+        try:
+            for key, annotation in (await metadata_repo.annotations_for(list(ids))).items():
+                if key in ids:
+                    owners[ids[key]] = annotation.get("owner_name")
+        except Exception:  # noqa: BLE001 - owners are descriptive; the list still shows
+            log.debug("Catalog annotations unavailable", exc_info=True)
+        policies = await policy_badges(user, scoped, database, tables)
+        return await database_usage(user, scoped, database, tables, days, owners, policies)
+
+    async def get_routine_load_detail(
+        self, database: str, name: str, *, user: dict
+    ) -> RoutineLoadDetailResponse | None:
+        """A Nova routine load into a table the caller can list, with the engine's view."""
+        from app.modules.routine_load.repository import routine_load_transaction
+
+        async with routine_load_transaction(actor_for(user), read_only=True) as repo:
+            job = await repo.live_job(database, name) or await repo.latest_job(database, name)
+        if job is None:
+            return None
+        relations = await self._visible_relations(user, database)
+        if relations.get(job["table_name"]) != "BASE TABLE":
+            return None
+        engine = await explorer_repo.routine_load_status(database, name)
+        return RoutineLoadDetailResponse(
+            name=name,
+            database=database,
+            table_name=job["table_name"],
+            connection_name=job["connection_name"],
+            topic=job["topic"],
+            data_format=job["data_format"],
+            owner_role=job["owner_role"],
+            state=job["state"],
+            pause_reason=job.get("pause_reason"),
+            created_at=job.get("created_at"),
+            **engine,
+        )
+
     async def get_stage_id(self, database: str, stage_name: str, user: dict) -> str | None:
         """The id of the one stage with this name in ``database``, if exactly one."""
         from app.modules.stages.service import discover_stages
 
         rows = await discover_stages(actor_for(user), database=database, name=stage_name)
         return str(rows[0]["id"]) if len(rows) == 1 else None
+
+
+async def _visible_streams(user: dict, database: str) -> list[dict]:
+    """Streams in ``database`` whose source the caller may read (the Streams rule)."""
+    from app.modules.streams.schemas import StreamError
+    from app.modules.streams.service import stream_caller, stream_service
+
+    caller = stream_caller(
+        str(user.get("username") or ""), user.get("active_role"),
+        int(user.get("security_context_version") or 1),
+    )
+    try:
+        rows = await stream_service.list_streams(database, caller)
+    except StreamError:
+        return []
+    except Exception:  # noqa: BLE001 - the tree still lists every other kind
+        log.warning("Explorer: streams unavailable for %s", database, exc_info=True)
+        return []
+    return [
+        {
+            "name": row["name"], "source": row["source"], "mode": row.get("mode") or "STANDARD",
+            "owner_role": row.get("owner_role"), "status": row.get("status") or "READY",
+            "created_at": row.get("created_at"),
+        }
+        for row in rows
+    ]
+
+
+async def _visible_routine_loads(user: dict, database: str, tables: set[str]) -> list[dict]:
+    """Live Nova routine loads into a table of ``database`` the caller can list."""
+    from app.modules.routine_load.repository import routine_load_transaction
+
+    try:
+        async with routine_load_transaction(actor_for(user), read_only=True) as repo:
+            jobs = await repo.live_jobs()
+    except Exception:  # noqa: BLE001
+        log.warning("Explorer: routine loads unavailable for %s", database, exc_info=True)
+        return []
+    return [
+        {
+            "name": job["job_name"], "table_name": job["table_name"],
+            "connection_name": job["connection_name"], "topic": job["topic"],
+            "data_format": job["data_format"], "owner_role": job["owner_role"],
+            "state": job["state"],
+        }
+        for job in jobs
+        if job["database_name"] == database and job["table_name"] in tables
+    ]
 
 
 async def _stored_catalogs() -> dict[str, dict]:

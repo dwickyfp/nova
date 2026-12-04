@@ -13,11 +13,13 @@ Changes need edit permission; managing a shared workspace needs ownership.
 from __future__ import annotations
 
 import mimetypes
+from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
 
 from app.core.deps import get_current_user
+from app.core.exceptions import NovaException
 from app.modules.workspaces.actor import acting_as
 from app.modules.workspaces.schemas import (
     WorkspaceEntry,
@@ -43,6 +45,9 @@ from app.modules.workspaces.service import (
 from app.modules.workspaces.spaces import Space, space_service
 
 router = APIRouter()
+
+#: Largest file the workspace panel accepts in one upload.
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
 
 def _space(space: Space) -> WorkspaceSpace:
@@ -129,6 +134,29 @@ async def create_workspace_file(
     return WorkspaceFileResponse(
         entry=WorkspaceEntry.model_validate(entry), content=body.content, space=_space(space)
     )
+
+
+@router.post("/files/upload", status_code=201)
+async def upload_workspace_file(
+    file: Annotated[UploadFile, File()],
+    space: Annotated[str | None, Form(max_length=200)] = None,
+    parent_path: Annotated[str, Form(max_length=1000)] = "",
+    user: dict = Depends(get_current_user),
+):
+    """Store a file from the person's computer (CSV, Parquet, images, SQL) as bytes.
+
+    The file keeps its name; a name already in the folder is refused by the file
+    owner, never overwritten. Needs edit permission on the workspace.
+    """
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise NovaException("Files can be up to 50 MB", status_code=413)
+    target = await space_service.resolve(user, space, edit=True)
+    with acting_as(user):
+        entry = await workspace_service.create_file_bytes(
+            target.namespace, parent_path, file.filename or "file", data
+        )
+    return {"entry": WorkspaceEntry.model_validate(entry), "space": _space(target)}
 
 
 @router.get("/files/{entry_id}", response_model=WorkspaceFileResponse)

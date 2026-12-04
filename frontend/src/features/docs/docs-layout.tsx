@@ -35,25 +35,29 @@ function usePathname() {
   return useRouterState({ select: (state) => state.location.pathname })
 }
 
-// 70 Docs nav: section captions (10 above, 4 below) over 28 px items with
+// 70 Docs nav: section captions (12 above, 6 below) over 28 px items with
 // 10 px padding and radius 8; the open page is bg/emphasis in Body/Medium.
 function DocsNav({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname()
   const home = pathname === '/docs' || pathname === '/docs/'
   return (
-    <nav aria-label='Documentation' className='flex flex-col gap-px pb-6'>
-      <Link
-        to='/docs'
-        onClick={onNavigate}
-        aria-current={home ? 'page' : undefined}
-        className={navItemClass(home)}
-      >
-        Docs home
-      </Link>
-      {docsSections.map((section) => (
+    <nav aria-label='Documentation' className='flex flex-col gap-px pt-px pb-6'>
+      {docsSections.map((section, index) => (
         <div key={section.id} className='flex flex-col gap-px'>
-          <h2 className='mt-2.5 mb-1 type-caption text-muted-foreground'>{section.title}</h2>
+          <h2 className='mt-[11px] mb-[5px] type-caption text-muted-foreground'>{section.title}</h2>
           <ul className='flex flex-col gap-px'>
+            {index === 0 ? (
+              <li>
+                <Link
+                  to='/docs'
+                  onClick={onNavigate}
+                  aria-current={home ? 'page' : undefined}
+                  className={navItemClass(home)}
+                >
+                  Docs home
+                </Link>
+              </li>
+            ) : null}
             {section.pages.map((page) => {
               const path = docsPath(page)
               const active = pathname === path

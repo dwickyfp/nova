@@ -198,11 +198,11 @@ export const Composer = ({
           disabled={disabled}
           className="min-h-12 max-h-36 w-full shrink-0 resize-none bg-transparent pt-0.5 pe-1 type-body text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
         />
-        <div className="flex h-7 items-center gap-1">
+        <div className="flex h-7 items-center gap-1 max-sm:h-11">
           <Button
             variant="ghost"
             size="icon"
-            className="size-7 rounded-(--radius-nav) text-ink-secondary"
+            className="size-7 rounded-(--radius-nav) text-ink-secondary max-sm:size-11"
             disabled={disabled || streaming || readingFiles || attachments.length >= MAX_FILES}
             aria-label="Add file"
             title="Add text, PDF, or image (up to 3 files)"
@@ -222,7 +222,7 @@ export const Composer = ({
             <Button
               variant="ghost"
               size="sm"
-              className="h-[26px] text-ink-secondary"
+              className="h-[26px] text-ink-secondary max-sm:size-11"
               disabled={disabled || value.trim().length < 3}
               title="Break the question into several investigations and write a report. Takes a few minutes."
               onClick={onResearch}
@@ -237,7 +237,7 @@ export const Composer = ({
             disabled={disabled || sendDisabled || readingFiles || (!streaming && !value.trim() && !attachments.length)}
             aria-label={streaming ? "Stop" : "Send"}
             className={cn(
-              "flex size-7 shrink-0 items-center justify-center rounded-md transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none",
+              "flex size-7 shrink-0 items-center justify-center rounded-md transition-colors max-sm:size-11 max-sm:rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none",
               streaming
                 ? "bg-ink text-background"
                 : "bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground",

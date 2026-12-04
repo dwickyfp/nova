@@ -88,7 +88,7 @@ export function CountPill({ children, className }: { children: ReactNode; classN
 
 /** SPEC Section heading in a body: Title/Section, a count and a caption on the right. */
 export function SectionHead({ title, count, note, id }: { title: string; count?: number; note?: string; id?: string }) {
-  return <div className='flex min-h-5 items-center gap-2'>
+  return <div className='flex min-h-[18px] items-center gap-2'>
     <h2 id={id} className='type-title-section text-foreground'>{title}</h2>
     {count !== undefined && <CountPill>{count}</CountPill>}
     {note && <span className='ms-auto type-caption text-muted-foreground'>{note}</span>}

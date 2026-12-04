@@ -8,8 +8,11 @@ import { DashboardHome } from "@/features/native-dataviz/dashboard/dashboard-hom
  */
 export function StudioArtifacts({
   onSelectAgent,
+  onAsk,
 }: {
   onSelectAgent: (id: string) => void;
+  /** Ask Astro in a dashboard's header: continue in a new chat with this prompt. */
+  onAsk?: (prompt: string) => void;
 }) {
   void onSelectAgent;
   const [open, setOpen] = useState<{ dashboardId: string; workspaceId: string } | null>(null);
@@ -21,6 +24,7 @@ export function StudioArtifacts({
           dashboardId={open.dashboardId}
           workspaceId={open.workspaceId}
           onBack={() => setOpen(null)}
+          onAskNeva={onAsk}
         />
       </div>
     );

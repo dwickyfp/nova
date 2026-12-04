@@ -671,6 +671,8 @@ async def test_http_document_create_publish_history_and_receipt(native_http):
     assert receipt.json() == published.json()
     history = await client.get(path + "/revisions", headers=headers)
     assert [item["revision"] for item in history.json()] == [1]
+    assert history.json()[0]["publication_id"] is not None
+    assert history.json()[0]["release_notes"] == ""
     events = await client.get(path + "/events", headers=headers)
     assert [event["event_kind"] for event in events.json()["events"]] == ["create", "publish"]
     grants = await client.get(path + "/grants", headers=headers)

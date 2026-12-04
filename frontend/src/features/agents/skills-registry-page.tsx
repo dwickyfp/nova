@@ -196,7 +196,7 @@ export function SkillsRegistryPage() {
       />
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-[600px]">
+        <DialogContent placement="top" className="sm:max-w-[840px]">
           <DialogHeader>
             <DialogTitle>New skill</DialogTitle>
           </DialogHeader>

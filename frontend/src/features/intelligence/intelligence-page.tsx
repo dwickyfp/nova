@@ -14,6 +14,7 @@ import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -563,7 +564,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
                 </li>
               ))}
             </ObjectList>
-            <CreatePanel open={createOpen} onOpenChange={setCreateOpen} title="New entity"
+            <CreatePanel open={createOpen} onOpenChange={setCreateOpen} title="New entity" className="top-[110px] sm:max-w-[500px]"
               icon={Fingerprint} tone="lake"
               description="An entity tells LakeSpace which column uniquely identifies a customer, order, or other record. Feature Store uses that key to find the right values."
               action={<Button disabled={busy || !name || !relation || !keys} onClick={() => void run(
@@ -680,7 +681,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
                   if (selectedSearch === indexName) { setSelectedSearch(""); setSearchResult(null); }
                 }, "Search index deleted");
               }} />
-            <CreatePanel open={createOpen} onOpenChange={setCreateOpen} title="Create a search index"
+            <CreatePanel open={createOpen} onOpenChange={setCreateOpen} title="New search index" className="top-[72px] sm:max-w-[580px]"
               icon={ScanSearch} tone="lake"
               description="Choose a table, its unique key, and the columns containing searchable text. Filter columns and an embedding model are optional."
               action={<Button disabled={busy || !name || !relation || !keys || !content}
@@ -819,7 +820,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
               </div>
             </li>)}
           </ObjectList>
-          <CreatePanel open={createOpen} onOpenChange={setCreateOpen} title="New feature view"
+          <CreatePanel open={createOpen} onOpenChange={setCreateOpen} title="New feature view" className="sm:max-w-[680px]"
             icon={Layers} tone="teal"
             description="Choose the entity first. LakeSpace will show columns from its source table. A Feature Group then combines active views so you can look up values or train a model."
             action={<Button disabled={busy || !name || !entity || !timestamp || !content}
@@ -1000,15 +1001,16 @@ const ROW = "flex min-h-[52px] flex-wrap items-center gap-x-3.5 gap-y-2 rounded-
 
 /**
  * The create dialog the page header button opens (17b New index, 18a New
- * entity, 19c New feature view): a 560 px dialog with an icon tile, the form,
- * and Cancel plus the create action in the footer.
+ * entity, 19c New feature view): a dialog with an icon tile, the form, and
+ * Cancel plus the create action in the footer. `className` sets each frame's
+ * width and top offset.
  */
-function CreatePanel({ open, onOpenChange, title, description, icon, tone, action, children }: {
+function CreatePanel({ open, onOpenChange, title, description, icon, tone, action, className, children }: {
   open: boolean; onOpenChange: (open: boolean) => void; title: string; description: string;
-  icon: LucideIcon; tone: TileTone; action: React.ReactNode; children: React.ReactNode;
+  icon: LucideIcon; tone: TileTone; action: React.ReactNode; className?: string; children: React.ReactNode;
 }) {
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent placement="top" className="flex max-h-[calc(100vh-144px)] flex-col sm:max-w-[560px]">
+    <DialogContent placement="top" className={cn("flex max-h-[calc(100vh-144px)] flex-col sm:max-w-[560px]", className)}>
       <DialogHeader className="shrink-0 flex-row items-center gap-2.5">
         <IconTile icon={icon} tone={tone} />
         <div className="flex min-w-0 flex-col gap-0.5">

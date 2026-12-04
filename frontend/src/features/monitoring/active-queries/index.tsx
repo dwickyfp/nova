@@ -369,7 +369,7 @@ export function MonitoringActiveQueries({ embedded = false }: { embedded?: boole
       ) : null}
 
       <Dialog open={!!killTarget} onOpenChange={() => setKillTarget(null)}>
-        <DialogContent className='sm:max-w-[460px]'>
+        <DialogContent placement='top' className='top-[180px] sm:max-w-[460px]'>
           <DialogTitleRow
             tile={<IconTile icon={CircleX} tone='rose' />}
             title={killTarget ? `Stop ${killTarget.user}'s query?` : 'Stop query?'}

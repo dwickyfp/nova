@@ -17,6 +17,7 @@ from app.modules.access_control.security_context import SecurityContext, Securit
 from app.modules.auth.exceptions import InvalidCredentialsError
 from app.modules.auth.service import auth_service
 from app.modules.query.admission import Admitted
+from app.modules.query.column_types import display_types
 from app.modules.query.service import _context_after, query_service
 from app.proxy.session import parse_role_statement
 
@@ -160,6 +161,13 @@ class QueryResponse(BaseModel):
     truncated: bool = False
     total_ms: float | None = None
     engine_ms: float | None = None
+    #: Time from sending the statement to the last row, and the part of it
+    #: spent reading rows; the rest of ``total_ms`` is Nova's own work (parse,
+    #: bind, policy and rewrite), reported as ``nova_ms``.
+    engine_roundtrip_ms: float | None = None
+    fetch_ms: float | None = None
+    #: The SQL type of each column (``BIGINT``, ``DECIMAL(18,2)``); empty when unknown.
+    column_types: list[str] = []
     # The database context once this statement ran: a ``USE`` moves it, and
     # the editor follows it so the next run starts where the script left off.
     context_database: str | None = None
@@ -295,6 +303,9 @@ async def execute_query(
                 total_ms=result.total_ms,
                 engine_ms=result.engine_ms,
                 nova_ms=result.nova_ms,
+                engine_roundtrip_ms=result.engine_roundtrip_ms,
+                fetch_ms=result.fetch_ms,
+                column_types=display_types(result.column_types),
                 vertical=result.vertical,
                 context_database=context_database,
                 context_schema=context_schema,
@@ -402,6 +413,8 @@ class HistoryItem(BaseModel):
     database_name: str | None = None
     schema_name: str | None = None
     session_id: str | None = None
+    #: The role the statement ran as.
+    active_role: str | None = None
 
 
 class HistoryResponse(BaseModel):

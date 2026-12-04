@@ -6,8 +6,8 @@ import { cn } from '@/lib/utils'
 // LakeSpace Button and Icon button (SPEC.md › Button, Icon button).
 // md: 26 high, padding 0 10 0 8 with an icon, gap 5, 14 px icon, Body/Medium.
 // sm: 22 high, padding 0 8 0 6 with an icon, gap 4, 12 px icon, Caption/Medium.
-// Primary is Lake, Secondary is white with a border/strong edge, Ghost has no
-// border, Danger is red. Focus is a 2 px lake ring with a 2 px offset (RULES 9).
+// Primary is Lake, Secondary is white with a border/strong edge and a
+// text/secondary icon, Ghost has no border, Danger is red. Focus is a 2 px lake ring with a 2 px offset (RULES 9).
 const buttonVariants = cva(
   "inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-md transition-colors outline-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background aria-invalid:ring-2 aria-invalid:ring-destructive",
   {
@@ -15,8 +15,10 @@ const buttonVariants = cva(
       variant: {
         default: 'bg-primary text-primary-foreground hover:bg-primary-hover',
         destructive: 'bg-destructive text-primary-foreground hover:bg-destructive/90',
-        outline: 'border border-input bg-surface text-foreground hover:bg-subtle',
-        secondary: 'border border-input bg-surface text-foreground hover:bg-subtle',
+        outline:
+          "border border-input bg-surface text-foreground hover:bg-subtle [&_svg:not([class*='text-'])]:text-ink-secondary",
+        secondary:
+          "border border-input bg-surface text-foreground hover:bg-subtle [&_svg:not([class*='text-'])]:text-ink-secondary",
         ghost: 'text-ink-secondary hover:bg-muted hover:text-foreground',
         link: 'h-auto px-0 text-lake underline-offset-4 hover:underline',
       },

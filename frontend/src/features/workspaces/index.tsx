@@ -29,9 +29,10 @@ import {
   Copy,
   Database,
   Ellipsis,
+  FolderClosed,
   ListOrdered,
+  LoaderCircle,
   Download,
-  History,
   Layers,
   Link,
   MessageSquare,
@@ -43,8 +44,12 @@ import {
   RefreshCw,
   Square,
   Search,
+  Settings,
   Table2,
+  Trash2,
   WandSparkles,
+  Workflow,
+  X,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { api } from "@/lib/api-client";
@@ -67,8 +72,19 @@ import {
 import { ChartVisualization } from "./chart-visualization";
 import { VerticalResult } from "./vertical-result";
 import { ResultGrid } from "./result-grid";
+import {
+  applyView,
+  ColumnsMenu,
+  EMPTY_VIEW,
+  FilterChips,
+  FilterValuesPopover,
+  ResultSearch,
+  TimeSplit,
+  timeSplit,
+  type ResultView,
+} from "./result-toolbar";
 import { NewItemButton } from "./explorer/new-item-button";
-import { PERSONAL, type WorkspaceSpace } from "./explorer/api";
+import { PERSONAL, canEditSpace, uploadFiles, type WorkspaceSpace } from "./explorer/api";
 import { useExplorerController, type Place } from "./explorer/controller";
 import { freeName } from "./explorer/tree-data";
 import { WorkspaceExplorer } from "./explorer/workspace-explorer";
@@ -78,6 +94,18 @@ import { NOVA_TABLE_MIME } from "./notebook/helpers";
 import { NotebookEditor } from "./notebook/notebook-editor";
 import { DatabaseSchemaSelector } from "./database-schema-selector";
 import { RewriteReview } from "./rewrite-review";
+import {
+  failedStepContext,
+  RunAllStrip,
+  RunAllSummary,
+  setOnFail,
+  StepCaption,
+  STEP_MARK_STYLES,
+  statementLines,
+  useOnFail,
+  type RunStep,
+} from "./run-all";
+import { EditorSettingsDialog, useEditorSettings } from "./editor-settings";
 import {
   type CompletionResponse,
   buildStageCompletionPath,
@@ -92,7 +120,7 @@ import {
 } from "./stage-completion";
 import { useTheme } from "@/context/theme-provider";
 import { applyNovaSqlTheme } from "./monaco-theme";
-import { FileHistoryDialog } from "./file-history-dialog";
+import { HistoryPanel, loadPastVersion, VersionBar, VersionDiff, type PastVersion } from "./history-panel";
 import { WorkspaceTabStrip } from "./workspace-tab-strip";
 import {
   QueryConfirmationDialog,
@@ -133,6 +161,7 @@ import {
   type WorkspaceExecutionFeedback,
 } from "./neva-feedback";
 import type {
+  FileVersion,
   HistoryResponse,
   QueryContextResponse,
   QueryResponse,
@@ -144,6 +173,7 @@ import type {
   WorkspaceTreeResponse,
 } from "./types";
 import { queryErrorMessages, refusedQueryResults } from "./query-messages";
+import { parseEngineProblem, QueryErrorView, useColumnSuggestion, type EngineProblem } from "./query-error";
 import { Button } from "@/components/ui/button";
 import {
   Collapsible,
@@ -182,6 +212,8 @@ const NEVA_SUGGESTION = "neva-";
  * A repair asks Neva to review every run; a suggestion only when its run
  * fails, since a run that worked needs no follow-up turn.
  */
+const PINNED_TABS_KEY = "nova:workspace-pinned-tabs";
+
 function isNevaSuggestion(id: string): boolean {
   return id.startsWith(NEVA_SUGGESTION);
 }
@@ -711,6 +743,34 @@ export function WorkspacesPage() {
   const [tabs, setTabs] = useState<Record<string, WorkspaceTabState>>({});
   const [openTabIds, setOpenTabIds] = useState<string[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  // Pinned tabs are a per-browser preference: the saved workspace state keeps
+  // only which tabs are open.
+  const [pinnedTabIds, setPinnedTabIds] = useState<ReadonlySet<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(PINNED_TABS_KEY) ?? "[]") as string[]);
+    } catch {
+      return new Set();
+    }
+  });
+  const togglePinnedTab = useCallback((id: string) => {
+    setPinnedTabIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        localStorage.setItem(PINNED_TABS_KEY, JSON.stringify([...next]));
+      } catch {
+        // A blocked store only loses the preference.
+      }
+      return next;
+    });
+    setOpenTabIds((prev) => [
+      ...prev.filter((tabId) => tabId === id ? !pinnedTabIdsRef.current.has(id) : pinnedTabIdsRef.current.has(tabId)),
+      ...prev.filter((tabId) => !(tabId === id ? !pinnedTabIdsRef.current.has(id) : pinnedTabIdsRef.current.has(tabId))),
+    ]);
+  }, []);
+  const pinnedTabIdsRef = useRef(pinnedTabIds);
+  pinnedTabIdsRef.current = pinnedTabIds;
   const [expandedDatabases, setExpandedDatabases] = useState<
     Record<string, boolean>
   >({});
@@ -747,6 +807,9 @@ export function WorkspacesPage() {
     schema: string | null;
   } | null>(null);
   const stopRunAllRef = useRef(false);
+  // Run all's statements and their states (frames 02y, 02z); null for a single run.
+  const [runSteps, setRunSteps] = useState<RunStep[] | null>(null);
+  const onFail = useOnFail();
   const [queryResults, setQueryResults] = useState<QueryResponse[] | null>(
     () => {
       try {
@@ -774,6 +837,21 @@ export function WorkspacesPage() {
   >({});
   const [activeResultIdx, setActiveResultIdx] = useState(0);
   const activeResult = queryResults?.[activeResultIdx] ?? null;
+  // Search, hidden columns and value filters narrow the rows on screen; a new
+  // run starts from all of them again.
+  const [resultView, setResultView] = useState<ResultView>(EMPTY_VIEW);
+  const [filterRequest, setFilterRequest] = useState<{
+    column: number | null;
+    anchor: HTMLElement;
+  } | null>(null);
+  useEffect(() => {
+    setResultView(EMPTY_VIEW);
+    setFilterRequest(null);
+  }, [queryResults, activeResultIdx]);
+  const shownResult = useMemo(
+    () => applyView(activeResult, resultView),
+    [activeResult, resultView],
+  );
   /**
    * The Explain tab used to be a separate surface fed by a dedicated endpoint.
    * It is now folded into Results: an EXPLAIN run returns its plan as ordinary
@@ -790,11 +868,16 @@ export function WorkspacesPage() {
   const currentExecutionIdRef = useRef<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyPanel, setHistoryPanel] = useState<{ space: WorkspaceSpace; tab: "all" | "file" } | null>(null);
+  const [pastVersion, setPastVersion] = useState<PastVersion | null>(null);
+  const [restoringVersion, setRestoringVersion] = useState(false);
+  const [editorSettingsOpen, setEditorSettingsOpen] = useState(false);
   const [pendingDestructiveSql, setPendingDestructiveSql] =
     useState<QuerySnapshot | null>(null);
 
   const activeTab = activeTabId ? tabs[activeTabId] : null;
+  // A past version (frame 02g) replaces the editor only in its own file's tab.
+  const viewingPast = Boolean(pastVersion && activeTabId === pastVersion.entryId);
   // The authenticated session is the single source of truth for the active role.
   // Everything the workspace does, including execution and schema discovery,
   // must run under this role, otherwise the UI can show one role while the
@@ -1690,11 +1773,100 @@ export function WorkspacesPage() {
     );
   }
 
+  /** The workspace and tree entry behind an open file, from the trees already loaded. */
+  function locateEntry(id: string): { space: WorkspaceSpace; entry: WorkspaceEntry } | null {
+    const shared =
+      queryClient
+        .getQueryData<{ spaces?: WorkspaceSpace[] }>(["workspace-spaces"])
+        ?.spaces?.filter((space) => space.kind === "shared") ?? [];
+    for (const space of [personalSpace, ...shared]) {
+      const entry = entriesIn(space).find((item) => item.id === id);
+      if (entry) return { space, entry };
+    }
+    return null;
+  }
+
   function refreshSpace(space: WorkspaceSpace) {
     return queryClient.invalidateQueries({
       queryKey:
         space.kind === "personal" ? ["workspace-tree"] : ["workspace-space-tree", space.id],
     });
+  }
+
+  /**
+   * Save as task: a new SQL file beside this one holding a CREATE TASK draft
+   * with this file's statements as its body. Running that statement creates
+   * the task; it then runs as the role that created it.
+   */
+  async function saveAsTask(id: string) {
+    const tab = tabs[id];
+    const located = locateEntry(id);
+    if (!tab) return;
+    const space = located?.space ?? personalSpace;
+    const parentPath = located?.entry.parent_path ?? "";
+    const base = tab.title.replace(/\.sql$/i, "");
+    const taskName = base.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "") || "new_task";
+    const body = tab.content.trim().replace(/;\s*$/, "");
+    const content = `-- Creates the task ${taskName} from ${tab.title}. Run this statement to save it.\n-- Add a SCHEDULE to run it on its own; without one it runs with EXECUTE TASK.\nCREATE TASK ${taskName}\nAS BEGIN\n${body};\nEND;\n`;
+    try {
+      const response = await api.post<WorkspaceFileResponse>("/workspaces/files", {
+        name: freeName(entriesIn(space), parentPath, `${base}_task`, ".sql"),
+        parent_path: parentPath,
+        content,
+        space: space.id,
+      });
+      await refreshSpace(space);
+      setOpenTabIds((prev) => [...new Set([...prev, response.entry.id])]);
+      setActiveTabId(response.entry.id);
+      toast.success(`Created ${response.entry.name}. Run it to save the task.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The task file could not be created.");
+    }
+  }
+
+  /** Opens a saved version beside the one before it, read-only, in the file's tab. */
+  async function showPastVersion(entry: WorkspaceEntry, version: FileVersion, versions: FileVersion[]) {
+    try {
+      openEntry(entry);
+      setPastVersion(await loadPastVersion(entry.id, entry.name, version, versions));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "That version could not be opened.");
+    }
+  }
+
+  /** Restore saves the past version's text as the file's newest version. */
+  async function restorePastVersion(past: PastVersion) {
+    setRestoringVersion(true);
+    try {
+      await api.put<WorkspaceFileResponse>(`/workspaces/files/${encodeURIComponent(past.entryId)}`, {
+        content: past.content,
+      });
+      setTabs((prev) =>
+        prev[past.entryId]
+          ? { ...prev, [past.entryId]: { ...prev[past.entryId], content: past.content, savedContent: past.content } }
+          : prev,
+      );
+      if (activeTabId === past.entryId) editorContentRef.current = past.content;
+      await queryClient.invalidateQueries({ queryKey: ["workspaces", "file-versions", past.entryId] });
+      setPastVersion(null);
+      toast.success(`Restored version ${past.version} of ${past.fileName}`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The version could not be restored.");
+    } finally {
+      setRestoringVersion(false);
+    }
+  }
+
+  /** Stores picked files in the folder last selected in the tree. */
+  async function uploadToPlace(place: Place, files: File[]) {
+    try {
+      const stored = await uploadFiles(place.space.id, place.parentPath, files);
+      await refreshSpace(place.space);
+      toast.success(stored.length === 1 ? `Uploaded ${stored[0].name}` : `Uploaded ${stored.length} files`);
+    } catch (error) {
+      await refreshSpace(place.space);
+      toast.error(error instanceof Error ? error.message : "The files could not be uploaded.");
+    }
   }
 
   async function createNewFile(place: Place = explorer.place) {
@@ -1881,15 +2053,16 @@ export function WorkspacesPage() {
   }
 
   /** Runs every statement of the file one after another, stopping at the first failure. */
-  async function runAll() {
+  /** Runs every statement in the file in order; `from` starts at a later one (Run from here). */
+  async function runAll(from = 0) {
     if (!activeTab) return;
-    const statements = splitSqlStatements(
-      editorContentRef.current || activeTab.content,
-    );
+    const source = editorContentRef.current || activeTab.content;
+    const statements = splitSqlStatements(source);
     if (!statements.length) return;
     if (hasTransactionControl(statements)) {
       // A transaction lasts one run: send the whole script together.
-      await runQuery(false, editorContentRef.current || activeTab.content);
+      setRunSteps(null);
+      await runQuery(false, source);
       return;
     }
     const tabId = activeTab.id;
@@ -1897,21 +2070,53 @@ export function WorkspacesPage() {
       database: activeTab.database || null,
       schema: activeTab.schema || null,
     };
-    setQueryResults(null);
+    const keepFrom = Math.min(Math.max(0, from), statements.length - 1);
+    // Run from here keeps the results of the statements above it.
+    const kept = keepFrom > 0 && runSteps && runSteps.length === statements.length ? runSteps.slice(0, keepFrom) : [];
+    const keptResults = kept.length ? (queryResults ?? []).slice(0, Math.max(0, ...kept.map((step) => (step.resultIndex ?? -1) + 1))) : [];
+    let steps: RunStep[] = statements.map((statement, index) =>
+      index < kept.length
+        ? kept[index]
+        : { ...statementLines(source, statement.start, statement.end), state: "waiting", resultIndex: null, startedAt: null },
+    );
+    const update = (index: number, patch: Partial<RunStep>) => {
+      steps = steps.map((step, at) => (at === index ? { ...step, ...patch } : step));
+      setRunSteps(steps);
+    };
+    setRunSteps(steps);
+    setQueryResults(keptResults.length ? keptResults : null);
     setActiveResultIdx(0);
     stopRunAllRef.current = false;
+    let produced = keptResults.length;
+    const stopRest = (after: number) => {
+      steps = steps.map((step, at) => (at > after && step.state === "waiting" ? { ...step, state: "not-run" } : step));
+      setRunSteps(steps);
+    };
     try {
-      for (const [index, statement] of statements.entries()) {
-        if (stopRunAllRef.current) break;
+      for (let index = kept.length; index < statements.length; index++) {
+        if (stopRunAllRef.current) {
+          stopRest(index - 1);
+          break;
+        }
         setRunProgress({ current: index + 1, total: statements.length });
+        update(index, { state: "running", startedAt: Date.now() });
         const outcome = await runQuery(
           false,
-          statement.text,
+          statements[index].text,
           undefined,
           { tabId, ...context },
           { append: true },
         );
-        if (outcome !== "success") break;
+        if (outcome === "success" || outcome === "error") {
+          update(index, { state: outcome, resultIndex: produced });
+          produced += 1;
+        }
+        if (outcome !== "success") {
+          if (outcome === "error" && onFail === "continue" && !stopRunAllRef.current) continue;
+          if (outcome !== "error") update(index, { state: "not-run" });
+          stopRest(index);
+          break;
+        }
         context = lastContextRef.current ?? context;
       }
     } finally {
@@ -1973,6 +2178,7 @@ export function WorkspacesPage() {
     if (!append) {
       setQueryResults(null);
       setActiveResultIdx(0);
+      setRunSteps(null);
     }
     setElapsedMs(0);
     const controller = new AbortController();
@@ -2424,6 +2630,43 @@ export function WorkspacesPage() {
     }
   }
 
+  /** Saves a copy beside a file ("name-2.sql") in the same workspace and opens it. */
+  async function duplicateFile(id: string) {
+    try {
+      const file = await api.get<WorkspaceFileResponse>(`/workspaces/files/${id}`);
+      const space = file.space ?? personalSpace;
+      const dot = file.entry.name.lastIndexOf(".");
+      const base = dot > 0 ? file.entry.name.slice(0, dot) : file.entry.name;
+      const extension = dot > 0 ? file.entry.name.slice(dot) : "";
+      const content = tabs[id]?.content ?? file.content;
+      const response = await api.post<WorkspaceFileResponse>("/workspaces/files", {
+        name: freeName(entriesIn(space), file.entry.parent_path, base, extension),
+        parent_path: file.entry.parent_path,
+        content,
+        space: space.id,
+      });
+      await refreshSpace(space);
+      setOpenTabIds((prev) => [...new Set([...prev, response.entry.id])]);
+      setActiveTabId(response.entry.id);
+      toast.success(`Saved a copy as ${response.entry.name}`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The file could not be copied.");
+    }
+  }
+
+  /** Opens the workspace panel and scrolls the file's row into view. */
+  function revealFile(id: string) {
+    activateTab(id);
+    if (filePanelOverlay) setOverlayPanelOpen(true);
+    else setSecondaryCollapsed(false);
+    setFilesCollapsed(false);
+    window.setTimeout(() => {
+      document
+        .querySelector(`[data-entry-id="${CSS.escape(id)}"]`)
+        ?.scrollIntoView({ block: "nearest" });
+    }, 50);
+  }
+
   function copyFileLink(id: string) {
     const url = new URL(window.location.href);
     url.search = "";
@@ -2487,6 +2730,60 @@ export function WorkspacesPage() {
   const totalMs = queryResults?.reduce((sum, r) => sum + r.elapsed_ms, 0) ?? 0;
   const lastRun = activeTab ? lastExecutionByTab[activeTab.id] : undefined;
   const runFailed = lastRun?.execution.status === "error";
+  const failedResult =
+    activeResult && !activeResult.success ? activeResult : null;
+  // The Run all step whose result is shown, and whether to show it mid-run (02y).
+  const selectedStep = runSteps?.findIndex((step) => step.resultIndex === activeResultIdx) ?? -1;
+  const showStepWhileRunning = Boolean(runSteps && selectedStep >= 0 && activeResult);
+  // The running statement's clock: elapsedMs restarts with each statement.
+  const startTimeNow =
+    (runSteps?.find((step) => step.state === "running")?.startedAt ?? 0) + elapsedMs;
+  const problem = failedResult
+    ? parseEngineProblem(
+        failedResult.error ?? queryErrorMessages(failedResult)[0],
+        failedResult.original_sql,
+      )
+    : null;
+  const columnSuggestion = useColumnSuggestion(
+    problem,
+    failedResult?.original_sql ?? "",
+    activeTab?.database ?? "",
+    sessionRole,
+  );
+  const problemMarkerRaw =
+    problem && activeTab && failedResult && activeTab.content.includes(failedResult.original_sql.trim())
+      ? {
+          ...problem,
+          title: problem.column_ref
+            ? `Unknown column '${problem.column_ref.split(".").pop()}'`
+            : queryErrorMessages(failedResult)[0],
+          detail:
+            columnSuggestion.suggestion && columnSuggestion.table
+              ? `${columnSuggestion.table.split(".").pop()} has ${columnSuggestion.suggestion}${columnSuggestion.detail ? ` · ${columnSuggestion.detail}` : ""}`
+              : null,
+        }
+      : null;
+  const problemMarkerKey = JSON.stringify(problemMarkerRaw);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on content, not identity
+  const problemMarker = useMemo(() => problemMarkerRaw, [problemMarkerKey]);
+  const replaceWithSuggestion =
+    problemMarker && columnSuggestion.suggestion && activeTab
+      ? () => {
+          const lines = activeTab.content.split("\n");
+          const offset = activeTab.content.indexOf(failedResult!.original_sql.trim());
+          const before = activeTab.content.slice(0, offset).split("\n").length - 1;
+          const index = before + problemMarker.line - 1;
+          const text = lines[index] ?? "";
+          const ref = problemMarker.column_ref ?? "";
+          const at = text.indexOf(ref);
+          if (at < 0) return;
+          const prefix = ref.includes(".") ? ref.slice(0, ref.lastIndexOf(".") + 1) : "";
+          lines[index] = `${text.slice(0, at)}${prefix}${columnSuggestion.suggestion}${text.slice(at + ref.length)}`;
+          const content = lines.join("\n");
+          editorContentRef.current = content;
+          setTabs((prev) => ({ ...prev, [activeTab.id]: { ...prev[activeTab.id], content } }));
+        }
+      : null;
   const resultsWhen = running
     ? `Running · ${(elapsedMs / 1000).toFixed(1)} s`
     : runProgress
@@ -2531,6 +2828,7 @@ export function WorkspacesPage() {
                   controller={explorer}
                   onSqlFile={(place) => void createNewFile(place)}
                   onNotebook={(place) => void createNewNotebook(place)}
+                  onUpload={(place, files) => void uploadToPlace(place, files)}
                 />
               }
               activeEntryId={activeTabId}
@@ -2538,6 +2836,16 @@ export function WorkspacesPage() {
               onNewSqlFile={(place) => void createNewFile(place)}
               onNewNotebook={(place) => void createNewNotebook(place)}
               onDeleted={closeDeletedTabs}
+              onDuplicate={(entry) => void duplicateFile(entry.id)}
+              onShowHistory={(entry, space) => {
+                openEntry(entry);
+                setPastVersion(null);
+                setHistoryPanel({ space, tab: "file" });
+              }}
+              onOpenHistory={(space) => {
+                setPastVersion(null);
+                setHistoryPanel({ space, tab: "all" });
+              }}
               onRenamed={(entryId, name) =>
                 setTabs((prev) =>
                   prev[entryId]
@@ -2662,11 +2970,21 @@ export function WorkspacesPage() {
               onReorder={reorderTabs}
               onRename={renameTabFile}
               onNewFile={() => void createNewFile()}
+              onDuplicate={(id) => void duplicateFile(id)}
+              onReveal={revealFile}
+              pinnedIds={pinnedTabIds}
+              onTogglePin={togglePinnedTab}
             />
           </div>
 
           {activeTab && isNotebookName(activeTab.title) ? (
-            <NotebookEditor key={activeTab.id} notebookId={activeTab.id} />
+            <NotebookEditor
+              key={activeTab.id}
+              notebookId={activeTab.id}
+              filePanelOpen={filePanelOpen}
+              onToggleFilePanel={toggleFilePanel}
+              onDeleted={closeDeletedTabs}
+            />
           ) : activeTab ? (
             <>
               <div
@@ -2683,8 +3001,8 @@ export function WorkspacesPage() {
                       abortRef.current?.abort();
                     }}
                   >
-                    <Square />
-                    Cancel {(elapsedMs / 1000).toFixed(1)}s
+                    <Square className="fill-status-danger text-status-danger" />
+                    Stop
                   </Button>
                 ) : (
                   <div className="flex h-6 shrink-0 overflow-hidden rounded-[7px] bg-primary text-primary-foreground">
@@ -2708,7 +3026,7 @@ export function WorkspacesPage() {
                           <ChevronDown className="size-3" />
                         </button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" sideOffset={6} className="w-[252px]">
+                      <DropdownMenuContent align="start" alignOffset={-31} sideOffset={4} className="w-[252px]">
                         <DropdownMenuItem onSelect={() => runQuery()}>
                           <Play className="size-3.5" />
                           Run statement
@@ -2835,9 +3153,12 @@ export function WorkspacesPage() {
                       <DropdownMenuShortcut>⌘F</DropdownMenuShortcut>
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
-                      <History className="size-3.5" />
-                      Version history
+                    <DropdownMenuItem
+                      disabled={!activeTab.content.trim()}
+                      onSelect={() => void saveAsTask(activeTab.id)}
+                    >
+                      <Workflow className="size-3.5" />
+                      Save as task
                     </DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => copyFileLink(activeTab.id)}>
                       <Link className="size-3.5" />
@@ -2849,6 +3170,37 @@ export function WorkspacesPage() {
                       <Download className="size-3.5" />
                       Download .sql
                     </DropdownMenuItem>
+                    {(() => {
+                      const located = locateEntry(activeTab.id);
+                      return located && canEditSpace(located.space) ? (
+                        <DropdownMenuItem
+                          onSelect={() => explorer.open({ kind: "move", ...located })}
+                        >
+                          <FolderClosed className="size-3.5" />
+                          Move to…
+                        </DropdownMenuItem>
+                      ) : null;
+                    })()}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => setEditorSettingsOpen(true)}>
+                      <Settings className="size-3.5" />
+                      Editor settings
+                    </DropdownMenuItem>
+                    {(() => {
+                      const located = locateEntry(activeTab.id);
+                      return located && canEditSpace(located.space) ? (
+                        <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() => explorer.open({ kind: "delete", ...located })}
+                          >
+                            <Trash2 className="size-3.5" />
+                            Delete file
+                          </DropdownMenuItem>
+                        </>
+                      ) : null;
+                    })()}
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
@@ -2857,7 +3209,19 @@ export function WorkspacesPage() {
                 ref={setEditorGrid}
                 className="flex min-h-0 flex-1 flex-col overflow-hidden"
               >
+                {viewingPast && pastVersion ? (
+                  <VersionBar
+                    past={pastVersion}
+                    canRestore={canEditSpace(locateEntry(pastVersion.entryId)?.space ?? personalSpace)}
+                    restoring={restoringVersion}
+                    onBack={() => setPastVersion(null)}
+                    onRestore={() => void restorePastVersion(pastVersion)}
+                  />
+                ) : null}
                 <div className="min-h-0 flex-1 overflow-hidden">
+                  {viewingPast && pastVersion ? (
+                    <VersionDiff past={pastVersion} />
+                  ) : (
                   <MonacoSqlEditor
                     key={activeTab.id}
                     value={activeTab.content}
@@ -2866,6 +3230,8 @@ export function WorkspacesPage() {
                     schema={activeTab.schema}
                     role={sessionRole}
                     onCursorChange={setCursor}
+                    problem={problemMarker}
+                    stepMarks={runSteps}
                     onChange={(value) => {
                       const content = value ?? "";
                       editorContentRef.current = content;
@@ -2891,6 +3257,7 @@ export function WorkspacesPage() {
                     }
                     onDenyRewrite={denyProposedRewrite}
                   />
+                  )}
                 </div>
 
                 <section
@@ -2972,6 +3339,11 @@ export function WorkspacesPage() {
                       result={activeResult}
                       role={sessionRole}
                       executionId={lastRun?.execution.executionId ?? null}
+                      startedAt={
+                        lastRunAt !== null
+                          ? lastRunAt - (activeResult?.total_ms ?? activeResult?.elapsed_ms ?? 0)
+                          : null
+                      }
                       onAsk={() =>
                         askAboutWorkspaceQuery(
                           "Explain how the last query ran and how it could run faster.",
@@ -2982,7 +3354,26 @@ export function WorkspacesPage() {
                   )}
                   {!resultsCollapsed && resultsPane === "results" && (
                     <div className="flex min-h-0 flex-1 flex-col">
-                      <div className="flex h-9 shrink-0 items-center gap-1.5 pr-2.5 pl-3">
+                      {runSteps ? (
+                        <RunAllStrip
+                          steps={runSteps}
+                          results={queryResults ?? []}
+                          selected={Math.max(0, selectedStep)}
+                          now={startTimeNow}
+                          onSelect={(step) => {
+                            const index = runSteps[step]?.resultIndex;
+                            if (index !== null && index !== undefined) setActiveResultIdx(index);
+                          }}
+                        />
+                      ) : null}
+                      <div
+                        className={cn(
+                          "flex h-9 shrink-0 items-center gap-1.5 pr-2.5 pl-3",
+                          ((failedResult && (queryResults?.length === 1 || runSteps)) ||
+                            (running && !showStepWhileRunning)) &&
+                            "hidden",
+                        )}
+                      >
                         <div
                           role="radiogroup"
                           aria-label="Show results as"
@@ -3006,7 +3397,22 @@ export function WorkspacesPage() {
                             </button>
                           ))}
                         </div>
-                        {queryResults && queryResults.length > 1 ? (
+                        {activeResult?.columns.length &&
+                        (resultView.filters.size > 0 || resultsTab === "chart") ? (
+                          <FilterChips
+                            result={activeResult}
+                            view={resultView}
+                            onRemove={(column) =>
+                              setResultView((current) => {
+                                const filters = new Map(current.filters);
+                                filters.delete(column);
+                                return { ...current, filters };
+                              })
+                            }
+                            onAdd={(anchor) => setFilterRequest({ column: null, anchor })}
+                          />
+                        ) : null}
+                        {queryResults && queryResults.length > 1 && !runSteps ? (
                           <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
                             {queryResults.map((result, idx) => (
                               <button
@@ -3038,6 +3444,19 @@ export function WorkspacesPage() {
                           </span>
                         ) : null}
                         <span className="flex-1" />
+                        {activeResult?.columns.length && resultsTab === "results" ? (
+                          <>
+                            <ResultSearch
+                              value={resultView.search}
+                              onChange={(search) => setResultView((current) => ({ ...current, search }))}
+                            />
+                            <ColumnsMenu
+                              columns={activeResult.columns}
+                              hidden={resultView.hidden}
+                              onChange={(hidden) => setResultView((current) => ({ ...current, hidden }))}
+                            />
+                          </>
+                        ) : null}
                         {queryResults && queryResults.length > 0 ? (
                           <span className="flex shrink-0 items-center gap-1.5 type-caption tabular-nums">
                             {queryResults.length > 1 ? (
@@ -3056,6 +3475,7 @@ export function WorkspacesPage() {
                             <span className="text-ink-secondary">
                               {totalMs.toFixed(0)} ms
                             </span>
+                            {queryResults.length === 1 ? <TimeSplit result={activeResult} /> : null}
                           </span>
                         ) : null}
                         {activeResult?.columns.length ? (
@@ -3071,53 +3491,91 @@ export function WorkspacesPage() {
                           </Button>
                         ) : null}
                       </div>
-                      {activeResult &&
-                        !activeResult.success &&
-                        runFailed && (
-                          <div className="flex flex-wrap items-center gap-1.5 border-y border-border px-3 py-1.5">
-                            <span className="mr-auto type-caption text-status-danger">
-                              Query failed
-                            </span>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              onClick={() =>
-                                askAboutWorkspaceQuery(
-                                  "Explain why the last query failed using its execution error.",
-                                  activeResult.original_sql,
-                                )
-                              }
-                            >
-                              Explain
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="secondary"
-                              onClick={() =>
-                                askAboutWorkspaceQuery(
-                                  "Fix the last failed query. Propose a SQL rewrite for review; verify it only after I apply and run it.",
-                                  activeResult.original_sql,
-                                )
-                              }
-                            >
-                              <MessageSquare />
-                              Ask Astro to fix
-                            </Button>
-                          </div>
-                        )}
                       <div className="min-h-0 flex-1 overflow-auto">
-                        {resultsTab === "chart" ? (
-                          <ChartVisualization queryResult={activeResult} />
+                        {runSteps && activeResult && selectedStep >= 0 && !failedResult && resultsTab === "results" && activeExplainPlan === null ? (
+                          <StepCaption step={runSteps[selectedStep]} result={activeResult} />
+                        ) : null}
+                        {running && !showStepWhileRunning ? (
+                          <RunningResults
+                            current={runProgress?.current ?? 1}
+                            total={runProgress?.total ?? 1}
+                            onCancel={() => {
+                              stopRunAllRef.current = true;
+                              abortRef.current?.abort();
+                            }}
+                            onBackground={() => setResultsCollapsed(true)}
+                          />
+                        ) : failedResult ? (
+                          <QueryErrorView
+                            result={failedResult}
+                            role={sessionRole}
+                            queryId={failedResult.engine_query_ids?.[0] ?? failedResult.nova_execution_id ?? null}
+                            problem={problem}
+                            suggestion={columnSuggestion.suggestion}
+                            table={columnSuggestion.table}
+                            onReplace={replaceWithSuggestion}
+                            onAskFix={() =>
+                              askAboutWorkspaceQuery(
+                                "Fix the last failed query. Propose a SQL rewrite for review; verify it only after I apply and run it.",
+                                failedResult.original_sql,
+                              )
+                            }
+                            context={
+                              runSteps && selectedStep >= 0
+                                ? failedStepContext(runSteps, selectedStep, onFail)
+                                : undefined
+                            }
+                            onRunFrom={
+                              runSteps && selectedStep >= 0 && !running
+                                ? () => void runAll(selectedStep)
+                                : undefined
+                            }
+                          />
+                        ) : resultsTab === "chart" ? (
+                          <ChartVisualization queryResult={shownResult} />
                         ) : activeExplainPlan !== null ? (
                           <div className="p-3">
                             <ExplainTreeView planText={activeExplainPlan} />
                           </div>
                         ) : (
-                          <QueryResults queryResult={activeResult} />
+                          <QueryResults
+                            queryResult={shownResult}
+                            hiddenColumns={resultView.hidden}
+                            onHideColumn={(column) =>
+                              setResultView((current) => ({
+                                ...current,
+                                hidden: new Set([...current.hidden, column]),
+                              }))
+                            }
+                            onFilterColumn={(column, anchor) => setFilterRequest({ column, anchor })}
+                            onChartColumn={() => setResultsTab("chart")}
+                          />
                         )}
+                        {activeResult?.columns.length ? (
+                          <FilterValuesPopover
+                            result={activeResult}
+                            request={filterRequest}
+                            view={resultView}
+                            onClose={() => setFilterRequest(null)}
+                            onApply={(column, kept) =>
+                              setResultView((current) => {
+                                const filters = new Map(current.filters);
+                                if (kept) filters.set(column, kept);
+                                else filters.delete(column);
+                                return { ...current, filters };
+                              })
+                            }
+                          />
+                        ) : null}
                       </div>
+                      {runSteps ? (
+                        <RunAllSummary
+                          steps={runSteps}
+                          results={queryResults ?? []}
+                          onFail={onFail}
+                          onFailChange={setOnFail}
+                        />
+                      ) : null}
                     </div>
                   )}
                 </section>
@@ -3247,18 +3705,33 @@ export function WorkspacesPage() {
               </Button>
               <span className="flex-1" />
               <span className="truncate pr-1.5 type-caption text-muted-foreground tabular-nums">
-                Ln {cursor.line}, Col {cursor.column} · SQL · Spaces 2
+                {viewingPast ? "Viewing a past version · Read only" : `Ln ${cursor.line}, Col ${cursor.column}`}
+                {!viewingPast && problemMarker ? " · 1 problem" : ""}
+                {running || viewingPast ? "" : " · SQL · Spaces 2"}
+                {running ? ` · SQL · Running ${(elapsedMs / 1000).toFixed(1)} s` : ""}
               </span>
             </div>
           ) : null}
         </section>
+        {historyPanel ? (
+          <HistoryPanel
+            key={`${historyPanel.space.id}-${historyPanel.tab}`}
+            space={historyPanel.space}
+            files={entriesIn(historyPanel.space).filter(
+              (entry) => entry.entry_type === "file" && isEditableName(entry.name) && !isNotebookName(entry.name),
+            )}
+            activeEntryId={activeTabId}
+            initialTab={historyPanel.tab}
+            selected={pastVersion ? { entryId: pastVersion.entryId, version: pastVersion.version } : null}
+            onSelect={(entry, version, versions) => void showPastVersion(entry, version, versions)}
+            onClose={() => {
+              setHistoryPanel(null);
+              setPastVersion(null);
+            }}
+          />
+        ) : null}
       </div>
-      <FileHistoryDialog
-        open={historyOpen}
-        onOpenChange={setHistoryOpen}
-        entryId={activeTab?.id ?? null}
-        fileName={activeTab?.title ?? ""}
-      />
+      <EditorSettingsDialog open={editorSettingsOpen} onOpenChange={setEditorSettingsOpen} />
       <QueryConfirmationDialog
         pending={pendingDestructiveSql}
         onAssistantOpenChange={setAssistantOpen}
@@ -3321,19 +3794,23 @@ function PanelTab({
 }
 
 /**
- * Query details (frame 02n): what the last run was, as recorded by the
- * worksheet. Engine timings (compile, queue, scan) are not returned by the
- * query API, so they are not shown.
+ * Query details (frame 02n): what the last run was and where its time went.
+ * Compile is Nova's own work (parse, bind, policy), execute the engine round
+ * trip and read rows the transfer of the result. Engine counters (rows
+ * scanned, bytes read, cache, memory) need an engine profile, which a
+ * worksheet run does not capture, so they are not shown.
  */
 function QueryDetails({
   result,
   role,
   executionId,
+  startedAt,
   onAsk,
 }: {
   result: QueryResponse | null;
   role: string;
   executionId: string | null;
+  startedAt: number | null;
   onAsk: () => void;
 }) {
   if (!result) {
@@ -3346,66 +3823,103 @@ function QueryDetails({
   const database = result.context_database
     ? `${result.context_database}${result.context_schema ? `.${result.context_schema}` : ""}`
     : null;
+  const queryId = result.engine_query_ids?.[0] ?? result.nova_execution_id ?? executionId;
+  const started = startedAt
+    ? `${new Date(startedAt).toDateString() === new Date().toDateString() ? "Today" : new Date(startedAt).toLocaleDateString()} ${new Date(startedAt).toLocaleTimeString([], { hour12: false })}`
+    : null;
   const rows: Array<[string, React.ReactNode, boolean?]> = [
+    ...(queryId ? ([["Query ID", queryId, true]] as Array<[string, string, boolean]>) : []),
     [
       "Status",
-      <span key="status" className="inline-flex h-[18px] items-center gap-1.5 rounded-full px-2 type-caption text-foreground ring-0 bg-muted">
+      <span
+        key="status"
+        className={cn(
+          "inline-flex h-5 items-center gap-1.5 rounded-sm px-2 type-caption",
+          result.success ? "bg-status-success-bg text-status-success" : "bg-status-danger-bg text-status-danger",
+        )}
+      >
         <span
           aria-hidden
-          className={cn(
-            "size-1.5 rounded-full",
-            result.success ? "bg-status-success" : "bg-status-danger",
-          )}
+          className={cn("size-1.5 rounded-full", result.success ? "bg-status-success" : "bg-status-danger")}
         />
         {result.success ? "Succeeded" : "Failed"}
       </span>,
     ],
     ["Run as", role || "No role", true],
     ...(database ? ([["Database", database, true]] as Array<[string, string, boolean]>) : []),
-    ...(result.statement_kind ? ([["Statement", result.statement_kind]] as Array<[string, string]>) : []),
+    ...(started ? ([["Started", started]] as Array<[string, string]>) : []),
     [
       result.columns.length ? "Rows returned" : "Rows affected",
       (result.columns.length ? result.row_count : result.affected_rows).toLocaleString(),
     ],
-    ["Time", `${Math.round(result.elapsed_ms).toLocaleString()} ms`],
-    ...(executionId ? ([["Run ID", executionId, true]] as Array<[string, string, boolean]>) : []),
+  ];
+  const split = timeSplit(result);
+  const total = Math.round(result.total_ms ?? result.elapsed_ms);
+  const segments = split
+    ? ([
+        ["Compile", split.compile, "bg-chart-4"],
+        ["Execute", split.execute, "bg-lake"],
+        ["Read rows", split.fetch, "bg-chart-2"],
+      ] as const)
+    : [];
+  const stats: Array<[string, string]> = [
+    [result.columns.length ? "Rows returned" : "Rows affected", (result.columns.length ? result.row_count : result.affected_rows).toLocaleString()],
+    ["Columns", result.columns.length.toLocaleString()],
+    ["Total time", `${total.toLocaleString()} ms`],
+    ["Statement", result.statement_kind ? result.statement_kind.toUpperCase() : "SQL"],
   ];
   return (
     <div className="flex min-h-0 flex-1 gap-6 overflow-auto px-4 py-3.5">
-      <dl className="grid w-[340px] shrink-0 grid-cols-[112px_1fr] content-start gap-x-3 gap-y-2.5">
+      <dl className="flex w-[340px] shrink-0 flex-col">
         {rows.map(([label, value, mono]) => (
-          <div key={label} className="contents">
-            <dt className="type-caption text-muted-foreground">{label}</dt>
-            <dd className={cn("min-w-0 truncate", mono ? "type-mono text-ink-secondary" : "type-body text-foreground")}>
-              {value}
-            </dd>
+          <div key={label} className="flex h-7 items-center gap-3">
+            <dt className="w-28 shrink-0 type-body text-muted-foreground">{label}</dt>
+            <dd className={cn("min-w-0 flex-1 truncate text-foreground", mono ? "type-mono" : "type-body")}>{value}</dd>
           </div>
         ))}
       </dl>
-      <div className="flex min-w-0 flex-1 flex-col gap-2.5">
-        <h3 className="type-title-section text-foreground">Statement as run</h3>
-        <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-subtle px-3 py-2 type-mono whitespace-pre-wrap text-foreground">
-          {result.executed_sql || result.original_sql}
-        </pre>
-        {result.warnings?.length ? (
-          <ul className="flex flex-col gap-1 type-caption text-warning-strong">
-            {result.warnings.map((warning, index) => (
-              <li key={index}>{warning}</li>
-            ))}
-          </ul>
-        ) : null}
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
+        <h3 className="type-title-section text-foreground">Where the time went</h3>
+        {split ? (
+          <>
+            <div className="flex h-2.5 overflow-hidden rounded-[5px] bg-muted" aria-hidden>
+              {segments.map(([label, ms, tone]) => (
+                <span key={label} className={cn("h-full", tone)} style={{ width: `${(ms / split.total) * 100}%` }} />
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-4">
+              {segments.map(([label, ms, tone]) => (
+                <span key={label} className="flex items-center gap-1.5 type-caption">
+                  <span aria-hidden className={cn("size-2 rounded-[2px]", tone)} />
+                  <span className="text-ink-secondary">{label}</span>
+                  <span className="text-foreground tabular-nums">{ms.toLocaleString()} ms</span>
+                </span>
+              ))}
+            </div>
+          </>
+        ) : (
+          <p className="type-caption text-muted-foreground">This run did not report its time split.</p>
+        )}
+        <div className="flex overflow-hidden rounded-xl border border-border bg-surface">
+          {stats.map(([label, value], index) => (
+            <div key={label} className={cn("flex min-w-0 flex-1 flex-col gap-0.5 px-4 py-3", index > 0 && "border-l border-divider")}>
+              <span className="type-caption text-muted-foreground">{label}</span>
+              <span className="truncate type-title-page text-foreground tabular-nums">{value}</span>
+            </div>
+          ))}
+        </div>
         <div className="flex gap-2">
-          {executionId ? (
+          {queryId ? (
             <Button
               size="sm"
               variant="ghost"
               onClick={() => {
-                void navigator.clipboard.writeText(executionId);
-                toast.success("Run ID copied");
+                void navigator.clipboard.writeText(queryId);
+                toast.success("Query ID copied");
               }}
             >
               <Copy />
-              Copy run ID
+              Copy query ID
             </Button>
           ) : null}
           <Button size="sm" variant="ghost" onClick={onAsk}>
@@ -3730,12 +4244,55 @@ function TreeChevron({ open }: { open: boolean }) {
   );
 }
 
+/** Results body while a statement runs (frame 02o). */
+function RunningResults({
+  current,
+  total,
+  onCancel,
+  onBackground,
+}: {
+  current: number;
+  total: number;
+  onCancel: () => void;
+  /** Folds the results panel away; the run goes on and its rows land there. */
+  onBackground: () => void;
+}) {
+  return (
+    <div role="status" className="flex h-full flex-col items-center justify-center gap-2.5 p-4">
+      <LoaderCircle aria-hidden className="size-5 animate-spin text-lake" />
+      <span className="type-body-medium text-foreground">
+        Running statement {current} of {total}
+      </span>
+      <div aria-hidden className="h-1.5 w-[320px] max-w-full overflow-hidden rounded-[3px] bg-muted">
+        <div className="h-full w-full rounded-[3px] bg-lake/60 motion-safe:animate-pulse" />
+      </div>
+      <div className="flex gap-2">
+        <Button size="sm" variant="secondary" onClick={onCancel}>
+          <X />
+          Cancel query
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onBackground}>
+          Keep running in the background
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 // Memoized: the page re-renders on every keystroke in the editor, and a large
 // result or chart must not be redrawn when only the SQL text changed.
 const QueryResults = memo(function QueryResults({
   queryResult,
+  hiddenColumns,
+  onHideColumn,
+  onFilterColumn,
+  onChartColumn,
 }: {
   queryResult: QueryResponse | null;
+  hiddenColumns?: ReadonlySet<number>;
+  onHideColumn?: (column: number) => void;
+  onFilterColumn?: (column: number, anchor: HTMLElement) => void;
+  onChartColumn?: (column: number) => void;
 }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(100);
@@ -3885,6 +4442,11 @@ const QueryResults = memo(function QueryResults({
             sortDirection={sortDir}
             onSort={handleSort}
             onCellContextMenu={handleCellContext}
+            columnTypes={queryResult.column_types}
+            hiddenColumns={hiddenColumns}
+            onHideColumn={onHideColumn}
+            onFilterColumn={onFilterColumn}
+            onChartColumn={onChartColumn}
           />
         )}
       </div>
@@ -4031,12 +4593,18 @@ function MonacoSqlEditor({
   onRunAll,
   onAttachSelection,
   onCursorChange,
+  problem,
+  stepMarks,
   proposedRewrite,
   onApproveRewrite,
   onApproveAndRunRewrite,
   onDenyRewrite,
 }: {
   onCursorChange?: (cursor: { line: number; column: number }) => void;
+  /** Where the last run failed: a red underline, a gutter dot and a hover card (02p). */
+  problem?: (EngineProblem & { title: string; detail: string | null }) | null;
+  /** Run all: a state mark beside each statement's first line (frames 02y, 02z). */
+  stepMarks?: RunStep[] | null;
   value: string;
   readOnly?: boolean;
   database: string;
@@ -4056,6 +4624,7 @@ function MonacoSqlEditor({
     id: number;
     controller: AbortController;
   } | null>(null);
+  const editorSettings = useEditorSettings();
   const onRunRef = useRef(onRun);
   onRunRef.current = onRun;
   const onRunAllRef = useRef(onRunAll);
@@ -4155,6 +4724,63 @@ function MonacoSqlEditor({
     return () => collection.clear();
   }, [proposedRewrite]);
 
+  useEffect(() => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    if (!editor || !monaco || !problem) return;
+    const model = editor.getModel();
+    if (!model) return;
+    // The statement may sit lower in the file than the line the engine counted.
+    const text = model.getValue();
+    const ref = problem.column_ref;
+    let line = problem.line;
+    if (ref && !model.getLineContent(Math.min(line, model.getLineCount())).includes(ref)) {
+      const found = text.split("\n").findIndex((content) => content.includes(ref));
+      if (found >= 0) line = found + 1;
+    }
+    if (line > model.getLineCount()) return;
+    const content = model.getLineContent(line);
+    const start = ref && content.includes(ref) ? content.indexOf(ref) + 1 : problem.column;
+    const end = ref && content.includes(ref) ? start + ref.length : Math.max(problem.endColumn, start + 1);
+    const collection = editor.createDecorationsCollection([
+      {
+        range: new monaco.Range(line, start, line, end),
+        options: {
+          inlineClassName: "nova-problem-underline",
+          hoverMessage: [
+            { value: `**${problem.title}**` },
+            ...(problem.detail ? [{ value: problem.detail }] : []),
+          ],
+        },
+      },
+      {
+        range: new monaco.Range(line, 1, line, 1),
+        options: { isWholeLine: true, linesDecorationsClassName: "nova-problem-dot" },
+      },
+    ]);
+    return () => collection.clear();
+  }, [problem]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    if (!editor || !monaco || !stepMarks?.length) return;
+    const model = editor.getModel();
+    if (!model) return;
+    const collection = editor.createDecorationsCollection(
+      stepMarks
+        .filter((step) => step.line <= model.getLineCount())
+        .map((step, index) => ({
+          range: new monaco.Range(step.line, 1, step.line, 1),
+          options: {
+            lineNumberClassName: `nova-step nova-step-${step.state}`,
+            lineNumberHoverMessage: { value: `Query ${index + 1}: ${step.state.replace("-", " ")}` },
+          },
+        })),
+    );
+    return () => collection.clear();
+  }, [stepMarks]);
+
   // Colour tokens for the diff decorations live here because Monaco injects
   // them outside the module CSS scope.
   useEffect(() => {
@@ -4167,6 +4793,9 @@ function MonacoSqlEditor({
       .nova-rewrite-old-gutter { border-left: 3px solid var(--destructive); }
       .nova-rewrite-new-line { background: color-mix(in srgb, var(--success) 14%, transparent); }
       .nova-rewrite-new-gutter { border-left: 3px solid var(--success); }
+      .nova-problem-underline { text-decoration: underline 2px var(--status-danger); text-underline-offset: 3px; }
+      ${STEP_MARK_STYLES}
+      .nova-problem-dot::after { content: ""; position: absolute; left: -14px; top: 6px; width: 6px; height: 6px; border-radius: 9999px; background: var(--status-danger); }
     `;
     document.head.appendChild(style);
   }, []);
@@ -4483,11 +5112,11 @@ function MonacoSqlEditor({
       },
     });
 
-    // "Attach to Astro" in the editor's right-click menu, in the navigation
+    // "Ask Astro" (frame 02w) in the editor's right-click menu, in the navigation
     // group so it sits above the native clipboard entries.
     editor.addAction({
       id: "attach-to-nova",
-      label: "Attach to Astro",
+      label: "Ask Astro",
       contextMenuGroupId: "navigation",
       contextMenuOrder: 1,
       run: () => {
@@ -4536,20 +5165,22 @@ function MonacoSqlEditor({
         options={{
           readOnly,
           minimap: { enabled: false },
-          fontSize: 11,
+          hover: { above: false },
+          fontSize: editorSettings.fontSize,
+          lineNumbers: editorSettings.lineNumbers ? "on" : "off",
           fontFamily:
             "'Geist Mono', ui-monospace, monospace",
           // ">=" stays two characters, as typed and as the engine reads it.
           fontLigatures: false,
           fontWeight: "400",
-          lineHeight: 18,
+          lineHeight: editorSettings.fontSize + 7,
           lineNumbersMinChars: 5,
           lineDecorationsWidth: 19,
           glyphMargin: false,
           folding: false,
           guides: { indentation: false },
           automaticLayout: true,
-          wordWrap: "on",
+          wordWrap: editorSettings.wordWrap ? "on" : "off",
           wordBasedSuggestions: "off",
           suggest: {
             showWords: false,

@@ -61,6 +61,8 @@ class TableSummary(BaseModel):
     row_count: int | None = None
     data_size: int | None = None
     create_time: datetime | None = None
+    #: When data last changed (the engine's ``UPDATE_TIME``).
+    update_time: datetime | None = None
 
 
 class ViewSummary(BaseModel):
@@ -112,6 +114,29 @@ class TaskSummary(BaseModel):
     overlap_policy: str | None = None
 
 
+class StreamSummary(BaseModel):
+    """A Nova stream over a table in this database the caller may read."""
+
+    name: str
+    source: str
+    mode: str
+    owner_role: str | None = None
+    status: str
+    created_at: datetime | None = None
+
+
+class RoutineLoadSummary(BaseModel):
+    """A Nova-managed routine load into a table of this database the caller can see."""
+
+    name: str
+    table_name: str
+    connection_name: str
+    topic: str
+    data_format: str
+    owner_role: str
+    state: str
+
+
 class EntitySummary(BaseModel):
     id: str
     name: str
@@ -146,6 +171,8 @@ class DatabaseObjectsResponse(BaseModel):
     pipes: list[PipeSummary]
     stages: list[StageSummary]
     tasks: list[TaskSummary] = Field(default_factory=list)
+    streams: list[StreamSummary] = Field(default_factory=list)
+    routine_loads: list[RoutineLoadSummary] = Field(default_factory=list)
     entities: list[EntitySummary] = Field(default_factory=list)
     semantic_views: list[SemanticViewSummary] = Field(default_factory=list)
     feature_views: list[FeatureViewSummary] = Field(default_factory=list)
@@ -206,6 +233,7 @@ class TableDetailResponse(BaseModel):
     partitions: list[PartitionInfo]
     row_count: int | None = None
     data_size: int | None = None
+    update_time: datetime | None = None
     # ``table``, ``view`` or ``materialized_view``, and the source's own name
     # for the kind (``Dynamic table``, ``Foreign table``, ...).
     object_type: str = "table"
@@ -270,3 +298,114 @@ class PipeDetailResponse(BaseModel):
     last_error: str | None = None
     created_time: datetime | None = None
     create_ddl: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Usage, access and loads (frames 04, 04d, 04n, 04r)
+# ---------------------------------------------------------------------------
+
+class RankedItem(BaseModel):
+    label: str
+    count: int
+
+
+class DailyValue(BaseModel):
+    day: str
+    value: int
+
+
+class ChangeItem(BaseModel):
+    text: str
+    user_name: str | None = None
+    event_time: datetime
+
+
+class TableUsageResponse(BaseModel):
+    """Statements naming one relation, from the audit history the caller may read.
+
+    ``scope`` is ``all`` for an administration role and ``own`` otherwise: the
+    audit store shows everyone else only their own statements.
+    """
+
+    days: int
+    scope: str
+    total_queries: int
+    readers: int
+    top_queries: list[RankedItem]
+    top_roles: list[RankedItem]
+    top_people: list[RankedItem]
+    writes_per_day: list[DailyValue]
+    changes: list[ChangeItem]
+
+
+class TableUsageRow(BaseModel):
+    name: str
+    queries: int
+    readers: int
+    owner: str | None = None
+    #: ``Masked``, ``Row filter`` or both, from rules that apply to the caller.
+    policies: list[str] = Field(default_factory=list)
+
+
+class DatabaseUsageResponse(BaseModel):
+    days: int
+    scope: str
+    tables: list[TableUsageRow]
+
+
+class AccessGrant(BaseModel):
+    role: str
+    privileges: list[str]
+    #: ``Direct grant``, ``Via <ROLE>`` or ``Database rule`` / ``Catalog rule``.
+    how: str
+    members: int | None = None
+    granted_by: str | None = None
+
+
+class AccessRule(BaseModel):
+    name: str
+    kind: str  # mask | row_filter
+    #: Masked columns, or the row filter's description or expression.
+    target: str
+    #: Roles the rule applies to.
+    roles: list[str] = Field(default_factory=list)
+    except_roles: list[str] = Field(default_factory=list)
+    edited: datetime | None = None
+
+
+class TableAccessResponse(BaseModel):
+    """Who can use a relation, from Data Access rules (Ranger).
+
+    ``scope`` is ``all`` for a security-administration role and ``own``
+    otherwise: anyone else sees only what applies to their active role.
+    """
+
+    scope: str
+    grants: list[AccessGrant]
+    rules: list[AccessRule]
+
+
+class PartitionLag(BaseModel):
+    partition: str
+    lag: int | None = None
+
+
+class RoutineLoadDetailResponse(BaseModel):
+    name: str
+    database: str
+    table_name: str
+    connection_name: str
+    topic: str
+    data_format: str
+    owner_role: str
+    state: str
+    engine_state: str | None = None
+    pause_reason: str | None = None
+    loaded_rows: int | None = None
+    error_rows: int | None = None
+    received_bytes: int | None = None
+    partitions: list[PartitionLag] = Field(default_factory=list)
+    error_urls: list[str] = Field(default_factory=list)
+    reason_of_state_changed: str | None = None
+    create_ddl: str | None = None
+    created_at: datetime | None = None

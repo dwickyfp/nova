@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Blocks,
+  Folder,
   LayoutDashboard,
+  LibraryBig,
   MoreHorizontal,
   Newspaper,
   PanelLeft,
@@ -30,19 +32,21 @@ import {
 import type { AgentThread } from "@/features/agents/api";
 import { relativeUpdatedAt } from "./thread-time";
 
-export type StudioView = "chat" | "artifacts" | "dashboards" | "capabilities" | "news";
+export type StudioView = "chat" | "artifacts" | "files" | "dashboards" | "capabilities" | "news";
 
 /**
- * The sidebar's views. The product's dashboard list answers both the
- * `dashboards` and the older `artifacts` view, so one item covers both.
+ * The sidebar's views (RULES §10b): News, Dashboards, Artifacts (sheets,
+ * docs, slides, canvas, whiteboards and charts), My files and Capabilities.
  */
 const NAV: {
-  id: Exclude<StudioView, "chat" | "artifacts">;
+  id: Exclude<StudioView, "chat">;
   label: string;
   icon: LucideIcon;
 }[] = [
   { id: "news", label: "News", icon: Newspaper },
   { id: "dashboards", label: "Dashboards", icon: LayoutDashboard },
+  { id: "artifacts", label: "Artifacts", icon: LibraryBig },
+  { id: "files", label: "My files", icon: Folder },
   { id: "capabilities", label: "Capabilities", icon: Blocks },
 ];
 
@@ -57,12 +61,35 @@ const navItemClass = cn(
   focusRing,
 );
 
-/** A 32 x 28 rail button (RULES §9, collapsed sidebar). */
+/**
+ * A 32 x 28 rail button (RULES §9, collapsed sidebar). On Medium (under
+ * 1024 px) the rail is 76 wide: 72 x 56 items with a 52 x 30 pill over a
+ * caption label (mkit `tablet`).
+ */
 const railItemClass = cn(
-  "flex h-7 w-8 shrink-0 items-center justify-center rounded-(--radius-nav) text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground [&>svg]:size-[15px]",
+  "group/rail flex h-7 w-8 shrink-0 items-center justify-center rounded-(--radius-nav) text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground [&_svg]:size-[15px]",
   "data-[active=true]:bg-surface data-[active=true]:text-lake data-[active=true]:shadow-(--sidebar-active-shadow)",
+  "max-lg:h-14 max-lg:w-[72px] max-lg:flex-col max-lg:gap-1 max-lg:hover:bg-transparent max-lg:[&_svg]:size-5",
+  "max-lg:data-[active=true]:bg-transparent max-lg:data-[active=true]:shadow-none",
   focusRing,
 );
+const railPillClass = cn(
+  "contents max-lg:flex max-lg:h-[30px] max-lg:w-[52px] max-lg:items-center max-lg:justify-center max-lg:rounded-[15px] max-lg:border max-lg:border-transparent max-lg:transition-colors",
+  "max-lg:group-hover/rail:bg-emphasis max-lg:group-data-[active=true]/rail:border-border max-lg:group-data-[active=true]/rail:bg-surface",
+);
+const railLabelClass =
+  "hidden type-caption text-muted-foreground max-lg:block group-data-[active=true]/rail:type-caption-medium group-data-[active=true]/rail:text-foreground";
+
+function RailItemBody({ icon: Icon, label }: { icon: LucideIcon; label: string }) {
+  return (
+    <>
+      <span className={railPillClass}>
+        <Icon aria-hidden="true" />
+      </span>
+      <span className={railLabelClass}>{label}</span>
+    </>
+  );
+}
 
 /** The shortcut that starts a new chat, as the platform writes it. */
 const NEW_CHAT_KEYS =
@@ -115,24 +142,24 @@ export function StudioSidebar({
   onToggle: () => void;
 }) {
   const canManageThreads = Boolean(onDeleteThread || onRenameThread);
-  const activeView = view === "artifacts" ? "dashboards" : view;
+  const activeView = view;
 
   if (!open) {
     return (
       <aside
         data-state="collapsed"
         aria-label="LakeStudio"
-        className="studio-sidebar sidebar-navigation-material flex h-full w-11 shrink-0 flex-col items-center gap-0.5 pt-2.5 pb-1 text-foreground"
+        className="studio-sidebar sidebar-navigation-material flex h-full w-11 shrink-0 flex-col items-center gap-0.5 pt-2.5 pb-1 text-foreground max-lg:w-[76px] max-lg:gap-1 max-lg:pt-2 max-lg:pb-3"
       >
         <RailTip label="Expand sidebar">
-          <button type="button" onClick={onToggle} aria-label="Expand sidebar" className={cn("flex h-7 w-8 items-center justify-center rounded-md", focusRing)}>
+          <button type="button" onClick={onToggle} aria-label="Expand sidebar" className={cn("flex h-7 w-8 items-center justify-center rounded-md max-lg:size-11", focusRing)}>
             <Logo />
           </button>
         </RailTip>
         <div className="h-2 shrink-0" />
         <RailTip label="New chat">
           <button type="button" onClick={onNewChat} aria-label="New chat" className={railItemClass}>
-            <SquarePen aria-hidden="true" />
+            <RailItemBody icon={SquarePen} label="New chat" />
           </button>
         </RailTip>
         {NAV.map((item) => (
@@ -145,14 +172,14 @@ export function StudioSidebar({
               onClick={() => onView(item.id)}
               className={railItemClass}
             >
-              <item.icon aria-hidden="true" />
+              <RailItemBody icon={item.icon} label={item.label} />
             </button>
           </RailTip>
         ))}
         <div className="flex-1" />
         <RailTip label="Back to LakeSpace">
           <a href="/" aria-label="Back to LakeSpace" className={railItemClass}>
-            <ArrowLeft aria-hidden="true" />
+            <RailItemBody icon={ArrowLeft} label="LakeSpace" />
           </a>
         </RailTip>
         <div className="h-1.5 shrink-0" />

@@ -6,7 +6,19 @@ import { NATIVE_DASHBOARD_OPEN, type LinkedSelection, type NativeDashboardOpen }
 const OPEN_KEY = 'nova.dataviz.native.open'
 type Open = { dashboardId: string; workspaceId: string }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** A shared dashboard link (`?tab=dataviz&dashboard=…&space=…`) wins over the dashboard last open here. */
+function readLink(): Open | null {
+  if (typeof window === 'undefined') return null
+  const search = new URLSearchParams(window.location.search)
+  const dashboardId = search.get('dashboard'), workspaceId = search.get('space')
+  return dashboardId && UUID.test(dashboardId) && workspaceId && workspaceId.length <= 128 ? { dashboardId, workspaceId } : null
+}
+
 function readOpen(): Open | null {
+  const linked = readLink()
+  if (linked) return linked
   try {
     const value = JSON.parse(localStorage.getItem(OPEN_KEY) ?? 'null') as Open | null
     return value && typeof value.dashboardId === 'string' && typeof value.workspaceId === 'string' ? value : null

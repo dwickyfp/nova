@@ -376,7 +376,8 @@ export function AssistantPanel(props: AssistantPanelProps) {
         <SheetContent
           side="right"
           // The header has its own Close; the sheet's built-in one is hidden.
-          className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-[360px]"
+          // Compact (RULES §5b, P8): Astro is full screen; Medium: 360 px panel.
+          className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-[360px] max-sm:inset-0 max-sm:h-full max-sm:w-full max-sm:rounded-none max-sm:border-0"
           showCloseButton={false}
         >
           <SheetTitle className="sr-only">Astro</SheetTitle>

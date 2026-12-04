@@ -39,6 +39,8 @@ import {
   qualifiedNameOf,
 } from './helpers'
 import { TableDetail, type TableTab } from './table-detail'
+import { RoutineLoadDetail, StreamDetail } from './stream-routine-detail'
+import { GroupTable } from './group-table'
 import { ObjectHeader } from './object-header'
 import { CatalogMetadataSection } from './catalog-metadata-section'
 import { StageFilesPanel } from './stage-files-panel'
@@ -506,6 +508,14 @@ export function ExplorerDetail({
     return <StageFilesPanel node={node} />
   }
 
+  if (node.type === 'stream') {
+    return <StreamDetail node={node} onQuery={onQuery} />
+  }
+
+  if (node.type === 'routine_load') {
+    return <RoutineLoadDetail node={node} />
+  }
+
   // ── Pipe detail view ──────────────────────────────────────
   if (node.type === 'pipe') {
     if (pipeLoading) {
@@ -944,7 +954,11 @@ export function ExplorerDetail({
     }
   }
 
-  // ── Group / generic detail view ──────────────────────────
+  if (node.type === 'group') {
+    return <GroupTable node={node} dbCache={dbCache} onOpenNode={onOpenNode} />
+  }
+
+  // ── Generic detail view ──────────────────────────────────
   const childCount = node.children?.length ?? 0
 
   return (

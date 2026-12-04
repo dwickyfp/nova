@@ -79,8 +79,8 @@ export function ItemPanel({ page, selection, onSelect, run, upload, disabled, on
     <header className='flex h-12 shrink-0 items-center gap-2 border-b border-border ps-3.5 pe-2'>
       <Palette aria-hidden className='size-3.5 shrink-0 text-lake' />
       <div className='flex min-w-0 flex-1 flex-col'>
-        <h2 className='truncate type-body-medium text-foreground'>Format and layers</h2>
-        <p className='truncate type-caption text-muted-foreground'>{subject}</p>
+        <h2 className='truncate type-body-medium text-foreground'>Format · {subject}</h2>
+        <p className='truncate type-caption text-muted-foreground'>Style applies in view and export</p>
       </div>
       <Button variant='ghost' size='icon-sm' className='text-muted-foreground hover:text-foreground' aria-label='Close format and layers' onClick={onClose}><X /></Button>
     </header>

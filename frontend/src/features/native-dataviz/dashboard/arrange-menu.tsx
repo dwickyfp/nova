@@ -1,30 +1,21 @@
 import { useState } from 'react'
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround,
-  AlignStartHorizontal, AlignStartVertical, AlignVerticalSpaceAround, ArrowDownToLine, ArrowUpToLine, ChevronDown,
-  Copy, Eye, Grid3x3, Group, LayoutGrid, Lock, Magnet, MoveDown, MoveUp, Settings2, Spline, Trash2, Ungroup,
+  AlignStartHorizontal, AlignStartVertical, AlignVerticalSpaceAround, LayoutGrid,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger,
+  DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn } from '@/lib/utils'
-import { INSERT_ITEM } from './insert-menu'
 import type { PageCanvas } from '../contracts'
 import * as commands from './commands'
-import * as insert from './insert'
 import { frameGrid, pageSize } from './frame'
 import type { Page } from './layout'
-
-const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
-const MOD = MAC ? '⌘' : 'Ctrl+'
-const SHIFT = MAC ? '⇧' : 'Shift+'
 
 /** Preset page sizes; the server holds the same table. */
 const PAGE_SIZES: Record<Exclude<NonNullable<PageCanvas['size']>, 'custom'>, { width: number; height: number; label: string }> = {
@@ -35,7 +26,7 @@ const PAGE_SIZES: Record<Exclude<NonNullable<PageCanvas['size']>, 'custom'>, { w
 }
 
 /** The page's canvas settings in full, filling what an older page leaves out. */
-function canvasOf(page: Page): Required<Omit<PageCanvas, 'background'>> & Pick<PageCanvas, 'background'> {
+export function canvasOf(page: Page): Required<Omit<PageCanvas, 'background'>> & Pick<PageCanvas, 'background'> {
   const { width, height } = pageSize(page)
   const grid = page.canvas?.grid
   return {
@@ -44,87 +35,74 @@ function canvasOf(page: Page): Required<Omit<PageCanvas, 'background'>> & Pick<P
   }
 }
 
-type Props = {
-  page: Page
-  selection: readonly string[]
-  disabled: boolean
-  run: (command: commands.Command) => void
+type Run = (command: commands.Command) => void
+
+/** Turn the editing grid on or off for everyone editing the page. */
+export function gridCommand(page: Page, show: boolean): commands.Command {
+  const canvas = canvasOf(page)
+  return { changes: [{ op: 'page.canvas.set', page_id: page.page_id, canvas: { ...canvas, grid: { ...canvas.grid, show } } }],
+    message: show ? 'Grid shown' : 'Grid hidden' }
 }
 
-/** Edit-mode arrangement: the Arrange menu, grid and snap toggles, and page settings. */
-export function ArrangeMenu({ page, selection, disabled, run }: Props) {
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const canvas = canvasOf(page)
-  const setGrid = (patch: Partial<typeof canvas.grid>, message: string) =>
-    run({ changes: [{ op: 'page.canvas.set', page_id: page.page_id, canvas: { ...canvas, grid: { ...canvas.grid, ...patch } } }], message })
-  const items = commands.chosen(page, selection)
-  const count = items.length
-  const groups = items.some(item => item.element?.kind === 'group')
-  const item = (label: string, icon: React.ReactNode, command: () => commands.Command, enabled: boolean, shortcut?: string) =>
-    <DropdownMenuItem disabled={!enabled} onSelect={() => run(command())}>
-      {icon}{label}{shortcut && <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>}
-    </DropdownMenuItem>
+const RATIOS: [number, string][] = [[16 / 9, '16:9'], [16 / 10, '16:10'], [4 / 3, '4:3'], [3 / 2, '3:2'], [5 / 3, '5:3'], [1, '1:1'],
+  [21 / 9, '21:9'], [Math.SQRT2, 'A4'], [11 / 8.5, 'Letter']]
+
+/** "1140 × 641 · 16:9": the page size and its nearest common shape, as the page tabs show it (D3). */
+export function pageLabel(page: Page) {
+  const { width, height } = pageSize(page)
+  const ratio = width / height
+  const near = RATIOS.find(([value]) => Math.abs(value - ratio) / value < 0.015)?.[1]
+  return `${width} × ${height}${near ? ` · ${near}` : ''}`
+}
+
+/**
+ * Align and space for the right-click menu (the toolbar has no Arrange
+ * menu in D3). One item lines up with the page, several with each other.
+ */
+export function AlignSubmenu({ page, selection, run }: { page: Page; selection: readonly string[]; run: Run }) {
+  const count = commands.chosen(page, selection).length
+  const item = (label: string, icon: React.ReactNode, command: () => commands.Command, enabled = true) =>
+    <DropdownMenuItem disabled={!enabled} onSelect={() => run(command())}>{icon}{label}</DropdownMenuItem>
+  return <DropdownMenuSub>
+    <DropdownMenuSubTrigger><AlignStartVertical />Align and space</DropdownMenuSubTrigger>
+    <DropdownMenuSubContent className='w-56'>
+      {item('Align left', <AlignStartVertical />, () => commands.alignCommand(page, selection, 'left'))}
+      {item('Align centre', <AlignCenterVertical />, () => commands.alignCommand(page, selection, 'center'))}
+      {item('Align right', <AlignEndVertical />, () => commands.alignCommand(page, selection, 'right'))}
+      {item('Align top', <AlignStartHorizontal />, () => commands.alignCommand(page, selection, 'top'))}
+      {item('Align middle', <AlignCenterHorizontal />, () => commands.alignCommand(page, selection, 'middle'))}
+      {item('Align bottom', <AlignEndHorizontal />, () => commands.alignCommand(page, selection, 'bottom'))}
+      <DropdownMenuSeparator />
+      {item('Space evenly across', <AlignHorizontalSpaceAround />, () => commands.distributeCommand(page, selection, 'x'), count > 2)}
+      {item('Space evenly down', <AlignVerticalSpaceAround />, () => commands.distributeCommand(page, selection, 'y'), count > 2)}
+      {item(count > 1 ? 'Auto-arrange selected' : 'Auto-arrange page', <LayoutGrid />, () => commands.autoArrangeCommand(page, selection))}
+    </DropdownMenuSubContent>
+  </DropdownMenuSub>
+}
+
+/** The page size beside the page tabs; it opens the page and grid settings. */
+export function PageSizeButton({ page, disabled, run }: { page: Page; disabled: boolean; run: Run }) {
+  const [open, setOpen] = useState(false)
   return <>
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant='ghost' size='sm' className={INSERT_ITEM} disabled={disabled}>Arrange<ChevronDown className='opacity-60' /></Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align='start' className='w-64'>
-        {item('Align left', <AlignStartVertical />, () => commands.alignCommand(page, selection, 'left'), count > 0)}
-        {item('Align centre', <AlignCenterVertical />, () => commands.alignCommand(page, selection, 'center'), count > 0)}
-        {item('Align right', <AlignEndVertical />, () => commands.alignCommand(page, selection, 'right'), count > 0)}
-        {item('Align top', <AlignStartHorizontal />, () => commands.alignCommand(page, selection, 'top'), count > 0)}
-        {item('Align middle', <AlignCenterHorizontal />, () => commands.alignCommand(page, selection, 'middle'), count > 0)}
-        {item('Align bottom', <AlignEndHorizontal />, () => commands.alignCommand(page, selection, 'bottom'), count > 0)}
-        <DropdownMenuSeparator />
-        {item('Space evenly across', <AlignHorizontalSpaceAround />, () => commands.distributeCommand(page, selection, 'x'), count > 2)}
-        {item('Space evenly down', <AlignVerticalSpaceAround />, () => commands.distributeCommand(page, selection, 'y'), count > 2)}
-        {item(count > 1 ? 'Auto-arrange selected' : 'Auto-arrange page', <LayoutGrid />, () => commands.autoArrangeCommand(page, selection), true)}
-        <DropdownMenuSeparator />
-        {item('Bring to front', <ArrowUpToLine />, () => commands.restackCommand(page, selection, 'front'), count > 0, `${SHIFT}${MOD}]`)}
-        {item('Bring forward', <MoveUp />, () => commands.restackCommand(page, selection, 'forward'), count > 0, `${MOD}]`)}
-        {item('Send backward', <MoveDown />, () => commands.restackCommand(page, selection, 'backward'), count > 0, `${MOD}[`)}
-        {item('Send to back', <ArrowDownToLine />, () => commands.restackCommand(page, selection, 'back'), count > 0, `${SHIFT}${MOD}[`)}
-        <DropdownMenuSeparator />
-        {item('Group', <Group />, () => commands.groupCommand(page, selection, crypto.randomUUID()), count > 1, `${MOD}G`)}
-        {item('Ungroup', <Ungroup />, () => commands.ungroupCommand(page, selection), groups, `${SHIFT}${MOD}G`)}
-        {item('Connect with a line', <Spline />, () => insert.connectCommand(page, selection, crypto.randomUUID()), count === 2)}
-        {item(count && items.every(entry => entry.locked) ? 'Unlock' : 'Lock', <Lock />, () => commands.toggleCommand(page, selection, 'locked'), count > 0, `${SHIFT}${MOD}L`)}
-        {item(count && items.every(entry => entry.element?.hidden) ? 'Show' : 'Hide', <Eye />, () => commands.toggleCommand(page, selection, 'hidden'), count > 0, `${SHIFT}${MOD}H`)}
-        {item('Duplicate', <Copy />, () => commands.duplicateCommand(page, selection, () => crypto.randomUUID()), count > 0, `${MOD}D`)}
-        {item('Delete', <Trash2 />, () => commands.removeCommand(page, selection), count > 0, 'Del')}
-      </DropdownMenuContent>
-    </DropdownMenu>
-    <Tooltip><TooltipTrigger asChild>
-      <Button variant='ghost' size='icon-sm' className={cn('text-ink-secondary', canvas.grid.show && 'bg-emphasis text-foreground')} aria-label='Show grid'
-        aria-pressed={canvas.grid.show} disabled={disabled}
-        onClick={() => setGrid({ show: !canvas.grid.show }, canvas.grid.show ? 'Grid hidden' : 'Grid shown')}><Grid3x3 /></Button>
-    </TooltipTrigger><TooltipContent>Show grid</TooltipContent></Tooltip>
-    <Tooltip><TooltipTrigger asChild>
-      <Button variant='ghost' size='icon-sm' className={cn('text-ink-secondary', canvas.grid.snap && 'bg-emphasis text-foreground')} aria-label='Snap to grid'
-        aria-pressed={canvas.grid.snap} disabled={disabled}
-        onClick={() => setGrid({ snap: !canvas.grid.snap }, canvas.grid.snap ? 'Snapping off' : 'Snapping on')}><Magnet /></Button>
-    </TooltipTrigger><TooltipContent>Snap to grid (hold Alt or {MAC ? '⌘' : 'Ctrl'} to place freely)</TooltipContent></Tooltip>
-    <Tooltip><TooltipTrigger asChild>
-      <Button variant='ghost' size='icon-sm' className='text-ink-secondary' aria-label='Page and grid settings' disabled={disabled} onClick={() => setSettingsOpen(true)}><Settings2 /></Button>
-    </TooltipTrigger><TooltipContent>Page and grid settings</TooltipContent></Tooltip>
-    {settingsOpen && <PageSettings page={page} open onOpenChange={setSettingsOpen} run={run} />}
+    <Button variant='ghost' size='sm' className='h-7 shrink-0 px-2 type-caption text-ink-secondary tabular-nums' disabled={disabled}
+      aria-label={`Page and grid settings, page ${pageLabel(page)}`} onClick={() => setOpen(true)}>Page {pageLabel(page)}</Button>
+    {open && <PageSettings page={page} open onOpenChange={setOpen} run={run} />}
   </>
 }
 
 type Draft = { size: NonNullable<PageCanvas['size']>; width: string; height: string; fit: NonNullable<PageCanvas['fit']>;
-  columns: string; gutter: string; margin: string; baseline: string; snapToElements: boolean }
+  columns: string; gutter: string; margin: string; baseline: string; snapToElements: boolean; show: boolean }
 
 const LIMITS = {
   width: [320, 4096], height: [200, 750_000], columns: [1, 24], gutter: [0, 64], margin: [0, 256], baseline: [2, 64],
 } as const
 
-function PageSettings({ page, open, onOpenChange, run }: { page: Page; open: boolean; onOpenChange: (open: boolean) => void; run: Props['run'] }) {
+export function PageSettings({ page, open, onOpenChange, run }: { page: Page; open: boolean; onOpenChange: (open: boolean) => void; run: Run }) {
   const canvas = canvasOf(page)
   const [draft, setDraft] = useState<Draft>({
     size: canvas.size, width: String(canvas.width), height: String(canvas.height), fit: canvas.fit,
     columns: String(canvas.grid.columns), gutter: String(canvas.grid.gutter), margin: String(canvas.grid.margin),
-    baseline: String(canvas.grid.baseline), snapToElements: canvas.grid.snap_to_elements ?? true,
+    baseline: String(canvas.grid.baseline), snapToElements: canvas.grid.snap_to_elements ?? true, show: canvas.grid.show ?? true,
   })
   const set = (patch: Partial<Draft>) => setDraft(current => ({ ...current, ...patch }))
   const number = (key: keyof typeof LIMITS) => {
@@ -142,7 +120,7 @@ function PageSettings({ page, open, onOpenChange, run }: { page: Page; open: boo
   const save = () => {
     if (error) return
     const next: PageCanvas = { ...canvas, size: draft.size, width: values.width!, height: values.height!, fit: draft.fit,
-      grid: { ...canvas.grid, columns: values.columns!, gutter: values.gutter!, margin: values.margin!, baseline: values.baseline!, snap_to_elements: draft.snapToElements } }
+      grid: { ...canvas.grid, columns: values.columns!, gutter: values.gutter!, margin: values.margin!, baseline: values.baseline!, snap_to_elements: draft.snapToElements, show: draft.show } }
     run({ changes: [{ op: 'page.canvas.set', page_id: page.page_id, canvas: next }], message: 'Page settings saved' })
     onOpenChange(false)
   }
@@ -194,6 +172,10 @@ function PageSettings({ page, open, onOpenChange, run }: { page: Page; open: boo
           {field('margin', 'Margin (px)')}
           {field('baseline', 'Row height (px)')}
         </fieldset>
+        <div className='flex items-center justify-between gap-3'>
+          <Label htmlFor='page-show-grid'>Show the grid while editing</Label>
+          <Switch id='page-show-grid' checked={draft.show} onCheckedChange={checked => set({ show: checked === true })} />
+        </div>
         <div className='flex items-center justify-between gap-3'>
           <Label htmlFor='page-snap-elements'>Snap to other items’ edges and centres</Label>
           <Switch id='page-snap-elements' checked={draft.snapToElements} onCheckedChange={checked => set({ snapToElements: checked === true })} />

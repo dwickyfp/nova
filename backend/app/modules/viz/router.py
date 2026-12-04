@@ -18,6 +18,9 @@ from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
 from app.core.exceptions import NovaException
 
+from .calc import catalog as calculation_catalog
+from .calculated import FUNCTION_RETURNS
+from .calculation_drafts import draft_calculation
 from .contracts.authoring import (
     DashboardDatasetCreate,
     DatasetCreate,
@@ -26,6 +29,13 @@ from .contracts.authoring import (
     DatasetPreview,
     DatasetPreviewRequest,
     DatasetUpdate,
+)
+from .contracts.calculations import (
+    CalculationCheck,
+    CalculationDraft,
+    CalculationDraftRequest,
+    CalculationResult,
+    FunctionDoc,
 )
 from .contracts.charts import ChartDefinition
 from .contracts.commands import (
@@ -45,6 +55,8 @@ from .contracts.http import (
     DocumentSnapshot,
     DocumentSummary,
     EventPage,
+    FavoriteChange,
+    FavoriteDashboards,
     GrantState,
     OperationReceipt,
     RevisionSummary,
@@ -55,6 +67,8 @@ from .document_service import native_document_service as service
 from .documents import Kind
 from .export_schedules import ScheduleRequest
 from .export_schedules import native_export_schedules as schedules
+from .favorites import favorites as favorite_dashboards
+from .favorites import set_favorite
 from .presence import native_presence as presence
 
 logger = logging.getLogger(__name__)
@@ -157,6 +171,21 @@ def command_matches(
         raise NovaException("Command headers and body must agree", status_code=422)
 
 
+# Registered before the collection routes so "favorites" is never read as a collection.
+@router.get("/favorites/dashboards", response_model=FavoriteDashboards)
+async def my_favorite_dashboards(user: User) -> Any:
+    """The caller's own starred dashboards; nobody else's list is ever readable."""
+    return await favorite_dashboards(user)
+
+
+@router.put("/favorites/dashboards/{identity}", response_model=FavoriteDashboards)
+async def change_favorite_dashboard(identity: UUID, body: FavoriteChange, user: User) -> Any:
+    if body.favorite:
+        # Starring needs view access; unstarring a dashboard you lost access to is allowed.
+        await service.require_kind(user, identity, KINDS["dashboards"])
+    return await set_favorite(user, identity, body.favorite)
+
+
 @router.get("/{collection}", response_model=list[DocumentSummary])
 async def browse_documents(
     collection: Collection,
@@ -228,6 +257,29 @@ async def query_dataset(
     identity: UUID, body: DatasetQueryRequest, user: User,
 ) -> DatasetQueryResult:
     return await datasets.query(user, identity, body)
+
+
+@router.post("/datasets/{identity}/calculations/check", response_model=CalculationResult)
+async def check_calculation(
+    identity: UUID, body: CalculationCheck, user: User,
+) -> CalculationResult:
+    return await datasets.check_calculation(user, identity, body)
+
+
+@router.post("/datasets/{identity}/calculations/draft", response_model=CalculationDraft)
+async def draft_dataset_calculation(
+    identity: UUID, body: CalculationDraftRequest, user: User,
+) -> CalculationDraft:
+    return await draft_calculation(datasets, user, identity, body)
+
+
+@router.get("/calculations/functions", response_model=list[FunctionDoc])
+async def calculation_functions(user: User) -> list[FunctionDoc]:
+    """The calculation language's functions, for the formula editor's suggestions."""
+    del user
+    return [FunctionDoc.model_validate(
+        {**item, "returns": FUNCTION_RETURNS.get(str(item["name"]), "Any")})
+        for item in calculation_catalog()]
 
 
 @router.patch("/datasets/{identity}/draft", response_model=OperationReceipt)

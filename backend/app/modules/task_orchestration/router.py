@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import UTC, datetime
 from typing import Any, get_args
 
 import redis.asyncio as aioredis
@@ -266,6 +267,47 @@ def _task_graph_id(task: dict[str, Any]) -> str:
         if part
     ]
     return ".".join(parts)
+
+
+async def failed_graph_runs(user: dict[str, Any], start: datetime, end: datetime) -> int:
+    """Failed runs in ``[start, end)`` of the graphs ``user`` may see (Home figure).
+
+    Visibility is the graph rule of every endpoint here, so the count never
+    includes a graph the caller could not open.
+    """
+    access = _GraphAccess(_repository, user)
+    failed = 0
+    page = 100
+    for graph_id in await access.visible_graph_ids():
+        offset = 0
+        while True:
+            runs = await _repository.list_graph_runs_page(graph_id, limit=page, offset=offset)
+            older = False
+            for run in runs:
+                started = _as_instant(run.get("started_at"))
+                if started is None:
+                    continue
+                if started < start:
+                    older = True
+                    break
+                if started < end and str(run.get("state") or "").lower() == "failed":
+                    failed += 1
+            if older or len(runs) < page:
+                break
+            offset += page
+    return failed
+
+
+def _as_instant(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    if isinstance(value, str) and value:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return None
 
 
 @router.get("/graphs", response_model=schemas.GraphListResponse)

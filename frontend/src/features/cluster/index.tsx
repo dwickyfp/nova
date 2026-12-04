@@ -242,7 +242,7 @@ export function RuntimeHealthPanel({
           {services.map(({ label, health }) => (
             <div
               key={label}
-              className='flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-surface px-3.5 py-3'
+              className='flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-surface px-3.5 py-[11px]'
             >
               <div className='flex items-center justify-between gap-2'>
                 <span className='truncate type-body-medium text-foreground'>{label}</span>

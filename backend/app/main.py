@@ -42,6 +42,7 @@ from app.modules.catalog.router import router as catalog_router
 from app.modules.explorer.router import router as explorer_router
 from app.modules.external_catalogs.router import router as external_catalogs_router
 from app.modules.functions.router import router as functions_router
+from app.modules.home.router import router as home_router
 from app.modules.indexes.router import router as indexes_router
 from app.modules.intelligence.autopilot import router as semantic_autopilot_router
 from app.modules.intelligence.business_events_router import router as business_events_router
@@ -75,8 +76,10 @@ from app.modules.variables.router import router as variables_router
 from app.modules.views.router import router as views_router
 from app.modules.viz.assets_router import router as native_viz_assets_router
 from app.modules.viz.router import router as native_viz_router
+from app.modules.viz.studio_documents_router import router as studio_artifacts_router
 from app.modules.viz.studio_publish_router import router as dataviz_router
 from app.modules.workspaces.router import router as workspaces_router
+from app.modules.workspaces.studio_files_router import router as studio_files_router
 from app.observability.http import HTTPMetricsMiddleware, metrics_response
 from app.observability.metrics import PROXY_EXPECTED, SERVICE_UP
 from app.sql_frontend.engine import current_engine
@@ -283,6 +286,7 @@ def create_app() -> FastAPI:
     app.include_router(views_router, prefix=f"{prefix}/views", tags=["views"])
     app.include_router(stages_router, prefix=f"{prefix}/stages", tags=["stages"])
     app.include_router(explorer_router, prefix=f"{prefix}/explorer", tags=["explorer"])
+    app.include_router(home_router, prefix=f"{prefix}/home", tags=["home"])
     app.include_router(system_router, prefix=f"{prefix}/system", tags=["system"])
     app.include_router(users_router, prefix=f"{prefix}/users", tags=["users"])
     app.include_router(
@@ -365,6 +369,10 @@ def create_app() -> FastAPI:
     app.include_router(quality_router, prefix=f"{prefix}/agents", tags=["agent-quality"])
     # Studio's one path from a result to Dataviz (docs/arch-19-studio-dataviz.md).
     app.include_router(dataviz_router, prefix=f"{prefix}/agents/studio/dataviz", tags=["dataviz"])
+    app.include_router(
+        studio_artifacts_router, prefix=f"{prefix}/studio/artifacts", tags=["studio-artifacts"]
+    )
+    app.include_router(studio_files_router, prefix=f"{prefix}/studio/files", tags=["studio-files"])
     app.include_router(studio_router, prefix=f"{prefix}/agents", tags=["agents"])
     app.include_router(agents_router, prefix=f"{prefix}/agents", tags=["agents"])
     app.include_router(knowledge_router, prefix=f"{prefix}/agents", tags=["agent-knowledge"])

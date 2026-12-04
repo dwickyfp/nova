@@ -51,6 +51,16 @@ export type QueryResponse = {
   row_count: number;
   affected_rows: number;
   elapsed_ms: number;
+  /** The SQL type of each column ("BIGINT", "DECIMAL(18,2)"); empty when unknown. */
+  column_types?: string[];
+  /** The whole run as Nova measured it, and its parts: Nova's own work
+   * (parse, bind, policy), the engine round trip, and reading rows. */
+  total_ms?: number | null;
+  nova_ms?: number | null;
+  engine_roundtrip_ms?: number | null;
+  fetch_ms?: number | null;
+  nova_execution_id?: string | null;
+  engine_query_ids?: string[];
   original_sql: string;
   executed_sql: string;
   warnings: string[];

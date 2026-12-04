@@ -62,6 +62,7 @@ export function CommandMenu() {
     <Dialog open={open} onOpenChange={setOpen}>
       {/* 600 wide, 120 from the top, dialog radius and shadow (80). */}
       <DialogContent
+        placement='center'
         showCloseButton={false}
         className='top-[120px] flex max-h-[min(560px,calc(100dvh-140px))] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[600px] data-[state=closed]:zoom-out-100 data-[state=open]:zoom-in-100'
       >

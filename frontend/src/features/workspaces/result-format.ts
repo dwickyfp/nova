@@ -6,8 +6,29 @@ export type ColumnKind = "text" | "number" | "date" | "boolean";
 const NUMERIC = /^-?\d+(\.\d+)?$/;
 const DATE = /^\d{4}-\d{2}-\d{2}/;
 
-/** A column's kind, from its first non-null value. */
-export function columnKind(rows: Cell[][], index: number): ColumnKind {
+const NUMBER_TYPE = /^(TINYINT|SMALLINT|INT|INTEGER|BIGINT|LARGEINT|FLOAT|DOUBLE|DECIMAL)/;
+
+/** A column's kind from its SQL type, or null when the type does not say. */
+export function kindFromType(type: string | undefined): ColumnKind | null {
+  const name = (type ?? "").toUpperCase();
+  if (!name) return null;
+  if (NUMBER_TYPE.test(name)) return "number";
+  if (name.startsWith("DATE") || name === "TIMESTAMP") return "date";
+  if (name === "BOOLEAN") return "boolean";
+  if (/^(VARCHAR|CHAR|STRING|JSON)/.test(name)) return "text";
+  return null;
+}
+
+/** The scale of a DECIMAL(p,s) type: the digits every value shows after the point. */
+export function decimalScale(type: string | undefined): number | null {
+  const match = /^DECIMAL\(\d+,\s*(\d+)\)$/i.exec(type ?? "");
+  return match ? Number(match[1]) : null;
+}
+
+/** A column's kind: its SQL type when known, else its first non-null value. */
+export function columnKind(rows: Cell[][], index: number, type?: string): ColumnKind {
+  const typed = kindFromType(type);
+  if (typed) return typed;
   const sample = rows.find((row) => row[index] !== null && row[index] !== undefined)?.[index];
   if (typeof sample === "number") return "number";
   if (typeof sample === "boolean") return "boolean";
@@ -18,11 +39,18 @@ export function columnKind(rows: Cell[][], index: number): ColumnKind {
   return "text";
 }
 
-/** Groups the integer digits without converting, so DECIMAL text keeps its precision. */
-export function formatNumber(value: Cell): string {
+/**
+ * Groups the integer digits without converting, so DECIMAL text keeps its
+ * precision. With a scale, the fraction is padded to it ("4,812,330.00").
+ */
+export function formatNumber(value: Cell, scale: number | null = null): string {
   const text = String(value);
   if (!NUMERIC.test(text)) return text;
-  const [whole, fraction] = text.split(".");
+  const [whole, rawFraction] = text.split(".");
+  const fraction =
+    scale !== null && scale > 0 && (rawFraction ?? "").length < scale
+      ? (rawFraction ?? "").padEnd(scale, "0")
+      : rawFraction;
   const sign = whole.startsWith("-") ? "-" : "";
   const digits = sign ? whole.slice(1) : whole;
   const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
