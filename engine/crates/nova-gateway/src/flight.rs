@@ -142,12 +142,25 @@ fn statement_done(
     .emit();
 }
 
+/// Why a statement stopped before `work` ended.
+enum Stopped {
+    /// The pool's statement timeout.
+    Timeout,
+    /// Its [`Cancel`], for this reason.
+    Cancelled(&'static str),
+}
+
 /// Runs `work` in the workload pool of `session`: it waits for a place,
 /// is recorded as running, then runs within the pool's statement timeout,
 /// counted from admission. Returns the place, to hold while rows are read,
 /// the deadline and the open record. A refusal carries `query_id`; a
-/// statement that fails is recorded so.
+/// statement that fails is recorded so. The statement's [`Cancel`] is
+/// tracked under its query ID from the start: cancelled while it waits, it
+/// leaves the queue; while `work` runs (planning, or a statement without
+/// rows), `work` is dropped as on the statement timeout. Either is counted
+/// and audited as cancelled.
 async fn in_pool<T>(
+    metrics: &Metrics,
     session: &GatewaySession,
     coordinator: &Arc<Coordinator>,
     statement: &mut Chosen,
@@ -161,12 +174,24 @@ async fn in_pool<T>(
             e.with_query_id(statement.id.to_string())
         }
     };
-    let admission = if statement.control {
-        session.pool.admit_control()
-    } else {
-        session.pool.admit().await
-    }
-    .map_err(tagged)?;
+    let id = statement.id.to_string();
+    let cancel = statement.cancel.clone();
+    session.track(id.clone(), &cancel);
+    let admit = async {
+        if statement.control {
+            session.pool.admit_control()
+        } else {
+            session.pool.admit().await
+        }
+    };
+    let admission = tokio::select! {
+        biased;
+        reason = cancel.stopped() => {
+            cancelled(metrics, session, role, Some(&id), reason);
+            return Err(tagged(cancel::cancelled()));
+        }
+        admitted = admit => admitted.map_err(tagged)?,
+    };
     let mut open = coordinator
         .begin(&Begin {
             query_id: statement.id,
@@ -187,16 +212,33 @@ async fn in_pool<T>(
         work,
     );
     let work = crate::query_history::capture(coordinator, work);
-    let (out, receipts) = match deadline {
-        Some(at) => match tokio::time::timeout_at(at, work).await {
-            Ok(out) => out,
-            Err(_) => {
-                let error = open.merge.stop_error(admission.timed_out());
-                open.finish(Outcome::Cancelled(cancel::TIMEOUT));
-                return Err(tagged(error));
-            }
-        },
-        None => work.await,
+    let run = async {
+        tokio::select! {
+            biased;
+            reason = cancel.stopped() => Err(Stopped::Cancelled(reason)),
+            out = work => Ok(out),
+        }
+    };
+    let ran = match deadline {
+        Some(at) => tokio::time::timeout_at(at, run)
+            .await
+            .unwrap_or(Err(Stopped::Timeout)),
+        None => run.await,
+    };
+    let (out, receipts) = match ran {
+        Ok(out) => out,
+        Err(stopped) => {
+            let (error, reason) = match stopped {
+                Stopped::Timeout => (admission.timed_out(), cancel::TIMEOUT),
+                Stopped::Cancelled(reason) => {
+                    cancelled(metrics, session, role, Some(&id), reason);
+                    (cancel::cancelled(), reason)
+                }
+            };
+            let error = open.merge.stop_error(error);
+            open.finish(Outcome::Cancelled(reason));
+            return Err(tagged(error));
+        }
     };
     open.receipts = receipts;
     match out {
@@ -221,6 +263,8 @@ struct Chosen {
     kind: Kind,
     /// A query inspector statement: admitted beside the pool's places.
     control: bool,
+    /// Stops the statement wherever it is (see [`crate::cancel`]).
+    cancel: Arc<Cancel>,
 }
 
 impl Chosen {
@@ -233,6 +277,7 @@ impl Chosen {
             kind,
             control,
             transaction: nova.active_statement(),
+            cancel: Arc::default(),
         }
     }
 }
@@ -516,13 +561,13 @@ async fn run(
     connection: Option<crate::connection::Connection>,
 ) -> Result<FlightInfo, Status> {
     let started = Instant::now();
-    let (output, query_id, notice, role, owner) = {
+    let (output, query_id, cancel, notice, role, owner) = {
         let mut nova = session.sql_session(connection.as_ref(), sql).await?;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
         let mut pending = Pending::new(metrics, session, &role);
         let mut chosen = Chosen::new(&nova, sql);
         let work = nova.execute_stream_with(sql, parameters);
-        let output = in_pool(session, coordinator, &mut chosen, &role, work).await;
+        let output = in_pool(metrics, session, coordinator, &mut chosen, &role, work).await;
         pending.done();
         let query_id = chosen.id.to_string();
         statement_done(
@@ -536,6 +581,7 @@ async fn run(
         (
             output.map_err(|e| status(&e))?,
             query_id,
+            chosen.cancel,
             nova.notice(),
             role.clone(),
             connection
@@ -547,10 +593,8 @@ async fn run(
     let (output, admission, deadline, open) = output;
     let (schema, rows): (SchemaRef, RowStream) = match output {
         // The rows hold the statement's place until they are read, and
-        // can be cancelled until then.
+        // can be cancelled until then, under the same query ID.
         Output::Rows { schema, stream } => {
-            let cancel = Arc::new(Cancel::default());
-            session.track(query_id.clone(), &cancel);
             let merge = open.merge.clone();
             let ended = {
                 let (metrics, session) = (metrics.clone(), session.clone());
@@ -875,12 +919,19 @@ impl FlightSqlService for FlightSqlGateway {
             prepared.parameters = values;
         }
         let work = nova.execute_with(&prepared.sql, &prepared.parameters);
-        let result = in_pool(&session, &self.coordinator, &mut chosen, &role, work)
-            .await
-            .map(|(batches, _, _, open)| {
-                open.finish(Outcome::Succeeded);
-                batches
-            });
+        let result = in_pool(
+            &self.metrics,
+            &session,
+            &self.coordinator,
+            &mut chosen,
+            &role,
+            work,
+        )
+        .await
+        .map(|(batches, _, _, open)| {
+            open.finish(Outcome::Succeeded);
+            batches
+        });
         pending.done();
         let query_id = chosen.id.to_string();
         statement_done(
@@ -950,12 +1001,19 @@ impl FlightSqlService for FlightSqlGateway {
         let mut pending = Pending::new(&self.metrics, &session, &role);
         let mut chosen = Chosen::new(&nova, &update.query);
         let work = nova.execute(&update.query);
-        let result = in_pool(&session, &self.coordinator, &mut chosen, &role, work)
-            .await
-            .map(|(batches, _, _, open)| {
-                open.finish(Outcome::Succeeded);
-                batches
-            });
+        let result = in_pool(
+            &self.metrics,
+            &session,
+            &self.coordinator,
+            &mut chosen,
+            &role,
+            work,
+        )
+        .await
+        .map(|(batches, _, _, open)| {
+            open.finish(Outcome::Succeeded);
+            batches
+        });
         pending.done();
         let query_id = chosen.id.to_string();
         statement_done(

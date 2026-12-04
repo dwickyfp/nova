@@ -1145,3 +1145,178 @@ fn cancel_query_by_sql_runs_beside_a_full_pool() {
         assert_eq!(nova_code(&e), "NOVA_FEATURE_UNSUPPORTED");
     });
 }
+
+/// The query IDs of statements planning a scan of `stuck`.
+static PLANNING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// `stuck(v)`: planning a scan of it never ends. It records the query ID
+/// of the statement planning it in [`PLANNING`].
+#[derive(Debug)]
+struct Stuck(arrow::datatypes::SchemaRef);
+
+#[async_trait]
+impl datafusion::catalog::TableProvider for Stuck {
+    fn schema(&self) -> arrow::datatypes::SchemaRef {
+        self.0.clone()
+    }
+
+    fn table_type(&self) -> datafusion::datasource::TableType {
+        datafusion::datasource::TableType::Base
+    }
+
+    async fn scan(
+        &self,
+        state: &dyn datafusion::catalog::Session,
+        _projection: Option<&[usize]>,
+        _filters: &[datafusion::prelude::Expr],
+        _limit: Option<usize>,
+    ) -> datafusion::error::Result<Arc<dyn datafusion::physical_plan::ExecutionPlan>> {
+        use datafusion::logical_expr::{ColumnarValue, ScalarFunctionArgs};
+        let id =
+            state.scalar_functions()["current_query_id"].invoke_with_args(ScalarFunctionArgs {
+                args: vec![],
+                arg_fields: vec![],
+                number_rows: 1,
+                return_field: Arc::new(Field::new("id", DataType::Utf8, true)),
+                config_options: Arc::new(state.config_options().clone()),
+            })?;
+        let ColumnarValue::Scalar(datafusion::scalar::ScalarValue::Utf8(Some(id))) = id else {
+            panic!("query ID: {id:?}");
+        };
+        PLANNING.lock().unwrap().push(id);
+        futures::future::pending().await
+    }
+}
+
+/// [`factory`] with `stuck(v)`.
+fn stuck_factory(p: &Principal) -> NovaSession {
+    let s = factory(p);
+    let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Int32, true)]));
+    s.context()
+        .register_table("stuck", Arc::new(Stuck(schema)))
+        .unwrap();
+    s
+}
+
+/// Whether `n` statements wait in pool `p` of `sessions`.
+fn queued(sessions: &Sessions, n: usize) -> bool {
+    let mut out = String::new();
+    sessions.pools().render(&mut out);
+    out.lines()
+        .any(|l| l == format!("nova_gateway_pool_queued{{pool=\"p\"}} {n}"))
+}
+
+/// A statement waiting in its pool's queue leaves it with
+/// `NOVA_QUERY_CANCELLED` when its session closes or the gateway shuts
+/// down, without waiting for a place; the statement holding the place is
+/// untouched when only the waiting session closes.
+#[test]
+fn a_queued_statement_stops_when_its_session_closes_or_the_gateway_stops() {
+    for how in ["CloseSession", "shutdown"] {
+        let sessions = pooled(pool(1, 1, 30_000));
+        let gateway = sessions.clone();
+        with_gateway_on(sessions, factory, move |channel| async move {
+            let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+            let bob = signed_in(&channel, "bob", "bob-pw").await;
+            let bob = bob.token().unwrap().clone();
+            let held = alice.execute("select v from t".into(), None).await.unwrap();
+            let waiting = tokio::spawn({
+                let (channel, bob) = (channel.clone(), bob.clone());
+                async move { raw_info(&channel, Some(&bob), "select 1").await }
+            });
+            for _ in 0..100 {
+                if queued(&gateway, 1) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(queued(&gateway, 1), "{how}: not queued");
+            if how == "CloseSession" {
+                raw_action(&channel, &bob, nova_gateway::flight::CLOSE_SESSION, vec![])
+                    .await
+                    .unwrap();
+            } else {
+                gateway.cancel_everything(nova_gateway::cancel::SHUTDOWN);
+            }
+            let e = tokio::time::timeout(Duration::from_secs(5), waiting)
+                .await
+                .unwrap_or_else(|_| panic!("{how}: still queued"))
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(nova_code(&e), ErrorCode::QueryCancelled.as_str(), "{how}");
+            assert!(queued(&gateway, 0), "{how}");
+            let read = alice.do_get(held.endpoint[0].ticket.clone().unwrap()).await;
+            if how == "CloseSession" {
+                let batches: Vec<RecordBatch> = read.unwrap().try_collect().await.unwrap();
+                assert_eq!(rows(&batches), ["1", "2", "3"]);
+            }
+        });
+    }
+}
+
+/// `CANCEL QUERY` stops a statement still planning, asked for rows or run
+/// as an update (as DML is), and frees its place; another user cannot
+/// cancel it.
+#[test]
+fn cancel_query_stops_a_statement_while_it_plans() {
+    for (sql, update) in [
+        ("select v from stuck", false),
+        ("select v from stuck", true),
+    ] {
+        with_gateway_on(
+            pooled(pool(1, 0, 0)),
+            stuck_factory,
+            move |channel| async move {
+                let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+                let mut alice_too = signed_in(&channel, "alice", "alice-pw").await;
+                let bob = signed_in(&channel, "bob", "bob-pw").await;
+                PLANNING.lock().unwrap().clear();
+                let planning = tokio::spawn(async move {
+                    let done = if !update {
+                        alice.execute(sql.into(), None).await.map(|_| ())
+                    } else {
+                        alice.execute_update(sql.into(), None).await.map(|_| ())
+                    };
+                    done.map_err(|e| format!("{e:?}"))
+                });
+                let mut id = None;
+                for _ in 0..200 {
+                    id = PLANNING.lock().unwrap().first().cloned();
+                    if id.is_some() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                let Some(id) = id else {
+                    let ended = planning.await.unwrap();
+                    panic!("{sql} ({update}): not planning: {ended:?}");
+                };
+                let cancel = format!("cancel query '{id}'");
+                let e = raw_info(&channel, bob.token().map(String::as_str), &cancel)
+                    .await
+                    .unwrap_err();
+                assert_eq!(e.code(), Code::NotFound, "{sql} ({update})");
+                assert_eq!(
+                    query(&mut alice_too, &cancel).await,
+                    ["cancelled"],
+                    "{sql} ({update})"
+                );
+                let e = tokio::time::timeout(Duration::from_secs(5), planning)
+                    .await
+                    .unwrap_or_else(|_| panic!("{sql} ({update}): still planning"))
+                    .unwrap()
+                    .unwrap_err();
+                // The client keeps the status, with its Nova code, as text.
+                assert!(
+                    e.contains(ErrorCode::QueryCancelled.as_str()),
+                    "{sql} ({update}): {e}"
+                );
+                // The only place is free again.
+                assert_eq!(
+                    query(&mut alice_too, "select v from t").await,
+                    ["1", "2", "3"]
+                );
+            },
+        );
+    }
+}
