@@ -13,6 +13,11 @@
 //!   `ALTER SESSION`).
 //! - The `CloseSession` action (Flight's session action) closes the caller's
 //!   session and drops its unread results; the token stops working.
+//! - The `Ready` action needs no session: it answers whether the gateway
+//!   serves (`Unavailable` with the reason when not) and, given a time zone
+//!   name as its body, the canonical name sessions take for it with
+//!   `ALTER SESSION SET TIMEZONE` (`InvalidArgument` for an unknown zone).
+//!   Clients check it before they start (ADR-003 D2.2).
 //!
 //! - Prepared statements: `CreatePreparedStatement` parses, validates and
 //!   describes a statement (its result schema, and a `$n` parameter schema).
@@ -493,6 +498,9 @@ const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 
 /// Flight's session action.
 pub const CLOSE_SESSION: &str = "CloseSession";
+
+/// Whether the gateway serves; see the module documentation.
+pub const READY: &str = "Ready";
 
 /// Flight's cancel action.
 pub const CANCEL_FLIGHT_INFO: &str = "CancelFlightInfo";
@@ -1161,6 +1169,14 @@ impl FlightSqlService for FlightSqlGateway {
         &self,
         request: Request<Action>,
     ) -> Result<Response<<Self as FlightService>::DoActionStream>, Status> {
+        if request.get_ref().r#type == READY {
+            let body = ready(&self.coordinator, &request.get_ref().body)?;
+            let output: <Self as FlightService>::DoActionStream =
+                Box::pin(stream::iter([Ok(arrow_flight::Result {
+                    body: body.into(),
+                })]));
+            return Ok(Response::new(output));
+        }
         if request.get_ref().r#type == CANCEL_FLIGHT_INFO {
             let session = self.session(request.metadata())?;
             let info = CancelFlightInfoRequest::decode(&*request.get_ref().body)
@@ -1215,6 +1231,10 @@ impl FlightSqlService for FlightSqlGateway {
                 description: "Close the caller's session".into(),
             }),
             Ok(ActionType {
+                r#type: READY.into(),
+                description: "Whether the gateway serves, and a time zone's session name".into(),
+            }),
+            Ok(ActionType {
                 r#type: CANCEL_FLIGHT_INFO.into(),
                 description: "Cancel a statement of the caller whose rows are not all read".into(),
             }),
@@ -1222,6 +1242,21 @@ impl FlightSqlService for FlightSqlGateway {
     }
 
     async fn register_sql_info(&self, _id: i32, _result: &SqlInfo) {}
+}
+
+/// The `Ready` action's answer: the canonical name of the time zone `body`
+/// names (empty when it names none), once the gateway is ready.
+fn ready(coordinator: &Coordinator, body: &[u8]) -> Result<Vec<u8>, Status> {
+    coordinator
+        .ready()
+        .map_err(|why| Status::unavailable(format!("the gateway is not ready: {why}")))?;
+    if body.is_empty() {
+        return Ok(vec![]);
+    }
+    let unknown = || Status::invalid_argument("the gateway does not know this time zone");
+    let name = std::str::from_utf8(body).map_err(|_| unknown())?;
+    let zone: chrono_tz::Tz = name.parse().map_err(|_| unknown())?;
+    Ok(zone.name().as_bytes().to_vec())
 }
 
 /// Only native catalog bindings can attest to an object's identity. Never trust

@@ -12,6 +12,8 @@ autotests = false
 
 [dependencies]
 chrono = { workspace = true }
+# The Ready action checks a session time zone name as sessions do.
+chrono-tz = { workspace = true }
 iceberg = { workspace = true }
 iceberg-catalog-rest = { workspace = true }
 nova-iceberg = { path = "../nova-iceberg" }

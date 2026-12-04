@@ -182,8 +182,9 @@ async def _serve(app: FastAPI, role: str, service: str):
     from app.sql_frontend.capabilities.starrocks import resolve_engine_capabilities
 
     await resolve_engine_capabilities()
-    # Align the engine's global time_zone with Nova's session pin (advisory; the
-    # per-session init_command is the guarantee). Best-effort inside the method.
+    # StarRocks: align the engine's global time_zone with Nova's session pin
+    # (advisory; the per-session init_command is the guarantee). Nova: the
+    # gateway must accept the configured zone, which each session takes.
     await current_engine().admin("engine_lifecycle").apply_global_time_zone()
     await session_store.init()
     # Train the SQL parser's prediction caches before the first request, on

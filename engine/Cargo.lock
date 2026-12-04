@@ -3601,6 +3601,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
  "chrono",
+ "chrono-tz",
  "datafusion",
  "futures",
  "iceberg",
