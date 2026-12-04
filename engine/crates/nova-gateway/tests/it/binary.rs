@@ -25,6 +25,7 @@ mod dynamic_incremental_policy;
 mod merge_authorization;
 mod merge_recovery;
 mod row_change;
+mod spark_connect;
 mod transactions;
 
 fn dir() -> PathBuf {
@@ -686,7 +687,7 @@ mod asserted {
     }
 
     /// A compact EdDSA JWS over `claims` with the contract's header.
-    fn sign(key: &Ed25519KeyPair, kid: &str, claims: &serde_json::Value) -> String {
+    pub(super) fn sign(key: &Ed25519KeyPair, kid: &str, claims: &serde_json::Value) -> String {
         let header = serde_json::json!({"alg": "EdDSA", "typ": "nova-assertion+jwt", "kid": kid});
         let input = format!(
             "{}.{}",
@@ -697,7 +698,7 @@ mod asserted {
         format!("{input}.{signature}")
     }
 
-    fn claims(sub: &str, kind: &str, role: &str, jti: &str) -> serde_json::Value {
+    pub(super) fn claims(sub: &str, kind: &str, role: &str, jti: &str) -> serde_json::Value {
         let iat = now();
         let mut c = serde_json::json!({
             "iss": "nova-app", "aud": "nova-gateway", "sub": sub, "kind": kind,

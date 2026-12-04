@@ -11,6 +11,7 @@
 //! - [`sessions`]: signed-in sessions, keyed by an opaque bearer token that
 //!   expires.
 //! - [`flight`]: the Flight SQL endpoint.
+//! - [`spark`]: the Spark Connect endpoint for internal notebooks (M7-S0).
 //! - [`status`]: Nova errors as gRPC statuses, with the structured fields in
 //!   metadata.
 //! - [`metrics`] and [`audit`]: Prometheus counters on a loopback endpoint,
@@ -45,6 +46,7 @@ pub mod queries;
 mod query_history;
 pub mod schema_version;
 pub mod sessions;
+pub mod spark;
 pub mod static_policy;
 pub mod status;
 pub mod tasks;

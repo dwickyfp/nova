@@ -88,15 +88,15 @@ pub struct FlightSqlGateway {
     auth: Arc<dyn Authenticator>,
     assertions: Option<Arc<AssertionVerifier>>,
     factory: Arc<SessionFactory>,
-    sessions: Arc<Sessions>,
-    metrics: Arc<Metrics>,
-    coordinator: Arc<Coordinator>,
+    pub(crate) sessions: Arc<Sessions>,
+    pub(crate) metrics: Arc<Metrics>,
+    pub(crate) coordinator: Arc<Coordinator>,
     inspector: Arc<Inspector>,
 }
 
 /// The audit record of `session`: who, under which role, and the context of
 /// its identity assertion, if it was opened by one.
-fn session_record<'a>(
+pub(crate) fn session_record<'a>(
     event: &'a str,
     outcome: &'a str,
     session: &'a GatewaySession,
@@ -118,7 +118,7 @@ fn session_record<'a>(
 }
 
 /// Counts and audits one statement of `session`, run under `role`.
-fn statement_done(
+pub(crate) fn statement_done(
     metrics: &Metrics,
     session: &GatewaySession,
     role: &str,
@@ -160,7 +160,7 @@ enum Stopped {
 /// leaves the queue; while `work` runs (planning, or a statement without
 /// rows), `work` is dropped as on the statement timeout. Either is counted
 /// and audited as cancelled.
-async fn in_pool<T>(
+pub(crate) async fn in_pool<T>(
     metrics: &Metrics,
     session: &GatewaySession,
     coordinator: &Arc<Coordinator>,
@@ -258,21 +258,30 @@ async fn in_pool<T>(
 
 /// A statement's chosen query ID and kind, set on the Nova session before
 /// it runs so its record and its errors agree.
-struct Chosen {
+pub(crate) struct Chosen {
     transaction: Option<nova_sql::plan::transactions::ActiveStatement>,
-    id: Uuid,
+    pub(crate) id: Uuid,
     kind: Kind,
     /// A query inspector statement: admitted beside the pool's places.
     control: bool,
     /// Stops the statement wherever it is (see [`crate::cancel`]).
-    cancel: Arc<Cancel>,
+    pub(crate) cancel: Arc<Cancel>,
 }
 
 impl Chosen {
     fn new(nova: &NovaSession, sql: &str) -> Self {
+        let (kind, control) = classify(sql);
+        Self::of(nova, kind, control)
+    }
+
+    /// A query a client protocol built without text: a read.
+    pub(crate) fn read(nova: &NovaSession) -> Self {
+        Self::of(nova, Kind::Read, false)
+    }
+
+    fn of(nova: &NovaSession, kind: Kind, control: bool) -> Self {
         let id = Uuid::now_v7();
         nova.set_next_query_id(id);
-        let (kind, control) = classify(sql);
         Chosen {
             id,
             kind,
@@ -319,7 +328,7 @@ fn classify(sql: &str) -> (Kind, bool) {
 }
 
 /// The active role of a Nova session, for metrics and audit.
-async fn active_role(session: &GatewaySession) -> String {
+pub(crate) async fn active_role(session: &GatewaySession) -> String {
     session
         .nova
         .lock()
@@ -390,7 +399,7 @@ impl FlightSqlGateway {
     /// Opens the session of an identity assertion. Every refusal is the
     /// same `Unauthenticated`; the reason goes to the audit record with the
     /// key, principal, assertion and Nova session IDs, never the token.
-    fn sign_in_asserted(&self, token: &str) -> Result<String, Status> {
+    pub(crate) fn sign_in_asserted(&self, token: &str) -> Result<String, Status> {
         let refused = || Status::unauthenticated("invalid identity assertion");
         let verifier = self.assertions.as_ref().ok_or_else(refused)?;
         let now = std::time::SystemTime::now()
@@ -496,7 +505,7 @@ type BoxStream<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send + 'stati
 
 /// Counts and audits a statement stopped before its rows were read, for
 /// `reason` (see [`crate::cancel`]).
-fn cancelled(
+pub(crate) fn cancelled(
     metrics: &Metrics,
     session: &GatewaySession,
     role: &str,
@@ -514,7 +523,7 @@ fn cancelled(
 
 /// A statement waiting for its pool or planning. If its call is dropped
 /// first (the client went away), it is counted and audited as cancelled.
-struct Pending<'a> {
+pub(crate) struct Pending<'a> {
     metrics: &'a Metrics,
     session: &'a GatewaySession,
     role: &'a str,
@@ -522,7 +531,7 @@ struct Pending<'a> {
 }
 
 impl<'a> Pending<'a> {
-    fn new(metrics: &'a Metrics, session: &'a GatewaySession, role: &'a str) -> Self {
+    pub(crate) fn new(metrics: &'a Metrics, session: &'a GatewaySession, role: &'a str) -> Self {
         Pending {
             metrics,
             session,
@@ -531,7 +540,7 @@ impl<'a> Pending<'a> {
         }
     }
 
-    fn done(&mut self) {
+    pub(crate) fn done(&mut self) {
         self.done = true;
     }
 }
@@ -595,27 +604,12 @@ async fn run(
     let (schema, rows): (SchemaRef, RowStream) = match output {
         // The rows hold the statement's place until they are read, and
         // can be cancelled until then, under the same query ID.
-        Output::Rows { schema, stream } => {
-            let merge = open.merge.clone();
-            let ended = {
-                let (metrics, session) = (metrics.clone(), session.clone());
-                let query_id = query_id.clone();
-                move |end| {
-                    let outcome = match end {
-                        End::Done => Outcome::Succeeded,
-                        End::Failed(code) => Outcome::Failed(code),
-                        End::Stopped(reason) => {
-                            cancelled(&metrics, &session, &role, Some(&query_id), reason);
-                            Outcome::Cancelled(reason)
-                        }
-                    };
-                    open.finish(outcome);
-                }
-            };
-            let rows = admission.hold_with(stream, deadline, cancel, ended);
-            let rows = rows.map_err(move |error| merge.stop_error(error));
-            (schema, Box::pin(rows))
-        }
+        Output::Rows { schema, stream } => (
+            schema,
+            held(
+                metrics, session, &query_id, role, stream, cancel, admission, deadline, open,
+            ),
+        ),
         // A statement without rows carries its notice, if any, as a
         // warning in the result metadata.
         Output::Done => {
@@ -645,6 +639,42 @@ async fn run(
             .with_total_records(-1)
             .with_app_metadata(query_id)
         })
+}
+
+/// A statement's rows, holding its place in the pool until they are read
+/// and cancellable by `query_id` (tracked with `cancel` since admission)
+/// until then. How they end (read, failed, stopped) finishes its record; a
+/// stop is counted and audited.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn held(
+    metrics: &Arc<Metrics>,
+    session: &Arc<GatewaySession>,
+    query_id: &str,
+    role: String,
+    stream: RowStream,
+    cancel: Arc<Cancel>,
+    admission: Admission,
+    deadline: Option<tokio::time::Instant>,
+    open: Open,
+) -> RowStream {
+    let merge = open.merge.clone();
+    let ended = {
+        let (metrics, session) = (metrics.clone(), session.clone());
+        let query_id = query_id.to_owned();
+        move |end| {
+            let outcome = match end {
+                End::Done => Outcome::Succeeded,
+                End::Failed(code) => Outcome::Failed(code),
+                End::Stopped(reason) => {
+                    cancelled(&metrics, &session, &role, Some(&query_id), reason);
+                    Outcome::Cancelled(reason)
+                }
+            };
+            open.finish(outcome);
+        }
+    };
+    let rows = admission.hold_with(stream, deadline, cancel, ended);
+    Box::pin(rows.map_err(move |error| merge.stop_error(error)))
 }
 
 fn no_statement() -> Status {

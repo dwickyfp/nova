@@ -12,6 +12,10 @@ product behavior unless it says so.
   the Nova policy engine and Polaris RBAC replacing Ranger, the PostgreSQL user
   store, MySQL wire plus Flight SQL, migration of all tables to Iceberg v3, and
   single-host Compose.
+- [ADR-004: Spark Connect on the Nova gateway](ADR-004-spark-connect.md):
+  proposed. Spark Connect for internal notebooks as a gateway protocol, with
+  the [M7-S0 spike report](SPARK_CONNECT_S0.md) (capability matrix,
+  evidence, risks, estimates, go/no-go).
 - [Identity assertion](IDENTITY_ASSERTION.md): the contract by which
   the app and the MySQL proxy open gateway sessions as a user or service
   principal without a password (ADR-003 D3.4).
