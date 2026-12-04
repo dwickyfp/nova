@@ -627,7 +627,7 @@ class FixedRoleSession:
                 from app.core.exceptions import StarRocksError
 
                 if sql in session.refused:
-                    raise StarRocksError("SQL error: not supported (NOVA_SYNTAX_ERROR)")
+                    raise StarRocksError("SQL error: not supported (LAKESPACE_SYNTAX_ERROR)")
                 session.statements.append(sql)
 
         yield Cursor()

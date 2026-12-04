@@ -33,7 +33,7 @@ when one is missing, and nothing prints a secret.
 | Variable | For |
 |---|---|
 | `NOVA_CATALOG_DB_ADMIN_PASSWORD`, `NOVA_POLARIS_OWNER_PASSWORD`, `NOVA_POLARIS_APP_PASSWORD` | The catalog database's admin, the Polaris schema owner and the Polaris server login |
-| `NOVA_ENGINE_DB_OWNER_PASSWORD`, `NOVA_ENGINE_DB_APP_PASSWORD` | The engine database's migration owner and the gateway's login |
+| `LAKESPACE_ENGINE_DB_OWNER_PASSWORD`, `LAKESPACE_ENGINE_DB_APP_PASSWORD` | The engine database's migration owner and the gateway's login |
 | `NOVA_POLARIS_ROOT_SECRET`, `NOVA_POLARIS_TOKEN_KEY` | The Polaris realm's root principal (bootstrap only) and token signing |
 | `NOVA_LAKE_ROOT_PASSWORD`, `NOVA_POLARIS_S3_ACCESS_KEY`, `NOVA_POLARIS_S3_SECRET_KEY` | MinIO's root login and Polaris's storage user |
 | `NOVA_ASSERTION_SIGNING_KEY`, `NOVA_ASSERTION_KEY_ID` | The app's identity assertion key; the bootstrap gives the gateway its public half only |
@@ -53,7 +53,7 @@ unprivileged user. Nothing is committed.
 
 Until the Nova policy store serves roles and grants (ADR-003 D1, W3), the
 gateway reads users and roles from an operator policy file:
-`NOVA_ENGINE_POLICY_FILE` names a JSON file with `users`, `roles` and an
+`LAKESPACE_ENGINE_POLICY_FILE` names a JSON file with `users`, `roles` and an
 optional `governance` script (for example the
 [Ranger migration plan](../../docs/architecture/native-engine/RANGER_POLICY_MIGRATION.md)).
 The default, [`policy.example.json`](policy.example.json), names no user, so
@@ -67,8 +67,8 @@ docker compose -f docker/docker-compose-engine.yml --profile nova-engine \
 ```
 
 To point the app at it, a deployment sets `NOVA_ENGINE=nova`,
-`NOVA_GATEWAY_LOCATION=grpc+tls://nova-gateway:32010` and
-`NOVA_GATEWAY_TLS_ROOT_CERTS` to the CA file from the state volume
+`LAKESPACE_GATEWAY_LOCATION=grpc+tls://nova-gateway:32010` and
+`LAKESPACE_GATEWAY_TLS_ROOT_CERTS` to the CA file from the state volume
 (`/nova-engine/tls/ca.crt` when the volume is mounted read-only at
 `/nova-engine`). The app refuses to start with an incomplete gateway
 configuration.

@@ -486,8 +486,8 @@ jobs:
       - name: MySQL client disconnect rollback through Flight SQL
         working-directory: backend
         env:
-          NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
-          NOVA_ENGINE_CATALOG_STACK_DIR: ${{ github.workspace }}/engine/catalog-stack
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_ENGINE_CATALOG_STACK_DIR: ${{ github.workspace }}/engine/catalog-stack
         run: uv run --locked pytest tests/integration/test_mysql_gateway_transactions.py -m gateway -v
 
       - name: Recover the Iceberg warehouse after object store loss
@@ -757,8 +757,8 @@ jobs:
         id: sign-in-e2e
         working-directory: backend
         env:
-          NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
-          NOVA_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
         run: |
           NOVA_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
           export NOVA_TEST_METADATA_ADMIN_DSN NOVA_TEST_METADATA_DISPOSABLE=acknowledged
@@ -845,7 +845,7 @@ jobs:
           {
             for name in NOVA_CATALOG_DB_ADMIN_PASSWORD NOVA_POLARIS_OWNER_PASSWORD \
                 NOVA_POLARIS_APP_PASSWORD NOVA_LAKE_ROOT_PASSWORD NOVA_POLARIS_S3_SECRET_KEY \
-                NOVA_ENGINE_DB_OWNER_PASSWORD NOVA_ENGINE_DB_APP_PASSWORD; do
+                LAKESPACE_ENGINE_DB_OWNER_PASSWORD LAKESPACE_ENGINE_DB_APP_PASSWORD; do
               value=$(r 16); echo "::add-mask::$value" >&2; echo "$name=$value"
             done
             value=$(r 20); echo "::add-mask::$value" >&2; echo "NOVA_POLARIS_ROOT_SECRET=$value"
@@ -862,7 +862,7 @@ jobs:
           # One user and role, no grants: enough to sign in and run SELECT 1.
           printf '{"users":[{"name":"compose_check","roles":["checker"]}],"roles":[{"name":"checker","grants":[]}]}' \
             > "$RUNNER_TEMP/policy.json"
-          echo "NOVA_ENGINE_POLICY_FILE=$RUNNER_TEMP/policy.json" >> "$GITHUB_ENV"
+          echo "LAKESPACE_ENGINE_POLICY_FILE=$RUNNER_TEMP/policy.json" >> "$GITHUB_ENV"
 
       - name: Start the profile from fresh volumes
         run: |

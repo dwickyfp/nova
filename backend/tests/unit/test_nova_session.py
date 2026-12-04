@@ -670,7 +670,7 @@ def test_a_gateway_failure_leaves_a_with_block_intact() -> None:
     [
         (gateway.GatewayFailure("failed to connect", unreachable=True), True),
         (gateway.GatewayFailure("busy", {"retryable": "yes"}), True),
-        (gateway.GatewayFailure("denied", {"code": "NOVA_PERMISSION_DENIED"}), False),
+        (gateway.GatewayFailure("denied", {"code": "LAKESPACE_PERMISSION_DENIED"}), False),
     ],
 )
 def test_an_outage_is_unavailable_and_a_refusal_is_not(failure, unavailable) -> None:

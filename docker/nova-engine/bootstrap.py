@@ -14,7 +14,7 @@ database and Polaris are up. It:
 
 Every secret comes from the environment or the state volume and is never
 printed. The gateway's users and roles come from an operator policy file
-(`NOVA_ENGINE_POLICY`); without one the gateway knows no user and refuses
+(`LAKESPACE_ENGINE_POLICY`); without one the gateway knows no user and refuses
 every identity assertion.
 """
 
@@ -26,6 +26,7 @@ import glob
 import ipaddress
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -34,8 +35,10 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-STATE = Path(os.environ.get("NOVA_ENGINE_STATE", "/nova-engine"))
+STATE = Path(os.environ.get("LAKESPACE_ENGINE_STATE", "/nova-engine"))
 GATEWAY_UID = 10010  # the nova-gateway image's user
+# Rebrand R1 renamed these engine settings to LAKESPACE_* without a fallback.
+RENAMED = re.compile(r"NOVA_(?:ENGINE_|GATEWAY_|CATALOG_NAME\Z)")  # rebrand-r1: keep
 
 
 def env(name: str) -> str:
@@ -65,10 +68,10 @@ def engine_database() -> str:
     from psycopg import sql
     from psycopg.conninfo import make_conninfo
 
-    host = os.environ.get("NOVA_ENGINE_DB_HOST", "nova-catalog-db")
+    host = os.environ.get("LAKESPACE_ENGINE_DB_HOST", "nova-catalog-db")
     admin = make_conninfo(host=host, dbname="polaris", user="catalog_admin",
                           password=env("CATALOG_DB_ADMIN_PASSWORD"))
-    owner_pw, app_pw = env("NOVA_ENGINE_DB_OWNER_PASSWORD"), env("NOVA_ENGINE_DB_APP_PASSWORD")
+    owner_pw, app_pw = env("LAKESPACE_ENGINE_DB_OWNER_PASSWORD"), env("LAKESPACE_ENGINE_DB_APP_PASSWORD")
     with psycopg.connect(admin, autocommit=True) as connection:
         for role, password in (("nova_engine_owner", owner_pw), ("nova_engine_app", app_pw)):
             exists = connection.execute(
@@ -279,19 +282,19 @@ def assertion_keys() -> dict[str, str]:
 
 def policy() -> dict[str, Any]:
     """Users and roles from the operator's policy file; none without one."""
-    path = os.environ.get("NOVA_ENGINE_POLICY", "")
+    path = os.environ.get("LAKESPACE_ENGINE_POLICY", "")
     if not path or not Path(path).is_file():
         print("gateway: no policy file; every identity assertion is refused")
         return {"users": [], "roles": []}
     loaded = json.loads(Path(path).read_text())
     allowed = {"users", "roles", "governance"}
     if not isinstance(loaded, dict) or set(loaded) - allowed:
-        raise SystemExit(f"NOVA_ENGINE_POLICY may hold only {sorted(allowed)}")
+        raise SystemExit(f"LAKESPACE_ENGINE_POLICY may hold only {sorted(allowed)}")
     return loaded
 
 
 def gateway_config(principals: dict[str, str], engine_db: str) -> dict[str, Any]:
-    catalog = os.environ.get("NOVA_CATALOG_NAME", "nova")
+    catalog = os.environ.get("LAKESPACE_CATALOG_NAME", "nova")
     lake_endpoint = os.environ.get("NOVA_LAKE_ENDPOINT", "http://nova-lake:9000")
     return {
         "listen": "0.0.0.0:32010",
@@ -299,7 +302,7 @@ def gateway_config(principals: dict[str, str], engine_db: str) -> dict[str, Any]
         "metrics_listen": "127.0.0.1:32011",
         "session_ttl_secs": 3600,
         "databases": [{
-            "name": os.environ.get("NOVA_ENGINE_DATABASE", "lake"),
+            "name": os.environ.get("LAKESPACE_ENGINE_DATABASE", "lake"),
             "iceberg": {
                 "uri": os.environ.get("NOVA_POLARIS_URI", "http://nova-polaris:8181/api/catalog"),
                 "warehouse": catalog,
@@ -318,10 +321,18 @@ def gateway_config(principals: dict[str, str], engine_db: str) -> dict[str, Any]
     }
 
 
+def refuse_renamed_settings() -> None:
+    """Stops on an old engine setting, naming the key and never its value."""
+    old = sorted(name for name in os.environ if RENAMED.match(name))
+    if old:
+        raise SystemExit(f"{', '.join(old)} renamed to LAKESPACE_*: rename it in the deployment file")
+
+
 def main() -> int:
+    refuse_renamed_settings()
     STATE.mkdir(mode=0o755, exist_ok=True)
     engine_db = engine_database()
-    catalog = os.environ.get("NOVA_CATALOG_NAME", "nova")
+    catalog = os.environ.get("LAKESPACE_CATALOG_NAME", "nova")
     api = os.environ.get("NOVA_POLARIS_MANAGEMENT_URI", "http://nova-polaris:8181")
     for _ in range(120):
         try:

@@ -85,4 +85,6 @@ git grep -lzP "$PATTERN" -- . \
     s/\b$ENV{ENV}/LAKESPACE_/g;
     s/\bNova MySQL proxy\b/LakeSpace MySQL proxy/g;
   '
+# Longer names can push Rust lines past rustfmt's width.
+if command -v cargo >/dev/null; then (cd engine && cargo fmt); fi
 echo "R1 renames applied; review with: git diff --stat"

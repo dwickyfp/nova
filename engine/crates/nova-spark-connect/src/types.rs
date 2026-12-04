@@ -3,7 +3,7 @@
 //!
 //! A column type maps only where Spark has the same type: no value is
 //! rounded, truncated or reinterpreted. Everything else is refused before
-//! a row is sent, naming the column (`NOVA_FEATURE_UNSUPPORTED`):
+//! a row is sent, naming the column (`LAKESPACE_FEATURE_UNSUPPORTED`):
 //! unsigned integers, half floats, nanosecond timestamps (Iceberg v3
 //! `timestamp_ns`), times, intervals, 256-bit decimals, negative decimal
 //! scales and nested or extension types (Spark Connect on Nova serves flat
