@@ -49,6 +49,8 @@ repositories are not proof that their runtime callers use PostgreSQL.
 
 The native gateway remains pre-cutover. The [M6 acceptance contract](../native-engine/source/IMPLEMENTATION_HANDOFF.md#h8-m6---production-hardening-and-migration) requires the hard safety gates, a signed capacity report and demonstrated recovery runbooks. The single-host checks cover individual gates; M6 remains open.
 
+The app still reaches StarRocks on every path. The [Engine Port cutover audit](ENGINE_PORT_CUTOVER_AUDIT.md) lists each engine call in the Python app, its state on the Nova gateway and what blocks it.
+
 | Gate | Current evidence | Remaining evidence |
 | --- | --- | --- |
 | M6-001 | Gateway identity assertions, planner filters and masks, and table-scoped vended credentials have native integration tests. | Final private deployment and UDF sandbox acceptance. |
