@@ -1,4 +1,4 @@
-"""The StarRocks implementation of the Engine Port, the only one Nova has.
+"""The StarRocks implementation of the Engine Port, the default engine.
 
 Every method delegates to the code that already owned the behavior: caller
 sessions to ``StarRocksConnectionFactory.user_conn``, statement execution to
@@ -299,11 +299,3 @@ class StarRocksEngine:
         from app.sql_frontend.execution.transactions import TransactionRunner
 
         return TransactionRunner(open_session, audit)
-
-
-_ENGINE = StarRocksEngine()
-
-
-def current_engine() -> StarRocksEngine:
-    """The engine this process runs governed SQL on."""
-    return _ENGINE

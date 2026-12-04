@@ -480,13 +480,13 @@ def test_the_binder_catalog_comes_from_the_current_engine(monkeypatch) -> None:
     from app.modules.query import service
     from app.sql_frontend.binding.starrocks import StarRocksCatalogProvider
     from app.sql_frontend.context import ExecutionContext
-    from app.sql_frontend.engine import starrocks
+    from app.sql_frontend.engine import selection
 
     context = ExecutionContext(username="alice")
     provider = service._engine_catalog(MagicMock(), context, lambda: "")
     assert isinstance(provider, StarRocksCatalogProvider)  # unchanged on StarRocks
     other = MagicMock()
-    monkeypatch.setattr(starrocks, "_ENGINE", other)
+    monkeypatch.setattr(selection, "_ENGINE", other)
     assert service._engine_catalog(MagicMock(), context, lambda: "") is \
         other.catalog.return_value
 

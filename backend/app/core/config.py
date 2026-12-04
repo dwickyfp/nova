@@ -271,6 +271,21 @@ class Settings(BaseSettings):
     #: sessions; StarRocks is the engine until the W5 cutover.
     NOVA_ASSERTION_SIGNING_KEY: SecretStr = SecretStr("")
     NOVA_ASSERTION_KEY_ID: str = ""
+    #: The engine this deployment runs governed SQL on (``current_engine()``).
+    #: ``starrocks`` until the W5 cutover. ``nova`` runs caller sessions on the
+    #: Rust gateway (docs/architecture/production-refactor/
+    #: ENGINE_PORT_CUTOVER_AUDIT.md lists which paths serve it) and needs the
+    #: gateway location and the assertion key above; a process refuses to
+    #: start without them.
+    NOVA_ENGINE: Literal["starrocks", "nova"] = "starrocks"
+    #: The gateway's Flight SQL endpoint on the internal network:
+    #: ``grpc+tls://host:port``. Plain ``grpc://`` is accepted for a loopback
+    #: host only.
+    NOVA_GATEWAY_LOCATION: str = ""
+    #: PEM file with the CA certificates the gateway's TLS certificate chains
+    #: to. Empty uses the system's trusted roots.
+    NOVA_GATEWAY_TLS_ROOT_CERTS: str = ""
+    NOVA_GATEWAY_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0, le=600)
 
     # --- Centralized authorization (Apache Ranger) ---
     # Ranger is always on: every session activates exactly one named role and

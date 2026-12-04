@@ -10,9 +10,10 @@ without SQL text, which can carry credentials. State-changing access
 administration and migration-target statements also write a persistent
 ``audit_log`` row through ``change``; reads do not.
 
-StarRocks is the only implementation. Each method delegates to the code that
-already owned the behavior, so routing a caller through this interface changes
-no SQL, pool, connection option or error.
+StarRocks is the only implementation: the Nova engine delegates
+administration to it while ``NOVA_SYSTEM`` stays on StarRocks. Each method
+delegates to the code that already owned the behavior, so routing a caller
+through this interface changes no SQL, pool, connection option or error.
 """
 
 from __future__ import annotations
