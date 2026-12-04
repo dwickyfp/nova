@@ -71,6 +71,14 @@ _ROW_STATEMENTS = frozenset(
 _SINK_BATCH_ROWS = 1000
 
 
+class EngineIdentityRefused(StarRocksError):
+    """The gateway refused the caller's identity assertion. It says why only
+    in its own audit; neither does this."""
+
+    def __init__(self) -> None:
+        super().__init__("The engine refused the caller's identity")
+
+
 def _returns_rows(sql: str) -> bool:
     words = strip_sql_comments(sql).lstrip(" \t\r\n(").split(None, 1)
     return bool(words) and words[0].upper() in _ROW_STATEMENTS
@@ -242,7 +250,7 @@ class NovaSession:
             await asyncio.to_thread(self._renew)
             return await asyncio.to_thread(call, self._gateway)
         except GatewaySignInRefused:
-            raise StarRocksError("The engine refused the caller's identity") from None
+            raise EngineIdentityRefused() from None
         except GatewayFailure as failure:
             raise _engine_error(failure) from None
 
@@ -563,8 +571,7 @@ class NovaEngine:
         try:
             session = await asyncio.to_thread(self._open, identity)
         except GatewaySignInRefused:
-            # The gateway says why only in its own audit; neither does this.
-            raise StarRocksError("The engine refused the caller's identity") from None
+            raise EngineIdentityRefused() from None
         except GatewayFailure as failure:
             raise _engine_error(failure) from None
         try:

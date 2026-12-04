@@ -1,4 +1,10 @@
-"""Auth service — StarRocks native authentication + session management."""
+"""Auth service: sign-in, role switch, password change and sessions.
+
+On the StarRocks engine (the default until the W5 cutover) StarRocks checks
+passwords and holds role assignments. On the Nova engine (``NOVA_ENGINE=nova``)
+Nova's PostgreSQL user store does (ADR-003 D3, ``auth/user_store.py``) and the
+Rust gateway confirms each identity by assertion before a session is used.
+"""
 
 import logging
 from contextlib import suppress
@@ -14,6 +20,9 @@ from app.common.user_flags import (
     is_must_change_password,
 )
 from app.core.config import settings
+from app.core.exceptions import StarRocksError
+from app.core.metadata_db import MetadataOutcomeUnknown, MetadataUnavailable
+from app.core.metadata_runtime import metadata_db
 from app.core.redis import session_store
 from app.core.security import create_access_token, decrypt_password, encrypt_password
 from app.modules.access_control.role_activation import (
@@ -29,7 +38,11 @@ from app.modules.auth.exceptions import (
     SignInUnavailableError,
     WeakPasswordError,
 )
+from app.modules.auth.passwords import PasswordRefused
+from app.modules.auth.user_store import NovaSignIn, NovaUserRepository, SignInRefused, StoredUser
 from app.sql_frontend.engine import current_engine
+from app.sql_frontend.engine.assertion import fold_role
+from app.sql_frontend.engine.nova import EngineIdentityRefused
 
 
 def _admin(purpose: str = "access_administration"):
@@ -45,8 +58,12 @@ logger = logging.getLogger(__name__)
 ER_ACCESS_DENIED = 1045
 
 
+def _on_nova() -> bool:
+    return current_engine().name == "nova"
+
+
 class AuthService:
-    """Authenticate against StarRocks directly. No separate user table."""
+    """Authenticate against the engine's user source and manage sessions."""
 
     async def verify_credentials(self, username: str, password: str) -> bool:
         """Try a real MySQL connection to verify credentials."""
@@ -125,6 +142,9 @@ class AuthService:
         Returns:
             Login response dict with status, token, user info.
         """
+        if _on_nova():
+            return await self._login_nova(username, password)
+
         # 1. Verify credentials
         if not await self.verify_credentials(username, password):
             raise InvalidCredentialsError()
@@ -236,6 +256,8 @@ class AuthService:
             raise InvalidCredentialsError("Session expired")
 
         roles = session.get("assigned_roles") or session.get("roles", [])
+        if _on_nova():
+            return await self._switch_role_nova(session_id, session, roles, requested_role)
         if requested_role not in roles:
             raise InvalidCredentialsError("Role is not granted to this user")
 
@@ -287,13 +309,21 @@ class AuthService:
         except SecurityContextError:
             raise InvalidCredentialsError("Session expired") from None
 
-        # Change password in StarRocks via root connection
-        await _admin().change(
-            f"ALTER USER 'nova_admin' IDENTIFIED BY '{self._escape(new_password)}'",
-            action="set_password",
-            object_type="user",
-            object_name="nova_admin",
-        )
+        if _on_nova():
+            # The store checks the session's current password and ends the
+            # forced change in the same transaction.
+            await self._change_own_password_nova(
+                actor, decrypt_password(str((current or {}).get("encrypted_password") or "")),
+                new_password,
+            )
+        else:
+            # Change password in StarRocks via root connection
+            await _admin().change(
+                f"ALTER USER 'nova_admin' IDENTIFIED BY '{self._escape(new_password)}'",
+                action="set_password",
+                object_type="user",
+                object_name="nova_admin",
+            )
 
         # Update session with new encrypted password
         enc_password = encrypt_password(new_password)
@@ -332,6 +362,12 @@ class AuthService:
         if len(new_password) < 8:
             raise WeakPasswordError()
 
+        if _on_nova():
+            if actor.principal != username:
+                raise InvalidCredentialsError("Session expired")
+            await self._change_own_password_nova(actor, current_password, new_password)
+            return {"status": "PASSWORD_CHANGED", "message": "Password updated successfully"}
+
         # Verify current password
         if not await self.verify_credentials(username, current_password):
             raise InvalidCredentialsError("Current password is incorrect")
@@ -348,6 +384,135 @@ class AuthService:
         await clear_must_change_password(actor)
 
         return {"status": "PASSWORD_CHANGED", "message": "Password updated successfully"}
+
+    # ── the Nova engine (ADR-003 D3) ─────────────────────────────────
+
+    @staticmethod
+    async def _nova_sign_in(username: str, password: str) -> StoredUser:
+        """The user store's verdict. Every failure reads the same; an outage is not one."""
+        try:
+            return await NovaSignIn(metadata_db()).authenticate(username, password)
+        except SignInRefused:
+            raise InvalidCredentialsError() from None
+        except (MetadataUnavailable, MetadataOutcomeUnknown):
+            logger.warning("Sign-in check failed: user store unavailable")
+            raise SignInUnavailableError() from None
+
+    @staticmethod
+    async def _confirm_on_gateway(identity: SecurityContext) -> None:
+        """Open one gateway session for ``identity``. The gateway checks the
+        assertion and the role grant itself, so an identity it refuses never
+        becomes a Nova session."""
+        try:
+            async with current_engine().connect_as_caller(
+                identity.principal, "", identity=identity
+            ) as engine_session:
+                await engine_session.activate_role(identity.active_role)
+        except (EngineIdentityRefused, RoleActivationError):
+            raise InvalidCredentialsError(
+                "The data engine did not accept this role for this user"
+            ) from None
+        except StarRocksError:
+            logger.warning("Sign-in check failed: engine unavailable")
+            raise SignInUnavailableError() from None
+
+    async def _login_nova(self, username: str, password: str) -> dict:
+        user = await self._nova_sign_in(username, password)
+        roles = sorted(user.roles)
+        security = {
+            "roles": roles,
+            "assigned_roles": roles,
+            "default_role": user.default_role,
+            "active_role": user.default_role,
+            "security_context_version": 1,
+        }
+        session_id = await session_store.create(
+            username,
+            encrypt_password(password),
+            roles,
+            default_role=user.default_role,
+            active_role=user.default_role,
+        )
+        if not user.must_change_password:
+            try:
+                await self._confirm_on_gateway(user.identity(session_id=session_id))
+            except BaseException:
+                await session_store.delete(session_id)
+                raise
+        token = create_access_token(username, session_id)
+        await write_audit_log(
+            event_type="login",
+            user_name=username,
+            action="LOGIN",
+            object_type="user",
+            object_name=username,
+            status="SUCCESS",
+            session_id=session_id,
+        )
+        if user.must_change_password:
+            return {
+                "status": "PASSWORD_CHANGE_REQUIRED",
+                "access_token": token,
+                "token_type": "bearer",
+                "user": username,
+                **security,
+                "message": "Your administrator requires a password change before first use",
+            }
+        await self._warm_news(username, session_id, security)
+        return {
+            "status": "AUTHENTICATED",
+            "access_token": token,
+            "token_type": "bearer",
+            "user": username,
+            **security,
+        }
+
+    async def _switch_role_nova(
+        self, session_id: str, session: dict, roles: list[str], requested_role: str
+    ) -> dict:
+        wanted = fold_role(requested_role.strip())
+        if wanted not in roles:
+            raise InvalidCredentialsError("Role is not granted to this user")
+        try:
+            current = SecurityContext.from_session(session)
+        except SecurityContextError:
+            raise InvalidCredentialsError("Session expired") from None
+        # The gateway confirms the role before the session commits to it. The
+        # committed switch advances the security context version, so gateway
+        # sessions opened for the previous role are never reused.
+        await self._confirm_on_gateway(SecurityContext(
+            principal=current.principal,
+            active_role=wanted,
+            session_id=session_id,
+            security_context_version=current.security_context_version,
+        ))
+        try:
+            version = await session_store.set_active_role(session_id, wanted)
+        except ValueError:
+            raise InvalidCredentialsError("Session changed; sign in again") from None
+        return {
+            "roles": list(roles),
+            "assigned_roles": list(roles),
+            "default_role": session.get("default_role"),
+            "active_role": wanted,
+            "security_context_version": version,
+        }
+
+    @staticmethod
+    async def _change_own_password_nova(
+        actor: SecurityContext, current_password: str, new_password: str
+    ) -> None:
+        try:
+            async with metadata_db().transaction(actor) as connection:
+                await NovaUserRepository(connection, actor).change_own_password(
+                    current_password, new_password
+                )
+        except SignInRefused:
+            raise InvalidCredentialsError("Current password is incorrect") from None
+        except PasswordRefused:
+            raise WeakPasswordError() from None
+        except (MetadataUnavailable, MetadataOutcomeUnknown):
+            raise SignInUnavailableError() from None
 
     async def logout(self, session_id: str) -> None:
         """Delete session from Redis."""

@@ -1,8 +1,10 @@
 # Nova user store (ADR-003 D3.1, D3.2)
 
-Status: prepared for the Nova engine. Product sign-in still authenticates
-against StarRocks until the W5 cutover; nothing in the product path calls the
-store yet.
+Status: active on the Nova engine. With `NOVA_ENGINE=nova`, HTTP sign-in,
+role switch and password change go through this store and the gateway
+confirms each identity by assertion (see [Product sign-in](#product-sign-in)).
+StarRocks, the default engine until the W5 cutover, still authenticates users
+on its own path.
 
 ## What it holds
 
@@ -95,6 +97,31 @@ signs identity assertions (see `IDENTITY_ASSERTION.md`). It refuses a
 different principal, a role outside the stored roles and a user who must
 change their password, before anything is signed.
 
+## Product sign-in
+
+`backend/app/modules/auth/service.py`, when the engine is Nova:
+
+- **Sign-in** authenticates with `NovaSignIn`. A refused password and an
+  unknown user read the same (401); a store outage is "sign-in unavailable"
+  (503), not a wrong password. The Redis session gets the stored roles, the
+  default role as the active role and security context version 1.
+- Before the token is issued, the app opens one gateway session for that
+  identity. The gateway checks the assertion and its own role grant. A
+  refusal is a 401, a gateway outage a 503, and either removes the new
+  session. A user who must change their password gets
+  `PASSWORD_CHANGE_REQUIRED` and no gateway session.
+- **Role switch** folds the requested role, refuses one the session does not
+  hold, and confirms the role on the gateway before the session commits to
+  it; the commit advances the security context version.
+- **Password change** and first-login setup call `change_own_password` as
+  the signed-in user, which checks the current password and ends a forced
+  change in the same transaction. StarRocks is never asked.
+
+`backend/tests/unit/test_nova_sign_in.py` covers each refusal, and
+`backend/tests/integration/test_nova_sign_in_e2e.py` runs sign-in, the forced
+change, a role switch and a governed query against the store on PG17 and the
+`nova-gateway` binary in CI's "Nova gateway end to end" job.
+
 ## Audit
 
 Row changes write `metadata` audit events in the same transaction:
@@ -130,8 +157,13 @@ stays.
 
 ## Open until cutover
 
-- Product sign-in, the Redis session and the MySQL proxy keep authenticating
-  against StarRocks until W5.
+- StarRocks stays the default engine until W5, and on it sign-in still goes to
+  StarRocks. The MySQL proxy authenticates against StarRocks on either engine
+  until it gets a client authentication method that yields a password the
+  store can verify.
+- The Redis session still holds the encrypted login password on the Nova
+  engine, because some paths still open sessions with it; removing it is a
+  cutover task (ADR-003 D3.3).
 - The proxy login gets its own grants to the sign-in functions when it moves
   (D3.4).
 - Importing StarRocks users with their role assignments and default roles,
