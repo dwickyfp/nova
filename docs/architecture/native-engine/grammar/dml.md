@@ -145,6 +145,14 @@ not_matched_action ::= INSERT [ '(' list(column_name) ')' ] VALUES '(' list(expr
 - `UPDATE ALL BY NAME` sets every target column that has a source column of the
   same name. `INSERT ALL BY NAME` inserts by name and uses defaults for the
   other columns. A source column without a target column is an error.
+- In the served equality-key form, `UPDATE SET` values are scalar
+  expressions over the matched target row and its source row (target
+  columns, source columns, functions, `DEFAULT`), planned with the query
+  rules and cast to the column's type. The session binds them; the writer
+  evaluates them on the rows it matches, so every value reads the row before
+  the update. Source columns the values read are materialized with the
+  source. Subqueries are not served, and volatile functions are refused
+  inside `BEGIN`, where each read evaluates the change again.
 - Inside `BEGIN` (§5) the served equality-key form matches the transaction's
   view of the target, including rows it inserted or changed earlier. The
   source is read once when the statement runs; its matched rows become one

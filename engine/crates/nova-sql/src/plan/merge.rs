@@ -1,4 +1,7 @@
 //! Bind the equality-key form supported by the native Iceberg MERGE writer.
+//! `UPDATE SET` values are planned as a query over the target and source
+//! rows and become one function the writer applies to matched rows with
+//! their source rows ([`MergeApply`]).
 //!
 //! Inside `BEGIN` the same bound statement changes the transaction's view
 //! instead: its matched rows become one [`BaseChange`] keyed by the
@@ -8,23 +11,24 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use arrow::array::{Array, BooleanArray, UInt32Array};
+use arrow::array::{Array, BooleanArray, RecordBatchOptions, UInt32Array, new_null_array};
 use arrow::compute::{cast, concat_batches, filter_record_batch, take_record_batch};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
 use datafusion::common::{DFSchema, TableReference};
-use datafusion::logical_expr::{Expr as DfExpr, LogicalPlanBuilder};
+use datafusion::logical_expr::{Expr as DfExpr, LogicalPlan, LogicalPlanBuilder};
 use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
 use futures::StreamExt;
 use sqlparser::ast::{
     AssignmentTarget, BinaryOperator, Expr, Merge, MergeAction, MergeClauseKind, MergeInsertKind,
-    MergeUpdateKind, ObjectName, ObjectNamePart, SetExpr, TableAlias, TableFactor,
+    MergeUpdateKind, ObjectName, ObjectNamePart, SelectItem, SetExpr, TableAlias, TableFactor,
 };
 
 use super::ddl::column_name;
 use super::dml::{InsertColumn, rows_result};
 use super::keyed_rows::{KeyKind, KeyedRows, fail};
 use super::policy::{Privilege, Securable};
+use super::row_change::{assigned_value, has_subquery, volatile};
 use super::txn_changes::BaseChange;
 use super::{NovaParser, NovaSession, Parameters, engine_error};
 use crate::ast::{ParsedStatement, Statement};
@@ -44,13 +48,35 @@ pub struct MergeTarget {
     pub columns: Vec<InsertColumn>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+/// The new version of matched target rows: `apply(target, source)` takes
+/// matched target rows and their source rows, aligned row by row, and returns
+/// the target rows with the assigned columns replaced.
+pub type MergeApply = Arc<dyn Fn(&RecordBatch, &RecordBatch) -> Result<RecordBatch> + Send + Sync>;
+
+/// `WHEN MATCHED THEN UPDATE SET`: the assigned target columns, in statement
+/// order, and the function that computes their values.
+pub struct MergeUpdate {
+    pub columns: Vec<String>,
+    pub apply: MergeApply,
+}
+
+impl std::fmt::Debug for MergeUpdate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MergeUpdate")
+            .field("columns", &self.columns)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug)]
 pub enum MatchedAction {
-    Update(Vec<String>),
+    Update(MergeUpdate),
     Delete,
 }
 
 /// Source columns have been projected and named for their target columns.
+/// Source columns that `UPDATE SET` values read follow them, under names
+/// that start with `$merge_source_`.
 #[derive(Debug)]
 pub struct BoundMerge {
     pub base: MergeBase,
@@ -285,7 +311,193 @@ fn source_query(stmt: &ParsedStatement, source: &TableFactor) -> Result<ParsedSt
     })
 }
 
+/// A `WHEN MATCHED` action before its values are planned.
+enum Matched<'a> {
+    Update(Vec<(&'a InsertColumn, Expr)>),
+    Delete,
+}
+
+/// The materialized name of source column `index`, read by `UPDATE SET`.
+fn source_value(index: usize) -> String {
+    format!("$merge_source_{index}")
+}
+
+/// `SELECT <values> FROM <target>, <source>`: plans `UPDATE SET` values with
+/// the dialect's query rules, over one target row and one source row.
+fn set_query(stmt: &ParsedStatement, merge: &Merge, values: Vec<Expr>) -> Result<ParsedStatement> {
+    let Statement::Query(mut query) = NovaParser::new()
+        .parse_one("SELECT 1 FROM target, source")?
+        .statement
+    else {
+        return Err(fail(ErrorCode::Internal, "not a query"));
+    };
+    let SetExpr::Select(select) = query.body.as_mut() else {
+        return Err(fail(ErrorCode::Internal, "not a SELECT"));
+    };
+    let [target, source] = select.from.as_mut_slice() else {
+        return Err(fail(ErrorCode::Internal, "not two relations"));
+    };
+    target.relation = merge.table.clone();
+    source.relation = merge.source.clone();
+    select.projection = values
+        .into_iter()
+        .enumerate()
+        .map(|(i, expr)| SelectItem::ExprWithAlias {
+            expr,
+            alias: sqlparser::ast::Ident::with_quote('"', format!("$merge_set_{i}")),
+        })
+        .collect();
+    Ok(ParsedStatement {
+        statement: Statement::Query(query),
+        ..stmt.clone()
+    })
+}
+
+/// Where an `UPDATE SET` value's input column comes from.
+enum SetInput {
+    /// A target column, by name.
+    Target(String),
+    /// A materialized source column, by its [`source_value`] name.
+    Source(String),
+    /// A column no value reads.
+    Unread,
+}
+
 impl NovaSession {
+    /// Binds `UPDATE SET` values over a matched target row and its source
+    /// row, as a function the writer applies to matched rows. Returns it with
+    /// the source columns (indexes into `source`) the values read.
+    async fn merge_update(
+        &self,
+        stmt: &ParsedStatement,
+        merge: &Merge,
+        params: &Parameters,
+        source: &DFSchema,
+        assigned: Vec<(&InsertColumn, Expr)>,
+    ) -> Result<(MergeUpdate, Vec<usize>)> {
+        let values = assigned.iter().map(|(_, e)| e.clone()).collect();
+        let (plan, consumes, _) = self
+            .plan_consuming(&set_query(stmt, merge, values)?, params)
+            .await?;
+        if !consumes.is_empty() {
+            return Err(unsupported("a consuming stream source"));
+        }
+        let LogicalPlan::Projection(projection) = plan else {
+            return Err(unsupported("these UPDATE values"));
+        };
+        if projection.expr.iter().any(has_subquery) {
+            return Err(unsupported("a subquery in an UPDATE value"));
+        }
+        let exprs: Vec<DfExpr> = assigned
+            .iter()
+            .zip(projection.expr)
+            .map(|((column, _), e)| datafusion::logical_expr::cast(e, column.data_type.clone()))
+            .collect();
+        if self.in_transaction() && exprs.iter().any(volatile) {
+            return Err(unsupported(
+                "a volatile function in an UPDATE value inside an explicit transaction",
+            ));
+        }
+        // The input is the target's columns, then the source's.
+        let read = projection.input.schema().clone();
+        let fields = read.fields();
+        let first_source = fields
+            .len()
+            .checked_sub(source.fields().len())
+            .filter(|&n| {
+                fields[n..]
+                    .iter()
+                    .zip(source.fields())
+                    .all(|(a, b)| a.name() == b.name())
+            })
+            .ok_or_else(|| fail(ErrorCode::Internal, "the MERGE source columns moved"))?;
+        let mut used = HashSet::new();
+        for e in &exprs {
+            for column in e.column_refs() {
+                used.insert(read.index_of_column(column).map_err(engine_error)?);
+            }
+        }
+        let mut source_read = vec![];
+        let inputs: Vec<SetInput> = fields
+            .iter()
+            .enumerate()
+            .map(|(i, field)| {
+                if !used.contains(&i) {
+                    SetInput::Unread
+                } else if i < first_source {
+                    SetInput::Target(field.name().clone())
+                } else {
+                    source_read.push(i - first_source);
+                    SetInput::Source(source_value(i - first_source))
+                }
+            })
+            .collect();
+        let evaluator = self.evaluator(exprs, &read)?;
+        // Unread columns are NULL, so every input column may be.
+        let schema = Arc::new(Schema::new(
+            evaluator
+                .input
+                .fields()
+                .iter()
+                .map(|f| f.as_ref().clone().with_nullable(true))
+                .collect::<Vec<_>>(),
+        ));
+        let names: Vec<(String, bool)> = assigned
+            .iter()
+            .map(|(c, _)| (c.name.clone(), c.nullable))
+            .collect();
+        let columns = names.iter().map(|(name, _)| name.clone()).collect();
+        let apply: MergeApply = Arc::new(move |target: &RecordBatch, source: &RecordBatch| {
+            let rows = target.num_rows();
+            let columns = inputs
+                .iter()
+                .zip(schema.fields())
+                .map(|(input, field)| {
+                    let column = match input {
+                        SetInput::Unread => return Ok(new_null_array(field.data_type(), rows)),
+                        SetInput::Target(name) => target.column_by_name(name).ok_or_else(|| {
+                            fail(
+                                ErrorCode::SerializationConflict,
+                                format!("the target no longer has column {name}"),
+                            )
+                        })?,
+                        SetInput::Source(name) => source.column_by_name(name).ok_or_else(|| {
+                            fail(ErrorCode::Internal, format!("the source has no {name}"))
+                        })?,
+                    };
+                    cast(column, field.data_type()).map_err(|e| engine_error(e.into()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let input = RecordBatch::try_new_with_options(
+                schema.clone(),
+                columns,
+                &RecordBatchOptions::new().with_row_count(Some(rows)),
+            )
+            .map_err(|e| engine_error(e.into()))?;
+            let values = evaluator.over(&input)?;
+            let out_schema = target.schema();
+            let mut out = target.columns().to_vec();
+            for ((name, nullable), value) in names.iter().zip(&values) {
+                if !nullable && value.null_count() > 0 {
+                    return Err(fail(
+                        ErrorCode::ConstraintViolation,
+                        format!("column {name} is NOT NULL and the MERGE gives it NULL"),
+                    ));
+                }
+                let (i, field) = out_schema.column_with_name(name).ok_or_else(|| {
+                    fail(
+                        ErrorCode::SerializationConflict,
+                        format!("the target no longer has column {name}"),
+                    )
+                })?;
+                // Keep the writer's field types exactly.
+                out[i] = cast(value, field.data_type()).map_err(|e| engine_error(e.into()))?;
+            }
+            RecordBatch::try_new(out_schema, out).map_err(|e| engine_error(e.into()))
+        });
+        Ok((MergeUpdate { columns, apply }, source_read))
+    }
+
     async fn authorize_merge(&self, table: &TableReference, merge: &Merge) -> Result<()> {
         let object = Securable::Table(table.clone());
         if merge.clauses.is_empty() {
@@ -372,36 +584,44 @@ impl NovaSession {
         };
         let mut keys = vec![];
         binding.keys(&merge.on, &mut keys)?;
-        let mut matched = None;
+        let mut matched: Option<Matched<'_>> = None;
         let mut insert = false;
         for clause in &merge.clauses {
             if clause.predicate.is_some() {
                 return Err(unsupported("a conditional WHEN clause"));
             }
             match &clause.action {
-                MergeAction::Delete { .. } if matched.is_none() => {
-                    matched = Some(MatchedAction::Delete)
-                }
+                MergeAction::Delete { .. } if matched.is_none() => matched = Some(Matched::Delete),
                 MergeAction::Update(action) if matched.is_none() => {
                     let MergeUpdateKind::Set(assignments) = &action.kind else {
                         return Err(unsupported("this UPDATE action"));
                     };
-                    let mut columns = vec![];
+                    let mut assigned: Vec<(&InsertColumn, Expr)> = vec![];
                     for assignment in assignments {
                         let AssignmentTarget::ColumnName(name) = &assignment.target else {
                             return Err(unsupported("a tuple assignment"));
                         };
                         let name = plain_column(name)?;
-                        if columns.contains(&name) {
+                        if assigned.iter().any(|(c, _)| c.name == name) {
                             return Err(NovaError::new(
                                 ErrorCode::AmbiguousName,
                                 format!("UPDATE names column {name} twice"),
                             ));
                         }
-                        binding.value(&name, &assignment.value)?;
-                        columns.push(name);
+                        let column =
+                            target
+                                .columns
+                                .iter()
+                                .find(|c| c.name == name)
+                                .ok_or_else(|| {
+                                    NovaError::new(
+                                        ErrorCode::ColumnNotFound,
+                                        format!("the target has no column {name}"),
+                                    )
+                                })?;
+                        assigned.push((column, assigned_value(&assignment.value, column)?));
                     }
-                    matched = Some(MatchedAction::Update(columns));
+                    matched = Some(Matched::Update(assigned));
                 }
                 MergeAction::Insert(action) if !insert => {
                     binding.insert(&action.columns, &action.kind)?;
@@ -410,8 +630,18 @@ impl NovaSession {
                 _ => return Err(unsupported("multiple WHEN clauses of the same kind")),
             }
         }
+        let (matched, read) = match matched {
+            None => (None, vec![]),
+            Some(Matched::Delete) => (Some(MatchedAction::Delete), vec![]),
+            Some(Matched::Update(assigned)) => {
+                let (update, read) = self
+                    .merge_update(stmt, merge, params, plan.schema(), assigned)
+                    .await?;
+                (Some(MatchedAction::Update(update)), read)
+            }
+        };
         let columns = plan.schema().columns();
-        let exprs = binding
+        let mut exprs = binding
             .slots
             .into_iter()
             .map(|(t, s)| {
@@ -421,6 +651,10 @@ impl NovaSession {
                     .alias(column.name.clone())
             })
             .collect::<Vec<_>>();
+        exprs.extend(
+            read.into_iter()
+                .map(|s| DfExpr::Column(columns[s].clone()).alias(source_value(s))),
+        );
         let plan = LogicalPlanBuilder::from(plan)
             .project(exprs)
             .and_then(|b| b.build())
@@ -545,17 +779,7 @@ impl NovaSession {
             "MERGE",
         )?);
         let assign = match &merge.matched {
-            Some(MatchedAction::Update(names)) => Some(
-                index.assign(
-                    names
-                        .iter()
-                        .map(|n| {
-                            let nullable = columns.iter().any(|c| &c.name == n && c.nullable);
-                            (n.clone(), nullable)
-                        })
-                        .collect(),
-                ),
-            ),
+            Some(MatchedAction::Update(update)) => Some(index.assign_with(update.apply.clone())),
             _ => None,
         };
         let rows = self

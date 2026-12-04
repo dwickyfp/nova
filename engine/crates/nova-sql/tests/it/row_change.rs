@@ -707,6 +707,46 @@ fn merge_inside_a_transaction_changes_its_view_and_commits_with_it() {
     assert_eq!(store.changed(), 0);
 }
 
+/// Inside `BEGIN`, `UPDATE SET` values read the matched row of the
+/// transaction's view and its source row; `COMMIT` applies the same values
+/// to the rows the writer hands it. A volatile value is refused there.
+#[test]
+fn transactional_merge_values_read_the_view_row_and_the_source_row() {
+    let store = Store::new();
+    let read = "SELECT id, name, qty FROM t ORDER BY id";
+    let outcomes = run_each(
+        &store,
+        "owner",
+        &[
+            "BEGIN",
+            "INSERT INTO t VALUES (5, 'e', 50)",
+            "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN \
+             UPDATE SET qty = coalesce(t.qty, 0) + s.qty + 1, name = upper(s.name) || t.name",
+            read,
+            "COMMIT",
+        ],
+    );
+    let outcomes: Vec<_> = outcomes.into_iter().map(|o| o.unwrap()).collect();
+    assert_eq!(outcomes[2], (vec!["2".into()], Some("rows_merged".into())));
+    let merged = ["1|ana|10", "2|B2bo|21", "3|NULL|30", "5|E2e|106"];
+    assert_eq!(outcomes[3].0, merged);
+    assert_eq!(store.rows(), merged);
+
+    let volatile = "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN \
+                    UPDATE SET qty = CAST(random() * 10 AS INT)";
+    let mut outcomes = run_each(&store, "owner", &["BEGIN", volatile, "COMMIT"]).into_iter();
+    assert!(outcomes.next().unwrap().is_ok());
+    assert_eq!(
+        code(outcomes.next().unwrap()),
+        ErrorCode::FeatureUnsupported
+    );
+    assert_eq!(
+        code(outcomes.next().unwrap()),
+        ErrorCode::TransactionAborted
+    );
+    assert_eq!(store.rows(), merged);
+}
+
 /// A transactional `MERGE` keeps the standalone rules: a target row that
 /// matches two source rows, a `NULL` for a `NOT NULL` column and a masked
 /// target fail the statement and abort the transaction, and a target that

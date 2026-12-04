@@ -3,6 +3,8 @@
 //! merge-on-read. After every statement the table's rows equal a model's.
 //!
 //! - UPDATE + INSERT in one commit, including new partitions;
+//! - an UPDATE computed from the target and source rows, and an INSERT that
+//!   writes only the target's columns of a wider source;
 //! - an UPDATE that moves rows to another partition (partition column set);
 //! - DELETE when matched;
 //! - NULL key parts match nothing: the source row is inserted, the target
@@ -20,13 +22,16 @@ mod recovery;
 use std::sync::Arc;
 
 use datafusion::arrow::array::{Array, AsArray, Int32Array, Int64Array, StringArray};
+use datafusion::arrow::compute::kernels::numeric;
 use datafusion::arrow::datatypes::{DataType, Field, Int32Type, Int64Type, Schema};
 use datafusion::arrow::record_batch::RecordBatch;
 use iceberg::spec::{FormatVersion, Transform};
 use iceberg::{Catalog, NamespaceIdent, TableIdent};
 use nova_iceberg::{StorageProfiles, catalog};
 use nova_iceberg_write::intent::{IntentStore, TxnState};
-use nova_iceberg_write::merge::{MERGE_CARDINALITY, Merge, WhenMatched, merge, set_from_source};
+use nova_iceberg_write::merge::{
+    MERGE_CARDINALITY, Merge, MergeUpdate, WhenMatched, merge, set_from_source,
+};
 use nova_iceberg_write::producer::Change;
 use nova_iceberg_write::rest::RestCommitPort;
 use nova_iceberg_write::txn::Coordinator;
@@ -191,6 +196,53 @@ async fn case(
         rows(c, &ident).await,
         sorted(model.clone()),
         "{label}: update+insert"
+    );
+
+    // 1b. Values computed from the target row and its source row. Source
+    // columns the target lacks are not inserted, whatever the column order.
+    let extra = RecordBatch::try_new(
+        Arc::new(Schema::new(vec![
+            Field::new("bonus", DataType::Int32, true),
+            Field::new("qty", DataType::Int32, true),
+            Field::new("region", DataType::Utf8, true),
+            Field::new("id", DataType::Int64, true),
+        ])),
+        vec![
+            Arc::new(Int32Array::from(vec![5, 5])),
+            Arc::new(Int32Array::from(vec![None, Some(7)])),
+            Arc::new(StringArray::from(vec![None, Some("central")])),
+            Arc::new(Int64Array::from(vec![90, 110])),
+        ],
+    )
+    .unwrap();
+    let add_bonus: MergeUpdate = Arc::new(|target: &RecordBatch, source: &RecordBatch| {
+        let schema = target.schema();
+        let i = schema.index_of("qty").unwrap();
+        let mut columns = target.columns().to_vec();
+        columns[i] = numeric::add(&columns[i], source.column_by_name("bonus").unwrap()).unwrap();
+        Ok(RecordBatch::try_new(schema, columns).unwrap())
+    });
+    merge(
+        c,
+        &table,
+        m(
+            &["id"],
+            extra,
+            Some(WhenMatched::Update(add_bonus)),
+            true,
+            mor,
+        ),
+    )
+    .await
+    .unwrap();
+    for r in model.iter_mut().filter(|r| r.0 == 90) {
+        r.2 = r.2.map(|q| q + 5);
+    }
+    model.push((110, Some("central".into()), Some(7)));
+    assert_eq!(
+        rows(c, &ident).await,
+        sorted(model.clone()),
+        "{label}: computed update, projected insert"
     );
 
     // 2. Move rows to another partition: SET region (and qty).

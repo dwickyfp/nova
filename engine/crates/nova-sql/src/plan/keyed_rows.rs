@@ -16,6 +16,7 @@ use arrow::datatypes::{DataType, Field};
 use arrow::row::{OwnedRow, RowConverter, Rows, SortField};
 
 use super::engine_error;
+use super::merge::MergeApply;
 use super::row_change::{RowAssign, RowMatch};
 use crate::error::{ErrorCode, NovaError, Result};
 
@@ -152,15 +153,7 @@ impl KeyedRows {
     pub(super) fn assign(self: &Arc<Self>, columns: Vec<(String, bool)>) -> RowAssign {
         let keyed = self.clone();
         Arc::new(move |batch: &RecordBatch| {
-            let idx = keyed
-                .matches(batch)?
-                .into_iter()
-                .map(|m| {
-                    m.ok_or_else(|| fail(ErrorCode::Internal, "a matched row lost its values"))
-                })
-                .collect::<Result<Vec<u32>>>()?;
-            let aligned = take_record_batch(&keyed.values, &UInt32Array::from(idx))
-                .map_err(|e| engine_error(e.into()))?;
+            let aligned = keyed.aligned(batch)?;
             let schema = batch.schema();
             let mut out = batch.columns().to_vec();
             for (name, nullable) in &columns {
@@ -188,6 +181,22 @@ impl KeyedRows {
             }
             RecordBatch::try_new(schema, out).map_err(|e| engine_error(e.into()))
         })
+    }
+
+    /// The values of each matched row of `batch`, row by row.
+    fn aligned(&self, batch: &RecordBatch) -> Result<RecordBatch> {
+        let idx = self
+            .matches(batch)?
+            .into_iter()
+            .map(|m| m.ok_or_else(|| fail(ErrorCode::Internal, "a matched row lost its values")))
+            .collect::<Result<Vec<u32>>>()?;
+        take_record_batch(&self.values, &UInt32Array::from(idx)).map_err(|e| engine_error(e.into()))
+    }
+
+    /// Matched rows as `apply` makes them from each row and its key's values.
+    pub(super) fn assign_with(self: &Arc<Self>, apply: MergeApply) -> RowAssign {
+        let keyed = self.clone();
+        Arc::new(move |batch: &RecordBatch| apply(batch, &keyed.aligned(batch)?))
     }
 }
 

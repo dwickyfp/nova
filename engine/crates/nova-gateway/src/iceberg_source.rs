@@ -3235,11 +3235,15 @@ impl TableWrite for IcebergDdl {
             table.catalog().unwrap_or_default(),
             &base.table_uuid,
         )?;
+        let failed = RowFailure::default();
         let when_matched = request.matched.map(|action| match action {
             MatchedAction::Delete => WhenMatched::Delete,
-            MatchedAction::Update(columns) => WhenMatched::Update(merge::set_from_source(
-                &columns.iter().map(String::as_str).collect::<Vec<_>>(),
-            )),
+            MatchedAction::Update(update) => {
+                let (apply, failed) = (update.apply, failed.clone());
+                WhenMatched::Update(Arc::new(move |target, source| {
+                    apply(target, source).map_err(|e| failed.keep(e))
+                }))
+            }
         });
         use nova_iceberg_write::row_level::{RowLevelMode, RowLevelOp, mode_for};
         let loaded = writer
@@ -3266,6 +3270,9 @@ impl TableWrite for IcebergDdl {
             }
             None => merge::merge_at(&writer.coordinator, &name, base, operation).await,
         };
+        if let (Err(_), Some(e)) = (&result, failed.take()) {
+            return Err(e);
+        }
         match result {
             Ok((report, count)) => {
                 committed(table, report)?;

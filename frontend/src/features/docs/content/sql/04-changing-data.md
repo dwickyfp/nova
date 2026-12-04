@@ -210,6 +210,13 @@ for every action in the statement. Your source rows and values follow the
 role's filters and masks. One matched update or delete can share a statement
 with one unmatched insert. Flight returns the total number of rows changed.
 
+An update value can be any expression over the matched target row and its
+source row, such as `SET qty = s.qty + 1`, `SET qty = t.qty + s.qty` or
+`SET name = UPPER(s.name)`. Every value reads the target row as it was before
+the update. `SET column = DEFAULT` sets a nullable column without a default to
+`NULL`. A value that does not fit its column fails the whole statement, and
+nothing is saved.
+
 The gateway needs query records to run a mutating MERGE. If another writer
 changes the target first, SQLSTATE `40001` means you can retry the statement
 against the new version. SQLSTATE `08007` means the commit outcome is uncertain.
@@ -223,7 +230,9 @@ original ID for time travel after reconnecting. Once Nova verifies the commit,
 Inside `BEGIN`, a MERGE matches the rows your transaction sees, including rows
 it inserted, changed or deleted earlier. The source is read once when the MERGE
 runs, so a later change to the source does not change the result. The merged
-rows are saved with the rest of the transaction on `COMMIT`.
+rows are saved with the rest of the transaction on `COMMIT`. Inside `BEGIN`,
+an update value cannot call a function whose result changes from call to call,
+such as `RANDOM()`.
 
 ## Limits and errors
 
