@@ -1671,7 +1671,7 @@ mod iceberg_stack {
     }
 
     /// Table maintenance through SQL on the gateway, as `keeper`, the owner
-    /// of the table `t` (three appended files and a deletion vector) and of
+    /// of the table `t` (six appended files and a deletion vector) and of
     /// the table `p` partitioned by `region`:
     /// NSQL-MNT-001 (`OPTIMIZE` leaves fewer files and the same rows),
     /// NSQL-MNT-002 (it applies the deletion vectors into the rewritten
@@ -1720,10 +1720,13 @@ mod iceberg_stack {
         )
         .await;
         let table = format!("{WRITE_NS}.{name}");
-        for ids in [0..10, 10..20, 20..30] {
-            append(&c, &table, ids).await;
+        // Six small files, one of them with 4 of its 10 rows deleted: both
+        // what OPTIMIZE rewrites by default (5 small files, a file with at
+        // least 30% of its rows deleted).
+        for start in (0..60).step_by(10) {
+            append(&c, &table, start..start + 10).await;
         }
-        actions::delete_mor(&c, &table, pred(|id, _| id == 5))
+        actions::delete_mor(&c, &table, pred(|id, _| id < 4))
             .await
             .unwrap();
         let (t, p) = (
@@ -1772,7 +1775,7 @@ mod iceberg_stack {
 
         let rows = format!("select count(*), sum(id), sum(qty) from {t}");
         let before = query(&mut kim, &rows).await.unwrap();
-        assert_eq!(before, ["29|430|430"]);
+        assert_eq!(before, ["56|1764|1764"]);
         // snapshot_count, data_file_count, delete_vector_ratio.
         let health = |kim: &mut FlightSqlServiceClient<Channel>| {
             let sql = format!("show table health like '{name}' in schema lake.{WRITE_NS}");
@@ -1789,7 +1792,7 @@ mod iceberg_stack {
             }
         };
         let (snapshots, files, deleted) = health(&mut kim).await;
-        assert!(files >= 3, "{files}");
+        assert!(files >= 6, "{files}");
         assert!(deleted > 0.0, "{deleted}");
 
         // MNT-004: a dry run reports and changes nothing.
