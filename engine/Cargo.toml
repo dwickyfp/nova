@@ -12,6 +12,7 @@ members = [
   "crates/nova-policy",
   "crates/nova-dr",
   "crates/nova-spark-connect",
+  "crates/nova-migrate",
 ]
 
 [workspace.package]

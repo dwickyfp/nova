@@ -1451,7 +1451,10 @@ fn iceberg_type(t: &NovaType, next: &mut i32) -> NovaResult<Type> {
     }))
 }
 
-fn iceberg_schema(columns: &[NewColumn]) -> NovaResult<Schema> {
+/// The Iceberg schema `CREATE TABLE` gives `columns`: top-level fields take
+/// IDs 1..n in order and nested fields follow. The table migration verifier
+/// (`nova-migrate`) checks a migrated table against it.
+pub fn iceberg_schema(columns: &[NewColumn]) -> NovaResult<Schema> {
     // Top-level fields take ids 1..n; nested fields follow.
     let mut next = columns.len() as i32;
     let mut fields: Vec<NestedFieldRef> = vec![];
