@@ -21,7 +21,7 @@ from app.modules.access_control.security_context import SecurityContext
 from app.proxy.auth import AuthenticationError
 from app.proxy.protocol import generate_scramble, scramble_native_password
 from app.proxy.server import MySQLProxyServer
-from app.sql_frontend.engine import current_engine, starrocks
+from app.sql_frontend.engine import current_engine, selection
 from app.sql_frontend.engine.gateway import GatewaySessionExpired
 
 from .test_nova_gateway_e2e import KEY, RecordingNovaEngine, running_gateway
@@ -121,7 +121,7 @@ def lake(tmp_path, monkeypatch):
     }
     with running_gateway(config, tmp_path, tmp_path / "gateway.log") as address:
         engine = RecordingNovaEngine(f"grpc://{address}")
-        monkeypatch.setattr(starrocks, "_ENGINE", engine)
+        monkeypatch.setattr(selection, "_ENGINE", engine)
         with httpx.Client(base_url=uri + "/", headers={"Polaris-Realm": "nova"}) as rest:
             token = rest.post(
                 "v1/oauth/tokens",
