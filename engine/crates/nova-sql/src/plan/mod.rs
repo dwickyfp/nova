@@ -1000,8 +1000,27 @@ impl NovaSession {
     /// with values for its `?` or `$n` parameters and names for its
     /// `IDENTIFIER(:name)` parameters.
     pub async fn execute_stream_with(&mut self, sql: &str, params: &Parameters) -> Result<Output> {
+        self.execute_source(Source::Text(sql), params).await
+    }
+
+    /// Runs one statement that a client protocol built as a typed tree
+    /// (Spark Connect), like [`execute_stream`](Self::execute_stream) but
+    /// without text: no SQL is written or parsed. The statement passes the
+    /// same admission validator, transaction rules, policies and query ID
+    /// as a parsed one, so no protocol is a side door. Its `$n` values are
+    /// bound into the plan like a prepared statement's.
+    pub async fn execute_statement_stream(
+        &mut self,
+        stmt: ParsedStatement,
+        params: &Parameters,
+    ) -> Result<Output> {
+        self.execute_source(Source::Statement(Box::new(stmt)), params)
+            .await
+    }
+
+    async fn execute_source(&mut self, source: Source<'_>, params: &Parameters) -> Result<Output> {
         let id = self.begin_statement();
-        match self.run_in_transaction(sql, params).await {
+        match self.run_in_transaction(source, params).await {
             Ok(Output::Rows { schema, stream }) => Ok(Output::Rows {
                 schema,
                 stream: Box::pin(stream.map(move |r| r.map_err(|e| tagged(e, &id)))),
@@ -1014,9 +1033,13 @@ impl NovaSession {
     /// Runs a statement under the transaction rules of dml.md §5: in an
     /// aborted transaction only `ROLLBACK` runs, and `COMMIT` rolls back
     /// and says so; any failure inside a transaction aborts it.
-    async fn run_in_transaction(&mut self, sql: &str, params: &Parameters) -> Result<Output> {
+    async fn run_in_transaction(
+        &mut self,
+        source: Source<'_>,
+        params: &Parameters,
+    ) -> Result<Output> {
         if let Err(aborted) = self.admit_transaction_read() {
-            let stmt = NovaParser::new().parse_one(sql)?;
+            let stmt = source.parse()?;
             return match stmt.statement {
                 Statement::Rollback => {
                     self.transaction = None;
@@ -1034,10 +1057,10 @@ impl NovaSession {
             };
         }
         let Some(mut active) = self.active_statement() else {
-            return self.run_statement(sql, params).await;
+            return self.run_statement(source, params).await;
         };
         let read = self.transaction_read().expect("active transaction");
-        match self.run_statement(sql, params).await? {
+        match self.run_statement(source, params).await? {
             Output::Rows { schema, stream } => Ok(Output::Rows {
                 schema,
                 stream: active.rows(Box::pin(
@@ -1061,8 +1084,8 @@ impl NovaSession {
         self.transaction.is_some()
     }
 
-    async fn run_statement(&mut self, sql: &str, params: &Parameters) -> Result<Output> {
-        let stmt = NovaParser::new().parse_one(sql)?;
+    async fn run_statement(&mut self, source: Source<'_>, params: &Parameters) -> Result<Output> {
+        let stmt = source.parse()?;
         validate(
             &stmt,
             &ValidationContext {
@@ -1494,6 +1517,12 @@ impl NovaSession {
         let state = self.ctx.state_ref();
         let mut state = state.write();
         state.config_mut().options_mut().execution.time_zone = zone.and_then(|z| z.parse().ok());
+    }
+
+    /// The IANA zone `TIMESTAMPTZ` values are shown in: the session's
+    /// `TIMEZONE`, else UTC.
+    pub fn display_time_zone(&self) -> String {
+        self.time_zone().unwrap_or_else(|| "UTC".to_owned())
     }
 
     /// The session's display zone, when one is set.
@@ -2392,6 +2421,24 @@ fn rows_of(batch: RecordBatch) -> Output {
 
 /// Maps an engine error to the Nova catalog. Messages name the failing
 /// operation, never data values or engine components.
+/// Where a statement comes from: SQL text, or a tree a client protocol
+/// built without text.
+enum Source<'a> {
+    Text(&'a str),
+    Statement(Box<ParsedStatement>),
+}
+
+impl Source<'_> {
+    /// The statement, parsed when it is text. A parse failure is the
+    /// statement's failure, after the transaction rules took it.
+    fn parse(self) -> Result<ParsedStatement> {
+        match self {
+            Source::Text(sql) => NovaParser::new().parse_one(sql),
+            Source::Statement(stmt) => Ok(*stmt),
+        }
+    }
+}
+
 pub fn engine_error(e: DataFusionError) -> NovaError {
     let root = e.find_root();
     if let DataFusionError::Execution(m) = root
@@ -2656,6 +2703,53 @@ fn edit_distance(a: &str, b: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::{closest, edit_distance};
+
+    /// A statement a protocol builds without text passes the same admission
+    /// validator as a parsed one: a clause Nova refuses in text is refused
+    /// in a typed statement, before it is planned, and the session goes on.
+    #[test]
+    fn typed_statements_pass_the_same_validator() {
+        use crate::NovaParser;
+        use crate::ast::Statement;
+        use crate::error::ErrorCode;
+        use crate::plan::{NovaSession, Output, Parameters};
+        use sqlparser::ast::{Distinct, SetExpr};
+
+        let run = || async {
+            let mut s = NovaSession::new();
+            let mut stmt = NovaParser::new().parse_one("select 1 as x").unwrap();
+            let Statement::Query(q) = &mut stmt.statement else {
+                panic!("a query")
+            };
+            let SetExpr::Select(select) = q.body.as_mut() else {
+                panic!("a select")
+            };
+            select.distinct = Some(Distinct::On(vec![]));
+            let e = s
+                .execute_statement_stream(stmt, &Parameters::default())
+                .await
+                .err()
+                .expect("refused");
+            assert_eq!(e.code, ErrorCode::SyntaxError, "{e}");
+            let ok = NovaParser::new().parse_one("select 1 as x").unwrap();
+            assert!(matches!(
+                s.execute_statement_stream(ok, &Parameters::default()).await,
+                Ok(Output::Rows { .. })
+            ));
+        };
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(run())
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 
     #[test]
     fn suggestions_pick_the_nearest_name() {

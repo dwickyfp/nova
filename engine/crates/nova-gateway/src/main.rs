@@ -1,7 +1,8 @@
 //! `nova-gateway --config <file>`: the Nova engine gateway process.
 //!
-//! Serves Flight SQL on the configured address, with TLS unless the address
-//! is loopback, and, when `metrics_listen` is set, Prometheus metrics at
+//! Serves Flight SQL and Spark Connect (for internal notebooks, signed in
+//! by identity assertion) on the configured address, with TLS unless the
+//! address is loopback, and, when `metrics_listen` is set, Prometheus metrics at
 //! `GET /metrics` on that loopback address. Prints `nova-gateway listening on <address>` once it accepts
 //! connections. On SIGINT or SIGTERM it turns not ready, refuses new
 //! statements, gives running ones `drain_secs`, cancels the rest and stops.
@@ -20,8 +21,10 @@ use nova_gateway::config::GatewayConfig;
 use nova_gateway::coordinator::{Coordinator, audit_closed};
 use nova_gateway::metrics;
 use nova_gateway::queries::QueryLog;
+use nova_gateway::spark::SparkConnectGateway;
 use nova_gateway::static_policy::build;
 use nova_gateway::{FlightSqlGateway, Sessions};
+use nova_spark_connect::proto::spark_connect_service_server::SparkConnectServiceServer;
 use tonic::transport::{Identity, Server, ServerTlsConfig};
 
 /// Stack of each runtime thread. Planning recurses over the plan tree, and
@@ -179,8 +182,10 @@ async fn run() -> Result<(), String> {
             started.notify_one();
         }
     };
+    let spark = SparkConnectServiceServer::new(SparkConnectGateway::new(&service));
     let serve = server
         .add_service(FlightServiceServer::new(service))
+        .add_service(spark)
         .serve_with_incoming_shutdown(
             tokio_stream::wrappers::TcpListenerStream::new(listener)
                 .map_ok(nova_gateway::connection::FlightSocket::new),

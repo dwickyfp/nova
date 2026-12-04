@@ -14,6 +14,9 @@
 //! | `code`, `sqlstate` | the Nova error of a failed statement |
 //! | `reason`, `kid`, `jti` | why an assertion was refused, and which |
 //! | `duration_ms` | how long the statement took to be ready |
+//! | `protocol` | `spark_connect` for a Spark Connect call (Flight SQL has none) |
+//! | `operation_id` | the Spark Connect client's operation ID |
+//! | `plan_digest` | SHA-256 of the Spark plan as sent: identifies it, shows nothing of it |
 //!
 //! Never in a record: a password, a token, an assertion, a statement's text
 //! or a value it reads. Events: `sign_in`, `statement`, `session_closed`.
@@ -61,6 +64,12 @@ pub struct AuditRecord<'a> {
     pub jti: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_digest: Option<&'a str>,
 }
 
 impl AuditRecord<'_> {
