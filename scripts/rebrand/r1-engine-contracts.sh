@@ -55,7 +55,7 @@ move backend/tests/unit/test_proxy_nova_errors.py backend/tests/unit/test_proxy_
 # 2. Contents.
 PATTERN="\\bNOVA_($CODES)\\b|\\bnova-($FIELDS)\\b|NOVA_ERRNO|nova_errors|\\bnova_gateway_(?!error\\b)"
 PATTERN+="|\\bnova_dr_|nova-app\\b|nova-assertion|\"nova-gateway\"|\\b$ENV|Nova MySQL proxy"
-PATTERN+='|`nova-\*`|<nova-code>|`aud`|NOVA_FIELDS|nova-<name>|"nova-\{(name)?\}'
+PATTERN+='|`nova-\*`|<nova-code>|`aud`|NOVA_FIELDS|starts_with\("`NOVA_"\)|nova-<name>|"nova-\{(name)?\}'
 git grep -lzP "$PATTERN" -- . \
   ':!docs/reports/**' ':!docs/benchmarks/**' ':!docs/research/**' ':!docs/proposals/**' \
   ':!docs/testing/**' ':!docs/specs/**' ':!docs/architecture/*/source/**' \
@@ -67,6 +67,7 @@ git grep -lzP "$PATTERN" -- . \
     s/<nova-code>/<code>/g;
     s/\bnova-($ENV{FIELDS})\b/lakespace-$1/g;
     s/`nova-\*`/`lakespace-*`/g;
+    s/starts_with\("`NOVA_"\)/starts_with("`LAKESPACE_")/g;
     s/\bNOVA_ERRNO\b/LAKESPACE_ERRNO/g;
     s/\bNOVA_FIELDS\b/ERROR_FIELDS/g;
     s/\bnova-<name>/lakespace-<name>/g;
