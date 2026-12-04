@@ -1,7 +1,8 @@
 //! The conformance registry `conformance/registry.tsv` is the machine-readable
 //! status of every ADR-002 conformance ID:
 //!
-//! - `pass`: the whole case passes in the cited SQL or gateway test;
+//! - `pass`: the whole case passes in the cited SQL or gateway test
+//!   (`gateway:<file>` for a file under the gateway crate's `tests/it/`);
 //! - `frontend`: the frontend half passes (parse, validation, error); the rest
 //!   needs the engine and is not claimed;
 //! - `pending`: not implemented.
@@ -119,17 +120,20 @@ fn claims_are_backed_and_tests_name_only_claimed_ids() {
     for e in &reg {
         match e.status.as_str() {
             "pass" | "frontend" => {
-                let backed =
-                    if let Some(file) = e.evidence.strip_prefix("../nova-gateway/tests/it/") {
-                        let text = std::fs::read_to_string(
-                            crate_dir().join("../nova-gateway/tests/it").join(file),
-                        )
-                        .unwrap();
-                        text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
-                            .any(|id| id == e.id)
-                    } else {
-                        named.get(&e.id).is_some_and(|f| f.contains(&e.evidence))
-                    };
+                let backed = if let Some(file) = e
+                    .evidence
+                    .strip_prefix(GATEWAY_EVIDENCE)
+                    .or_else(|| e.evidence.strip_prefix("../nova-gateway/tests/it/"))
+                {
+                    let text = std::fs::read_to_string(
+                        crate_dir().join("../nova-gateway/tests/it").join(file),
+                    )
+                    .unwrap();
+                    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                        .any(|id| id == e.id)
+                } else {
+                    named.get(&e.id).is_some_and(|f| f.contains(&e.evidence))
+                };
                 assert!(
                     backed,
                     "{} is {} but {} does not name it",
@@ -149,6 +153,10 @@ fn claims_are_backed_and_tests_name_only_claimed_ids() {
         }
     }
 }
+
+/// Evidence in the gateway crate's integration tests: `gateway:<file>` names
+/// `tests/it/<file>` of the gateway crate. Older rows spell the relative path.
+const GATEWAY_EVIDENCE: &str = "gateway:";
 
 /// `A-W1`..`C-W5` or `A-P2`.
 fn is_closer(s: &str) -> bool {
