@@ -927,6 +927,18 @@ mod iceberg_stack {
         }
     }
 
+    /// The hint of a failed query.
+    async fn error_hint(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> String {
+        match c.execute(sql.into(), None).await {
+            Err(arrow_flight::error::FlightError::Tonic(s)) => s
+                .metadata()
+                .get("nova-hint")
+                .map(|v| v.to_str().unwrap().to_owned())
+                .unwrap_or_default(),
+            other => panic!("{sql}: expected an engine error, got {other:?}"),
+        }
+    }
+
     async fn recorded(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> (String, Vec<String>) {
         let info = c.execute(sql.into(), None).await.unwrap();
         let id = String::from_utf8(info.app_metadata.to_vec()).unwrap();
@@ -974,10 +986,11 @@ mod iceberg_stack {
 
     /// Table DDL through the gateway as `cy` (role builder), on the table
     /// `m`, the partitioned table `p` and the table `q` made outside Nova
-    /// (NSQL-DDL-001, NSQL-DDL-003, NSQL-DDL-005, NSQL-DDL-009,
-    /// NSQL-DDL-010, NSQL-DDL-011, NSQL-DDL-012, NSQL-DDL-014), views of
-    /// `m` read with the reader's rights (NSQL-DDL-007, NSQL-DDL-008,
-    /// NSQL-DDL-019), and what the object catalog records.
+    /// (NSQL-DDL-001, NSQL-DDL-002, NSQL-DDL-003, NSQL-DDL-005,
+    /// NSQL-DDL-009, NSQL-DDL-010, NSQL-DDL-011, NSQL-DDL-012,
+    /// NSQL-DDL-013, NSQL-DDL-014), views of `m` read with the reader's
+    /// rights (NSQL-DDL-002, NSQL-DDL-007, NSQL-DDL-008, NSQL-DDL-019), and
+    /// what the object catalog records.
     #[allow(clippy::too_many_arguments)]
     async fn ddl(
         channel: &Channel,
@@ -1171,13 +1184,12 @@ mod iceberg_stack {
             query(cy, &format!("select sum(units) from {m}")).await,
             Ok(vec!["12".into()])
         );
-        assert_eq!(
-            nova_code(
-                cy,
-                &format!("alter table {m} alter column note set data type INT")
-            )
-            .await,
-            "NOVA_TYPE_MISMATCH"
+        let narrowing = format!("alter table {m} alter column note set data type INT");
+        assert_eq!(nova_code(cy, &narrowing).await, "NOVA_TYPE_MISMATCH");
+        assert!(
+            error_hint(cy, &narrowing)
+                .await
+                .contains("CREATE TABLE ... AS SELECT")
         );
         // An added column reads as NULL for existing rows; a dropped one is gone.
         query(cy, &format!("alter table {m} add column extra DOUBLE"))
@@ -1550,6 +1562,16 @@ mod iceberg_stack {
         );
         let back = objects.get(&name(m)).await.unwrap().unwrap();
         assert_eq!((back.id.as_str(), back.dropped_at), (m_id.as_str(), None));
+        // The grants come back as they were: the owner still alters it, a
+        // role that held nothing on it still reads nothing.
+        assert_eq!(back.owner_role.as_deref(), Some("builder"));
+        assert_eq!(
+            nova_code(bob, &format!("select count(*) from {m}")).await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        query(cy, &format!("alter table {m} set comment = 'restored'"))
+            .await
+            .unwrap();
         assert_eq!(nova_code(cy, &undrop).await, "NOVA_OBJECT_NOT_FOUND");
         assert_eq!(
             nova_code(cy, &format!("undrop table {p}")).await,
