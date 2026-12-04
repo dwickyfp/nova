@@ -5,7 +5,7 @@
 //! joined with the other relations under the `WHERE` condition, giving each
 //! matched target row and, for `UPDATE`, its new values. A target row that
 //! appears twice in an `UPDATE` matched more than one source row and fails
-//! with `NOVA_DML_NONDETERMINISTIC`; `DELETE` removes such a row once.
+//! with `LAKESPACE_DML_NONDETERMINISTIC`; `DELETE` removes such a row once.
 //!
 //! The change itself is then a function of one target row: whether its whole
 //! value is among the matched rows, and the values read with it
