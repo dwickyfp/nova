@@ -490,7 +490,20 @@ impl NovaSession {
         }
         // The creating role must be able to read the source.
         if let Some(provider) = &self.policy {
-            provider.table_policy(&source, self.active_role()?)?;
+            let role = self.active_role()?;
+            if let Err(refused) = provider.table_policy(&source, role) {
+                // A row filter or mask is bound to the columns the source was
+                // last read with, and a table created in this session may not
+                // have been read yet. Opening it lets the policy bind; a source
+                // that cannot be opened keeps the refusal, so a missing table
+                // and an ungranted one answer alike.
+                if refused.code != ErrorCode::PermissionDenied
+                    || self.table_of(&source).await.is_err()
+                {
+                    return Err(refused);
+                }
+                provider.table_policy(&source, role)?;
+            }
         }
         let replace = c.or_replace && hook.stream(&reference).await?.is_some();
         if replace {
