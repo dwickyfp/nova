@@ -32,6 +32,7 @@ jobs:
       full: ${{ github.event_name != 'pull_request' || github.event.pull_request.base.ref == github.event.repository.default_branch }}
       engine: ${{ steps.areas.outputs.engine }}
       engine_stack: ${{ steps.areas.outputs.engine_stack }}
+      engine_compose: ${{ steps.areas.outputs.engine_compose }}
       backend: ${{ steps.areas.outputs.backend }}
       frontend: ${{ steps.areas.outputs.frontend }}
       notebook: ${{ steps.areas.outputs.notebook }}
@@ -736,6 +737,91 @@ jobs:
           path: backend/policy-equivalence.json
           retention-days: 7
           if-no-files-found: ignore
+
+  nova-engine-compose:
+    # The `nova-engine` Compose profile (docker/nova-engine/README.md): the
+    # Rust gateway, Polaris, the lake and the engine database start from a
+    # fresh volume, the bootstrap reruns idempotently, and the app signs in to
+    # the gateway over the profile's runtime TLS by identity assertion.
+    # Its own Compose project; secrets are generated per run and masked.
+    name: Nova engine Compose profile
+    needs: [changes]
+    if: needs.changes.outputs.engine_compose == 'true' && needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      COMPOSE: docker compose -p nova-engine-ci -f docker/docker-compose-engine.yml --profile nova-engine
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate the profile's secrets
+        run: |
+          r() { openssl rand -hex "$1"; }
+          signing_key=$(openssl rand -base64 32)
+          {
+            for name in NOVA_CATALOG_DB_ADMIN_PASSWORD NOVA_POLARIS_OWNER_PASSWORD \
+                NOVA_POLARIS_APP_PASSWORD NOVA_LAKE_ROOT_PASSWORD NOVA_POLARIS_S3_SECRET_KEY \
+                NOVA_ENGINE_DB_OWNER_PASSWORD NOVA_ENGINE_DB_APP_PASSWORD; do
+              value=$(r 16); echo "::add-mask::$value" >&2; echo "$name=$value"
+            done
+            value=$(r 20); echo "::add-mask::$value" >&2; echo "NOVA_POLARIS_ROOT_SECRET=$value"
+            value=$(r 32); echo "::add-mask::$value" >&2; echo "NOVA_POLARIS_TOKEN_KEY=$value"
+            echo "NOVA_POLARIS_S3_ACCESS_KEY=polaris-$(r 4)"
+            echo "::add-mask::$signing_key" >&2
+            echo "NOVA_ASSERTION_SIGNING_KEY=$signing_key"
+            echo "NOVA_ASSERTION_KEY_ID=compose-ci"
+            # Unselected services of the file still need their values to parse.
+            for name in NOVA_SECRET_KEY NOVA_FERNET_KEY RANGER_ADMIN_PASSWORD NOVA_OPENSANDBOX_API_KEY; do
+              value=$(r 16); echo "::add-mask::$value" >&2; echo "$name=$value"
+            done
+          } 2>&1 >> "$GITHUB_ENV" | cat
+          # One user and role, no grants: enough to sign in and run SELECT 1.
+          printf '{"users":[{"name":"compose_check","roles":["checker"]}],"roles":[{"name":"checker","grants":[]}]}' \
+            > "$RUNNER_TEMP/policy.json"
+          echo "NOVA_ENGINE_POLICY_FILE=$RUNNER_TEMP/policy.json" >> "$GITHUB_ENV"
+
+      - name: Start the profile from fresh volumes
+        run: |
+          docker compose ls
+          $COMPOSE config --quiet
+          $COMPOSE up -d --build --wait nova-gateway
+
+      - name: The bootstrap reruns without changes
+        run: $COMPOSE run --rm nova-engine-bootstrap
+
+      - name: Sign in to the gateway over TLS by identity assertion
+        run: |
+          $COMPOSE run --rm -T --no-deps -e NOVA_ASSERTION_SIGNING_KEY -e NOVA_ASSERTION_KEY_ID \
+            --entrypoint python nova-engine-bootstrap -I - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "/opt/nova/backend")
+          from app.sql_frontend.engine.assertion import load_assertion_key, sign_assertion
+          from app.sql_frontend.engine.gateway import GatewayClient
+
+          key = load_assertion_key(os.environ["NOVA_ASSERTION_SIGNING_KEY"],
+                                   os.environ["NOVA_ASSERTION_KEY_ID"])
+          client = GatewayClient("grpc+tls://nova-gateway:32010",
+                                 tls_root_certs=Path("/nova-engine/tls/ca.crt").read_bytes())
+          session = client.open_session(sign_assertion(
+              key, principal="compose_check", role="checker", security_context_version=1,
+              session="compose-ci"))
+          rows = [row for batch in session.query("SELECT 1 AS one").batches
+                  for row in batch.to_pylist()]
+          assert rows == [{"one": 1}], rows
+          session.close()
+          print("signed in over TLS and ran SELECT 1 on the gateway")
+          PY
+
+      - name: Gateway logs
+        if: failure()
+        run: $COMPOSE logs --no-color nova-engine-bootstrap nova-gateway nova-polaris | tail -n 300
+
+      - name: Tear down the profile
+        if: always()
+        run: $COMPOSE down -v --remove-orphans || true
 
   backend-integration:
     name: Backend integration (L3, real engine)
