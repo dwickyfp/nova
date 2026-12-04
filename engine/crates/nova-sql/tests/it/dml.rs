@@ -568,8 +568,6 @@ fn other_targets_and_forms_are_refused() {
     for (sql, want) in [
         ("insert into nope values (1)", ErrorCode::ObjectNotFound),
         ("insert into v values (1)", ErrorCode::FeatureUnsupported),
-        ("update t set qty = 1", ErrorCode::FeatureUnsupported),
-        ("delete from t", ErrorCode::FeatureUnsupported),
     ] {
         assert_eq!(code(run(&store, "owner", sql)), want, "{sql}");
     }

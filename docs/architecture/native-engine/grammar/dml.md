@@ -47,8 +47,8 @@ What the engine serves today (`nova-sql` with `nova-gateway`):
   moves once the write commits ([pipelines.md §4](pipelines.md)).
 - Not yet: columns with a `write-default` (refused with
   `NOVA_FEATURE_UNSUPPORTED`), query-sourced and overwrite inserts inside an explicit transaction,
-  `INSERT OVERWRITE` that reads a stream, and `UPDATE`, `DELETE` and
-  `MERGE` statements.
+  and `INSERT OVERWRITE` that reads a stream. `UPDATE` and `DELETE` are
+  in §2 and §3.
 
 ## 2. UPDATE `[v1]`
 
@@ -63,6 +63,32 @@ If one target row matches more than one source row through `FROM`, the
 statement fails with `NOVA_DML_NONDETERMINISTIC` and writes nothing. No
 parameter turns this check off.
 
+What the engine serves today (`nova-sql` with `nova-gateway`), for `UPDATE`
+and `DELETE` alike:
+
+- One table without `FROM` or `USING`. The `WHERE` condition and each `SET`
+  value are scalar expressions over the target row; a subquery, `UPDATE ...
+  FROM` and `DELETE ... USING` fail with `NOVA_FEATURE_UNSUPPORTED`.
+- The statement is bound against the table version current at its start and
+  commits one snapshot, copy-on-write or merge-on-read as the table's
+  `write.update.mode` / `write.delete.mode` select. If the table changed
+  before the commit, the statement fails with `NOVA_SERIALIZATION_CONFLICT`
+  and writes nothing. A row whose condition is `NULL` does not match. A
+  statement that matches no row commits nothing and returns 0.
+- Values are cast to the column type. `SET c = DEFAULT` writes `NULL` (a
+  column with a `write-default` is not served yet). A `NULL` in a `NOT NULL`
+  column fails with `NOVA_CONSTRAINT_VIOLATION` and nothing is committed.
+- `UPDATE` needs the `UPDATE` privilege and `DELETE` the `DELETE` privilege
+  (or ownership). As for `MERGE`, the role must read the table without a row
+  filter or mask, so a statement never changes rows the role cannot see
+  whole; otherwise it fails with `NOVA_PERMISSION_DENIED`.
+- The result is one row, `rows_updated` or `rows_deleted`; a Flight SQL
+  update returns the same count. When the commit outcome is unknown the
+  statement fails with `NOVA_COMMIT_OUTCOME_UNKNOWN`; `DESCRIBE QUERY` with
+  its query ID verifies the outcome without sending the change again.
+- Outside an explicit transaction only: inside `BEGIN` the statement fails
+  with `NOVA_FEATURE_UNSUPPORTED` and aborts the transaction (§5).
+
 ## 3. DELETE `[v1]`
 
 ```ebnf
@@ -75,6 +101,8 @@ delete_stmt ::= DELETE FROM object_name [ alias ]
 assistant ask for confirmation before running it, as with other destructive
 statements. `TRUNCATE TABLE` is not part of the dialect (use `DELETE FROM t`
 or `INSERT OVERWRITE`).
+
+What the engine serves today is the single-table form described in §2.
 
 ## 4. MERGE `[v1]`
 

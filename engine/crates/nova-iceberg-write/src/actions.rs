@@ -484,6 +484,76 @@ pub async fn update(
     .await
 }
 
+/// A DELETE or UPDATE that a SQL session bound against one table version.
+pub struct PinnedRowChange {
+    /// The rows the statement changes.
+    pub pred: RowPredicate,
+    /// The new version of each matched row; `None` deletes them.
+    pub update: Option<RowUpdate>,
+}
+
+/// Runs `change` against `base`, in the mode the table's properties select,
+/// as one transaction. A table that is no longer `base` is a conflict, and
+/// `observer` records the client statement before the commit is dispatched.
+/// Returns the report and the number of rows changed; a statement that
+/// changes no row fails with [`NO_ROWS_MATCHED`] and commits nothing.
+pub async fn change_rows_at(
+    c: &Coordinator,
+    table: &str,
+    base: crate::producer::WriteBase,
+    change: PinnedRowChange,
+    observer: Option<Arc<dyn crate::merge::BeforeMergeCommit>>,
+) -> Result<(CommitReport, u64)> {
+    let loaded = c.load(&crate::txn::parse_ident(table)?).await?;
+    base.verify(&loaded)?;
+    let op = if change.update.is_some() {
+        RowLevelOp::Update
+    } else {
+        RowLevelOp::Delete
+    };
+    let merge_on_read = row_level::mode_for(loaded.metadata(), op)? == RowLevelMode::MergeOnRead;
+    let matched = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let pred: RowPredicate = {
+        let (pred, matched) = (change.pred, matched.clone());
+        Arc::new(move |b: &RecordBatch| {
+            let mask = pred(b)?;
+            matched.fetch_add(
+                mask.true_count() as u64,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            Ok(mask)
+        })
+    };
+    let name = match (op, merge_on_read) {
+        (RowLevelOp::Update, true) => PINNED_UPDATE_MOR,
+        (RowLevelOp::Update, false) => PINNED_UPDATE_COW,
+        (_, true) => PINNED_DELETE_MOR,
+        (_, false) => PINNED_DELETE_COW,
+    };
+    let report = run_dml(
+        c,
+        table,
+        Dml {
+            op: name,
+            pred,
+            update: change.update,
+            after: None,
+            write_base: Some(base),
+            observer,
+        },
+        merge_on_read,
+    )
+    .await?;
+    Ok((report, matched.load(std::sync::atomic::Ordering::Relaxed)))
+}
+
+/// The intent operations of [`change_rows_at`], which the coordinator can
+/// verify for a client statement.
+pub const PINNED_UPDATE_COW: &str = "update-pinned-cow";
+pub const PINNED_UPDATE_MOR: &str = "update-pinned-mor";
+pub const PINNED_DELETE_COW: &str = "delete-pinned-cow";
+pub const PINNED_DELETE_MOR: &str = "delete-pinned-mor";
+
 /// The mode `table`'s properties select for `op` (see [`row_level`]).
 pub async fn table_mode(c: &Coordinator, table: &str, op: RowLevelOp) -> Result<RowLevelMode> {
     let t = c.load(&crate::txn::parse_ident(table)?).await?;

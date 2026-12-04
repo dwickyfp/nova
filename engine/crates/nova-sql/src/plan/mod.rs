@@ -37,6 +37,7 @@ mod pivot;
 pub mod policy;
 pub mod queries;
 pub mod result_cache;
+pub mod row_change;
 mod sample;
 pub mod schedule;
 pub mod schemas;

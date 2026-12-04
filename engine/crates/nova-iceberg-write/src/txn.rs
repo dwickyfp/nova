@@ -586,6 +586,29 @@ impl Coordinator {
             .await
     }
 
+    /// Observes an interrupted pinned UPDATE or DELETE
+    /// ([`crate::actions::change_rows_at`]) the same way.
+    pub async fn observe_row_change(
+        &self,
+        table_uuid: &str,
+        txn_id: &str,
+    ) -> Result<Option<CommitReport>> {
+        use crate::actions::{
+            PINNED_DELETE_COW, PINNED_DELETE_MOR, PINNED_UPDATE_COW, PINNED_UPDATE_MOR,
+        };
+        self.observe_recorded(
+            table_uuid,
+            txn_id,
+            &[
+                PINNED_UPDATE_COW,
+                PINNED_UPDATE_MOR,
+                PINNED_DELETE_COW,
+                PINNED_DELETE_MOR,
+            ],
+        )
+        .await
+    }
+
     pub async fn observe_append(
         &self,
         table_uuid: &str,

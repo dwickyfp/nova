@@ -77,6 +77,8 @@ pub enum MergeOutcome {
 pub enum VerifiedWrite {
     Merge(MergeOutcome),
     Append(MergeOutcome),
+    /// A pinned `UPDATE` or `DELETE`.
+    RowChange(MergeOutcome),
 }
 
 /// Writes rows into the tables of a store. The session has authorized the
@@ -125,6 +127,17 @@ pub trait TableWrite: Debug + Send + Sync {
         _merge: super::merge::BoundMerge,
     ) -> Result<u64> {
         Err(unsupported("MERGE for this database"))
+    }
+
+    /// Applies a bound `UPDATE` or `DELETE` to the version it was bound
+    /// against, in one commit, and returns how many rows it changed. A table
+    /// that changed since is `NOVA_SERIALIZATION_CONFLICT`.
+    async fn change_rows(
+        &self,
+        _table: &TableReference,
+        _change: super::row_change::BoundRowChange,
+    ) -> Result<u64> {
+        Err(unsupported("UPDATE and DELETE for this database"))
     }
 
     /// The columns of `table`, or `None` when there is no table of that
@@ -295,6 +308,14 @@ impl NovaSession {
                 return Err(unsupported("MERGE inside an explicit transaction"));
             }
             return self.run_merge(stmt, merge, params).await;
+        }
+        if let Statement::Dml(dml) = &stmt.statement
+            && matches!(
+                dml.as_ref(),
+                sqlparser::ast::Statement::Update(_) | sqlparser::ast::Statement::Delete(_)
+            )
+        {
+            return self.run_row_change(stmt, dml, params).await;
         }
         let insert = insert_of(stmt)?;
         let reference = self.full_name(&insert.table)?;

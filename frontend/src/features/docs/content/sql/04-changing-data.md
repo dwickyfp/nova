@@ -95,6 +95,18 @@ Nova asks you to confirm, then reports `Affected rows: 1`.
 > **Warning:** Always include a `WHERE` clause. Without one, every row in the
 > table changes.
 
+### Update and delete rows in native Flight SQL
+
+On a native Flight connection, `UPDATE` and `DELETE` change one table at a
+time. The `WHERE` condition and each new value can use only the columns of
+that table: subqueries, `UPDATE ... FROM` and `DELETE ... USING` are not
+available yet. Your active role must read the whole table, without a row
+filter or masked columns. A row whose condition is unknown (`NULL`) is not
+changed, and a statement that changes no rows reports `0`. If another writer
+changes the table first, run the statement again after the serialization
+conflict. Run these statements outside `BEGIN`; inside a transaction they are
+refused and the transaction is rolled back.
+
 ## Delete rows
 
 ```sql
