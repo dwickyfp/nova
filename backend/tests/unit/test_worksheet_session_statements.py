@@ -308,7 +308,10 @@ def audits(monkeypatch):
 def service(monkeypatch, engine, store, audits):
     service = QueryService()
     service._repo = RecordingRepo(engine)
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda value: "pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "pw")
+    monkeypatch.setattr(
+        "app.modules.query.worksheet_session.session_password", lambda value: "pw"
+    )
     monkeypatch.setattr(
         "app.modules.query.worksheet_session.decrypt_password",
         lambda value: "pw" if value == "enc" else decrypt_password(value),

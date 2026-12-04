@@ -62,7 +62,7 @@ class TestRouterForwardsCallerIdentity:
 
         monkeypatch.setattr(service_module.ml_engine_service, "train_model", fake_train_model)
         monkeypatch.setattr(
-            "app.modules.ml_engine.router.decrypt_password",
+            "app.modules.ml_engine.router.session_password",
             lambda encrypted: CALLER_PASSWORD,
         )
 

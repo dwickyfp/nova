@@ -84,7 +84,7 @@ def wired(monkeypatch):
         svc._repo = repo
         monkeypatch.setattr("app.modules.query.service.write_audit_log", sink)
         monkeypatch.setattr(
-            "app.modules.query.service.decrypt_password", lambda value: "pw"
+            "app.modules.query.service.session_password", lambda value: "pw"
         )
         # Credential injection now lives in the shared SQL pipeline, so the
         # patch target moved with it (NOVA-28 PR 3).
@@ -272,7 +272,7 @@ class TestStagePipelineEndToEnd:
         svc._detect_csv_params = fake_csv
 
         monkeypatch.setattr(service_module, "write_audit_log", sink)
-        monkeypatch.setattr(service_module, "decrypt_password", lambda value: "pw")
+        monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
         # Injection moved into the shared pipeline (NOVA-28 PR 3).
         import app.modules.query.sql_pipeline as pipeline_module
 

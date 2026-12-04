@@ -44,7 +44,8 @@ class SessionStore:
 
     Each session stores:
     - username: StarRocks user
-    - encrypted_password: Fernet-encrypted DB password
+    - encrypted_password: Fernet-encrypted DB password on StarRocks; empty on
+      the gateway engine, which signs callers in by identity assertion
     - roles: comma-separated StarRocks roles
     """
 

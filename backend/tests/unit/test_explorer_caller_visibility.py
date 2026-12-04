@@ -319,7 +319,7 @@ async def test_caller_session_activates_the_role_and_hides_system_databases(monk
         yield FakeConnection(cursor)
 
     monkeypatch.setattr(core_database.db, "user_conn", user_conn)
-    monkeypatch.setattr(repo_module, "decrypt_password", lambda value: "pw")
+    monkeypatch.setattr(repo_module, "session_password", lambda value: "pw")
 
     async with repo_module.caller_metadata(USER) as caller:
         databases = await caller.databases("default_catalog")

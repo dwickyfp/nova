@@ -299,7 +299,7 @@ async def test_plan_is_value_free_and_declarations_do_not_leak_across_planning_c
 def service(monkeypatch):
     audit = AsyncMock()
     monkeypatch.setattr("app.modules.query.service.write_audit_log", audit)
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda _: "caller-password")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "caller-password")
     service = QueryService()
     service._repo = AsyncMock()
     service._repo.execute_as_user.return_value = QueryResult(columns=["n"], rows=[[1]])

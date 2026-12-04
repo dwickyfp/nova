@@ -31,6 +31,7 @@ from typing import Any
 
 from app.common.audit import write_audit_log
 from app.common.sql_guard import split_sql_statements
+from app.core.security import session_can_connect
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome
 from app.modules.assistant.tools.query_execute import (
@@ -241,8 +242,8 @@ class CustomToolRunner:
     async def run(self, invocation: ToolInvocation, context: Any) -> ToolOutcome:
         user = getattr(context, "user", None) or {}
         username = user.get("username")
-        encrypted_password = user.get("encrypted_password")
-        if not username or not encrypted_password:
+        encrypted_password = str(user.get("encrypted_password") or "")
+        if not username or not session_can_connect(encrypted_password):
             return ToolOutcome(ok=False, summary="", error="No user connection is available.")
 
         kind = self.tool.get("kind")

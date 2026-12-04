@@ -15,7 +15,7 @@ from app.common.news_entitlement import is_news_enabled
 from app.core.config import settings
 from app.core.metadata_scope import actor_for
 from app.core.redis import session_store
-from app.core.security import decrypt_password
+from app.core.security import session_password
 from app.modules.intelligence.newsroom_cache import proof_cache
 from app.modules.task_orchestration.transport import LeaderLock
 
@@ -32,7 +32,7 @@ async def session_user(session_id: str) -> dict | None:
     if not session:
         return None
     try:
-        decrypt_password(session["encrypted_password"])
+        session_password(session["encrypted_password"])
     except Exception:
         return None
     return {

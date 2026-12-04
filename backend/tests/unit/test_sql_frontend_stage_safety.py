@@ -181,7 +181,7 @@ def _stage_service(monkeypatch, rows):
         return None
 
     monkeypatch.setattr(service_module, "write_audit_log", audit)
-    monkeypatch.setattr(service_module, "decrypt_password", lambda value: "pw")
+    monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
     monkeypatch.setattr(service_module, "check_stage_access", allowed)
     install_stages(monkeypatch, rows)
     service = QueryService()

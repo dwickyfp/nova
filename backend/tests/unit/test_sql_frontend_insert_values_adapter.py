@@ -87,7 +87,7 @@ async def test_unresolved_column_mapping_is_not_transaction_eligible(sql):
 
 async def test_insert_values_query_service_keeps_caller_and_dispatches_once(monkeypatch):
     monkeypatch.setattr("app.modules.query.service.write_audit_log", AsyncMock())
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda _: "pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "pw")
     repository = AsyncMock()
     repository.execute_as_user.return_value = QueryResult(affected_rows=1)
     service = QueryService()

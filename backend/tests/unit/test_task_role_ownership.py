@@ -123,7 +123,7 @@ async def test_live_role_check_does_not_trust_cached_assignment(monkeypatch):
     async def connection(*args, **kwargs):
         yield object()
 
-    monkeypatch.setattr(access, "decrypt_password", lambda value: "transient")
+    monkeypatch.setattr(access, "session_password", lambda value: "transient")
     monkeypatch.setattr(database.db, "user_conn", connection)
     activate = AsyncMock(side_effect=PermissionError("revoked secret-detail"))
     from app.modules.access_control.role_activation import role_activation_service
@@ -201,7 +201,7 @@ async def test_manual_uses_exact_session_and_authenticated_account(monkeypatch):
 
     lookup = AsyncMock(return_value={"username": "bob", "encrypted_password": "cipher"})
     monkeypatch.setattr(execution.session_store, "get", lookup)
-    monkeypatch.setattr(execution, "decrypt_password", lambda value: "ephemeral")
+    monkeypatch.setattr(execution, "session_password", lambda value: "ephemeral")
     calls = []
 
     @asynccontextmanager

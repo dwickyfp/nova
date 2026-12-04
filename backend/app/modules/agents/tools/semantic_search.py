@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.core.security import session_can_connect
 from app.modules.agents.semantic.compiler import (
     SemanticPlanError,
     quote_semantic_identifier,
@@ -112,8 +113,8 @@ class SemanticSearchTool:
 
         user = getattr(context, "user", None) or {}
         username = user.get("username")
-        encrypted_password = user.get("encrypted_password")
-        if not username or not encrypted_password:
+        encrypted_password = str(user.get("encrypted_password") or "")
+        if not username or not session_can_connect(encrypted_password):
             return ToolOutcome(
                 ok=False,
                 summary="",

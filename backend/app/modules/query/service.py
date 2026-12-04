@@ -26,7 +26,7 @@ from app.common.user_flags import set_must_change_password
 from app.core.config import require_storage_connection
 from app.core.exceptions import ForbiddenSQLError
 from app.core.metadata_scope import scoped_transaction
-from app.core.security import decrypt_password
+from app.core.security import session_can_connect, session_password
 from app.modules.access_control.security_context import (
     SecurityContextError,
     require_security_context,
@@ -564,7 +564,7 @@ class QueryService:
                     await run_sql_cpu(size, parameter_slots, parsed, parameters.specs)
                 binder = Binder(
                     self._catalog_provider_factory(
-                        self._repo, context, lambda: decrypt_password(encrypted_password)
+                        self._repo, context, lambda: session_password(encrypted_password)
                     )
                 )
                 planning = PlanningContext(
@@ -654,7 +654,7 @@ class QueryService:
         return FeatureAdapters(
             self,
             audit=write_audit_log,
-            decrypt=decrypt_password,
+            decrypt=session_password,
             task_repository=task_orchestration_repository,
             set_flag=set_must_change_password,
             check_stage_access=check_stage_access,
@@ -1041,7 +1041,7 @@ class QueryService:
         )
         if state is None and not any(session.needs_session for session in sessions):
             return None, notices
-        if not encrypted_password:
+        if not session_can_connect(encrypted_password):
             # No credentials to open a connection as the caller: refuse rather
             # than report a setting or transaction that would not hold.
             for stmt_sql, session in zip(statements, sessions, strict=True):
@@ -1220,7 +1220,7 @@ class QueryService:
         from app.common.preference_store import read_values
         from app.modules.access_control.security_context import SecurityContext
 
-        password = decrypt_password(encrypted_password)
+        password = session_password(encrypted_password)
         if not active_role:
             raise ValueError("Query context requires an explicit active role")
         databases = await self._list_user_databases(username, password, active_role)
@@ -1274,7 +1274,7 @@ class QueryService:
         stage: str | None = None,
         folder: str | None = None,
     ) -> dict:
-        password = decrypt_password(encrypted_password)
+        password = session_password(encrypted_password)
         if kind == "role":
             items = await self._get_roles(username, password)
             return {"items": self._filter_strings(items, prefix, "role")}

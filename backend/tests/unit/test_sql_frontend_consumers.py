@@ -26,7 +26,7 @@ async def test_native_service_parses_once_and_executes_once_without_metadata(mon
 
     monkeypatch.setattr(parser, "parse_tree", counted)
     monkeypatch.setattr("app.modules.query.service.write_audit_log", AsyncMock())
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda value: "pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "pw")
     repository = AsyncMock()
     repository.execute_as_user.return_value = QueryResult(rows=[[1]])
     service = QueryService()
@@ -79,7 +79,7 @@ async def test_planned_ml_prediction_reaches_inference_with_the_caller_context(m
     audit = AsyncMock()
     monkeypatch.setattr(ml_engine_service, "batch_predict_projected", inference)
     monkeypatch.setattr("app.modules.query.service.write_audit_log", audit)
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda value: "caller-pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "caller-pw")
     repository = AsyncMock()
     sql = "SELECT ML_PREDICT('model',CAST(n AS DOUBLE)) AS prediction FROM numbers"
     connection = object() if relay else None
@@ -219,7 +219,7 @@ async def test_extension_runs_through_unmodified_query_service_with_injected_cat
     service._repo = AsyncMock()
     service._repo.execute_as_user.side_effect = execute
     monkeypatch.setattr("app.modules.query.service.write_audit_log", AsyncMock())
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda value: "pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "pw")
     assert (
         await service.execute("SELECT 1", "alice", "enc", database="db", role="analyst")
     ).rows == [[9]]
@@ -249,7 +249,7 @@ async def test_ml_prediction_rows_are_built_off_the_event_loop(monkeypatch):
         ml_engine_service, "batch_predict_projected", AsyncMock(return_value=({}, table))
     )
     monkeypatch.setattr("app.modules.query.service.write_audit_log", AsyncMock())
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda value: "caller-pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "caller-pw")
     service = QueryService()
     service._repo = AsyncMock()
 

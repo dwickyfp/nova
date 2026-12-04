@@ -15,7 +15,7 @@ from app.common.audit import write_audit_log
 from app.core.config import settings
 from app.core.metadata_scope import acting_as_sync
 from app.core.redis import session_store
-from app.core.security import decrypt_password
+from app.core.security import session_can_connect, session_password
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.ml_engine.jobs import (
     ClaimedJob,
@@ -112,7 +112,7 @@ class MLJobWorker:
             not session_id
             or session_fingerprint(session_id) != job["session_fingerprint"]
             or not session
-            or not session.get("encrypted_password")
+            or not session_can_connect(session.get("encrypted_password"))
             or session.get("username") != job["actor"]
             or session.get("active_role") != job["active_role"]
             or int(session.get("security_context_version") or 1)
@@ -181,7 +181,7 @@ class MLJobWorker:
                     ml_engine_service.train_model_locally(
                         training_sql=training_sql(job),
                         username=job["actor"],
-                        password=decrypt_password(session["encrypted_password"]),
+                        password=session_password(session["encrypted_password"]),
                         role=job["active_role"],
                         security_context_version=int(job["security_context_version"]),
                         tenant=job.get("tenant") or "default",

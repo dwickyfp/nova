@@ -308,11 +308,18 @@ class AuthService:
         }
 
     async def setup(
-        self, username: str, session_id: str, new_password: str, confirm_password: str
+        self,
+        username: str,
+        session_id: str,
+        new_password: str,
+        confirm_password: str,
+        current_password: str | None = None,
     ) -> dict:
         """First-login setup: change admin password.
 
         Only nova_admin can run setup. Only works before setup is marked complete.
+        On the gateway engine the session holds no password, so the current one
+        is required, as for any password change there.
         """
         if username != "nova_admin":
             raise SetupAlreadyCompleteError("Only nova_admin can run setup")
@@ -335,20 +342,21 @@ class AuthService:
             raise InvalidCredentialsError("Session expired") from None
 
         if _on_nova():
-            # The store checks the session's current password and ends the
-            # forced change in the same transaction.
-            await self._change_own_password_nova(
-                actor, decrypt_password(str((current or {}).get("encrypted_password") or "")),
-                new_password,
-            )
-        else:
-            # Change password in StarRocks via root connection
-            await _admin().change(
-                f"ALTER USER 'nova_admin' IDENTIFIED BY '{self._escape(new_password)}'",
-                action="set_password",
-                object_type="user",
-                object_name="nova_admin",
-            )
+            if not current_password:
+                raise InvalidCredentialsError("Enter your current password")
+            # The store checks the current password and ends the forced change
+            # in the same transaction. The session holds no password to update.
+            await self._change_own_password_nova(actor, current_password, new_password)
+            await mark_setup_complete(actor)
+            return {"status": "SETUP_COMPLETE", "message": "Password changed. Welcome to Nova!"}
+
+        # Change password in StarRocks via root connection
+        await _admin().change(
+            f"ALTER USER 'nova_admin' IDENTIFIED BY '{self._escape(new_password)}'",
+            action="set_password",
+            object_type="user",
+            object_name="nova_admin",
+        )
 
         # Update session with new encrypted password
         enc_password = encrypt_password(new_password)
@@ -451,9 +459,11 @@ class AuthService:
             "active_role": user.default_role,
             "security_context_version": 1,
         }
+        # The session holds no password: the gateway signs the caller in by
+        # identity assertion (ADR-003 D3.3).
         session_id = await session_store.create(
             username,
-            encrypt_password(password),
+            "",
             roles,
             default_role=user.default_role,
             active_role=user.default_role,

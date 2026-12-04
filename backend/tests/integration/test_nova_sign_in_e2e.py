@@ -16,7 +16,6 @@ import itertools
 
 import pytest
 
-from app.core.security import decrypt_password
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.auth import service as service_module
 from app.modules.auth.exceptions import InvalidCredentialsError
@@ -122,7 +121,7 @@ async def test_a_new_user_changes_their_password_then_reads_through_the_gateway(
     session_id = _session_id(signed_in)
     assert nova.opened == [("alice", "analyst", 1)]  # the gateway confirmed it
     user = sessions.rows[session_id]
-    assert decrypt_password(user["encrypted_password"]) == CHOSEN
+    assert user["encrypted_password"] == ""  # the session holds no password (D3.3)
 
     result = await _run(user, "SELECT name, salary FROM nova.public.emp ORDER BY name")
     assert result.error is None, result.error

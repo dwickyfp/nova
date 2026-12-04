@@ -114,7 +114,7 @@ async def test_relayed_ml_training_refuses_before_decryption_or_training_and_is_
     decrypt = AsyncMock(side_effect=AssertionError("relay has no reusable password"))
     train = AsyncMock()
     audit = AsyncMock()
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", decrypt)
+    monkeypatch.setattr("app.modules.query.service.session_password", decrypt)
     monkeypatch.setattr("app.modules.query.service.write_audit_log", audit)
     monkeypatch.setattr("app.modules.ml_engine.service.ml_engine_service.train_model", train)
     with pytest.raises(CapabilityUnsupportedError, match="requires an API session"):
@@ -172,7 +172,7 @@ async def test_query_service_routes_create_ml_model_to_ml_engine(monkeypatch):
     async def fail_execute_as_user(*args, **kwargs):
         raise AssertionError("regular StarRocks execution should not be used")
 
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda _: "secret")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "secret")
     monkeypatch.setattr("app.modules.query.service.write_audit_log", fake_audit_log)
     monkeypatch.setattr(
         "app.modules.ml_engine.service.ml_engine_service",
@@ -269,7 +269,7 @@ async def test_query_service_regular_sql_still_uses_repository(monkeypatch):
     async def fake_audit_log(**kwargs):
         assert kwargs["status"] == "SUCCESS"
 
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda _: "secret")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "secret")
     monkeypatch.setattr(service._repo, "execute_as_user", fake_execute_as_user)
     monkeypatch.setattr("app.modules.query.service.write_audit_log", fake_audit_log)
 

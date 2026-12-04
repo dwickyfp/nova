@@ -132,7 +132,7 @@ async def test_query_service_refuses_before_the_engine(monkeypatch):
         return "audit-id"
 
     monkeypatch.setattr("app.modules.query.service.write_audit_log", audit)
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda _: "pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "pw")
     service = QueryService()
     service._repo.execute_as_user = AsyncMock()
     result = await service.execute(

@@ -12,7 +12,7 @@ from app.common.user_flags import is_must_change_password
 from app.core.deps import get_current_user
 from app.core.metadata_scope import actor_for
 from app.core.redis import session_store
-from app.core.security import create_access_token, decode_renewable_token, decrypt_password
+from app.core.security import create_access_token, decode_renewable_token, session_password
 from app.modules.auth.profile import ProfileFields, ProfileResponse, get_profile, save_profile
 from app.modules.auth.schemas import (
     ChangePasswordRequest,
@@ -66,6 +66,7 @@ async def setup(
         session_id=user["session_id"],
         new_password=req.new_password,
         confirm_password=req.confirm_password,
+        current_password=req.current_password,
     )
     return SetupResponse(**result)
 
@@ -104,7 +105,7 @@ async def renew(
     if not session or session.get("username") != payload.get("sub"):
         raise HTTPException(status_code=401, detail="Sign in again")
     try:
-        decrypt_password(session["encrypted_password"])
+        session_password(session["encrypted_password"])
     except (InvalidToken, KeyError, TypeError, ValueError):
         raise HTTPException(status_code=401, detail="Sign in again") from None
     return {

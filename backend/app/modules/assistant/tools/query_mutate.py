@@ -9,6 +9,7 @@ from typing import Any
 from app.common.audit import write_audit_log
 from app.common.sql_guard import redact_sql_credentials, split_sql_statements
 from app.core.exceptions import StarRocksError
+from app.core.security import session_can_connect
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome
@@ -77,7 +78,7 @@ class QueryMutateTool:
             sql = validated_write_sql(invocation.arguments)
             user = context.user or {}
             security = SecurityContext.from_session(user)
-            if not user.get("encrypted_password"):
+            if not session_can_connect(user.get("encrypted_password")):
                 raise ValueError("No user connection is available.")
         except Exception as exc:
             return ToolOutcome(ok=False, summary="", error=_safe_redact(str(exc)),
