@@ -161,3 +161,20 @@ async def test_a_wrong_password_never_reaches_the_gateway(
     with pytest.raises(InvalidCredentialsError):
         await AuthService().login("alice", "not the password")
     assert nova.opened == [] and sessions.rows == {}
+
+
+async def test_role_lists_are_the_users_own_stored_roles(
+    store, nova, sessions, audited  # noqa: F811
+) -> None:
+    from app.core.metadata_db import MetadataPermissionDenied
+    from app.core.metadata_scope import acting_as_sync
+
+    await store.create("alice", ["Analyst", "reader"], "analyst", password=CHOSEN,
+                       must_change_password=False)
+    await store.create("bob", ["analyst"], "analyst", password=CHOSEN,
+                       must_change_password=False)
+    alice = sessions.rows[_session_id(await AuthService().login("alice", CHOSEN))]
+    with acting_as_sync(SecurityContext.from_session(alice)):
+        assert await AuthService().get_user_roles("alice", "") == ["analyst", "reader"]
+        with pytest.raises(MetadataPermissionDenied):
+            await AuthService().get_user_roles("bob", "")

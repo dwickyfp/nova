@@ -329,3 +329,68 @@ async def test_the_starrocks_engine_never_asks_the_user_store(monkeypatch) -> No
     monkeypatch.setattr(service, "verify_credentials", refused)
     with pytest.raises(InvalidCredentialsError):
         await service.login("alice", "wrong")
+
+
+# ── Role lists (Studio's role picker and completions) ────────────────────
+
+
+@pytest.fixture
+def stored_roles(monkeypatch, gateway):
+    """The user store at its repository boundary: who read which row."""
+    reads: list[tuple[str, str]] = []
+
+    class Transaction:
+        def __init__(self, actor) -> None:
+            self.actor = actor
+
+        async def __aenter__(self):
+            return self.actor
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Database:
+        def transaction(self, actor, *, read_only=False):
+            assert read_only
+            return Transaction(actor)
+
+    class Repository:
+        def __init__(self, connection, actor) -> None:
+            self.actor = actor
+
+        async def user(self, name):
+            reads.append((self.actor.principal, name))
+            return {"user_name": name, "roles": ["public", "analyst"]} if name == "alice" else None
+
+    async def starrocks_read(*_):
+        raise AssertionError("StarRocks was asked for roles on the gateway engine")
+
+    monkeypatch.setattr(service_module, "metadata_db", lambda: Database())
+    monkeypatch.setattr(service_module, "NovaUserRepository", Repository)
+    monkeypatch.setattr(service_module.asyncmy, "connect", starrocks_read)
+    return reads
+
+
+async def test_role_lists_come_from_the_user_store_as_the_user(stored_roles) -> None:
+    from app.core.metadata_scope import acting_as_sync
+
+    with acting_as_sync(SecurityContext("alice", "analyst", session_id="s1")):
+        assert await AuthService().get_user_roles("alice", "") == ["analyst", "public"]
+    assert stored_roles == [("alice", "alice")]
+
+
+@pytest.mark.parametrize(
+    "actor",
+    [None, SecurityContext("bob", "analyst", session_id="s2")],
+)
+async def test_role_lists_are_never_read_for_another_identity(stored_roles, actor) -> None:
+    from contextlib import nullcontext
+
+    from app.core.metadata_db import MetadataPermissionDenied
+    from app.core.metadata_scope import acting_as_sync
+
+    with acting_as_sync(actor) if actor else nullcontext(), pytest.raises(
+        MetadataPermissionDenied
+    ):
+        await AuthService().get_user_roles("alice", "")
+    assert stored_roles == []
