@@ -141,7 +141,7 @@ def test_the_ml_tool_runs_on_the_compiled_query_of_a_result_this_turn_holds(monk
         )
 
     monkeypatch.setattr(module.ml_engine_service, "execute", execute)
-    monkeypatch.setattr(module, "decrypt_password", lambda _value: "secret")
+    monkeypatch.setattr(module, "session_password", lambda _value: "secret")
     context = SimpleNamespace(
         user={"username": "ana", "encrypted_password": "x", "active_role": "analyst"},
         evidence_sql={"evidence_1": "SELECT month, total FROM governed"},
@@ -172,7 +172,7 @@ def test_a_query_the_engine_rejects_can_be_replaced(monkeypatch):
         raise RuntimeError("ML worker failed during extraction (OperationalError)")
 
     monkeypatch.setattr(module.ml_engine_service, "execute", execute)
-    monkeypatch.setattr(module, "decrypt_password", lambda _value: "secret")
+    monkeypatch.setattr(module, "session_password", lambda _value: "secret")
     context = SimpleNamespace(
         user={"username": "ana", "encrypted_password": "x"}, evidence_sql={},
         database=None, schema_name=None,

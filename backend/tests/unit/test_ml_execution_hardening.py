@@ -204,7 +204,7 @@ def run_production_worker_with_fake_io():
     from app.modules.ml_engine.execution import worker
 
     store = MemoryArtifactStore()
-    worker.decrypt_password = lambda value: value
+    worker.session_password = lambda value: value
     worker.PreferredDataSource = BatchSource
     worker.ObjectArtifactStore = lambda: store
     worker.train_tabular = lambda table, spec: TrainingOutput(
