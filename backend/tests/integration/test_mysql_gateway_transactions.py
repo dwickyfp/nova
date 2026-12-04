@@ -7,7 +7,7 @@ import base64
 import hmac
 import os
 import secrets
-from contextlib import asynccontextmanager
+import ssl
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,12 +17,14 @@ import pytest
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from app.common import audit
+from app.core.config import settings
 from app.modules.access_control.security_context import SecurityContext
-from app.proxy.auth import AuthenticationError
-from app.proxy.protocol import generate_scramble, scramble_native_password
+from app.modules.auth.user_store import StoredUser
+from app.proxy import engine_login
 from app.proxy.server import MySQLProxyServer
-from app.sql_frontend.engine import current_engine, selection
+from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.gateway import GatewayFailure, GatewaySessionExpired
+from tests.unit.test_proxy_engine_login import _certificate
 
 from .test_nova_dataset_inspection import RecordingNovaEngine
 from .test_nova_gateway_e2e import KEY, running_gateway
@@ -30,33 +32,35 @@ from .test_nova_gateway_e2e import KEY, running_gateway
 pytestmark = pytest.mark.gateway
 
 
-class FixtureLogin:
-    """Verify the wire challenge with the disposable user's credential before signing in."""
+class TLSClient(asyncmy.connection.Connection):
+    """asyncmy over TLS: it upgrades but never marks the link secure, so it would
+    ask for the server's RSA key instead of sending the password the TLS-only
+    login asks for."""
 
-    connection_id = 0
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._secure = self._ssl_context is not None
+
+
+class FixtureLogin:
+    """The user store's verdict for the disposable user, and the sessions it opened."""
 
     def __init__(self, password: str):
-        self.scramble = generate_scramble()
-        self.expected = scramble_native_password(password, self.scramble)
-        self.principal = None
-        self.session = None
+        self.password = password
+        self.sessions: list = []
 
-    async def finish(self, *, username, auth_response, database):
-        if username != "alice" or not hmac.compare_digest(auth_response, self.expected):
-            raise AuthenticationError("Access denied")
-        self.principal = username
+    async def sign_in(self, username: str, password: str) -> StoredUser:
+        if username != "alice" or not hmac.compare_digest(password, self.password):
+            raise engine_login.LoginRefused(1045, "Access denied")
+        return StoredUser("alice", frozenset({"builder"}), "builder", must_change_password=False)
 
-    @asynccontextmanager
-    async def client_session(self, *, session_id):
-        assert self.principal == "alice"
-        actor = SecurityContext(self.principal, "builder", session_id=session_id)
-        caller = current_engine().connect_as_caller(self.principal, "", identity=actor)
-        async with caller as session:
-            self.session = session
-            yield session
+    def recording(self, open_engine_session):
+        async def opened(*args, **kwargs):
+            session, identity = await open_engine_session(*args, **kwargs)
+            self.sessions.append(session)
+            return session, identity
 
-    async def close(self):
-        pass
+        return opened
 
 
 @pytest.fixture
@@ -158,33 +162,38 @@ def lake(tmp_path, monkeypatch):
                 engine._client.close()
 
 
-async def test_mysql_socket_loss_discards_staged_values(lake, monkeypatch):
+async def test_mysql_socket_loss_discards_staged_values(lake, monkeypatch, tmp_path):
     table, snapshots = lake
     password = secrets.token_urlsafe()
-    logins = []
-
-    async def login():
-        binding = FixtureLogin(password)
-        logins.append(binding)
-        return binding
+    login = FixtureLogin(password)
 
     async def persist(actor, identity, event, *, success):
         pass
 
-    monkeypatch.setattr("app.proxy.connection.open_starrocks_login", login)
+    # On the gateway engine the listener signs clients in over TLS only.
+    cert, key = _certificate(tmp_path)
+    monkeypatch.setattr(settings, "PROXY_TLS_CERT_FILE", cert)
+    monkeypatch.setattr(settings, "PROXY_TLS_KEY_FILE", key)
+    monkeypatch.setattr(engine_login, "sign_in", login.sign_in)
+    monkeypatch.setattr(
+        engine_login, "open_engine_session", login.recording(engine_login.open_engine_session)
+    )
     monkeypatch.setattr(audit, "_persist", persist)
     proxy = MySQLProxyServer(host="127.0.0.1", port=0)
     await proxy.start()
 
     async def connect():
-        return await asyncmy.connect(
+        client = TLSClient(
             host="127.0.0.1",
             port=proxy.bound_port,
             user="alice",
             password=password,
             autocommit=True,
             connect_timeout=10,
+            ssl=ssl.create_default_context(cafile=cert),
         )
+        await client.connect()
+        return client
 
     async def execute(client, sql):
         async with client.cursor() as cursor:
@@ -199,7 +208,7 @@ async def test_mysql_socket_loss_discards_staged_values(lake, monkeypatch):
     try:
         writer = await connect()
         clients.append(writer)
-        original = logins[-1].session.handle
+        original = login.sessions[-1].handle
         observer = await connect()
         clients.append(observer)
         assert await execute(writer, f"{insert} (1)") == 1
@@ -254,7 +263,7 @@ async def test_mysql_socket_loss_discards_staged_values(lake, monkeypatch):
 
         # Losing the upstream session with the MySQL socket still open must
         # also refuse later writes on that socket: a new bearer would autocommit.
-        gateway_session = logins[-1].session.handle
+        gateway_session = login.sessions[-1].handle
         await execute(fresh, "BEGIN")
         assert await execute(fresh, f"{insert} (5)") == 1
         await asyncio.to_thread(gateway_session.close)
