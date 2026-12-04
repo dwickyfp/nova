@@ -98,7 +98,8 @@ class QueryStatsResponse(BaseModel):
 
 
 class KillQueryRequest(BaseModel):
-    connection_id: int
+    # A StarRocks connection ID, or a Nova query ID under NOVA_ENGINE=nova.
+    connection_id: int | str
 
 
 class MetricsResponse(BaseModel):
@@ -195,8 +196,8 @@ async def get_audit_trail(
 async def get_active_queries(
     user: dict = require_read,
 ):
-    """Current running queries via SHOW PROCESSLIST."""
-    return await monitoring_service.get_active_queries()
+    """Running queries: SHOW PROCESSLIST, or the caller's SHOW QUERIES on Nova."""
+    return await monitoring_service.get_active_queries(actor=actor_for(user))
 
 
 @router.post("/queries/kill")
@@ -205,7 +206,7 @@ async def kill_query(
     user: dict = require_kill,
 ):
     """Kill a running query by connection ID."""
-    success = await monitoring_service.kill_query(req.connection_id)
+    success = await monitoring_service.kill_query(req.connection_id, actor=actor_for(user))
     if not success:
         raise HTTPException(status_code=400, detail="Failed to kill query")
     return {"success": True}
@@ -286,8 +287,8 @@ async def get_cost_aggregation(
 async def get_fe_metrics(
     user: dict = require_read,
 ):
-    """Key FE metrics from information_schema.fe_metrics."""
-    result = await monitoring_service.get_fe_metrics_summary()
+    """Key FE metrics, or the gateway's metrics for ACCOUNTADMIN on Nova."""
+    result = await monitoring_service.get_fe_metrics_summary(actor=actor_for(user))
     return MetricsResponse(metrics=result)
 
 

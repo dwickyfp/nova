@@ -274,6 +274,10 @@ class NovaSession:
     async def _update(self, sql: str) -> int:
         return await self._run(partial(GatewaySession.update, sql=sql))
 
+    async def gateway_metrics(self) -> str:
+        """The gateway's Prometheus exposition, for a session under ``accountadmin``."""
+        return await self._run(GatewaySession.metrics)
+
     def _require_role(self, role: str | None) -> None:
         if not role:
             raise StarRocksError("User-data execution requires exactly one explicit active role")

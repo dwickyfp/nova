@@ -424,6 +424,14 @@ class GatewaySession:
         finally:
             action("ClosePreparedStatement", _bytes_field(1, handle))
 
+    def metrics(self) -> str:
+        """The gateway's Prometheus exposition; only ``accountadmin`` may read it."""
+        request = flight.Action("Metrics", b"")
+        replies = self._client._call(
+            lambda: list(self._client._flight.do_action(request, self._options())), first=True
+        )
+        return b"".join(reply.body.to_pybytes() for reply in replies).decode("utf-8", "replace")
+
     def tables(
         self,
         *,

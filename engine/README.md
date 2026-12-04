@@ -315,6 +315,11 @@ in one JSON file, kept outside Git with the deployment's other files:
   going away and drain stop it too. Each pool gives these
   statements 4 places of their own, never queued, so they run while the
   pool is full.
+- The Flight action `Metrics` answers the same exposition as `/metrics` to
+  a session whose active role is `accountadmin`, and `PermissionDenied` to
+  any other; `metrics_listen` stays on loopback. With `NOVA_ENGINE=nova`,
+  Nova's monitoring reads it, `SHOW QUERIES` and `CANCEL QUERY` in the
+  caller's own session.
 - `GET /ready` on `metrics_listen` answers `200 ready` once the gateway
   listens, or `503 not ready: <why>` while it is draining or fenced, when
   the last heartbeat could not reach the query records, or when the last

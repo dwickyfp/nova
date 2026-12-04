@@ -216,6 +216,22 @@ fn escape(value: &str) -> String {
 /// ready: <why>`), on `listener` until the process stops. Every other
 /// request is 404; a request that does not arrive within five seconds, or
 /// is larger than 8 KiB, is dropped.
+/// The whole Prometheus exposition: `/metrics`, and the Flight `Metrics`
+/// action for `accountadmin`.
+pub fn exposition(metrics: &Metrics, sessions: &Sessions) -> String {
+    let mut body = metrics.render(sessions.active());
+    if !body.ends_with('\n') {
+        body.push('\n');
+    }
+    let _ = writeln!(
+        body,
+        "# TYPE nova_gateway_result_cache_hits_total counter\nnova_gateway_result_cache_hits_total {}",
+        sessions.result_cache_hits()
+    );
+    sessions.pools().render(&mut body);
+    body
+}
+
 pub async fn serve(
     listener: TcpListener,
     metrics: Arc<Metrics>,
@@ -248,16 +264,7 @@ pub async fn serve(
             let mut parts = line.split(|b| *b == b' ');
             let response = match (parts.next(), parts.next()) {
                 (Some(b"GET"), Some(b"/metrics")) => {
-                    let mut body = metrics.render(sessions.active());
-                    if !body.ends_with('\n') {
-                        body.push('\n');
-                    }
-                    let _ = writeln!(
-                        body,
-                        "# TYPE nova_gateway_result_cache_hits_total counter\nnova_gateway_result_cache_hits_total {}",
-                        sessions.result_cache_hits()
-                    );
-                    sessions.pools().render(&mut body);
+                    let body = exposition(&metrics, &sessions);
                     format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: text/plain; version=0.0.4\r\n\
                          content-length: {}\r\nconnection: close\r\n\r\n{body}",

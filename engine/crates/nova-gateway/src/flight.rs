@@ -27,6 +27,11 @@
 //!   returns under the role's policy. The listing is computed when its
 //!   ticket is read, in the caller's session; a provider failure fails it.
 //!
+//! - The `Metrics` action answers the gateway's Prometheus exposition (as
+//!   `/metrics` on `metrics_listen`, which stays on loopback) to a session
+//!   whose active role is `accountadmin`, and `PermissionDenied` to any
+//!   other. Nova's monitoring reads it through its caller's own session.
+//!
 //! Transactions are not served yet and fail as unimplemented.
 
 use std::pin::Pin;
@@ -496,6 +501,9 @@ pub const CLOSE_SESSION: &str = "CloseSession";
 
 /// Flight's cancel action.
 pub const CANCEL_FLIGHT_INFO: &str = "CancelFlightInfo";
+
+/// The gateway's metrics, for `accountadmin`; see the module documentation.
+pub const METRICS: &str = "Metrics";
 
 /// Flight's `CloseSessionResult` with status `CLOSED` (field 1, value 1),
 /// encoded by hand: arrow-flight does not generate the session messages.
@@ -1177,6 +1185,20 @@ impl FlightSqlService for FlightSqlGateway {
                 })]));
             return Ok(Response::new(output));
         }
+        if request.get_ref().r#type == METRICS {
+            let session = self.session(request.metadata())?;
+            if active_role(&session).await != cancel::ACCOUNTADMIN {
+                return Err(Status::permission_denied(
+                    "only accountadmin reads the gateway's metrics",
+                ));
+            }
+            let body = crate::metrics::exposition(&self.metrics, &self.sessions);
+            let output: <Self as FlightService>::DoActionStream =
+                Box::pin(stream::iter([Ok(arrow_flight::Result {
+                    body: body.into_bytes().into(),
+                })]));
+            return Ok(Response::new(output));
+        }
         if request.get_ref().r#type != CLOSE_SESSION {
             return Err(Status::unimplemented(format!(
                 "the gateway does not serve the {} action",
@@ -1217,6 +1239,10 @@ impl FlightSqlService for FlightSqlGateway {
             Ok(ActionType {
                 r#type: CANCEL_FLIGHT_INFO.into(),
                 description: "Cancel a statement of the caller whose rows are not all read".into(),
+            }),
+            Ok(ActionType {
+                r#type: METRICS.into(),
+                description: "The gateway's Prometheus metrics, for accountadmin".into(),
             }),
         ])
     }
