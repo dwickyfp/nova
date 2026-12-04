@@ -314,8 +314,10 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   `ACCOUNTADMIN`. `IN USER user_name` names one user (another user only
   for `ACCOUNTADMIN`), `IN ACCOUNT` every user (`ACCOUNTADMIN` only); other
   scopes and `LIKE` are `NOVA_FEATURE_UNSUPPORTED`. `DESCRIBE QUERY` returns
-  the same columns for one statement. `CANCEL QUERY` stops a running
-  statement whose rows are kept or being read and returns one row,
+  the same columns for one statement. `CANCEL QUERY` stops a statement
+  that has not ended, whether it waits for its pool, plans, runs without
+  rows or has rows kept or being read, with `NOVA_QUERY_CANCELLED`, frees
+  its place and returns one row,
   `status` = `cancelled`: the user's own from any of their sessions, any
   statement under `ACCOUNTADMIN` (audited with reason `accountadmin`). A
   statement that does not exist, is not visible or is no longer running is

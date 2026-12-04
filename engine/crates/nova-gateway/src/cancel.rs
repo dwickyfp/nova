@@ -1,9 +1,11 @@
-//! Cancelling a statement whose rows have not all been read.
+//! Cancelling a statement before it ends.
 //!
-//! A statement with rows gets a [`Cancel`] when its result is kept. The
-//! rows stop at their next read once it is cancelled, end with
-//! `NOVA_QUERY_CANCELLED` and free the statement's place in its workload
-//! pool. A result not being read yet is dropped at once.
+//! Every statement gets a [`Cancel`] when its query ID is chosen, before it
+//! waits for a place in its workload pool. Once it is cancelled, a
+//! statement still waiting leaves the queue, one planning or running
+//! without rows (DML, DDL) stops there, and one with rows stops at their
+//! next read. Each ends with `NOVA_QUERY_CANCELLED` and frees its place. A
+//! result not being read yet is dropped at once.
 //!
 //! Reasons, as audited and counted: [`CLIENT`] (Flight SQL
 //! `CancelFlightInfo` or `CancelQuery`), [`SESSION_CLOSED`], [`TIMEOUT`]
@@ -12,7 +14,7 @@
 //! or stopped reading).
 
 use std::sync::OnceLock;
-use std::task::Context;
+use std::task::{Context, Poll};
 
 use futures::task::AtomicWaker;
 use nova_sql::error::{ErrorCode, NovaError};
@@ -59,6 +61,15 @@ impl Cancel {
     pub(crate) fn poll(&self, cx: &Context<'_>) -> Option<&'static str> {
         self.waker.register(cx.waker());
         self.reason()
+    }
+
+    /// Waits until it is cancelled; returns the reason.
+    pub(crate) async fn stopped(&self) -> &'static str {
+        std::future::poll_fn(|cx| match self.poll(cx) {
+            Some(reason) => Poll::Ready(reason),
+            None => Poll::Pending,
+        })
+        .await
     }
 }
 

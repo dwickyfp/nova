@@ -257,9 +257,10 @@ in one JSON file, kept outside Git with the deployment's other files:
   dropped at once; rows being read end at the next read with
   `NOVA_QUERY_CANCELLED`; either way the statement's pool place is freed.
   A statement of another principal, or one whose rows are all read, is
-  `NOT_FOUND`, so a handle reveals nothing. Closing a session cancels its
-  statements, and a client that goes away while its statement waits,
-  plans or streams stops it too. Each is audited as `statement` /
+  `NOT_FOUND`, so a handle reveals nothing. Closing a session or drain
+  cancels its statements wherever they are, including one still waiting
+  in the queue or planning, and a client that goes away while its
+  statement waits, plans or streams stops it too. Each is audited as `statement` /
   `cancelled` and counted, with the reason `client`, `session_closed`,
   `timeout`, `evicted` (a session keeping more than 8 unread results),
   `disconnected`, `shutdown` (drain) or `accountadmin` (`CANCEL QUERY` by
@@ -287,10 +288,15 @@ in one JSON file, kept outside Git with the deployment's other files:
 - Query inspector: `SHOW QUERIES`, `DESCRIBE QUERY '<id>'` and `CANCEL
   QUERY '<id>'` (grammar in `docs/architecture/native-engine/grammar/ddl.md`
   section 7). The first two read the query records, so they need
-  `coordinator`. `CANCEL QUERY` stops a statement whose rows are kept or
-  being read through the same path as `CancelFlightInfo`: a user's own from
-  any of their sessions (reason `client`), any statement under the active
-  role `accountadmin` (reason `accountadmin`). Each pool gives these
+  `coordinator`. `CANCEL QUERY` stops a statement wherever it is: still
+  waiting for its pool, planning, running without rows (DML, DDL), or with
+  rows kept or being read. It ends with `NOVA_QUERY_CANCELLED` and frees its
+  place; rows go through the same path as `CancelFlightInfo`. A user's own
+  from any of their sessions (reason `client`), any statement under the
+  active role `accountadmin` (reason `accountadmin`). `SHOW QUERIES` lists a
+  statement once its pool admits it, so a statement still queued is found
+  by its ID only by whoever already has it; closing its session, its client
+  going away and drain stop it too. Each pool gives these
   statements 4 places of their own, never queued, so they run while the
   pool is full.
 - `GET /ready` on `metrics_listen` answers `200 ready` once the gateway
