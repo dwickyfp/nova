@@ -186,11 +186,14 @@ that section is updated when the redesign branch is rebased.
   (`NOVA-<n>`), protocol document IDs (`NOVA-TXN-002`) and `NSQL-*` registry
   IDs stay. StarRocks names (`NOVA_SYSTEM`, `NOVA_DEMO`, `nova_admin`) and the
   physical PostgreSQL names stay until the W5 cutover window.
-- CI's rebrand guard (`.github/scripts/rebrand_guard.py`) counts the lines that
-  still carry the old names per area; the count and its baseline may only go
-  down. A name that must stay goes in `.github/rebrand-guard/allowlist.toml`
-  with a reason and the phase that removes it. After a rename, run the guard
-  with `--update` to lock the lower baseline in.
+- CI's rebrand guard (`.github/scripts/rebrand_guard.py`) counts, per area,
+  the lines that still carry a name of a finished phase in
+  `.github/rebrand-guard/phases.toml`; the count and its baseline may only go
+  down. Names of later phases stay allowed until their phase lands. A phase's
+  pull request adds its names there, marks it done and runs the guard with
+  `--update`. A name that must stay goes in `.github/rebrand-guard/allowlist.toml`
+  with a reason and the phase that removes it, or one line carries the comment
+  `rebrand-<phase>: keep`.
 
 ## Task router
 
