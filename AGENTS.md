@@ -172,7 +172,7 @@ that section is updated when the redesign branch is rebased.
 
 - New code, docs, tests, env vars, metrics and identifiers use the new names:
   `lakespace-x` (kebab), `lakespace_x` (snake), `LAKESPACE_X` (screaming),
-  `LakeSpaceX` (types, never `Lakespace`), `X-LakeSpace-*` headers. Persona
+  `LakeSpaceX` (types, capital S), `X-LakeSpace-*` headers. Persona
   identifiers use `astro`; brand-neutral modules (`assistant`, `studio`,
   `/api/...` paths) stay neutral. Never abbreviate the brand (`ls`, `LS_`,
   `lks`).
