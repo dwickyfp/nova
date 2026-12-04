@@ -3207,6 +3207,7 @@ impl TableWrite for IcebergDdl {
             return Ok(Some(VerifiedWrite::Merge(proof)));
         }
         let report = writer
+            .coordinator
             .observe_row_change(table_uuid, txn_id)
             .await
             .map_err(|_| unavailable("verify the original UPDATE or DELETE intent"))?;
