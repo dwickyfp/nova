@@ -55,6 +55,7 @@ class Session:
 
 class Gateway:
     name = "nova"
+    signs_in_by_identity = True
 
     def __init__(self) -> None:
         self.listing = LISTING
