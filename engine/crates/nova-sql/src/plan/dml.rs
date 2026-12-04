@@ -304,9 +304,6 @@ impl NovaSession {
         if let Statement::Dml(dml) = &stmt.statement
             && let sqlparser::ast::Statement::Merge(merge) = dml.as_ref()
         {
-            if self.in_transaction() {
-                return Err(unsupported("MERGE inside an explicit transaction"));
-            }
             return self.run_merge(stmt, merge, params).await;
         }
         if let Statement::Dml(dml) = &stmt.statement

@@ -27,7 +27,7 @@ use nova_sql::plan::row_change::BoundRowChange;
 use nova_sql::plan::transactions::TransactionalAppend;
 use nova_sql::plan::txn_changes::{BaseChange, commit_functions};
 
-/// `owner` owns `t`; `updater` may update and `deleter` may delete; `masked`
+/// `owner` owns `t` and reads `s`; `updater` may update and `deleter` may delete; `masked`
 /// may update and delete but reads `name` masked; `filtered` may delete but
 /// reads `t` through a row filter.
 #[derive(Debug)]
@@ -44,7 +44,7 @@ impl PolicyProvider for Grants {
                 row_filter: Some(col("id").gt(lit(1i64))),
                 ..TablePolicy::default()
             }),
-            ("owner" | "updater" | "deleter", "t") => Ok(TablePolicy::default()),
+            ("owner" | "updater" | "deleter", "t") | ("owner", "s") => Ok(TablePolicy::default()),
             _ => Err(NovaError::new(
                 ErrorCode::PermissionDenied,
                 format!("role {role} cannot read {table}"),
@@ -109,6 +109,20 @@ fn t_rows() -> RecordBatch {
             Arc::new(Int64Array::from(vec![1, 2, 3])),
             Arc::new(StringArray::from(vec![Some("ana"), Some("bo"), None])),
             Arc::new(Int32Array::from(vec![Some(10), None, Some(30)])),
+        ],
+    )
+    .unwrap()
+}
+
+/// `s`, a MERGE source with `t`'s columns: key 2 is in `t`, keys 4 and 5
+/// are not.
+fn s_rows() -> RecordBatch {
+    RecordBatch::try_new(
+        t_schema(),
+        vec![
+            Arc::new(Int64Array::from(vec![2, 4, 5])),
+            Arc::new(StringArray::from(vec!["b2", "d", "e2"])),
+            Arc::new(Int32Array::from(vec![20, 40, 55])),
         ],
     )
     .unwrap()
@@ -327,6 +341,8 @@ fn run_each_with(
             let current = store.rows.lock().unwrap().clone();
             let table = MemTable::try_new(t_schema(), vec![vec![current]]).unwrap();
             s.context().register_table("t", Arc::new(table)).unwrap();
+            let source = MemTable::try_new(t_schema(), vec![vec![s_rows()]]).unwrap();
+            s.context().register_table("s", Arc::new(source)).unwrap();
             s.set_policy_provider(Arc::new(Grants));
             s.set_user("alice");
             s.set_role(&role);
@@ -634,6 +650,103 @@ fn transactional_changes_are_refused_like_standalone_ones() {
             }
         },
     );
+    let mut outcomes = outcomes.into_iter().skip(1);
+    assert!(outcomes.next().unwrap().is_ok());
+    assert_eq!(
+        code(outcomes.next().unwrap()),
+        ErrorCode::SerializationConflict
+    );
+    assert!(store.commits.lock().unwrap().is_empty());
+    assert_eq!(store.rows(), ["1|ana|10", "2|bo|NULL", "3|NULL|30"]);
+}
+
+const UPSERT: &str = "MERGE INTO t USING s ON t.id = s.id \
+    WHEN MATCHED THEN UPDATE SET name = s.name, qty = s.qty \
+    WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name, s.qty)";
+
+/// Inside `BEGIN`, `MERGE` matches the transaction's view of the target,
+/// pinned rows and rows it inserted alike: later statements see its updates,
+/// deletes and inserts, and `COMMIT` writes them with the rest as one change.
+#[test]
+fn merge_inside_a_transaction_changes_its_view_and_commits_with_it() {
+    let store = Store::new();
+    let read = "SELECT id, name, qty FROM t ORDER BY id";
+    let outcomes = run_each(
+        &store,
+        "owner",
+        &[
+            "BEGIN",
+            "INSERT INTO t VALUES (5, 'e', 50)",
+            UPSERT,
+            read,
+            "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE",
+            read,
+            "MERGE INTO t USING s ON t.id = s.id \
+             WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name, s.qty)",
+            read,
+            "COMMIT",
+        ],
+    );
+    let outcomes: Vec<_> = outcomes.into_iter().map(|o| o.unwrap()).collect();
+    // Base row 2 and inserted row 5 are updated; 4 is inserted.
+    assert_eq!(outcomes[2], (vec!["3".into()], Some("rows_merged".into())));
+    assert_eq!(
+        outcomes[3].0,
+        ["1|ana|10", "2|b2|20", "3|NULL|30", "4|d|40", "5|e2|55"]
+    );
+    assert_eq!(outcomes[4].0, ["3"]);
+    assert_eq!(outcomes[5].0, ["1|ana|10", "3|NULL|30"]);
+    // Every source row is new again.
+    assert_eq!(outcomes[6].0, ["3"]);
+    assert_eq!(
+        outcomes[7].0,
+        ["1|ana|10", "2|b2|20", "3|NULL|30", "4|d|40", "5|e2|55"]
+    );
+    // Two changes of pinned rows (update, then delete of row 2) and the
+    // three rows inserted last.
+    assert_eq!(*store.commits.lock().unwrap(), [(3, 2)]);
+    assert_eq!(
+        store.rows(),
+        ["1|ana|10", "2|b2|20", "3|NULL|30", "4|d|40", "5|e2|55"]
+    );
+    assert_eq!(store.changed(), 0);
+}
+
+/// A transactional `MERGE` keeps the standalone rules: a target row that
+/// matches two source rows, a `NULL` for a `NOT NULL` column and a masked
+/// target fail the statement and abort the transaction, and a target that
+/// moved before `COMMIT` is a conflict. Nothing is written.
+#[test]
+fn a_transactional_merge_is_refused_like_a_standalone_one() {
+    let store = Store::new();
+    for (role, sql, expected) in [
+        (
+            "owner",
+            "MERGE INTO t USING (SELECT id, name, qty FROM s UNION ALL SELECT id, name, qty FROM s) d \
+             ON t.id = d.id WHEN MATCHED THEN DELETE",
+            ErrorCode::DmlNondeterministic,
+        ),
+        (
+            "owner",
+            "MERGE INTO t USING (SELECT CAST(NULL AS BIGINT) AS id, 'x' AS name, CAST(1 AS INT) AS qty) d \
+             ON t.id = d.id WHEN NOT MATCHED THEN INSERT VALUES (d.id, d.name, d.qty)",
+            ErrorCode::ConstraintViolation,
+        ),
+        ("masked", UPSERT, ErrorCode::PermissionDenied),
+    ] {
+        let mut outcomes = run_each(&store, role, &["BEGIN", sql, "COMMIT"]).into_iter();
+        assert!(outcomes.next().unwrap().is_ok());
+        assert_eq!(code(outcomes.next().unwrap()), expected, "{role}: {sql}");
+        assert_eq!(
+            code(outcomes.next().unwrap()),
+            ErrorCode::TransactionAborted
+        );
+    }
+    let outcomes = run_each_with(&store, "owner", &["BEGIN", UPSERT, "COMMIT"], |i, store| {
+        if i == 2 {
+            store.current.lock().unwrap().snapshot_id = Some(BASE.2 + 1);
+        }
+    });
     let mut outcomes = outcomes.into_iter().skip(1);
     assert!(outcomes.next().unwrap().is_ok());
     assert_eq!(

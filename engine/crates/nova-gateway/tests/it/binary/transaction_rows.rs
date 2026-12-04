@@ -8,7 +8,8 @@ use nova_testkit::catalog_stack::{CatalogStack, PLANNER, WRITER};
 use nova_testkit::write_support::WRITE_NS;
 use serde_json::json;
 
-/// NSQL-TXN-012: inside `BEGIN`, `INSERT ... SELECT`, `UPDATE` and `DELETE`
+/// NSQL-TXN-012/013: inside `BEGIN`, `INSERT ... SELECT`, `UPDATE`, `DELETE`
+/// and `MERGE`
 /// change the transaction's private view of one table: later statements see
 /// them, other sessions and the catalog do not. `COMMIT` publishes them as
 /// one snapshot of the version the transaction pinned, `ROLLBACK` leaves
@@ -96,12 +97,20 @@ async fn row_changes_inside_a_transaction_commit_as_one_snapshot() {
             format!("INSERT INTO {target} SELECT id, qty, upper(name) FROM {source} WHERE id = 7"),
             "1",
         ),
+        (
+            format!(
+                "MERGE INTO {target} t USING {source} s ON t.id = s.id \
+                 WHEN MATCHED THEN UPDATE SET qty = s.qty + 1 \
+                 WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.qty, s.name)"
+            ),
+            "2",
+        ),
     ] {
         assert_eq!(query(&mut writer, &sql).await.unwrap(), [count], "{sql}");
     }
     assert_eq!(
         query(&mut writer, &rows).await.unwrap(),
-        ["1|10|a", "2|21|b", "7|70|G"]
+        ["1|10|a", "2|21|b", "7|71|G", "8|80|h"]
     );
     assert_eq!(
         query(&mut observer, &rows).await.unwrap(),
@@ -115,7 +124,7 @@ async fn row_changes_inside_a_transaction_commit_as_one_snapshot() {
     let committed = Some(snapshot.snapshot_id());
     assert_eq!(
         query(&mut observer, &rows).await.unwrap(),
-        ["1|10|a", "2|21|b", "7|70|G"]
+        ["1|10|a", "2|21|b", "7|71|G", "8|80|h"]
     );
 
     // ROLLBACK publishes nothing.
@@ -124,14 +133,14 @@ async fn row_changes_inside_a_transaction_commit_as_one_snapshot() {
         query(&mut writer, &format!("DELETE FROM {target}"))
             .await
             .unwrap(),
-        ["3"]
+        ["4"]
     );
     assert!(query(&mut writer, &rows).await.unwrap().is_empty());
     query(&mut writer, "ROLLBACK").await.unwrap();
     assert_eq!(head().await, committed);
     assert_eq!(
         query(&mut writer, &rows).await.unwrap(),
-        ["1|10|a", "2|21|b", "7|70|G"]
+        ["1|10|a", "2|21|b", "7|71|G", "8|80|h"]
     );
 
     // Another session commits to the target first: COMMIT fails and writes
@@ -155,7 +164,7 @@ async fn row_changes_inside_a_transaction_commit_as_one_snapshot() {
     assert_eq!(head().await, raced);
     assert_eq!(
         query(&mut observer, &rows).await.unwrap(),
-        ["1|10|a", "2|21|b", "7|70|G", "9|90|i"]
+        ["1|10|a", "2|21|b", "7|71|G", "8|80|h", "9|90|i"]
     );
 
     // The COMMIT is held at the catalog until it times out: its outcome is
@@ -182,7 +191,7 @@ async fn row_changes_inside_a_transaction_commit_as_one_snapshot() {
         assert!(report[0].contains("|write|succeeded|"), "{report:?}");
         assert_eq!(
             query(&mut observer, &rows).await.unwrap(),
-            ["1|10|a", "5|50|e", "7|70|G", "9|90|i"]
+            ["1|10|a", "5|50|e", "7|71|G", "8|80|h", "9|90|i"]
         );
     }
     let landed = catalog.load_table(&ident).await.unwrap();

@@ -57,7 +57,7 @@ The result shows `Query completed. Affected rows: 5`.
 ## Commit rows together in native Flight SQL
 
 On one Flight connection, use `BEGIN` before changing a single table with
-`INSERT`, `UPDATE` and `DELETE`. You can read your changes under your active
+`INSERT`, `UPDATE`, `DELETE` and `MERGE INTO`. You can read your changes under your active
 role, and each later statement sees them. Other sessions
 see them after `COMMIT`. Use `ROLLBACK` to discard them. Closing the connection
 before committing also discards them. If another writer changes the table,
@@ -70,8 +70,8 @@ An insert can select from other tables. You can instead include one insert
 that selects directly from one stream in the same database. On commit, the
 cursor advances through the changes read by that insert, including changes
 excluded by a filter. Rollback leaves the cursor where it was. A transaction
-that reads a stream cannot also update or delete rows. Use autocommit for
-overwrites and `MERGE`.
+that reads a stream cannot also update, delete or merge rows. Use autocommit
+for overwrites.
 
 ## Insert from a query
 
@@ -216,6 +216,11 @@ check the same ID again before submitting another MERGE. You can also use the
 original ID for time travel after reconnecting. Once Nova verifies the commit,
 `AT` reads the source as the MERGE saw it or the target as the MERGE left it.
 `BEFORE` reads the preceding snapshot of the selected table.
+
+Inside `BEGIN`, a MERGE matches the rows your transaction sees, including rows
+it inserted, changed or deleted earlier. Nova reads the source when the MERGE
+runs, so a later change to the source does not change the result. The merged
+rows are saved with the rest of the transaction on `COMMIT`.
 
 ## Limits and errors
 
