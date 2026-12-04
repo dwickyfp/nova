@@ -3192,10 +3192,14 @@ impl TableWrite for IcebergDdl {
         if let Some(proof) = verified_write(report, table_uuid, txn_id) {
             return Ok(Some(VerifiedWrite::Append(proof)));
         }
-        Ok(self
-            .observed_merge(catalog, table_uuid, txn_id)
-            .await?
-            .map(VerifiedWrite::Merge))
+        if let Some(proof) = self.observed_merge(catalog, table_uuid, txn_id).await? {
+            return Ok(Some(VerifiedWrite::Merge(proof)));
+        }
+        let report = writer
+            .observe_row_change(table_uuid, txn_id)
+            .await
+            .map_err(|_| unavailable("verify the original UPDATE or DELETE intent"))?;
+        Ok(verified_write(report, table_uuid, txn_id).map(VerifiedWrite::RowChange))
     }
 
     async fn merge_target(&self, table: &TableReference) -> NovaResult<Option<MergeTarget>> {
@@ -3292,6 +3296,113 @@ impl TableWrite for IcebergDdl {
                     "a MERGE action gave a NOT NULL column a NULL value",
                 ))
             }
+            Err(e) => Err(write_failed(&e)),
+        }
+    }
+
+    async fn change_rows(
+        &self,
+        table: &TableReference,
+        change: nova_sql::plan::row_change::BoundRowChange,
+    ) -> NovaResult<u64> {
+        use nova_iceberg_write::actions::{
+            NO_ROWS_MATCHED, PinnedRowChange, RowPredicate, RowUpdate, change_rows_at,
+        };
+        use nova_iceberg_write::producer::{CONFLICT, WriteBase};
+        let (writer, ident) = self.writer(table)?;
+        let name = format!("{}.{}", ident.namespace().join("."), ident.name());
+        let kind = if change.assign.is_some() {
+            "UPDATE"
+        } else {
+            "DELETE"
+        };
+        let base = WriteBase {
+            table_uuid: change.base.table_uuid,
+            schema_id: change.base.schema_id,
+            snapshot_id: change.base.snapshot_id,
+        };
+        let receipt = crate::merge_receipt::Receipt::for_operation(
+            table.catalog().unwrap_or_default(),
+            &base.table_uuid,
+            if change.assign.is_some() {
+                "update"
+            } else {
+                "delete"
+            },
+        )?;
+        // The first error of a row expression, reported as itself rather
+        // than as a writer failure.
+        let failed: Arc<std::sync::Mutex<Option<NovaError>>> = Arc::default();
+        let keep = |failed: &Arc<std::sync::Mutex<Option<NovaError>>>, e: NovaError| {
+            let mut slot = failed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            slot.get_or_insert(e);
+            iceberg::Error::new(ErrorKind::DataInvalid, "a row expression failed")
+        };
+        let pred: RowPredicate = {
+            let (matches, failed) = (change.matches, failed.clone());
+            Arc::new(move |b| matches(b).map_err(|e| keep(&failed, e)))
+        };
+        let update: Option<RowUpdate> = change.assign.map(|assign| {
+            let failed = failed.clone();
+            Arc::new(move |b: &arrow::record_batch::RecordBatch| {
+                assign(b).map_err(|e| keep(&failed, e))
+            }) as RowUpdate
+        });
+        let observer = receipt
+            .clone()
+            .map(|r| r as Arc<dyn nova_iceberg_write::merge::BeforeMergeCommit>);
+        let result = change_rows_at(
+            &writer.coordinator,
+            &name,
+            base,
+            PinnedRowChange { pred, update },
+            observer,
+        )
+        .await;
+        let expression = failed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let (Err(_), Some(e)) = (&result, expression) {
+            return Err(e);
+        }
+        match result {
+            Ok((report, count)) => {
+                committed(table, report)?;
+                if let Some(r) = receipt {
+                    r.confirmed();
+                }
+                Ok(count)
+            }
+            Err(e) if e.message() == NO_ROWS_MATCHED => Ok(0),
+            Err(e) if e.message().starts_with(CONFLICT) => Err(NovaError::new(
+                ErrorCode::SerializationConflict,
+                format!("the {kind} target changed since binding"),
+            )),
+            Err(e)
+                if e.message()
+                    .starts_with(nova_iceberg_write::merge::OUTCOME_UNKNOWN) =>
+            {
+                let mut error = NovaError::new(
+                    ErrorCode::CommitOutcomeUnknown,
+                    format!("the {kind} commit could not be confirmed"),
+                )
+                .with_commit_outcome(nova_sql::error::CommitOutcome::Unknown);
+                if let Some((_, txn)) = e.message().split_once(": ")
+                    && let Ok(id) = uuid::Uuid::parse_str(txn)
+                {
+                    error = error.with_hint(format!(
+                        "verify writer transaction {id} before submitting another statement"
+                    ));
+                }
+                Err(error)
+            }
+            Err(e) if e.kind() == ErrorKind::FeatureUnsupported => Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("the table does not support this {kind}"),
+            )),
             Err(e) => Err(write_failed(&e)),
         }
     }

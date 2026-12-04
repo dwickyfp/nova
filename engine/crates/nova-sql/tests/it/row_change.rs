@@ -1,0 +1,415 @@
+//! `UPDATE` and `DELETE` in the session (grammar/dml.md §2 and §3): the
+//! session binds the statement against the target version, checks
+//! privileges and the target's read policy, and hands the hook row
+//! functions. The hook here applies them to the rows in memory the way the
+//! gateway's writer applies them to each data file, with an extra column
+//! the writer carries; the gateway's catalog-stack test writes real Iceberg
+//! tables.
+
+use std::sync::{Arc, Mutex};
+
+use arrow::array::{Array, Int32Array, Int64Array, RecordBatch, StringArray};
+use arrow::compute::filter_record_batch;
+use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
+use arrow::util::display::{ArrayFormatter, FormatOptions};
+use async_trait::async_trait;
+use datafusion::common::TableReference;
+use datafusion::datasource::MemTable;
+use datafusion::execution::SendableRecordBatchStream;
+use datafusion::prelude::{col, lit};
+use nova_sql::ErrorCode;
+use nova_sql::error::{NovaError, Result};
+use nova_sql::plan::NovaSession;
+use nova_sql::plan::dml::{InsertColumn, ROWS_AFFECTED, TableWrite};
+use nova_sql::plan::merge::{MergeBase, MergeTarget};
+use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
+use nova_sql::plan::row_change::BoundRowChange;
+
+/// `owner` owns `t`; `updater` may update and `deleter` may delete; `masked`
+/// may update and delete but reads `name` masked; `filtered` may delete but
+/// reads `t` through a row filter.
+#[derive(Debug)]
+struct Grants;
+
+impl PolicyProvider for Grants {
+    fn table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        match (role, table.table()) {
+            ("masked", "t") => Ok(TablePolicy {
+                column_masks: vec![("name".into(), lit("***"))],
+                ..TablePolicy::default()
+            }),
+            ("filtered", "t") => Ok(TablePolicy {
+                row_filter: Some(col("id").gt(lit(1i64))),
+                ..TablePolicy::default()
+            }),
+            ("owner" | "updater" | "deleter", "t") => Ok(TablePolicy::default()),
+            _ => Err(NovaError::new(
+                ErrorCode::PermissionDenied,
+                format!("role {role} cannot read {table}"),
+            )),
+        }
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn revision(&self) -> Result<String> {
+        Ok("r".into())
+    }
+
+    fn may(&self, role: &str, privilege: Privilege, _: &Securable) -> Result<bool> {
+        Ok(match role {
+            "owner" => privilege == Privilege::Ownership,
+            "updater" => privilege == Privilege::Update,
+            "deleter" | "filtered" => privilege == Privilege::Delete,
+            "masked" => matches!(privilege, Privilege::Update | Privilege::Delete),
+            _ => false,
+        })
+    }
+}
+
+const BASE: (&str, i32, i64) = ("t-uuid", 3, 7);
+
+fn base() -> MergeBase {
+    MergeBase {
+        table_uuid: BASE.0.into(),
+        schema_id: BASE.1,
+        snapshot_id: Some(BASE.2),
+    }
+}
+
+/// `t (id BIGINT NOT NULL, name VARCHAR, qty INT)` with three rows; the
+/// writer's batches also carry `_pos`.
+#[derive(Debug)]
+struct Store {
+    rows: Mutex<RecordBatch>,
+    /// Bases of the changes the hook received.
+    changes: Mutex<Vec<MergeBase>>,
+}
+
+fn t_schema() -> SchemaRef {
+    Arc::new(Schema::new(vec![
+        Field::new("id", DataType::Int64, false),
+        Field::new("name", DataType::Utf8, true),
+        Field::new("qty", DataType::Int32, true),
+    ]))
+}
+
+fn t_rows() -> RecordBatch {
+    RecordBatch::try_new(
+        t_schema(),
+        vec![
+            Arc::new(Int64Array::from(vec![1, 2, 3])),
+            Arc::new(StringArray::from(vec![Some("ana"), Some("bo"), None])),
+            Arc::new(Int32Array::from(vec![Some(10), None, Some(30)])),
+        ],
+    )
+    .unwrap()
+}
+
+/// What the writer hands the row functions: the table's columns plus
+/// `_pos`, in another order.
+fn as_written(rows: &RecordBatch) -> RecordBatch {
+    let pos = Arc::new(Int64Array::from_iter_values(0..rows.num_rows() as i64));
+    let schema = Schema::new(vec![
+        Field::new("_pos", DataType::Int64, false),
+        Field::new("qty", DataType::Int32, true),
+        Field::new("name", DataType::Utf8, true),
+        Field::new("id", DataType::Int64, false),
+    ]);
+    RecordBatch::try_new(
+        Arc::new(schema),
+        vec![
+            pos,
+            rows.column(2).clone(),
+            rows.column(1).clone(),
+            rows.column(0).clone(),
+        ],
+    )
+    .unwrap()
+}
+
+fn from_written(written: &RecordBatch) -> RecordBatch {
+    let columns = ["id", "name", "qty"]
+        .iter()
+        .map(|n| written.column_by_name(n).unwrap().clone())
+        .collect();
+    RecordBatch::try_new(t_schema(), columns).unwrap()
+}
+
+#[async_trait]
+impl TableWrite for Store {
+    async fn merge_target(&self, table: &TableReference) -> Result<Option<MergeTarget>> {
+        Ok(self.insert_target(table).await?.map(|columns| MergeTarget {
+            columns,
+            base: base(),
+        }))
+    }
+
+    async fn change_rows(&self, table: &TableReference, change: BoundRowChange) -> Result<u64> {
+        assert_eq!(table.table(), "t");
+        self.changes.lock().unwrap().push(change.base.clone());
+        let mut stored = self.rows.lock().unwrap();
+        let written = as_written(&stored);
+        let mask = change.matches.as_ref()(&written)?;
+        assert_eq!(mask.null_count(), 0, "the writer refuses NULL in a mask");
+        let matched = mask.true_count() as u64;
+        let kept = filter_record_batch(&written, &arrow::compute::not(&mask).unwrap()).unwrap();
+        let mut parts = vec![from_written(&kept)];
+        if let Some(assign) = &change.assign {
+            let chosen = filter_record_batch(&written, &mask).unwrap();
+            let changed = assign.as_ref()(&chosen)?;
+            assert_eq!(changed.schema(), chosen.schema(), "same columns back");
+            parts.push(from_written(&changed));
+        }
+        *stored = arrow::compute::concat_batches(&t_schema(), &parts).unwrap();
+        Ok(matched)
+    }
+
+    async fn insert_target(&self, table: &TableReference) -> Result<Option<Vec<InsertColumn>>> {
+        Ok((table.table() == "t").then(|| {
+            t_schema()
+                .fields()
+                .iter()
+                .map(|f| InsertColumn {
+                    name: f.name().clone(),
+                    data_type: f.data_type().clone(),
+                    nullable: f.is_nullable(),
+                    has_default: false,
+                })
+                .collect()
+        }))
+    }
+
+    async fn insert(
+        &self,
+        _: &TableReference,
+        _: bool,
+        _: SendableRecordBatchStream,
+        _: &[nova_sql::plan::streams::ConsumedStream],
+    ) -> Result<u64> {
+        unreachable!("no INSERT here")
+    }
+}
+
+impl Store {
+    fn new() -> Arc<Self> {
+        Arc::new(Store {
+            rows: Mutex::new(t_rows()),
+            changes: Mutex::default(),
+        })
+    }
+
+    fn rows(&self) -> Vec<String> {
+        let mut rows = format(&[self.rows.lock().unwrap().clone()]);
+        rows.sort();
+        rows
+    }
+
+    fn changed(&self) -> usize {
+        self.changes.lock().unwrap().len()
+    }
+}
+
+fn format(batches: &[RecordBatch]) -> Vec<String> {
+    let options = FormatOptions::default().with_null("NULL");
+    let mut rows = vec![];
+    for b in batches {
+        let fmts: Vec<_> = b
+            .columns()
+            .iter()
+            .map(|c| ArrayFormatter::try_new(c.as_ref(), &options).unwrap())
+            .collect();
+        for r in 0..b.num_rows() {
+            rows.push(
+                fmts.iter()
+                    .map(|f| f.value(r).to_string())
+                    .collect::<Vec<_>>()
+                    .join("|"),
+            );
+        }
+    }
+    rows
+}
+
+type Outcome = Result<(Vec<String>, Option<String>)>;
+
+/// Runs each of `sqls` in one session as `role`: its rows and the name of
+/// its affected-row column, or its error.
+fn run_each(store: &Arc<Store>, role: &str, sqls: &[&str]) -> Vec<Outcome> {
+    let (store, role) = (store.clone(), role.to_owned());
+    let sqls: Vec<String> = sqls.iter().map(|s| s.to_string()).collect();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let mut s = NovaSession::new();
+            let current = store.rows.lock().unwrap().clone();
+            let table = MemTable::try_new(t_schema(), vec![vec![current]]).unwrap();
+            s.context().register_table("t", Arc::new(table)).unwrap();
+            s.set_policy_provider(Arc::new(Grants));
+            s.set_role(&role);
+            s.set_table_write(store);
+            sqls.iter()
+                .map(|sql| {
+                    let batches = rt.block_on(s.execute(sql))?;
+                    let counted = batches
+                        .first()
+                        .and_then(|b| b.schema().metadata().get(ROWS_AFFECTED).cloned());
+                    Ok((format(&batches), counted))
+                })
+                .collect()
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// Runs `sqls` in one session; the first error, or the last one's result.
+fn run(store: &Arc<Store>, role: &str, sqls: &[&str]) -> Outcome {
+    let mut last = Ok((vec![], None));
+    for outcome in run_each(store, role, sqls) {
+        last = Ok(outcome?);
+    }
+    last
+}
+
+fn code(r: Outcome) -> ErrorCode {
+    match r {
+        Ok(rows) => panic!("expected an error, got {rows:?}"),
+        Err(e) => e.code,
+    }
+}
+
+#[test]
+fn update_assigns_cast_values_to_matching_rows() {
+    let store = Store::new();
+    let (rows, counted) = run(
+        &store,
+        "updater",
+        &["UPDATE t SET qty = qty * 2 + 1, name = upper(name) WHERE id >= 2"],
+    )
+    .unwrap();
+    assert_eq!(rows, ["2"]);
+    assert_eq!(counted.as_deref(), Some("rows_updated"));
+    // NULL arithmetic stays NULL; the INT column keeps its type.
+    assert_eq!(store.rows(), ["1|ana|10", "2|BO|NULL", "3|NULL|61"]);
+    assert_eq!(store.changes.lock().unwrap()[0], base());
+}
+
+#[test]
+fn a_null_condition_matches_nothing_and_no_where_matches_everything() {
+    let store = Store::new();
+    let (rows, counted) = run(&store, "deleter", &["DELETE FROM t WHERE qty > 5"]).unwrap();
+    assert_eq!(rows, ["2"]);
+    assert_eq!(counted.as_deref(), Some("rows_deleted"));
+    assert_eq!(store.rows(), ["2|bo|NULL"]);
+    assert_eq!(
+        run(&store, "deleter", &["DELETE FROM t WHERE id = 9"])
+            .unwrap()
+            .0,
+        ["0"]
+    );
+    assert_eq!(run(&store, "deleter", &["DELETE FROM t"]).unwrap().0, ["1"]);
+    assert!(store.rows().is_empty());
+}
+
+#[test]
+fn an_alias_qualifies_the_target_and_default_writes_null() {
+    let store = Store::new();
+    run(
+        &store,
+        "owner",
+        &["UPDATE t AS x SET name = DEFAULT WHERE x.id = 1"],
+    )
+    .unwrap();
+    assert_eq!(store.rows(), ["1|NULL|10", "2|bo|NULL", "3|NULL|30"]);
+}
+
+#[test]
+fn each_statement_needs_its_privilege_and_an_unfiltered_unmasked_read() {
+    let store = Store::new();
+    for (role, sql) in [
+        ("deleter", "UPDATE t SET qty = 1"),
+        ("updater", "DELETE FROM t"),
+        ("filtered", "DELETE FROM t WHERE id = 3"),
+        ("masked", "UPDATE t SET qty = 1"),
+        ("masked", "DELETE FROM t"),
+        ("nobody", "DELETE FROM t"),
+    ] {
+        assert_eq!(
+            code(run(&store, role, &[sql])),
+            ErrorCode::PermissionDenied,
+            "{role}: {sql}"
+        );
+    }
+    assert_eq!(store.changed(), 0);
+    assert_eq!(store.rows(), ["1|ana|10", "2|bo|NULL", "3|NULL|30"]);
+}
+
+#[test]
+fn forms_outside_one_table_and_its_row_are_refused_before_writing() {
+    let store = Store::new();
+    for (sql, expected) in [
+        (
+            "UPDATE t SET qty = 1 WHERE id IN (SELECT id FROM t)",
+            ErrorCode::FeatureUnsupported,
+        ),
+        (
+            "UPDATE t SET qty = (SELECT 1)",
+            ErrorCode::FeatureUnsupported,
+        ),
+        (
+            "UPDATE t SET qty = 1 FROM t AS o",
+            ErrorCode::FeatureUnsupported,
+        ),
+        ("DELETE FROM t USING t AS o", ErrorCode::FeatureUnsupported),
+        ("UPDATE t SET qty = 1, qty = 2", ErrorCode::AmbiguousName),
+        ("UPDATE t SET nope = 1", ErrorCode::ColumnNotFound),
+        ("UPDATE t SET id = DEFAULT", ErrorCode::ConstraintViolation),
+        ("DELETE FROM t WHERE qty", ErrorCode::TypeMismatch),
+        // A table the role cannot read answers like a missing one.
+        ("DELETE FROM nope", ErrorCode::PermissionDenied),
+    ] {
+        assert_eq!(code(run(&store, "owner", &[sql])), expected, "{sql}");
+    }
+    assert_eq!(store.changed(), 0);
+}
+
+#[test]
+fn a_null_in_a_not_null_column_fails_the_update() {
+    let store = Store::new();
+    assert_eq!(
+        code(run(
+            &store,
+            "owner",
+            &["UPDATE t SET id = NULL WHERE id = 2"]
+        )),
+        ErrorCode::ConstraintViolation
+    );
+    assert_eq!(store.rows(), ["1|ana|10", "2|bo|NULL", "3|NULL|30"]);
+}
+
+/// Q4: like `MERGE`, row-level changes run outside `BEGIN` only, and the
+/// refusal aborts the transaction.
+#[test]
+fn update_and_delete_are_refused_inside_a_transaction() {
+    let store = Store::new();
+    for sql in ["UPDATE t SET qty = 1", "DELETE FROM t"] {
+        let mut outcomes = run_each(&store, "owner", &["BEGIN", sql, "COMMIT"]).into_iter();
+        assert!(outcomes.next().unwrap().is_ok());
+        assert_eq!(
+            code(outcomes.next().unwrap()),
+            ErrorCode::FeatureUnsupported
+        );
+        assert_eq!(
+            code(outcomes.next().unwrap()),
+            ErrorCode::TransactionAborted
+        );
+    }
+    assert_eq!(store.changed(), 0);
+}

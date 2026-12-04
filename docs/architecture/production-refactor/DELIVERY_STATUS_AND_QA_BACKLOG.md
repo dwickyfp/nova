@@ -95,6 +95,17 @@ a historical source, duplicate matches, snapshot counts and unchanged rows
 after refusal. Conditional actions, general predicates, omitted/default values,
 `ALL BY NAME`, consuming streams and explicit write transactions remain open.
 
+The session also binds single-table `UPDATE` and `DELETE` (no `FROM`, `USING`
+or subqueries) as row functions over the bound table version, with the same
+unfiltered-target rule, durable query receipt and `DESCRIBE QUERY`
+verification as `MERGE`. The nova-sql suite covers privileges, policy
+refusals, NULL conditions, casts, `DEFAULT`, NOT NULL and the refusal inside
+`BEGIN`; the gateway catalog-stack test (`binary/row_change.rs`) covers Flight
+counts, an empty match, a filtered role and an unknown commit verified by query
+ID. Open: `UPDATE ... FROM` and `DELETE ... USING` (NSQL-DML-005/006/007),
+subqueries, row-level changes inside explicit transactions and a
+deterministic concurrent-writer conflict test through Flight.
+
 ## Implementation order from this checkpoint
 
 1. Complete domain DDL, provenance and transaction ports against the reviewed

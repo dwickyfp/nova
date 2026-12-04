@@ -508,6 +508,11 @@ impl QueryLog {
             Ok(Some(VerifiedWrite::Merge(proof))) => {
                 (proof, "merge_commit_verified", "merge_abort_verified")
             }
+            Ok(Some(VerifiedWrite::RowChange(proof))) => (
+                proof,
+                "row_change_commit_verified",
+                "row_change_abort_verified",
+            ),
             _ => {
                 row.error_code = Some(ErrorCode::CommitOutcomeUnknown.as_str().into());
                 return Ok(row);

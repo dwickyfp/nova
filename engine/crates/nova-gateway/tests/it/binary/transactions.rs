@@ -5,7 +5,7 @@ use nova_testkit::catalog_stack::{CatalogStack, PLANNER, WRITER};
 use nova_testkit::write_support::WRITE_NS;
 use serde_json::json;
 
-async fn client(address: &str) -> FlightSqlServiceClient<Channel> {
+pub(super) async fn client(address: &str) -> FlightSqlServiceClient<Channel> {
     let channel = Channel::from_shared(format!("http://{address}"))
         .unwrap()
         .connect()
@@ -13,7 +13,10 @@ async fn client(address: &str) -> FlightSqlServiceClient<Channel> {
         .unwrap();
     FlightSqlServiceClient::new(channel)
 }
-async fn sql_status(client: &mut FlightSqlServiceClient<Channel>, sql: &str) -> tonic::Status {
+pub(super) async fn sql_status(
+    client: &mut FlightSqlServiceClient<Channel>,
+    sql: &str,
+) -> tonic::Status {
     let err = client.execute(sql.into(), None).await.unwrap_err();
     let arrow_flight::error::FlightError::Tonic(status) = err else {
         panic!("expected a Flight SQL error")
