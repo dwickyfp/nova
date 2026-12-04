@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import ssl
 import struct
 import uuid
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ from app.core.security import decrypt_password
 from app.modules.access_control import data_tokens
 from app.modules.access_control.role_activation import RoleActivationError
 from app.observability.metrics import PROXY_QUERIES
+from app.proxy import engine_login
 from app.proxy.auth import (
     AuthenticatedUser,
     AuthenticationError,
@@ -65,6 +67,7 @@ from app.proxy.protocol import (
     SERVER_MORE_RESULTS_EXISTS,
     ColumnDefinition,
     ProtocolError,
+    build_auth_switch_request,
     build_binary_row,
     build_column_definition,
     build_eof_packet,
@@ -76,6 +79,7 @@ from app.proxy.protocol import (
     encode_length_encoded_int,
     encode_packet,
     frame_payload,
+    generate_scramble,
     parse_handshake_response,
     parse_stmt_execute,
     scramble_native_password,
@@ -91,6 +95,7 @@ from app.proxy.session import (
     split_statements,
     sql_literal,
 )
+from app.proxy.tls_stream import TLSStream
 
 if TYPE_CHECKING:
     from app.sql_frontend.engine.port import EngineSession
@@ -149,10 +154,16 @@ class ProxyConnection:
         *,
         connection_id: int,
         read_timeout: float = 300.0,
+        tls: ssl.SSLContext | None = None,
     ) -> None:
-        self._reader = reader
-        self._writer = writer
+        self._socket = (reader, writer)
+        #: The socket's streams, or a ``TLSStream`` over them once upgraded.
+        self._reader: asyncio.StreamReader | TLSStream = reader
+        self._writer: asyncio.StreamWriter | TLSStream = writer
         self._read_timeout = read_timeout
+        #: Set on the gateway engine: the login is then TLS-only
+        #: ``caching_sha2_password`` against the user store.
+        self._tls = tls
         self._ctx = ConnectionContext(
             connection_id=connection_id,
             peer=self._peer_name(writer),
@@ -285,6 +296,8 @@ class ProxyConnection:
         ``EOF``-delimited or ``OK``-delimited — so it is stored on the context
         rather than recomputed at each write site.
         """
+        if self._tls is not None:
+            return await self._handshake_tls(self._tls)
         # StarRocks' own challenge, relayed. The proxy never sees a password:
         # the client derives its response from this scramble, the proxy passes
         # the response back on the same upstream socket, and StarRocks — which
@@ -433,31 +446,142 @@ class ProxyConnection:
             self._ctx.token_binding is not None and self._ctx.token_binding.notebook
         )
 
-        database = connect_database(response.database)
-        self._ctx.user = AuthenticatedUser(
-            username=response.username,
-            database=database,
-        )
-
-        if database:
-            self._ctx.session.set_database(database)
-
-        logger.info(
-            "[%s] user %r connected from %s (database=%s)",
-            self._ctx.connection_id,
-            self._ctx.user.username,
-            self._ctx.peer,
-            self._ctx.session.database or "-",
-        )
         # The handshake used sequence 0 and the client's response used 1, so the
         # login verdict continues at 2. Starting at 1 makes the client see a
         # replayed sequence number and drop the connection before it ever sends
         # a command.
-        await self._write_payloads(
-            [build_ok_packet(0, 0, capabilities=self._ctx.capabilities)],
-            start_sequence=2,
+        await self._accept_login(
+            response.username, response.database, session_id=self._ctx.session_id, sequence=2
         )
         return True
+
+    async def _accept_login(
+        self, username: str, requested_database: str | None, *, session_id: str | None,
+        sequence: int,
+    ) -> None:
+        """Record the signed-in user and answer the login with ``OK``."""
+        database = connect_database(requested_database)
+        self._ctx.user = AuthenticatedUser(username=username, database=database)
+        if database:
+            self._ctx.session.set_database(database)
+        self._ctx.session_id = session_id
+        logger.info(
+            "[%s] user %r connected from %s (database=%s)",
+            self._ctx.connection_id,
+            username,
+            self._ctx.peer,
+            self._ctx.session.database or "-",
+        )
+        await self._write_payloads(
+            [build_ok_packet(0, 0, capabilities=self._ctx.capabilities)],
+            start_sequence=sequence,
+        )
+
+    async def _handshake_tls(self, tls: ssl.SSLContext) -> bool:
+        """Sign in against the user store over TLS (see ``engine_login``).
+
+        Sequence ids run on from the client's packets: handshake 0, SSL request
+        1, handshake response 2, then each exchange one step further.
+        """
+        scramble = generate_scramble()
+        self._ctx.capabilities = engine_login.TLS_CAPABILITIES
+        handshake = build_handshake_packet(
+            self._ctx.connection_id,
+            scramble,
+            capabilities=engine_login.TLS_CAPABILITIES,
+            auth_plugin=engine_login.CACHING_SHA2_PASSWORD,
+        )
+        self._writer.write(encode_packet(handshake, 0))
+        await self._writer.drain()
+        try:
+            first = await self._read_packet()
+        except asyncio.IncompleteReadError:
+            return False
+        if not engine_login.is_ssl_request(first):
+            # Refused before the client sends a credential in clear.
+            logger.info(
+                "[%s] plaintext login refused from %s", self._ctx.connection_id, self._ctx.peer
+            )
+            await self._write_error(
+                engine_login.ER_SECURE_TRANSPORT_REQUIRED,
+                engine_login.TLS_REQUIRED,
+                sequence=self._response_sequence,
+            )
+            return False
+        stream = TLSStream(*self._socket, tls)
+        try:
+            await stream.handshake(min(self._read_timeout, 30.0))
+        except (ssl.SSLError, OSError, TimeoutError):
+            logger.info(
+                "[%s] TLS handshake failed with %s", self._ctx.connection_id, self._ctx.peer
+            )
+            return False
+        self._reader = self._writer = stream
+
+        try:
+            response = parse_handshake_response(await self._read_packet())
+        except ProtocolError as exc:
+            await self._write_error(
+                ER_ACCESS_DENIED_ERROR, f"Access denied: {exc}", sequence=self._response_sequence
+            )
+            return False
+        self._ctx.capabilities = response.capabilities & engine_login.TLS_CAPABILITIES
+
+        try:
+            user = await engine_login.sign_in(response.username, await self._full_password(
+                response.auth_plugin, response.auth_response, scramble
+            ))
+            session_id = str(uuid.uuid4())
+            self._ctx.connection, identity = await engine_login.open_engine_session(
+                self._sessions,
+                user,
+                requested_role=response.connect_attrs.get("nova_role") or None,
+                session_id=session_id,
+            )
+        except engine_login.LoginRefused as refused:
+            logger.info(
+                "[%s] login refused for %r from %s",
+                self._ctx.connection_id,
+                response.username,
+                self._ctx.peer,
+            )
+            await self._write_error(
+                refused.code, refused.message, sequence=self._response_sequence
+            )
+            return False
+
+        roles = tuple(sorted(user.roles))
+        self._ctx.session.establish_security(
+            principal=user.name,
+            assigned_roles=roles,
+            default_role=user.default_role,
+            active_role=identity.active_role,
+        )
+        await self._accept_login(
+            user.name, response.database, session_id=session_id,
+            sequence=self._response_sequence,
+        )
+        return True
+
+    async def _full_password(
+        self, plugin: str | None, auth_response: bytes, scramble: bytes
+    ) -> str:
+        """Ask the client for its password; the fast-auth scramble is ignored.
+
+        A client that started with another plugin is switched to
+        ``caching_sha2_password`` first. An empty answer is an empty password:
+        the client sends nothing more, and the store refuses it.
+        """
+        answer = auth_response
+        if plugin != engine_login.CACHING_SHA2_PASSWORD.decode():
+            await self._write_payloads(
+                [build_auth_switch_request(engine_login.CACHING_SHA2_PASSWORD, scramble)]
+            )
+            answer = await self._read_packet()
+        if not answer or answer == b"\x00":
+            return ""
+        await self._write_payloads([engine_login.PERFORM_FULL_AUTHENTICATION])
+        return engine_login.password_from_full_authentication(await self._read_packet())
 
     async def _match_data_token(
         self, username: str, scramble: bytes, auth_response: bytes
