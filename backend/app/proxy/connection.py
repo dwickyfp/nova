@@ -386,9 +386,11 @@ class ProxyConnection:
             if not await self._open_delegated_session(delegated, sequence=2):
                 return False
         else:
-            session = upstream.client_session(session_id=self._ctx.session_id)
+            # The upstream stays owned by _close() until the session stack holds it.
+            self._ctx.connection = await self._sessions.enter_async_context(
+                upstream.client_session(session_id=self._ctx.session_id)
+            )
             self._ctx.upstream = None
-            self._ctx.connection = await self._sessions.enter_async_context(session)
 
         connection = self._ctx.connection
         if connection is not None and getattr(connection, "is_engine_session", False) is True:

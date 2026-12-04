@@ -176,7 +176,12 @@ class StarRocksLogin:
 
     @contextlib.asynccontextmanager
     async def client_session(self, *, session_id: str) -> AsyncIterator[EngineSession]:
-        """Keep the authenticated engine connection for the lifetime of the MySQL client."""
+        """Keep the authenticated engine connection for the lifetime of the MySQL client.
+
+        ``session_id`` names the client session for engines that sign a per-session
+        identity; the adopted StarRocks socket already carries its own.
+        """
+        del session_id
         try:
             yield await self.open_session()
         finally:
