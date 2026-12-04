@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
-"""Rebrand guard: the old names Nova and Neva may only go down.
+"""Rebrand guard: a name a finished rebrand phase renamed may only go down.
 
-Counts the tracked lines that still say ``nova`` or ``neva`` (any case),
-per top-level area, after removing the paths and tokens in the allowlist.
-The check fails when any area, or the number of tracked paths that carry an
-old name, rises above the committed baseline. The baseline itself may only go
-down: with ``--base`` the committed baseline is also capped by the baseline
-of the base revision, so a pull request cannot raise it.
+The rebrand lands in phases (``.github/rebrand-guard/phases.toml``). Each
+phase lists the old names it renames. Once a phase is marked done, the guard
+counts the tracked lines that still carry one of its names, per top-level
+area, after removing the paths and tokens in the allowlist and the lines
+marked ``rebrand-<phase>: keep``. The check fails when any area, or the number
+of tracked paths that carry such a name, rises above the committed baseline.
+The baseline itself may only go down: with ``--base`` the committed baseline
+is also capped by the baseline of the base revision, so a pull request cannot
+raise it.
+
+Names of phases that are not done yet (everything else that still says
+``nova`` or ``neva``) are allowed, so work in flight keeps using the names
+the code has today; their total is reported for information only.
 
 The spelling ``Lakespace`` (lowercase ``s``) is refused outright; types use
 ``LakeSpace``.
@@ -16,7 +23,8 @@ Usage:
   rebrand_guard.py --update         write the current counts as the baseline
 
 The allowlist (``.github/rebrand-guard/allowlist.toml``) gives a reason and
-the rebrand phase that removes every entry. See the naming rules in AGENTS.md.
+the rebrand phase that removes every entry; an entry whose phase is done is
+refused. See the naming rules in AGENTS.md.
 """
 
 from __future__ import annotations
@@ -34,6 +42,7 @@ from pathlib import Path
 
 CONFIG_DIR = Path(".github/rebrand-guard")
 ALLOWLIST = CONFIG_DIR / "allowlist.toml"
+PHASES = CONFIG_DIR / "phases.toml"
 BASELINE = CONFIG_DIR / "baseline.json"
 
 OLD_NAME = re.compile(r"nova|neva", re.IGNORECASE)
@@ -43,9 +52,22 @@ PATHS_KEY = "paths"
 
 
 @dataclass(frozen=True)
+class Phase:
+    id: str
+    done: bool
+    names: tuple[re.Pattern[str], ...]
+
+    @property
+    def keep_marker(self) -> str:
+        return f"rebrand-{self.id.lower()}: keep"
+
+
+@dataclass(frozen=True)
 class Allowlist:
     paths: tuple[re.Pattern[str], ...]
     tokens: tuple[re.Pattern[str], ...]
+    # Names of finished phases; empty until the first phase is done.
+    enforced: tuple[Phase, ...] = ()
 
 
 def glob_regex(glob: str) -> re.Pattern[str]:
@@ -71,9 +93,35 @@ def glob_regex(glob: str) -> re.Pattern[str]:
     return re.compile("".join(out) + r"\Z")
 
 
-def load_allowlist(text: str) -> Allowlist:
-    """Parses the allowlist; every entry must name a reason and a phase."""
+def load_phases(text: str) -> tuple[Phase, ...]:
+    """Parses the phases; each names its scope and at least one old-name pattern."""
     data = tomllib.loads(text)
+    unknown = set(data) - {"phases"}
+    if unknown:
+        raise ValueError(f"unknown phases sections: {sorted(unknown)}")
+    phases = []
+    seen = set()
+    for entry in data.get("phases", []):
+        pid = str(entry.get("id", "")).strip()
+        if not re.fullmatch(r"R[0-9]+|W[0-9]+", pid) or pid in seen:
+            raise ValueError(f"phase id {pid!r} must be a unique R<n> or W<n>")
+        seen.add(pid)
+        if not isinstance(entry.get("done"), bool):
+            raise ValueError(f"phase {pid} needs done = true or false")
+        if not str(entry.get("scope", "")).strip():
+            raise ValueError(f"phase {pid} lacks scope")
+        names = entry.get("names") or []
+        if not names:
+            raise ValueError(f"phase {pid} lists no names")
+        phases.append(Phase(pid, entry["done"], tuple(re.compile(n) for n in names)))
+    return tuple(phases)
+
+
+def load_allowlist(text: str, phases: tuple[Phase, ...] = ()) -> Allowlist:
+    """Parses the allowlist; every entry must name a reason and a phase, and
+    no entry may outlive the phase that removes it."""
+    data = tomllib.loads(text)
+    done = {p.id for p in phases if p.done}
     unknown = set(data) - {"paths", "tokens"}
     if unknown:
         raise ValueError(f"unknown allowlist sections: {sorted(unknown)}")
@@ -83,9 +131,15 @@ def load_allowlist(text: str) -> Allowlist:
             missing = [k for k in (key, "reason", "removed_in") if not str(entry.get(k, "")).strip()]
             if missing:
                 raise ValueError(f"allowlist {section} entry {entry} lacks {', '.join(missing)}")
+            if entry["removed_in"] in done:
+                raise ValueError(
+                    f"allowlist {section} entry {entry[key]!r} outlived phase"
+                    f" {entry['removed_in']}, which is done: remove it"
+                )
     return Allowlist(
         paths=tuple(glob_regex(e["glob"]) for e in data.get("paths", [])),
         tokens=tuple(re.compile(e["pattern"]) for e in data.get("tokens", [])),
+        enforced=tuple(p for p in phases if p.done),
     )
 
 
@@ -94,25 +148,45 @@ def area_of(path: str) -> str:
     return top if top in AREAS else "other"
 
 
-def counts_line(line: str, allow: Allowlist) -> bool:
-    """True when the line still carries an old name after allowlisted tokens."""
+def strip_tokens(line: str, allow: Allowlist) -> str | None:
+    """The line without allowlisted tokens, or None when no old name is left."""
     if not OLD_NAME.search(line):
-        return False
+        return None
     for token in allow.tokens:
         line = token.sub("", line)
-    return bool(OLD_NAME.search(line))
+    return line if OLD_NAME.search(line) else None
 
 
-def scan_text(path: str, text: str, allow: Allowlist) -> tuple[int, list[str]]:
-    """Counted lines and misspellings of one file."""
+def has_old_name(line: str, allow: Allowlist) -> bool:
+    """True when the line carries any old name after allowlisted tokens."""
+    return strip_tokens(line, allow) is not None
+
+
+def counts_line(line: str, allow: Allowlist) -> bool:
+    """True when the line carries a name of a finished phase that it does not
+    mark as kept for that phase."""
+    rest = strip_tokens(line, allow)
+    if rest is None:
+        return False
+    return any(
+        phase.keep_marker not in line and any(n.search(rest) for n in phase.names)
+        for phase in allow.enforced
+    )
+
+
+def scan_text(path: str, text: str, allow: Allowlist) -> tuple[int, int, list[str]]:
+    """Counted lines, lines with any old name, and misspellings of one file."""
     count = 0
+    total = 0
     misspelled = []
     for number, line in enumerate(text.splitlines(), 1):
-        if counts_line(line, allow):
-            count += 1
+        if has_old_name(line, allow):
+            total += 1
+            if counts_line(line, allow):
+                count += 1
         if MISSPELLED.search(line):
             misspelled.append(f"{path}:{number}: {line.strip()[:160]}")
-    return count, misspelled
+    return count, total, misspelled
 
 
 def tracked_files() -> list[str]:
@@ -135,8 +209,10 @@ def read_text(path: str) -> str | None:
     return raw.decode("utf-8", errors="replace")
 
 
-def scan(files: list[str], allow: Allowlist) -> tuple[Counter[str], list[str]]:
+def scan(files: list[str], allow: Allowlist) -> tuple[Counter[str], int, list[str]]:
+    """Counted lines per area (and paths), all old-name lines, misspellings."""
     counts: Counter[str] = Counter({area: 0 for area in (*AREAS, "other", PATHS_KEY)})
+    total = 0
     misspelled: list[str] = []
     for path in files:
         if any(p.match(path) for p in allow.paths):
@@ -146,10 +222,11 @@ def scan(files: list[str], allow: Allowlist) -> tuple[Counter[str], list[str]]:
         text = read_text(path)
         if text is None:
             continue
-        lines, bad = scan_text(path, text, allow)
+        lines, old, bad = scan_text(path, text, allow)
         counts[area_of(path)] += lines
+        total += old
         misspelled.extend(bad)
-    return counts, misspelled
+    return counts, total, misspelled
 
 
 def baseline_at(rev: str) -> dict[str, int] | None:
@@ -193,8 +270,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--update", action="store_true", help="rewrite the baseline")
     args = parser.parse_args(argv)
 
-    allow = load_allowlist(ALLOWLIST.read_text())
-    current, misspelled = scan(tracked_files(), allow)
+    allow = load_allowlist(ALLOWLIST.read_text(), load_phases(PHASES.read_text()))
+    current, total, misspelled = scan(tracked_files(), allow)
     report = {key: current[key] for key in sorted(current)}
 
     if args.update:
@@ -214,7 +291,9 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             limit = {k: min(v, before.get(k, v)) for k, v in committed.items()}
 
-    print(f"old-name lines outside the allowlist: {report}")
+    done = ", ".join(p.id for p in allow.enforced) or "none"
+    print(f"names of finished phases ({done}) outside the allowlist: {report}")
+    print(f"all old-name lines, for information (later phases are allowed): {total}")
     failures = compare(current, limit)
     for item in misspelled:
         print(f"::error::write LakeSpace or lakespace, not Lakespace: {item}")
@@ -222,12 +301,13 @@ def main(argv: list[str] | None = None) -> int:
         for item in failures:
             print(f"::error::old names went up: {item}")
         if args.base:
-            print("lines this change adds with Nova/Neva names:")
+            print("lines this change adds with names a finished phase renamed:")
             for line in added_lines(args.base, allow):
                 print(f"  {line}")
         print(
-            "Use the new names (AGENTS.md, 'Naming: LakeSpace'). A name that must"
-            " stay goes in .github/rebrand-guard/allowlist.toml with a reason and a phase."
+            "Use the new names (AGENTS.md, 'Naming: LakeSpace'). A name that must stay"
+            " goes in .github/rebrand-guard/allowlist.toml with a reason and a phase, or"
+            " a single line carries the comment 'rebrand-<phase>: keep'."
         )
     if failures or misspelled:
         return 1

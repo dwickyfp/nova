@@ -1,7 +1,8 @@
 # Rebrand guard allowlist (Nova -> LakeSpace, Neva -> Astro).
 #
-# Lines that still say nova/neva outside these entries are counted by
-# .github/scripts/rebrand_guard.py and may only go down. Every entry names why
+# Lines that still carry a name of a finished phase (phases.toml) outside
+# these entries are counted by .github/scripts/rebrand_guard.py and may only
+# go down. Every entry names why
 # the old name stays and the rebrand phase that removes it ("never" for frozen
 # history). Phases: R1..R9 in the rebrand roadmap; W5 is the native-engine
 # cutover window. Keep entries narrow: a broad glob hides new old names.

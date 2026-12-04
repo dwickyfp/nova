@@ -1,0 +1,25 @@
+# Rebrand phases (Nova -> LakeSpace, Neva -> Astro). See AGENTS.md, "Naming: LakeSpace".
+#
+# Each phase lists the old names it renames, as regular expressions matched
+# per line. The pull request that lands a phase sets `done = true` and runs
+# `.github/scripts/rebrand_guard.py --update`; from then on the guard counts
+# those names and the count may only go down. Names of phases that are not
+# done are allowed, so work in flight keeps using the names the code has
+# today. A phase that has landed adds its entry here in the same change.
+# A line that must keep a name of a finished phase (a refusal of the old
+# environment variable, say) carries the comment `rebrand-<phase>: keep`.
+
+[[phases]]
+id = "R1"
+done = false
+scope = "Engine contracts that were not live yet: error codes, Flight metadata, MySQL errno map, gateway and DR metrics, assertion claims and engine environment (K4: no aliases)."
+names = [
+  '\bNOVA_(?:AMBIGUOUS_NAME|CATALOG_CONFLICT|COLUMN_NOT_FOUND|COMMIT_OUTCOME_UNKNOWN|CONSTRAINT_VIOLATION|DDL_IN_TRANSACTION|DEPENDENT_OBJECTS|DIVISION_BY_ZERO|DML_NONDETERMINISTIC|FEATURE_UNSUPPORTED|INTERNAL_ERROR|INVALID_CAST|INVALID_PROPERTY|NUMERIC_OUT_OF_RANGE|OBJECT_EXISTS|OBJECT_NOT_FOUND|PERMISSION_DENIED|PROPERTY_CONFLICT|QUERY_CANCELLED|RESOURCE_EXHAUSTED|SERIALIZATION_CONFLICT|SNAPSHOT_EXPIRED|STORAGE_UNAVAILABLE|STREAM_STALE|SYNONYM_NOT_ALLOWED|SYNTAX_ERROR|TRANSACTION_ABORTED|TYPE_MISMATCH|UNSUPPORTED_ICEBERG_VERSION|VALUE_TOO_LONG)\b',
+  '\bnova-(?:code|sqlstate|line|column|statement-index|query-id|retryable|commit-outcome|feature-id|hint)\b',
+  '\bNOVA_ERRNO\b|\bnova_errors\b',
+  '\bnova_gateway_(?!error\b)[a-z]',
+  '\bnova_dr_[a-z]',
+  '\bnova-assertion\+jwt\b|(?<![-\w])nova-app\b',
+  '\bNOVA_(?:ENGINE_[A-Z]|GATEWAY_[A-Z]|CATALOG_(?:NAME|POLARIS_URI|S3_ENDPOINT)\b|DR_[A-Z]|PROXY_E2E_[A-Z])',
+  '\bNOVA_STREAM_HAS_DATA\b',
+]

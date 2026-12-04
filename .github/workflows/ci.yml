@@ -49,9 +49,10 @@ jobs:
         run: bash .github/scripts/changed-areas.sh
 
   rebrand-guard:
-    # Ratchet for the Nova -> LakeSpace rebrand: lines that still carry the
-    # old names may only go down, per area, against the committed baseline
-    # (which itself may only go down). Naming rules are in AGENTS.md.
+    # Ratchet for the Nova -> LakeSpace rebrand: lines that still carry a name
+    # of a finished phase (.github/rebrand-guard/phases.toml) may only go down,
+    # per area, against the committed baseline (which itself may only go down).
+    # Names of later phases are allowed. Naming rules are in AGENTS.md.
     name: Rebrand guard
     runs-on: ubuntu-24.04
     steps:
