@@ -113,13 +113,17 @@ change their password, before anything is signed.
 - **Role switch** folds the requested role, refuses one the session does not
   hold, and confirms the role on the gateway before the session commits to
   it; the commit advances the security context version.
+- **Role lists** (the role picker's choices and role completions) are the
+  user's stored roles, read as the signed-in user, who may read only their own
+  row. A request without that user bound as its actor is refused, never
+  answered from another identity. StarRocks is not asked.
 - **Password change** and first-login setup call `change_own_password` as
   the signed-in user, which checks the current password and ends a forced
   change in the same transaction. StarRocks is never asked.
 
 `backend/tests/unit/test_nova_sign_in.py` covers each refusal, and
 `backend/tests/integration/test_nova_sign_in_e2e.py` runs sign-in, the forced
-change, a role switch and a governed query against the store on PG17 and the
+change, a role switch, the role list and a governed query against the store on PG17 and the
 `nova-gateway` binary in CI's "Nova gateway end to end" job.
 
 ## Audit

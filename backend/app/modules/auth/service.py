@@ -21,8 +21,13 @@ from app.common.user_flags import (
 )
 from app.core.config import settings
 from app.core.exceptions import StarRocksError
-from app.core.metadata_db import MetadataOutcomeUnknown, MetadataUnavailable
+from app.core.metadata_db import (
+    MetadataOutcomeUnknown,
+    MetadataPermissionDenied,
+    MetadataUnavailable,
+)
 from app.core.metadata_runtime import metadata_db
+from app.core.metadata_scope import acting_actor
 from app.core.redis import session_store
 from app.core.security import create_access_token, decrypt_password, encrypt_password
 from app.modules.access_control.role_activation import (
@@ -90,7 +95,13 @@ class AuthService:
             raise SignInUnavailableError() from None
 
     async def get_user_roles(self, username: str, password: str) -> list[str]:
-        """Fetch all granted/applicable roles for this user."""
+        """Fetch all granted/applicable roles for this user.
+
+        On the gateway engine the user store holds role assignments; it is read
+        as the signed-in user, who may see only their own row.
+        """
+        if _on_nova():
+            return await self._stored_roles(username)
         conn = await asyncmy.connect(
             host=settings.STARROCKS_HOST,
             port=settings.STARROCKS_FE_MYSQL_PORT,
@@ -114,6 +125,20 @@ class AuthService:
                 return sorted(set(self._parse_roles(rows)))
         finally:
             conn.close()
+
+    @staticmethod
+    async def _stored_roles(username: str) -> list[str]:
+        """The user's roles from the user store, read as that user.
+
+        Fails closed without the request's own actor for this user: role lists
+        are never read on another identity's behalf.
+        """
+        actor = acting_actor()
+        if actor is None or actor.principal_type != "USER" or actor.principal != username:
+            raise MetadataPermissionDenied()
+        async with metadata_db().transaction(actor, read_only=True) as connection:
+            row = await NovaUserRepository(connection, actor).user(username)
+        return sorted(row["roles"]) if row else []
 
     async def _resolve_security_state(self, username: str, password: str) -> dict:
         """Resolve and verify the explicit default role on a real user session."""
