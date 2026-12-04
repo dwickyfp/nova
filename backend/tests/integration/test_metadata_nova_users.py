@@ -496,7 +496,7 @@ async def test_the_proxy_login_signs_in_with_the_same_lockout_and_audit(store):
         ("nova_meta_proxy", "nova-sign-in")}
     bookkeeping = await store.inspect(
         "SELECT DISTINCT writer_role FROM nova_meta.audit_log "
-        "WHERE event_type='metadata' AND action='ALTER_USER'")
+        "WHERE event_type='metadata' AND action='SIGN_IN_STATE'")
     assert bookkeeping == [{"writer_role": "nova_meta_proxy"}]
     async with store.transaction(ADMIN) as (users, _):
         state = await users.user("alice")
