@@ -128,3 +128,15 @@ def test_a_bad_nova_configuration_never_falls_back_to_starrocks(monkeypatch) -> 
         with pytest.raises(EngineConfigurationError):
             current_engine()
     assert selection._ENGINE is None
+
+
+def test_an_old_gateway_variable_refuses_to_start(monkeypatch) -> None:
+    """Rebrand R1 renamed NOVA_GATEWAY_* without a fallback, for either engine."""
+    old = "_".join(("NOVA", "GATEWAY", "LOCATION"))  # built, so the rename script leaves it
+    monkeypatch.setenv(old, "grpc+tls://gateway:32010")
+    for settings in (Settings.model_construct(), _nova()):
+        with pytest.raises(EngineConfigurationError, match=f"^{old} renamed") as refused:
+            build_engine(settings)
+        assert "gateway:32010" not in str(refused.value)
+    monkeypatch.delenv(old)
+    assert isinstance(build_engine(_nova()), NovaEngine)
