@@ -167,7 +167,7 @@ product behavior before the W5 cutover.
    expires, subsequent writes on the same MySQL socket fail. The client can
    authenticate again on a new connection.
 5. **Query ID.** Every result carries its query ID: `app_metadata` on the
-   `FlightInfo`, and `nova-query-id` on errors. The proxy writes it to its
+   `FlightInfo`, and `lakespace-query-id` on errors. The proxy writes it to its
    audit and log records.
 
 ### Result streaming
@@ -179,66 +179,70 @@ streams the same way. `GetFlightInfo` plans the statement and returns its
 schema, with the row count unknown (`total_records` = -1). `DoGet` runs the
 query and sends batches as execution produces them. Planning errors fail
 `GetFlightInfo`. An error while the rows run ends the `DoGet` stream with a
-status that carries the same `nova-*` fields, so the proxy sends a MySQL
+status that carries the same `lakespace-*` fields, so the proxy sends a MySQL
 error packet after the rows it has already sent. A query planned and never
 read stays pending until the session closes, which drops it.
 
 ### Error mapping
 
-A Nova error reaches the proxy as a gRPC status. Its message is the Nova
-message, and `nova-code`, `nova-sqlstate`, `nova-line`, `nova-column`,
-`nova-query-id`, `nova-retryable` and `nova-hint` are in the status metadata.
-A value that is not printable ASCII, such as a hint quoting the name `café`,
-is sent as gRPC binary metadata under the same key with `-bin`
-(`nova-hint-bin`), in UTF-8; the code and SQLSTATE are always ASCII. The
+An engine error reaches the proxy as a gRPC status. Its message is the
+engine message, and `lakespace-code`, `lakespace-sqlstate`, `lakespace-line`,
+`lakespace-column`, `lakespace-statement-index`, `lakespace-query-id`,
+`lakespace-retryable`, `lakespace-commit-outcome`, `lakespace-feature-id` and
+`lakespace-hint` are in the status metadata. A value that is not printable
+ASCII, such as a hint quoting the name `café`, is sent as gRPC binary metadata
+under the same key with `-bin` (`lakespace-hint-bin`), in UTF-8; the code and
+SQLSTATE are always ASCII. The codes and keys were renamed from their Nova
+prefixes before the gateway reached the product path, so there are no aliases
+(rebrand R1, 4 December 2026). The
 gateway sends every code in ADR-002 §5 with its own SQLSTATE and retry class
 (`nova-gateway` `status` tests). The proxy builds the MySQL `ERR` packet as
 follows:
 
-- The **SQLSTATE** is the Nova SQLSTATE, unchanged, so clients see the same
+- The **SQLSTATE** is the engine SQLSTATE, unchanged, so clients see the same
   SQLSTATE on every protocol (NSQL-ERR-004).
 - The **errno** comes from the table below: the closest MySQL server error, or
   1105 (`ER_UNKNOWN_ERROR`) where MySQL has none.
-- The **message** is the Nova message, then the hint as `Hint: <hint>` when
+- The **message** is the engine message, then the hint as `Hint: <hint>` when
   there is one (a MySQL `ERR` packet has no hint field), then
-  `[<nova-code>, query <query id>]` last. The hint comes from `nova-hint` or
-  `nova-hint-bin`. Names stay quoted as written, and no data values, secrets
+  `[<code>, query <query id>]` last. The hint comes from `lakespace-hint` or
+  `lakespace-hint-bin`. Names stay quoted as written, and no data values, secrets
   or policy bodies appear (NSQL-ERR-002).
 - A failed sign-in is errno 1045 (`ER_ACCESS_DENIED_ERROR`) with SQLSTATE
   `28000`. It never says whether the user exists.
 
 | Nova code | SQLSTATE | MySQL errno | Retry |
 |---|---|---|---|
-| `NOVA_SYNTAX_ERROR` | `42601` | 1064 (`ER_PARSE_ERROR`) | no |
-| `NOVA_FEATURE_UNSUPPORTED` | `0A000` | 1235 (`ER_NOT_SUPPORTED_YET`) | no |
-| `NOVA_COLUMN_NOT_FOUND` | `42703` | 1054 (`ER_BAD_FIELD_ERROR`) | no |
-| `NOVA_TYPE_MISMATCH` | `42804` | 1210 (`ER_WRONG_ARGUMENTS`) | no |
-| `NOVA_PERMISSION_DENIED` | `42501` | 1142 (`ER_TABLEACCESS_DENIED_ERROR`) | no |
-| `NOVA_RESOURCE_EXHAUSTED` | `53000` | 1041 (`ER_OUT_OF_RESOURCES`) | yes |
-| `NOVA_QUERY_CANCELLED` | `57014` | 1317 (`ER_QUERY_INTERRUPTED`) | no |
-| `NOVA_STORAGE_UNAVAILABLE` | `58030` | 1030 (`ER_GET_ERRNO`) | yes |
-| `NOVA_CATALOG_CONFLICT` | `40001` | 1213 (`ER_LOCK_DEADLOCK`) | yes |
-| `NOVA_COMMIT_OUTCOME_UNKNOWN` | `08007` | 1180 (`ER_ERROR_DURING_COMMIT`) | never automatically |
-| `NOVA_STREAM_STALE` | `55000` | 1105 (`ER_UNKNOWN_ERROR`) | no |
-| `NOVA_SNAPSHOT_EXPIRED` | `22023` | 1105 (`ER_UNKNOWN_ERROR`) | no |
-| `NOVA_UNSUPPORTED_ICEBERG_VERSION` | `0A000` | 1235 (`ER_NOT_SUPPORTED_YET`) | no |
-| `NOVA_OBJECT_NOT_FOUND` | `42P01` | 1146 (`ER_NO_SUCH_TABLE`) | no |
-| `NOVA_OBJECT_EXISTS` | `42P07` | 1050 (`ER_TABLE_EXISTS_ERROR`) | no |
-| `NOVA_AMBIGUOUS_NAME` | `42702` | 1052 (`ER_NON_UNIQ_ERROR`) | no |
-| `NOVA_DEPENDENT_OBJECTS` | `2BP01` | 1105 (`ER_UNKNOWN_ERROR`) | no |
-| `NOVA_SYNONYM_NOT_ALLOWED` | `42601` | 1064 (`ER_PARSE_ERROR`) | no |
-| `NOVA_INVALID_PROPERTY` | `22023` | 1231 (`ER_WRONG_VALUE_FOR_VAR`) | no |
-| `NOVA_PROPERTY_CONFLICT` | `42601` | 1064 (`ER_PARSE_ERROR`) | no |
-| `NOVA_DML_NONDETERMINISTIC` | `21000` | 1105 (`ER_UNKNOWN_ERROR`) | no |
-| `NOVA_DDL_IN_TRANSACTION` | `25001` | 1105 (`ER_UNKNOWN_ERROR`) | no |
-| `NOVA_TRANSACTION_ABORTED` | `25P02` | 1105 (`ER_UNKNOWN_ERROR`) | no |
-| `NOVA_SERIALIZATION_CONFLICT` | `40001` | 1213 (`ER_LOCK_DEADLOCK`) | whole transaction |
-| `NOVA_NUMERIC_OUT_OF_RANGE` | `22003` | 1690 (`ER_DATA_OUT_OF_RANGE`) | no |
-| `NOVA_DIVISION_BY_ZERO` | `22012` | 1365 (`ER_DIVISION_BY_ZERO`) | no |
-| `NOVA_INVALID_CAST` | `22018` | 1292 (`ER_TRUNCATED_WRONG_VALUE`) | no |
-| `NOVA_CONSTRAINT_VIOLATION` | `23502` | 1105 (`ER_UNKNOWN_ERROR`) | no |
-| `NOVA_VALUE_TOO_LONG` | `22001` | 1406 (`ER_DATA_TOO_LONG`) | no |
-| `NOVA_INTERNAL_ERROR` | `XX000` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+| `LAKESPACE_SYNTAX_ERROR` | `42601` | 1064 (`ER_PARSE_ERROR`) | no |
+| `LAKESPACE_FEATURE_UNSUPPORTED` | `0A000` | 1235 (`ER_NOT_SUPPORTED_YET`) | no |
+| `LAKESPACE_COLUMN_NOT_FOUND` | `42703` | 1054 (`ER_BAD_FIELD_ERROR`) | no |
+| `LAKESPACE_TYPE_MISMATCH` | `42804` | 1210 (`ER_WRONG_ARGUMENTS`) | no |
+| `LAKESPACE_PERMISSION_DENIED` | `42501` | 1142 (`ER_TABLEACCESS_DENIED_ERROR`) | no |
+| `LAKESPACE_RESOURCE_EXHAUSTED` | `53000` | 1041 (`ER_OUT_OF_RESOURCES`) | yes |
+| `LAKESPACE_QUERY_CANCELLED` | `57014` | 1317 (`ER_QUERY_INTERRUPTED`) | no |
+| `LAKESPACE_STORAGE_UNAVAILABLE` | `58030` | 1030 (`ER_GET_ERRNO`) | yes |
+| `LAKESPACE_CATALOG_CONFLICT` | `40001` | 1213 (`ER_LOCK_DEADLOCK`) | yes |
+| `LAKESPACE_COMMIT_OUTCOME_UNKNOWN` | `08007` | 1180 (`ER_ERROR_DURING_COMMIT`) | never automatically |
+| `LAKESPACE_STREAM_STALE` | `55000` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+| `LAKESPACE_SNAPSHOT_EXPIRED` | `22023` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+| `LAKESPACE_UNSUPPORTED_ICEBERG_VERSION` | `0A000` | 1235 (`ER_NOT_SUPPORTED_YET`) | no |
+| `LAKESPACE_OBJECT_NOT_FOUND` | `42P01` | 1146 (`ER_NO_SUCH_TABLE`) | no |
+| `LAKESPACE_OBJECT_EXISTS` | `42P07` | 1050 (`ER_TABLE_EXISTS_ERROR`) | no |
+| `LAKESPACE_AMBIGUOUS_NAME` | `42702` | 1052 (`ER_NON_UNIQ_ERROR`) | no |
+| `LAKESPACE_DEPENDENT_OBJECTS` | `2BP01` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+| `LAKESPACE_SYNONYM_NOT_ALLOWED` | `42601` | 1064 (`ER_PARSE_ERROR`) | no |
+| `LAKESPACE_INVALID_PROPERTY` | `22023` | 1231 (`ER_WRONG_VALUE_FOR_VAR`) | no |
+| `LAKESPACE_PROPERTY_CONFLICT` | `42601` | 1064 (`ER_PARSE_ERROR`) | no |
+| `LAKESPACE_DML_NONDETERMINISTIC` | `21000` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+| `LAKESPACE_DDL_IN_TRANSACTION` | `25001` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+| `LAKESPACE_TRANSACTION_ABORTED` | `25P02` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+| `LAKESPACE_SERIALIZATION_CONFLICT` | `40001` | 1213 (`ER_LOCK_DEADLOCK`) | whole transaction |
+| `LAKESPACE_NUMERIC_OUT_OF_RANGE` | `22003` | 1690 (`ER_DATA_OUT_OF_RANGE`) | no |
+| `LAKESPACE_DIVISION_BY_ZERO` | `22012` | 1365 (`ER_DIVISION_BY_ZERO`) | no |
+| `LAKESPACE_INVALID_CAST` | `22018` | 1292 (`ER_TRUNCATED_WRONG_VALUE`) | no |
+| `LAKESPACE_CONSTRAINT_VIOLATION` | `23502` | 1105 (`ER_UNKNOWN_ERROR`) | no |
+| `LAKESPACE_VALUE_TOO_LONG` | `22001` | 1406 (`ER_DATA_TOO_LONG`) | no |
+| `LAKESPACE_INTERNAL_ERROR` | `XX000` | 1105 (`ER_UNKNOWN_ERROR`) | no |
 
 The table is generated from the error catalog (`engine/crates/nova-sql/src/error.rs`).
 A new code needs a row here before the proxy can map it; until then it maps
@@ -269,7 +273,7 @@ to 1105.
   the static ones; no Compose service runs it yet.
 - **Fixed roles**: a gateway session opened for an identity assertion
   ([IDENTITY_ASSERTION.md](IDENTITY_ASSERTION.md)) fixes its role. `USE ROLE`
-  on it is `NOVA_PERMISSION_DENIED`, even for a granted role, because the
+  on it is `LAKESPACE_PERMISSION_DENIED`, even for a granted role, because the
   role is bound to the caller's security context version; the app switches
   roles by opening a new session. Done in the gateway
   (`Sessions::open_fixed_role`).

@@ -8,8 +8,8 @@ src_polaris=$("${compose[@]}" ps -q polaris)
 net=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' "$src_pg")
 image=$(docker inspect -f '{{.Image}}' "$src_pg")
 db_name="nova-dr-pg-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-export NOVA_DR_CHECKPOINT_DIR
-NOVA_DR_CHECKPOINT_DIR=$(mktemp -d "$RUNNER_TEMP/nova-dr-service-loss.XXXXXXXX")
+export LAKESPACE_DR_CHECKPOINT_DIR
+LAKESPACE_DR_CHECKPOINT_DIR=$(mktemp -d "$RUNNER_TEMP/nova-dr-service-loss.XXXXXXXX")
 dst_pg=
 dst_polaris=
 stopped=false
@@ -22,7 +22,7 @@ cleanup() {
         docker start "$src_pg" >/dev/null && ready "$src_pg" &&
             docker start "$src_polaris" >/dev/null && ready "$src_polaris" || status=1
     fi
-    rm -rf -- "$NOVA_DR_CHECKPOINT_DIR"
+    rm -rf -- "$LAKESPACE_DR_CHECKPOINT_DIR"
     exit "$status"
 }
 trap cleanup EXIT
@@ -63,41 +63,41 @@ replacement_id=$(psql_admin "$dst_pg" "$system_id")
 
 # Logical database dumps need their cluster-wide roles. The owner and app
 # names match catalog-stack/bootstrap.sh. No engine migrations run here.
-export NOVA_ENGINE_DB_APP_PASSWORD NOVA_ENGINE_DB_OWNER_PASSWORD
-docker exec -i -e NOVA_ENGINE_DB_OWNER_PASSWORD -e NOVA_ENGINE_DB_APP_PASSWORD "$dst_pg" \
+export LAKESPACE_ENGINE_DB_APP_PASSWORD LAKESPACE_ENGINE_DB_OWNER_PASSWORD
+docker exec -i -e LAKESPACE_ENGINE_DB_OWNER_PASSWORD -e LAKESPACE_ENGINE_DB_APP_PASSWORD "$dst_pg" \
     psql -Xq -v ON_ERROR_STOP=1 -U catalog_admin -d postgres <<'SQL'
-\getenv owner_pw NOVA_ENGINE_DB_OWNER_PASSWORD
-\getenv app_pw NOVA_ENGINE_DB_APP_PASSWORD
+\getenv owner_pw LAKESPACE_ENGINE_DB_OWNER_PASSWORD
+\getenv app_pw LAKESPACE_ENGINE_DB_APP_PASSWORD
 CREATE ROLE nova_engine_owner LOGIN PASSWORD :'owner_pw';
 CREATE ROLE nova_engine_app LOGIN PASSWORD :'app_pw';
 SQL
-export -n NOVA_ENGINE_DB_OWNER_PASSWORD NOVA_ENGINE_DB_APP_PASSWORD
+export -n LAKESPACE_ENGINE_DB_OWNER_PASSWORD LAKESPACE_ENGINE_DB_APP_PASSWORD
 
 # Restore checks the file digests before loading the databases. With the
 # source down, it must hold until a catalog can vend storage credentials.
 tool=target/debug/nova-dr
-report="$NOVA_DR_CHECKPOINT_DIR/offline.json"
+report="$LAKESPACE_DR_CHECKPOINT_DIR/offline.json"
 rc=0
 "$tool" restore --stack-dir "$stack" --container "$dst_pg" \
-    --checkpoint "$NOVA_DR_CHECKPOINT_DIR" --name offline >"$report" || rc=$?
+    --checkpoint "$LAKESPACE_DR_CHECKPOINT_DIR" --name offline >"$report" || rc=$?
 [[ $rc == 2 ]]
-jq -e '.status == "SAFE_HOLD" and .databases.catalog == "nova_dr_offline_polaris"
+jq -e '.status == "SAFE_HOLD" and .databases.catalog == "lakespace_dr_offline_polaris"
     and any(.checks[]; .check == "storage reachability" and .ok == false)
     and all(.checks[]; .ok or .check == "storage reachability" or .check == "catalog reader access")
     and .confirmed_snapshots == {}' "$report" >/dev/null
 
 # Authenticate the engine app against the restored engine DB and find the
 # two committed writes for this fixture. The source port is still offline.
-fixture=$(jq -er '.catalog.tables[0].name' "$NOVA_DR_CHECKPOINT_DIR/manifest.json")
+fixture=$(jq -er '.catalog.tables[0].name' "$LAKESPACE_DR_CHECKPOINT_DIR/manifest.json")
 app_psql=(docker exec -i -e PGPASSWORD "$dst_pg" psql -XwqAt -h 127.0.0.1
-    -U nova_engine_app -d nova_dr_offline_engine -v ON_ERROR_STOP=1)
+    -U nova_engine_app -d lakespace_dr_offline_engine -v ON_ERROR_STOP=1)
 rc=0
 refusal=$(PGPASSWORD=invalid-drill-password "${app_psql[@]}" -c 'SELECT 1' 2>&1) || rc=$?
 if [[ $rc != 2 || $refusal != *'password authentication failed for user "nova_engine_app"'* ]]; then
     echo "Expected PostgreSQL to reject the incorrect engine app password" >&2
     exit 1
 fi
-commits=$(PGPASSWORD="$NOVA_ENGINE_DB_APP_PASSWORD" "${app_psql[@]}" -v fixture="$fixture" <<'SQL'
+commits=$(PGPASSWORD="$LAKESPACE_ENGINE_DB_APP_PASSWORD" "${app_psql[@]}" -v fixture="$fixture" <<'SQL'
 SELECT count(*) FROM nova_engine.write_intents WHERE table_name = :'fixture' AND state = 'DONE';
 SQL
 )
@@ -107,10 +107,10 @@ echo "Independent PG17 cluster restored both dumps. The offline catalog held ver
 # The new server uses the original listener and MinIO endpoint. Its only
 # metadata connection points to the catalog just restored on the new PG.
 dst_polaris=$("${compose[@]}" run --rm -d --no-deps --service-ports \
-    -e "QUARKUS_DATASOURCE_JDBC_URL=jdbc:postgresql://$db_name:5432/nova_dr_offline_polaris?currentSchema=polaris_schema" polaris)
+    -e "QUARKUS_DATASOURCE_JDBC_URL=jdbc:postgresql://$db_name:5432/lakespace_dr_offline_polaris?currentSchema=polaris_schema" polaris)
 ready "$dst_polaris"
 assert_source_down
-export NOVA_DR_RECOVERY_CONTAINER="$dst_pg"
+export LAKESPACE_DR_RECOVERY_CONTAINER="$dst_pg"
 test_phase postgres_service_loss::verifies_backup_and_reads_orders_through_the_restored_catalog
-[[ $(psql_admin "$dst_pg" "SELECT count(*) > 0 FROM pg_stat_activity WHERE datname='nova_dr_offline_polaris' AND usename='polaris_app'") == t ]]
+[[ $(psql_admin "$dst_pg" "SELECT count(*) > 0 FROM pg_stat_activity WHERE datname='lakespace_dr_offline_polaris' AND usename='polaris_app'") == t ]]
 assert_source_down

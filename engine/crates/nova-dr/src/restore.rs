@@ -35,8 +35,8 @@ fn drill_name(name: &str) -> Result<&str> {
 pub fn targets(name: &str) -> Result<(String, String)> {
     let name = drill_name(name)?;
     Ok((
-        format!("nova_dr_{name}_engine"),
-        format!("nova_dr_{name}_polaris"),
+        format!("lakespace_dr_{name}_engine"),
+        format!("lakespace_dr_{name}_polaris"),
     ))
 }
 
@@ -48,7 +48,7 @@ fn safe_target(stack: &Stack, manifest: &Value, target: &str) -> Result<()> {
             live.push(n.to_owned());
         }
     }
-    if !target.starts_with("nova_dr_") || live.iter().any(|l| l == target) {
+    if !target.starts_with("lakespace_dr_") || live.iter().any(|l| l == target) {
         return Err(fail(format!(
             "{target} is a live database name; a restore never targets one"
         )));
@@ -475,7 +475,10 @@ mod tests {
     fn drill_names_make_scratch_database_names() {
         assert_eq!(
             targets("d1").unwrap(),
-            ("nova_dr_d1_engine".into(), "nova_dr_d1_polaris".into())
+            (
+                "lakespace_dr_d1_engine".into(),
+                "lakespace_dr_d1_polaris".into()
+            )
         );
         for bad in ["", "D1", "a-b", "a;b", &"x".repeat(33)] {
             assert!(targets(bad).is_err(), "{bad}");

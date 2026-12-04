@@ -25,7 +25,7 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Nova MySQL proxy listener is down"
+          summary: "LakeSpace MySQL proxy listener is down"
           description: "The API process is running, but the MySQL proxy is not accepting sessions."
 
       - alert: NovaSchedulerNoLeader

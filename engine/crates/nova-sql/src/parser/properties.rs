@@ -1,7 +1,7 @@
 //! `KEY = value` properties (README "Common value forms") and the property
-//! table of each object kind. An unknown key is `NOVA_INVALID_PROPERTY`, a
-//! repeated key `NOVA_PROPERTY_CONFLICT`, and a value of the wrong form
-//! `NOVA_INVALID_PROPERTY` or a syntax error with a hint.
+//! table of each object kind. An unknown key is `LAKESPACE_INVALID_PROPERTY`, a
+//! repeated key `LAKESPACE_PROPERTY_CONFLICT`, and a value of the wrong form
+//! `LAKESPACE_INVALID_PROPERTY` or a syntax error with a hint.
 
 use sqlparser::ast::{Ident, ObjectName, ObjectNamePart};
 use sqlparser::parser::Parser;

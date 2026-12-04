@@ -1145,7 +1145,7 @@ mod ownership {
             task.abort();
             assert_eq!(
                 sink.take(),
-                ["failed NOVA_STORAGE_UNAVAILABLE", "granted a builder"]
+                ["failed LAKESPACE_STORAGE_UNAVAILABLE", "granted a builder"]
             );
         });
     }

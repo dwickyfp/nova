@@ -714,7 +714,7 @@ impl TableProvider for IcebergTable {
 /// still be in it, and an instant picks the last snapshot-log entry at or
 /// before it (strictly before it for `BEFORE`). `BEFORE (SNAPSHOT => n)`
 /// reads `n`'s parent. A point the metadata no longer holds is
-/// `NOVA_SNAPSHOT_EXPIRED`: a newer snapshot is never read instead. Other
+/// `LAKESPACE_SNAPSHOT_EXPIRED`: a newer snapshot is never read instead. Other
 /// tables have no history.
 #[derive(Debug, Default)]
 pub struct IcebergHistory;
@@ -2935,7 +2935,7 @@ fn event_reason(text: &str) -> String {
     "its change history cannot be read".to_owned()
 }
 
-/// A change-reader error as Nova reports it: `NOVA_STREAM_STALE` when the
+/// A change-reader error as Nova reports it: `LAKESPACE_STREAM_STALE` when the
 /// history is gone or cannot be verified, unavailable otherwise.
 fn change_error(stream: &TableReference, e: &iceberg::Error) -> NovaError {
     let text = e.to_string();

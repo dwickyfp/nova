@@ -36,6 +36,32 @@ impl std::fmt::Debug for Stack {
     }
 }
 
+/// Engine settings renamed `NOVA_*` -> `LAKESPACE_*` (rebrand R1).
+const RENAMED_PREFIXES: [&str; 4] = [
+    "NOVA_ENGINE_",    // rebrand-r1: keep
+    "NOVA_GATEWAY_",   // rebrand-r1: keep
+    "NOVA_DR_",        // rebrand-r1: keep
+    "NOVA_PROXY_E2E_", // rebrand-r1: keep
+];
+const RENAMED_NAMES: [&str; 3] = [
+    "NOVA_CATALOG_NAME",        // rebrand-r1: keep
+    "NOVA_CATALOG_POLARIS_URI", // rebrand-r1: keep
+    "NOVA_CATALOG_S3_ENDPOINT", // rebrand-r1: keep
+];
+
+/// The old engine setting names among `keys`, sorted. There is no fallback
+/// to them: a stack or process that still sets one is refused.
+pub(crate) fn renamed_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut old: Vec<String> = keys
+        .into_iter()
+        .filter(|k| RENAMED_PREFIXES.iter().any(|p| k.starts_with(p)) || RENAMED_NAMES.contains(k))
+        .map(str::to_owned)
+        .collect();
+    old.sort();
+    old.dedup();
+    old
+}
+
 /// `KEY=VALUE` lines; anything else is skipped.
 fn parse_env(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
     text.lines()
@@ -56,8 +82,19 @@ impl Stack {
                 .map_err(|_| fail(format!("{file} is missing in {}", dir.display())))?;
             env.extend(parse_env(&text));
         }
-        if let Ok(db) = std::env::var("NOVA_ENGINE_DB_NAME") {
-            env.insert("NOVA_ENGINE_DB_NAME".into(), db);
+        let process: Vec<String> = std::env::vars_os()
+            .filter_map(|(k, _)| k.into_string().ok())
+            .collect();
+        let old = renamed_keys(env.keys().chain(&process).map(String::as_str));
+        if !old.is_empty() {
+            return Err(fail(format!(
+                "{} renamed to LAKESPACE_*: rename them in the environment or run \
+                 scripts/rebrand/r1-engine-contracts.sh --env-file <file> on the stack's env files",
+                old.join(", ")
+            )));
+        }
+        if let Ok(db) = std::env::var("LAKESPACE_ENGINE_DB_NAME") {
+            env.insert("LAKESPACE_ENGINE_DB_NAME".into(), db);
         }
         let container = match container {
             Some(c) => c,
@@ -84,7 +121,7 @@ impl Stack {
     /// The engine database's name.
     pub fn engine_db(&self) -> String {
         self.env
-            .get("NOVA_ENGINE_DB_NAME")
+            .get("LAKESPACE_ENGINE_DB_NAME")
             .cloned()
             .unwrap_or_else(|| "nova_engine".into())
     }
@@ -104,14 +141,14 @@ impl Stack {
 
     /// The catalog's warehouse (catalog) name.
     pub(crate) fn warehouse(&self) -> Result<String> {
-        Ok(self.get("NOVA_CATALOG_NAME")?.to_owned())
+        Ok(self.get("LAKESPACE_CATALOG_NAME")?.to_owned())
     }
 
     fn settings(&self, db: &str, user: &str, password_key: &str) -> Result<String> {
         Ok(format!(
             "host={} port={} dbname={db} user={user} password={}",
-            self.get("NOVA_ENGINE_DB_HOST")?,
-            self.get("NOVA_ENGINE_DB_PORT")?,
+            self.get("LAKESPACE_ENGINE_DB_HOST")?,
+            self.get("LAKESPACE_ENGINE_DB_PORT")?,
             self.get(password_key)?
         ))
     }
@@ -121,7 +158,7 @@ impl Stack {
         connect(&self.settings(
             &self.engine_db(),
             "nova_engine_owner",
-            "NOVA_ENGINE_DB_OWNER_PASSWORD",
+            "LAKESPACE_ENGINE_DB_OWNER_PASSWORD",
         )?)
         .await
     }
@@ -135,7 +172,7 @@ impl Stack {
     /// uses vended S3 credentials and has no KMS key versions to record.
     pub(crate) fn key_inventory(&self) -> serde_json::Value {
         let references = [
-            "NOVA_ENGINE_DB_OWNER_PASSWORD",
+            "LAKESPACE_ENGINE_DB_OWNER_PASSWORD",
             "POLARIS_OWNER_PASSWORD",
             "NOVA_PLANNER_CLIENT_ID",
             "NOVA_PLANNER_CLIENT_SECRET",
@@ -156,7 +193,7 @@ impl Stack {
     pub(crate) fn catalog(&self) -> Result<RestCatalogConfig> {
         let key = READER.to_uppercase();
         Ok(RestCatalogConfig {
-            uri: self.get("NOVA_CATALOG_POLARIS_URI")?.to_owned(),
+            uri: self.get("LAKESPACE_CATALOG_POLARIS_URI")?.to_owned(),
             warehouse: self.warehouse()?,
             credential: format!(
                 "{}:{}",
@@ -351,5 +388,26 @@ mod tests {
     fn env_files_are_key_value_lines() {
         let got: Vec<_> = parse_env("# c\nA=1\n B = x=y \nnoise\n\n").collect();
         assert_eq!(got, [("A".into(), "1".into()), ("B".into(), "x=y".into())]);
+    }
+
+    #[test]
+    fn old_engine_settings_are_named_and_never_used() {
+        assert_eq!(
+            renamed_keys([
+                "NOVA_ENGINE_DB_HOST", // rebrand-r1: keep
+                "LAKESPACE_ENGINE_DB_HOST",
+                "NOVA_CATALOG_NAME",      // rebrand-r1: keep
+                "NOVA_CATALOG_CONFLICT",  // rebrand-r1: keep
+                "NOVA_DR_CHECKPOINT_DIR", // rebrand-r1: keep
+                "NOVA_PLANNER_CLIENT_ID",
+                "NOVA_ENGINE_DB_HOST", // rebrand-r1: keep
+            ]),
+            [
+                "NOVA_CATALOG_NAME",      // rebrand-r1: keep
+                "NOVA_DR_CHECKPOINT_DIR", // rebrand-r1: keep
+                "NOVA_ENGINE_DB_HOST"     // rebrand-r1: keep
+            ]
+        );
+        assert!(renamed_keys(["LAKESPACE_ENGINE_DB_NAME", "POLARIS_TOKEN_KEY"]).is_empty());
     }
 }

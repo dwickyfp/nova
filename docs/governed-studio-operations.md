@@ -317,8 +317,8 @@ export S3_ENDPOINT=http://127.0.0.1:45900
 export SECRET_KEY="$(uv run python -c 'import secrets; print(secrets.token_hex(32))')"
 export FERNET_KEY="$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
 # Docker Desktop on macOS; Linux uses network=host and host=127.0.0.1.
-export NOVA_PROXY_E2E_NETWORK=bridge
-export NOVA_PROXY_E2E_HOST=host.docker.internal
+export LAKESPACE_PROXY_E2E_NETWORK=bridge
+export LAKESPACE_PROXY_E2E_HOST=host.docker.internal
 docker pull mysql:8.0
 docker compose -f docker-compose.test.yml config --quiet
 docker compose -f docker-compose.test.yml up -d --wait

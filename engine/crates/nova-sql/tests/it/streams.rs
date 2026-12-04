@@ -8,7 +8,7 @@
 //! `DESCRIBE STREAM` reach the hook with the right properties and grants,
 //! reading never moves the offset, every event is filtered and masked by the
 //! source's policy, and a stale stream or one whose source was dropped is
-//! `NOVA_STREAM_STALE`. An `INSERT` that reads a stream hands the hook the
+//! `LAKESPACE_STREAM_STALE`. An `INSERT` that reads a stream hands the hook the
 //! range it read (the session half of NSQL-STRM-002); the hook here moves
 //! the offset as the gateway's does, only once the rows are written.
 
@@ -823,7 +823,7 @@ fn a_stream_is_not_read_at_a_point_in_time_or_by_a_view() {
 }
 
 /// NSQL-STRM-006: a stream whose history after the offset expired, or whose
-/// source was dropped, is `NOVA_STREAM_STALE` and is never reset.
+/// source was dropped, is `LAKESPACE_STREAM_STALE` and is never reset.
 #[test]
 fn a_stale_stream_fails_and_is_never_reset() {
     let store = with_stream("");

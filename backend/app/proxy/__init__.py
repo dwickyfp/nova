@@ -7,7 +7,7 @@ Any MySQL client — CLI, JDBC, Python driver, dbt — can connect to Nova on
 * routes every statement through ``QueryService``, so the ``@stage`` → ``FILES()``
   translation, the ACCOUNTADMIN guard, credential injection and the audit write
   all happen exactly as they do over HTTP,
-* hides ``NOVA_SYSTEM`` from ``SHOW DATABASES``, and
+* hides the system database from ``SHOW DATABASES``, and
 * keeps storage credentials off the wire.
 
 Run standalone with ``python -m app.proxy``. The FastAPI lifespan starts the

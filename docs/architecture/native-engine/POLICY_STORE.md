@@ -85,12 +85,12 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   the next statement and a dropped or replaced object's owner never passes
   to the object that now has its name. A database has no owner here. A
   store that cannot be answered fails the statement
-  (`NOVA_STORAGE_UNAVAILABLE`); it never grants. Owners are matched to the
+  (`LAKESPACE_STORAGE_UNAVAILABLE`); it never grants. Owners are matched to the
   active role only: the role hierarchy arrives with the rest of D1.1.
 - The gateway runs the reconciler when `policy_store` is configured
   (engine README), at start and on an interval. Each repair is an
   `ownership_repair` audit record and a
-  `nova_gateway_ownership_repairs_total{action}` count (`granted`,
+  `lakespace_gateway_ownership_repairs_total{action}` count (`granted`,
   `retired`, `failed`).
 - With `policy_store`, `CREATE TABLE`, `CREATE SCHEMA` and the new table of
   `CREATE OR REPLACE TABLE` (a new object) call `grant_on_create` for the

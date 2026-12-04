@@ -1281,11 +1281,11 @@ fn nsql_ddl_013_add_column_default_is_one_constant() {
     for (sql, code) in [
         (
             "alter table t add column m INT DEFAULT 'many'",
-            "NOVA_INVALID_CAST",
+            "LAKESPACE_INVALID_CAST",
         ),
         (
             "alter table t add column m INT NOT NULL DEFAULT 1",
-            "NOVA_FEATURE_UNSUPPORTED",
+            "LAKESPACE_FEATURE_UNSUPPORTED",
         ),
     ] {
         let (out, _, calls) = run("operator", sql);

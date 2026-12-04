@@ -34,7 +34,7 @@ def _key() -> str:
 def _nova(**overrides) -> Settings:
     values = {
         "NOVA_ENGINE": "nova",
-        "NOVA_GATEWAY_LOCATION": "grpc+tls://nova-gateway:32010",
+        "LAKESPACE_GATEWAY_LOCATION": "grpc+tls://nova-gateway:32010",
         "NOVA_ASSERTION_SIGNING_KEY": SecretStr(_key()),
         "NOVA_ASSERTION_KEY_ID": "k1",
     }
@@ -85,8 +85,8 @@ def test_tls_anywhere_and_plaintext_on_loopback_are_accepted(location: str) -> N
 )
 def test_an_unsafe_or_incomplete_gateway_location_is_refused(location: str) -> None:
     with pytest.raises(EngineConfigurationError) as refused:
-        build_engine(_nova(NOVA_GATEWAY_LOCATION=location))
-    assert "NOVA_GATEWAY_LOCATION" in str(refused.value)
+        build_engine(_nova(LAKESPACE_GATEWAY_LOCATION=location))
+    assert "LAKESPACE_GATEWAY_LOCATION" in str(refused.value)
     assert "secret" not in str(refused.value)
 
 
@@ -103,8 +103,8 @@ def test_a_missing_or_invalid_assertion_key_is_refused(key: str | None, kid: str
 
 def test_an_unreadable_ca_file_is_refused(tmp_path) -> None:
     with pytest.raises(EngineConfigurationError) as refused:
-        build_engine(_nova(NOVA_GATEWAY_TLS_ROOT_CERTS=str(tmp_path / "missing.pem")))
-    assert "NOVA_GATEWAY_TLS_ROOT_CERTS" in str(refused.value)
+        build_engine(_nova(LAKESPACE_GATEWAY_TLS_ROOT_CERTS=str(tmp_path / "missing.pem")))
+    assert "LAKESPACE_GATEWAY_TLS_ROOT_CERTS" in str(refused.value)
     assert str(tmp_path) not in str(refused.value)
 
 
@@ -123,7 +123,7 @@ def test_a_bad_nova_configuration_never_falls_back_to_starrocks(monkeypatch) -> 
 
     monkeypatch.setattr(selection, "_ENGINE", None)
     monkeypatch.setattr(settings, "NOVA_ENGINE", "nova")
-    monkeypatch.setattr(settings, "NOVA_GATEWAY_LOCATION", "")
+    monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_LOCATION", "")
     for _ in range(2):  # a failed build is not cached as an engine
         with pytest.raises(EngineConfigurationError):
             current_engine()

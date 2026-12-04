@@ -100,7 +100,7 @@ pub struct Txn {
 }
 
 /// A dispatched write must be reconciled against its original table.
-pub const OUTCOME_UNKNOWN: &str = "NOVA_COMMIT_OUTCOME_UNKNOWN";
+pub const OUTCOME_UNKNOWN: &str = "LAKESPACE_COMMIT_OUTCOME_UNKNOWN";
 
 pub struct Coordinator {
     pub port: Arc<dyn CommitPort>,

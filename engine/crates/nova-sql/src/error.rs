@@ -1,4 +1,4 @@
-//! Nova SQL errors (ADR-002 §5).
+//! Engine SQL errors (ADR-002 §5).
 //!
 //! Every error carries a stable code, its SQLSTATE, a retry class and a
 //! one-sentence message, plus optional position, statement index, query ID,
@@ -57,7 +57,7 @@ impl CommitOutcome {
 
 macro_rules! error_codes {
     ($($variant:ident => $code:literal, $sqlstate:literal, $retry:ident;)+) => {
-        /// A stable Nova error code.
+        /// A stable engine error code.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum ErrorCode {
             $($variant,)+
@@ -67,7 +67,7 @@ macro_rules! error_codes {
             /// Every code, in the order of ADR-002 §5.
             pub const ALL: &'static [ErrorCode] = &[$(ErrorCode::$variant,)+];
 
-            /// The code as clients see it, for example `NOVA_SYNTAX_ERROR`.
+            /// The code as clients see it, for example `LAKESPACE_SYNTAX_ERROR`.
             pub fn as_str(self) -> &'static str {
                 match self {
                     $(ErrorCode::$variant => $code,)+
@@ -100,36 +100,36 @@ macro_rules! error_codes {
 }
 
 error_codes! {
-    SyntaxError => "NOVA_SYNTAX_ERROR", "42601", No;
-    FeatureUnsupported => "NOVA_FEATURE_UNSUPPORTED", "0A000", No;
-    ColumnNotFound => "NOVA_COLUMN_NOT_FOUND", "42703", No;
-    TypeMismatch => "NOVA_TYPE_MISMATCH", "42804", No;
-    PermissionDenied => "NOVA_PERMISSION_DENIED", "42501", No;
-    ResourceExhausted => "NOVA_RESOURCE_EXHAUSTED", "53000", Yes;
-    QueryCancelled => "NOVA_QUERY_CANCELLED", "57014", No;
-    StorageUnavailable => "NOVA_STORAGE_UNAVAILABLE", "58030", Yes;
-    CatalogConflict => "NOVA_CATALOG_CONFLICT", "40001", Yes;
-    CommitOutcomeUnknown => "NOVA_COMMIT_OUTCOME_UNKNOWN", "08007", NeverAutomatically;
-    StreamStale => "NOVA_STREAM_STALE", "55000", No;
-    SnapshotExpired => "NOVA_SNAPSHOT_EXPIRED", "22023", No;
-    UnsupportedIcebergVersion => "NOVA_UNSUPPORTED_ICEBERG_VERSION", "0A000", No;
-    ObjectNotFound => "NOVA_OBJECT_NOT_FOUND", "42P01", No;
-    ObjectExists => "NOVA_OBJECT_EXISTS", "42P07", No;
-    AmbiguousName => "NOVA_AMBIGUOUS_NAME", "42702", No;
-    DependentObjects => "NOVA_DEPENDENT_OBJECTS", "2BP01", No;
-    SynonymNotAllowed => "NOVA_SYNONYM_NOT_ALLOWED", "42601", No;
-    InvalidProperty => "NOVA_INVALID_PROPERTY", "22023", No;
-    PropertyConflict => "NOVA_PROPERTY_CONFLICT", "42601", No;
-    DmlNondeterministic => "NOVA_DML_NONDETERMINISTIC", "21000", No;
-    DdlInTransaction => "NOVA_DDL_IN_TRANSACTION", "25001", No;
-    TransactionAborted => "NOVA_TRANSACTION_ABORTED", "25P02", No;
-    SerializationConflict => "NOVA_SERIALIZATION_CONFLICT", "40001", WholeTransaction;
-    NumericOutOfRange => "NOVA_NUMERIC_OUT_OF_RANGE", "22003", No;
-    DivisionByZero => "NOVA_DIVISION_BY_ZERO", "22012", No;
-    InvalidCast => "NOVA_INVALID_CAST", "22018", No;
-    ConstraintViolation => "NOVA_CONSTRAINT_VIOLATION", "23502", No;
-    ValueTooLong => "NOVA_VALUE_TOO_LONG", "22001", No;
-    Internal => "NOVA_INTERNAL_ERROR", "XX000", No;
+    SyntaxError => "LAKESPACE_SYNTAX_ERROR", "42601", No;
+    FeatureUnsupported => "LAKESPACE_FEATURE_UNSUPPORTED", "0A000", No;
+    ColumnNotFound => "LAKESPACE_COLUMN_NOT_FOUND", "42703", No;
+    TypeMismatch => "LAKESPACE_TYPE_MISMATCH", "42804", No;
+    PermissionDenied => "LAKESPACE_PERMISSION_DENIED", "42501", No;
+    ResourceExhausted => "LAKESPACE_RESOURCE_EXHAUSTED", "53000", Yes;
+    QueryCancelled => "LAKESPACE_QUERY_CANCELLED", "57014", No;
+    StorageUnavailable => "LAKESPACE_STORAGE_UNAVAILABLE", "58030", Yes;
+    CatalogConflict => "LAKESPACE_CATALOG_CONFLICT", "40001", Yes;
+    CommitOutcomeUnknown => "LAKESPACE_COMMIT_OUTCOME_UNKNOWN", "08007", NeverAutomatically;
+    StreamStale => "LAKESPACE_STREAM_STALE", "55000", No;
+    SnapshotExpired => "LAKESPACE_SNAPSHOT_EXPIRED", "22023", No;
+    UnsupportedIcebergVersion => "LAKESPACE_UNSUPPORTED_ICEBERG_VERSION", "0A000", No;
+    ObjectNotFound => "LAKESPACE_OBJECT_NOT_FOUND", "42P01", No;
+    ObjectExists => "LAKESPACE_OBJECT_EXISTS", "42P07", No;
+    AmbiguousName => "LAKESPACE_AMBIGUOUS_NAME", "42702", No;
+    DependentObjects => "LAKESPACE_DEPENDENT_OBJECTS", "2BP01", No;
+    SynonymNotAllowed => "LAKESPACE_SYNONYM_NOT_ALLOWED", "42601", No;
+    InvalidProperty => "LAKESPACE_INVALID_PROPERTY", "22023", No;
+    PropertyConflict => "LAKESPACE_PROPERTY_CONFLICT", "42601", No;
+    DmlNondeterministic => "LAKESPACE_DML_NONDETERMINISTIC", "21000", No;
+    DdlInTransaction => "LAKESPACE_DDL_IN_TRANSACTION", "25001", No;
+    TransactionAborted => "LAKESPACE_TRANSACTION_ABORTED", "25P02", No;
+    SerializationConflict => "LAKESPACE_SERIALIZATION_CONFLICT", "40001", WholeTransaction;
+    NumericOutOfRange => "LAKESPACE_NUMERIC_OUT_OF_RANGE", "22003", No;
+    DivisionByZero => "LAKESPACE_DIVISION_BY_ZERO", "22012", No;
+    InvalidCast => "LAKESPACE_INVALID_CAST", "22018", No;
+    ConstraintViolation => "LAKESPACE_CONSTRAINT_VIOLATION", "23502", No;
+    ValueTooLong => "LAKESPACE_VALUE_TOO_LONG", "22001", No;
+    Internal => "LAKESPACE_INTERNAL_ERROR", "XX000", No;
 }
 
 impl fmt::Display for ErrorCode {
@@ -151,7 +151,7 @@ impl Position {
     }
 }
 
-/// A Nova SQL error with the structured fields of ADR-002 §5.
+/// An engine SQL error with the structured fields of ADR-002 §5.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NovaError {
     pub code: ErrorCode,
@@ -306,7 +306,7 @@ mod tests {
         .with_query_id("01b2c3d4");
         assert_eq!(
             e.to_string(),
-            "NOVA_COLUMN_NOT_FOUND (42703) at line 3, column 8: column amout does not exist in sales.public.orders\n  hint: did you mean amount?\n  query_id: 01b2c3d4"
+            "LAKESPACE_COLUMN_NOT_FOUND (42703) at line 3, column 8: column amout does not exist in sales.public.orders\n  hint: did you mean amount?\n  query_id: 01b2c3d4"
         );
     }
 
@@ -316,7 +316,20 @@ mod tests {
             assert_eq!(ErrorCode::from_name(code.as_str()), Some(*code));
             assert_eq!(code.sqlstate().len(), 5);
         }
-        assert_eq!(ErrorCode::from_name("NOVA_NOPE"), None);
+        assert_eq!(ErrorCode::from_name("LAKESPACE_NOPE"), None);
+    }
+
+    /// Every code carries the `LAKESPACE_` prefix and the old `NOVA_` names
+    /// are gone without an alias (rebrand R1: the codes were not live yet).
+    #[test]
+    fn codes_use_the_lakespace_prefix_only() {
+        for code in ErrorCode::ALL {
+            let name = code.as_str();
+            assert!(name.starts_with("LAKESPACE_"), "{name}");
+            let old = format!("NOVA_{}", &name["LAKESPACE_".len()..]);
+            assert_eq!(ErrorCode::from_name(&old), None, "{old}");
+        }
+        assert_eq!(ErrorCode::ALL.len(), 30);
     }
 
     #[test]

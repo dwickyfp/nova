@@ -99,7 +99,7 @@ async def test_create_fails_closed_without_capture_and_audits_the_statement(
 
 
 @pytest.mark.parametrize("proxy", [False, True])
-@pytest.mark.parametrize("function", ["SYSTEM$STREAM_HAS_DATA", "NOVA_STREAM_HAS_DATA"])
+@pytest.mark.parametrize("function", ["SYSTEM$STREAM_HAS_DATA"])
 async def test_has_data_reaches_the_engine_as_a_literal(monkeypatch, streams, proxy, function):
     from app.modules.query.repository import QueryResult
 

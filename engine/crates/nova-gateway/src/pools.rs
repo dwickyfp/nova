@@ -4,18 +4,18 @@
 //! - **Admission.** A pool runs at most `max_concurrent` statements. A
 //!   statement beyond that waits in a queue of at most `queue_len`, for at
 //!   most `queue_timeout_ms`; a full queue or a wait that runs out is
-//!   refused with `NOVA_RESOURCE_EXHAUSTED`, which a client may retry. A
+//!   refused with `LAKESPACE_RESOURCE_EXHAUSTED`, which a client may retry. A
 //!   statement holds its place from planning until its rows are read to the
 //!   end, the client stops reading or the session drops them.
 //! - **Memory and spill.** Each pool has one DataFusion runtime: a fair
 //!   spilling memory pool of `memory_bytes` shared by its statements, and
 //!   spill files capped at `spill_bytes` in total. A statement that needs
-//!   more fails with `NOVA_RESOURCE_EXHAUSTED`; it never takes the process
+//!   more fails with `LAKESPACE_RESOURCE_EXHAUSTED`; it never takes the process
 //!   down. A sort keeps back part of the memory to merge what it spilled
 //!   ([`Pool::sort_spill_reservation`]); DataFusion's final merge of sorted
 //!   partitions does not spill, so a pool needs headroom for it.
 //! - **Time.** With `statement_timeout_ms`, a statement still planning or
-//!   producing rows at that point is stopped with `NOVA_QUERY_CANCELLED`.
+//!   producing rows at that point is stopped with `LAKESPACE_QUERY_CANCELLED`.
 //!
 //! A user's pool is the one configured for the user, else `default`.
 //! Without configured pools, every user is in a built-in `default` pool.
@@ -421,8 +421,8 @@ impl Pools {
     pub fn render(&self, out: &mut String) {
         use std::fmt::Write;
         let metric = |out: &mut String, name: &str, kind: &str, help: &str| {
-            let _ = writeln!(out, "# HELP nova_gateway_pool_{name} {help}");
-            let _ = writeln!(out, "# TYPE nova_gateway_pool_{name} {kind}");
+            let _ = writeln!(out, "# HELP lakespace_gateway_pool_{name} {help}");
+            let _ = writeln!(out, "# TYPE lakespace_gateway_pool_{name} {kind}");
         };
         metric(
             out,
@@ -433,7 +433,7 @@ impl Pools {
         for (name, p) in &self.pools {
             let _ = writeln!(
                 out,
-                "nova_gateway_pool_running{{pool=\"{name}\"}} {}",
+                "lakespace_gateway_pool_running{{pool=\"{name}\"}} {}",
                 p.running.load(Ordering::SeqCst)
             );
         }
@@ -446,7 +446,7 @@ impl Pools {
         for (name, p) in &self.pools {
             let _ = writeln!(
                 out,
-                "nova_gateway_pool_queued{{pool=\"{name}\"}} {}",
+                "lakespace_gateway_pool_queued{{pool=\"{name}\"}} {}",
                 p.waiting.load(Ordering::SeqCst)
             );
         }
@@ -463,7 +463,7 @@ impl Pools {
             ] {
                 let _ = writeln!(
                     out,
-                    "nova_gateway_pool_rejected_total{{pool=\"{name}\",reason=\"{reason}\"}} {}",
+                    "lakespace_gateway_pool_rejected_total{{pool=\"{name}\",reason=\"{reason}\"}} {}",
                     n.load(Ordering::Relaxed)
                 );
             }
@@ -477,7 +477,7 @@ impl Pools {
         for (name, p) in &self.pools {
             let _ = writeln!(
                 out,
-                "nova_gateway_pool_timeouts_total{{pool=\"{name}\"}} {}",
+                "lakespace_gateway_pool_timeouts_total{{pool=\"{name}\"}} {}",
                 p.timeouts.load(Ordering::Relaxed)
             );
         }
@@ -490,7 +490,7 @@ impl Pools {
         for (name, p) in &self.pools {
             let _ = writeln!(
                 out,
-                "nova_gateway_pool_memory_bytes{{pool=\"{name}\"}} {}",
+                "lakespace_gateway_pool_memory_bytes{{pool=\"{name}\"}} {}",
                 p.runtime.memory_pool.reserved()
             );
         }
@@ -503,7 +503,7 @@ impl Pools {
         for (name, p) in &self.pools {
             let _ = writeln!(
                 out,
-                "nova_gateway_pool_spill_bytes{{pool=\"{name}\"}} {}",
+                "lakespace_gateway_pool_spill_bytes{{pool=\"{name}\"}} {}",
                 p.runtime.disk_manager.used_disk_space()
             );
         }
@@ -586,7 +586,7 @@ mod tests {
     }
 
     /// Held rows keep the place until they end; past the deadline they
-    /// stop with `NOVA_QUERY_CANCELLED` and free it.
+    /// stop with `LAKESPACE_QUERY_CANCELLED` and free it.
     #[tokio::test]
     async fn held_rows_free_the_place_at_the_end_or_the_deadline() {
         let p = pool(1, 0, 0);
@@ -637,7 +637,7 @@ mod tests {
         .unwrap()
     }
 
-    /// Cancelled rows end with `NOVA_QUERY_CANCELLED` at the next read, once,
+    /// Cancelled rows end with `LAKESPACE_QUERY_CANCELLED` at the next read, once,
     /// free the place and report the reason; rows read to the end or ending
     /// in an error say so; rows dropped unread report why.
     #[tokio::test]
@@ -780,15 +780,15 @@ mod tests {
         let mut out = String::new();
         pools.render(&mut out);
         for line in [
-            "# TYPE nova_gateway_pool_running gauge",
-            "nova_gateway_pool_running{pool=\"etl\"} 1",
-            "nova_gateway_pool_running{pool=\"default\"} 0",
-            "nova_gateway_pool_queued{pool=\"etl\"} 0",
-            "nova_gateway_pool_rejected_total{pool=\"etl\",reason=\"queue_full\"} 1",
-            "nova_gateway_pool_rejected_total{pool=\"etl\",reason=\"queue_timeout\"} 0",
-            "nova_gateway_pool_timeouts_total{pool=\"default\"} 0",
-            "nova_gateway_pool_memory_bytes{pool=\"etl\"} 0",
-            "nova_gateway_pool_spill_bytes{pool=\"etl\"} 0",
+            "# TYPE lakespace_gateway_pool_running gauge",
+            "lakespace_gateway_pool_running{pool=\"etl\"} 1",
+            "lakespace_gateway_pool_running{pool=\"default\"} 0",
+            "lakespace_gateway_pool_queued{pool=\"etl\"} 0",
+            "lakespace_gateway_pool_rejected_total{pool=\"etl\",reason=\"queue_full\"} 1",
+            "lakespace_gateway_pool_rejected_total{pool=\"etl\",reason=\"queue_timeout\"} 0",
+            "lakespace_gateway_pool_timeouts_total{pool=\"default\"} 0",
+            "lakespace_gateway_pool_memory_bytes{pool=\"etl\"} 0",
+            "lakespace_gateway_pool_spill_bytes{pool=\"etl\"} 0",
         ] {
             assert!(out.lines().any(|l| l == line), "{line}\n{out}");
         }

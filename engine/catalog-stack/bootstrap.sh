@@ -16,8 +16,8 @@ SELECT 'CREATE ROLE nova_engine_owner LOGIN'
   WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nova_engine_owner') \gexec
 SELECT 'CREATE ROLE nova_engine_app LOGIN'
   WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nova_engine_app') \gexec
-ALTER ROLE nova_engine_owner PASSWORD '$NOVA_ENGINE_DB_OWNER_PASSWORD';
-ALTER ROLE nova_engine_app PASSWORD '$NOVA_ENGINE_DB_APP_PASSWORD';
+ALTER ROLE nova_engine_owner PASSWORD '$LAKESPACE_ENGINE_DB_OWNER_PASSWORD';
+ALTER ROLE nova_engine_app PASSWORD '$LAKESPACE_ENGINE_DB_APP_PASSWORD';
 SELECT 'CREATE DATABASE nova_engine OWNER nova_engine_owner'
   WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'nova_engine') \gexec
 REVOKE ALL ON DATABASE nova_engine FROM PUBLIC;
@@ -52,8 +52,8 @@ echo "nova_engine: $applied migration(s) applied"
 exec python3 -I - <<'PY'
 import json, os, time, urllib.error, urllib.parse, urllib.request
 
-api = os.environ["NOVA_CATALOG_POLARIS_URI"].removesuffix("/api/catalog")
-cat = os.environ["NOVA_CATALOG_NAME"]
+api = os.environ["LAKESPACE_CATALOG_POLARIS_URI"].removesuffix("/api/catalog")
+cat = os.environ["LAKESPACE_CATALOG_NAME"]
 bucket = os.environ["LAKE_BUCKET"]
 warehouse = f"s3://{bucket}/warehouse"
 
@@ -102,7 +102,7 @@ if status == 404:
             "storageType": "S3",
             "allowedLocations": [warehouse],
             # What engines use; Polaris itself reaches MinIO on the network.
-            "endpoint": os.environ["NOVA_CATALOG_S3_ENDPOINT"],
+            "endpoint": os.environ["LAKESPACE_CATALOG_S3_ENDPOINT"],
             "endpointInternal": "http://minio:9000",
             "stsEndpoint": "http://minio:9000",
             "stsUnavailable": False,

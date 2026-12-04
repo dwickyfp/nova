@@ -55,6 +55,11 @@ reason = "Rollbacks of applied PostgreSQL migrations."
 removed_in = "never"
 
 [[paths]]
+glob = "engine/crates/*/migrations/*.sql"
+reason = "Applied engine migrations are history; the W5 stack is bootstrapped with new names."
+removed_in = "never"
+
+[[paths]]
 glob = "backend/migrations/*.sql"
 reason = "Applied StarRocks migrations; StarRocks retires in W5."
 removed_in = "never"

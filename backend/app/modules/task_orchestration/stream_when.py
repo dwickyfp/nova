@@ -21,8 +21,8 @@ from typing import Any
 
 from app.modules.streams.namespace import StreamName
 
-#: Function spellings, Snowflake's first.
-FUNCTIONS = frozenset({"SYSTEM$STREAM_HAS_DATA", "NOVA_STREAM_HAS_DATA"})
+#: The stream function, in Snowflake's spelling.
+FUNCTIONS = frozenset({"SYSTEM$STREAM_HAS_DATA"})
 _WRAPPERS = frozenset({
     "ExpressionDefaultContext",
     "BooleanExpressionDefaultContext",

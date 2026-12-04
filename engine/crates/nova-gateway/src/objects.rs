@@ -11,7 +11,7 @@
 //! `0014_object_clock.sql`), so a reader that sees a new
 //! [`change_counter`](ObjectCatalog::change_counter) also sees the change. A lost race, a stale
 //! revision or a serialization failure that persists after a few retries is
-//! `NOVA_CATALOG_CONFLICT` (retryable): nothing is overwritten. A database
+//! `LAKESPACE_CATALOG_CONFLICT` (retryable): nothing is overwritten. A database
 //! error is never quoted, since it may name the server or its login.
 
 use std::time::{Duration, SystemTime};
@@ -730,8 +730,8 @@ impl ObjectCatalog {
     }
 
     /// Records a new object. A live object of the same name, or a table
-    /// already recorded under another name, is `NOVA_OBJECT_EXISTS`; a view
-    /// source that is not live is `NOVA_OBJECT_NOT_FOUND`.
+    /// already recorded under another name, is `LAKESPACE_OBJECT_EXISTS`; a view
+    /// source that is not live is `LAKESPACE_OBJECT_NOT_FOUND`.
     pub async fn create(&self, new: &NewObject) -> Result<Object> {
         let names = (self.objects(), self.dependencies(), self.streams());
         let schema = self.schema.clone();
@@ -746,7 +746,7 @@ impl ObjectCatalog {
 
     /// Drops the live stream `id` at `revision` and records `new` (a
     /// stream of the same name) in one transaction: `CREATE OR REPLACE
-    /// STREAM`. A stale revision is `NOVA_CATALOG_CONFLICT`.
+    /// STREAM`. A stale revision is `LAKESPACE_CATALOG_CONFLICT`.
     pub async fn replace_stream(&self, id: &str, revision: i64, new: &NewObject) -> Result<Object> {
         let names = (self.objects(), self.dependencies(), self.streams());
         let schema = self.schema.clone();
@@ -838,7 +838,7 @@ impl ObjectCatalog {
     }
 
     /// Moves the offset of the live stream `id` from `revision` to
-    /// `offset`. A stale revision is `NOVA_CATALOG_CONFLICT`: the offset
+    /// `offset`. A stale revision is `LAKESPACE_CATALOG_CONFLICT`: the offset
     /// another statement set is never overwritten.
     pub async fn advance_stream(
         &self,
@@ -889,7 +889,7 @@ impl ObjectCatalog {
 
     /// Claims one batch per claim for a consuming statement, all or none,
     /// locking the streams in ID order. A stream whose revision moved since
-    /// it was read is `NOVA_CATALOG_CONFLICT`; a stream another statement's
+    /// it was read is `LAKESPACE_CATALOG_CONFLICT`; a stream another statement's
     /// batch holds is [`Claimed::Held`] with that batch.
     pub async fn claim_batches(
         &self,
@@ -1026,7 +1026,7 @@ impl ObjectCatalog {
     /// nothing: each stream's offset moves to its batch's end (and its
     /// revision on) and the batch is DONE, in one transaction. A batch that
     /// is already DONE is left as it is; an ABORTED one is
-    /// `NOVA_INTERNAL_ERROR`, since its write was taken not to have
+    /// `LAKESPACE_INTERNAL_ERROR`, since its write was taken not to have
     /// committed.
     pub async fn complete_batches(&self, batch_ids: &[String]) -> Result<()> {
         let (streams, batches) = (self.streams(), self.batches());
@@ -1202,7 +1202,7 @@ impl ObjectCatalog {
     /// (same name), in one transaction: the old table is marked dropped with
     /// its last metadata file `metadata_location` (restorable with UNDROP),
     /// and `new` is recorded with an object ID of its own. A live view that
-    /// reads the old table is `NOVA_DEPENDENT_OBJECTS`. Returns the dropped
+    /// reads the old table is `LAKESPACE_DEPENDENT_OBJECTS`. Returns the dropped
     /// old record and the new one.
     pub async fn replace_table(
         &self,
@@ -1309,8 +1309,8 @@ impl ObjectCatalog {
     /// view `id` at `revision`, in one transaction: the view keeps its
     /// object ID, so its grants, owner and the views that read it stay
     /// bound. The invalid mark is cleared. A source that is not live is
-    /// `NOVA_OBJECT_NOT_FOUND`; a source that is the view or reads it,
-    /// directly or not, is `NOVA_DEPENDENT_OBJECTS` (a view cannot read
+    /// `LAKESPACE_OBJECT_NOT_FOUND`; a source that is the view or reads it,
+    /// directly or not, is `LAKESPACE_DEPENDENT_OBJECTS` (a view cannot read
     /// itself).
     pub async fn replace_view(
         &self,
@@ -1414,7 +1414,7 @@ impl ObjectCatalog {
 
     /// Drops the live object `id` at `revision`, keeping its row for
     /// UNDROP; `metadata_location` is a table's current metadata file.
-    /// While live views read it, RESTRICT is `NOVA_DEPENDENT_OBJECTS`
+    /// While live views read it, RESTRICT is `LAKESPACE_DEPENDENT_OBJECTS`
     /// naming them and CASCADE drops them too, transitively, in the same
     /// transaction. Returns every object dropped, `id` first.
     pub async fn drop_object(
@@ -1509,10 +1509,10 @@ impl ObjectCatalog {
     /// Drops the live tables and views of schema `schema` of `database` and
     /// the schema's record `schema_id` (at `revision`), when Nova made it,
     /// in one transaction. While the schema holds a table or view that is
-    /// `NOVA_DEPENDENT_OBJECTS`, unless `cascade`, which also drops the
+    /// `LAKESPACE_DEPENDENT_OBJECTS`, unless `cascade`, which also drops the
     /// views elsewhere that read them. `locations` gives each live table's
     /// last metadata file by object ID; a live table missing from it is
-    /// `NOVA_CATALOG_CONFLICT` (it was made meanwhile). Returns what was
+    /// `LAKESPACE_CATALOG_CONFLICT` (it was made meanwhile). Returns what was
     /// dropped.
     pub async fn drop_schema(
         &self,
@@ -1618,7 +1618,7 @@ impl ObjectCatalog {
     }
 
     /// Restores the dropped object `id` at `revision`, under `rename` when
-    /// given. A live object holding the name is `NOVA_OBJECT_EXISTS`.
+    /// given. A live object holding the name is `LAKESPACE_OBJECT_EXISTS`.
     /// Whether the object is still within its retention is the caller's
     /// decision.
     pub async fn undrop(&self, id: &str, revision: i64, rename: Option<&str>) -> Result<Object> {

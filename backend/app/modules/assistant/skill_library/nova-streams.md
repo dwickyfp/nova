@@ -90,7 +90,7 @@ DROP STREAM IF EXISTS analytics.orders_stream;
   where it was, so retrying reads the same changes. One consuming statement
   reads one Stream. `UPDATE`, `DELETE`, `MERGE`, `INSERT OVERWRITE` and
   `CREATE TABLE … AS` cannot read a Stream.
-- `SYSTEM$STREAM_HAS_DATA` (or `NOVA_STREAM_HAS_DATA`) can be TRUE for changes
+- `SYSTEM$STREAM_HAS_DATA` can be TRUE for changes
   that cancel out. On a blocked Stream it returns an error, never FALSE.
 - Give each independent consumer its own Stream. When two consumers race on one
   Stream, one is refused and can retry.

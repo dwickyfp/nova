@@ -131,7 +131,7 @@ pub trait TableWrite: Debug + Send + Sync {
 
     /// Applies a bound `UPDATE` or `DELETE` to the version it was bound
     /// against, in one commit, and returns how many rows it changed. A table
-    /// that changed since is `NOVA_SERIALIZATION_CONFLICT`.
+    /// that changed since is `LAKESPACE_SERIALIZATION_CONFLICT`.
     async fn change_rows(
         &self,
         _table: &TableReference,
@@ -141,7 +141,7 @@ pub trait TableWrite: Debug + Send + Sync {
     }
 
     /// The columns of `table`, or `None` when there is no table of that
-    /// name. A view or stream of the name is `NOVA_FEATURE_UNSUPPORTED`.
+    /// name. A view or stream of the name is `LAKESPACE_FEATURE_UNSUPPORTED`.
     async fn insert_target(&self, table: &TableReference) -> Result<Option<Vec<InsertColumn>>>;
 
     /// Adds `rows` to `table` (replaces its rows with `overwrite`) in one

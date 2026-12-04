@@ -9,7 +9,7 @@ rules apply; this guide adds the engine contracts.
   [ADR-002](../docs/architecture/native-engine/ADR-002-nova-sql-dialect.md)
   first.
 - `nova-sql` implements ADR-002 only. No StarRocks dialect compatibility, no
-  synonyms (`NOVA_SYNONYM_NOT_ALLOWED` with a hint), lowercase folding, and an
+  synonyms (`LAKESPACE_SYNONYM_NOT_ALLOWED` with a hint), lowercase folding, and an
   unsupported clause is an error before planning, never ignored.
 - No fork of `sqlparser`, DataFusion, Ballista or iceberg-rust. Versions are
   pinned exactly in `Cargo.toml`; an upgrade is its own pull request and

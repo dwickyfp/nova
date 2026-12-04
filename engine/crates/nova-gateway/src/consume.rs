@@ -8,7 +8,7 @@
 //!    the offset it read through the snapshot it read up to, at the stream
 //!    revision it read. One claimed batch per stream at a time, so two
 //!    statements never consume the same range; a stream consumed since it
-//!    was read is `NOVA_CATALOG_CONFLICT`.
+//!    was read is `LAKESPACE_CATALOG_CONFLICT`.
 //! 2. **Record.** The sink transaction's ID is recorded on the batches
 //!    before its commit, and the sink snapshot's summary carries the batch
 //!    IDs under [`MARKER`].
@@ -17,7 +17,7 @@
 //!    query that returns no rows completes its batches without a commit. A
 //!    write that never committed releases them (ABORTED). An unknown
 //!    outcome leaves them claimed and fails the statement with
-//!    `NOVA_COMMIT_OUTCOME_UNKNOWN`.
+//!    `LAKESPACE_COMMIT_OUTCOME_UNKNOWN`.
 //! 4. **Resolve.** A batch left claimed (a crash, an unknown outcome, a
 //!    lost metadata write) holds its stream until the next statement that
 //!    claims the stream resolves it ([`resolve`]) from its sink
@@ -26,7 +26,7 @@
 //!    outcome that stays unknown keeps the stream held. Nothing is written
 //!    again and no range is skipped. A batch whose statement may still be
 //!    running (its lease has not run out and its transaction is still open
-//!    or unrecorded) is left alone: `NOVA_CATALOG_CONFLICT`.
+//!    or unrecorded) is left alone: `LAKESPACE_CATALOG_CONFLICT`.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -97,8 +97,8 @@ pub async fn claim(
 }
 
 /// Resolves a batch another statement left claimed, with every batch of
-/// its sink transaction. `NOVA_CATALOG_CONFLICT` while its statement may
-/// still be running; `NOVA_COMMIT_OUTCOME_UNKNOWN` while its write's
+/// its sink transaction. `LAKESPACE_CATALOG_CONFLICT` while its statement may
+/// still be running; `LAKESPACE_COMMIT_OUTCOME_UNKNOWN` while its write's
 /// outcome cannot be established.
 pub async fn resolve(
     objects: &ObjectCatalog,

@@ -213,7 +213,7 @@ fn nsql_tt_002_at_timestamp_resolves_the_instant() {
     );
 }
 
-/// NSQL-TT-003: a wall-clock `TIMESTAMP` point is `NOVA_TYPE_MISMATCH`
+/// NSQL-TT-003: a wall-clock `TIMESTAMP` point is `LAKESPACE_TYPE_MISMATCH`
 /// with a hint.
 #[test]
 fn nsql_tt_003_wall_clock_point_is_a_type_mismatch() {
@@ -278,7 +278,7 @@ fn query_id_reads_the_recorded_snapshot_or_its_parent() {
     assert!(rows("analyst", &format!("select x from t at {point}")).is_empty());
 }
 
-/// NSQL-TT-005: a point outside retention is `NOVA_SNAPSHOT_EXPIRED`; no
+/// NSQL-TT-005: a point outside retention is `LAKESPACE_SNAPSHOT_EXPIRED`; no
 /// newer snapshot is substituted.
 #[test]
 fn nsql_tt_005_expired_points_fail() {

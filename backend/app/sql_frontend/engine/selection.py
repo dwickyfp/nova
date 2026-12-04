@@ -45,20 +45,20 @@ def _loopback(host: str) -> bool:
 def gateway_location(location: str) -> str:
     """``location`` checked: ``grpc+tls`` anywhere, plain ``grpc`` on loopback only."""
     if not location:
-        raise EngineConfigurationError("NOVA_GATEWAY_LOCATION is required for the Nova engine")
+        raise EngineConfigurationError("LAKESPACE_GATEWAY_LOCATION is required for the Nova engine")
     try:
         parts = urlsplit(location)
         host, port = parts.hostname or "", parts.port
     except ValueError:
-        raise EngineConfigurationError("NOVA_GATEWAY_LOCATION is not a valid address") from None
+        raise EngineConfigurationError("LAKESPACE_GATEWAY_LOCATION is not a valid address") from None
     if not host or port is None or parts.path not in ("", "/") or parts.query or parts.username:
         raise EngineConfigurationError(
-            "NOVA_GATEWAY_LOCATION must be grpc+tls://host:port"
+            "LAKESPACE_GATEWAY_LOCATION must be grpc+tls://host:port"
         )
     if parts.scheme == "grpc+tls" or (parts.scheme == "grpc" and _loopback(host)):
         return location
     raise EngineConfigurationError(
-        "NOVA_GATEWAY_LOCATION must use grpc+tls:// unless the gateway is on loopback"
+        "LAKESPACE_GATEWAY_LOCATION must use grpc+tls:// unless the gateway is on loopback"
     )
 
 
@@ -68,7 +68,7 @@ def _tls_root_certs(path: str) -> bytes | None:
     try:
         return Path(path).read_bytes()
     except OSError:
-        raise EngineConfigurationError("NOVA_GATEWAY_TLS_ROOT_CERTS cannot be read") from None
+        raise EngineConfigurationError("LAKESPACE_GATEWAY_TLS_ROOT_CERTS cannot be read") from None
 
 
 def build_engine(settings: Settings) -> Engine:
@@ -81,15 +81,15 @@ def build_engine(settings: Settings) -> Engine:
     from app.sql_frontend.engine.gateway import GatewayClient
     from app.sql_frontend.engine.nova import NovaEngine
 
-    location = gateway_location(settings.NOVA_GATEWAY_LOCATION)
+    location = gateway_location(settings.LAKESPACE_GATEWAY_LOCATION)
     # Raises MissingSecretError, naming the setting, for a missing or bad key.
     key = load_assertion_key(
         settings.NOVA_ASSERTION_SIGNING_KEY.get_secret_value(), settings.NOVA_ASSERTION_KEY_ID
     )
     client = GatewayClient(
         location,
-        tls_root_certs=_tls_root_certs(settings.NOVA_GATEWAY_TLS_ROOT_CERTS),
-        timeout_seconds=settings.NOVA_GATEWAY_TIMEOUT_SECONDS,
+        tls_root_certs=_tls_root_certs(settings.LAKESPACE_GATEWAY_TLS_ROOT_CERTS),
+        timeout_seconds=settings.LAKESPACE_GATEWAY_TIMEOUT_SECONDS,
     )
     return NovaEngine(client, key, system=StarRocksEngine())
 

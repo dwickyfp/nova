@@ -225,7 +225,6 @@ FROM orders_changes;
 
 ```text
 SYSTEM$STREAM_HAS_DATA('stream')
-NOVA_STREAM_HAS_DATA('stream')
 ```
 
 True when the stream has changes waiting. Use it in `SELECT` or in a task's

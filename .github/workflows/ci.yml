@@ -479,7 +479,7 @@ jobs:
       - name: Inspect governed Iceberg tables through the Dataviz HTTP endpoint
         working-directory: backend
         env:
-          NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
           NOVA_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
         run: uv run --locked pytest tests/integration/test_nova_dataset_inspection.py -m gateway -v
 
@@ -732,9 +732,9 @@ jobs:
         id: gateway-e2e
         working-directory: backend
         env:
-          NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
           # Each test's gateway log: timestamped audit records, no secrets.
-          NOVA_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
+          LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
         run: uv run pytest tests/integration/test_nova_gateway_e2e.py -m gateway -v -rs
 
       # Sign-in on the Nova engine: the user store on the metadata job's
@@ -1032,8 +1032,8 @@ jobs:
           # 127.0.0.1:<ephemeral>, so no compose network name and no
           # host.docker.internal (injected by Docker Desktop, absent on the
           # runner's Engine) has to be involved.
-          NOVA_PROXY_E2E_NETWORK: host
-          NOVA_PROXY_E2E_HOST: 127.0.0.1
+          LAKESPACE_PROXY_E2E_NETWORK: host
+          LAKESPACE_PROXY_E2E_HOST: 127.0.0.1
         run: |
           # Three distinct states, and only one of them is a pass:
           #

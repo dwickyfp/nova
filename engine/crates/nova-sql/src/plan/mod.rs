@@ -302,13 +302,13 @@ impl NovaSession {
     }
 
     /// Serves `AT` and `BEFORE`. Without it, time travel is
-    /// `NOVA_FEATURE_UNSUPPORTED`.
+    /// `LAKESPACE_FEATURE_UNSUPPORTED`.
     pub fn set_time_travel(&mut self, time_travel: Arc<dyn travel::TimeTravel>) {
         self.time_travel = Some(time_travel);
     }
 
     /// Serves `CREATE`, `ALTER` and `DROP TABLE`. Without it, table DDL is
-    /// `NOVA_FEATURE_UNSUPPORTED`.
+    /// `LAKESPACE_FEATURE_UNSUPPORTED`.
     pub fn set_table_ddl(&mut self, ddl: Arc<dyn ddl::TableDdl>) {
         self.table_ddl = Some(ddl);
     }
@@ -321,13 +321,13 @@ impl NovaSession {
 
     /// Serves table maintenance (`ALTER TABLE t OPTIMIZE` and the other
     /// maintenance actions) and `SHOW TABLE HEALTH`. Without it, they are
-    /// `NOVA_FEATURE_UNSUPPORTED`.
+    /// `LAKESPACE_FEATURE_UNSUPPORTED`.
     pub fn set_table_maintenance(&mut self, m: Arc<dyn maintenance::TableMaintenance>) {
         self.table_maintenance = Some(m);
     }
 
     /// Serves `SHOW QUERIES`, `DESCRIBE QUERY` and `CANCEL QUERY`. Without
-    /// it, they are `NOVA_FEATURE_UNSUPPORTED`.
+    /// it, they are `LAKESPACE_FEATURE_UNSUPPORTED`.
     pub fn set_query_inspector(&mut self, inspector: Arc<dyn queries::QueryInspector>) {
         self.queries = Some(inspector);
     }
@@ -1714,7 +1714,7 @@ impl NovaSession {
 
     /// Whether the active role holds `privilege` (or `OWNERSHIP`) on
     /// `object`, granted or as the object's owner in the provider's
-    /// [`owners`](policy::PolicyProvider::owners); `NOVA_PERMISSION_DENIED`
+    /// [`owners`](policy::PolicyProvider::owners); `LAKESPACE_PERMISSION_DENIED`
     /// otherwise. A session without a policy provider is not governed.
     async fn authorize(
         &self,
@@ -1830,7 +1830,7 @@ impl NovaSession {
     /// The value of the `DEFAULT` expression `e` of a column of type `ty`:
     /// a constant, cast to the column's type. A `DEFAULT` that reads a
     /// table, takes a parameter or calls a function whose result can change
-    /// (`random()`, `now()`) is `NOVA_FEATURE_UNSUPPORTED`: every row written
+    /// (`random()`, `now()`) is `LAKESPACE_FEATURE_UNSUPPORTED`: every row written
     /// before the column existed reads this one value. `DEFAULT NULL` is no
     /// default.
     async fn constant_default(
@@ -2324,7 +2324,7 @@ impl NovaSession {
         }
     }
 
-    /// The table a full name names; `NOVA_OBJECT_NOT_FOUND` when its
+    /// The table a full name names; `LAKESPACE_OBJECT_NOT_FOUND` when its
     /// database, schema or table does not exist.
     async fn table_of(
         &self,

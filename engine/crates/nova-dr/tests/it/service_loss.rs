@@ -8,7 +8,9 @@ use nova_testkit::write_support::orders;
 use serde_json::Value;
 
 pub(super) fn checkpoint_dir() -> PathBuf {
-    PathBuf::from(env::var_os("NOVA_DR_CHECKPOINT_DIR").expect("run the CI service-loss harness"))
+    PathBuf::from(
+        env::var_os("LAKESPACE_DR_CHECKPOINT_DIR").expect("run the CI service-loss harness"),
+    )
 }
 
 pub(super) async fn assert_native_orders(pinned: &Value, snapshot: Option<i64>, ids: Range<i64>) {

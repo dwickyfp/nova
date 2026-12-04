@@ -28,9 +28,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from app.common.secret_keys import MissingSecretError
 from app.sql_frontend.engine.starrocks import SERVICE_PURPOSES
 
-ISSUER = "nova-app"
-AUDIENCE = "nova-gateway"
-TYPE = "nova-assertion+jwt"
+ISSUER = "lakespace-app"
+AUDIENCE = "lakespace-gateway"
+TYPE = "lakespace-assertion+jwt"
 #: The gateway refuses a longer lifetime.
 MAX_LIFETIME_SECONDS = 60
 

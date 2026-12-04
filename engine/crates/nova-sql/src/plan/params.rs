@@ -206,7 +206,7 @@ impl VisitorMut for Binder<'_> {
 
 /// Binds `params.values` into a plan's `$n` placeholders. Every placeholder
 /// needs a value and every value a placeholder; a value of the wrong type is
-/// `NOVA_TYPE_MISMATCH`. Messages name the parameter, never its value.
+/// `LAKESPACE_TYPE_MISMATCH`. Messages name the parameter, never its value.
 pub(crate) fn bind_values(plan: LogicalPlan, params: &Parameters) -> Result<LogicalPlan> {
     let wanted = plan.get_parameter_fields().map_err(|_| {
         NovaError::new(

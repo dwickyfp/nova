@@ -17,9 +17,9 @@ Run explicitly with::
 
     uv run pytest tests/integration/test_mysql_proxy_cli.py -v
 
-Environment overrides: ``NOVA_PROXY_E2E_HOST`` (default ``host.docker.internal``),
-``NOVA_PROXY_E2E_USER`` / ``NOVA_PROXY_E2E_PASSWORD``, ``NOVA_PROXY_E2E_STAGE``
-(default ``products``), ``NOVA_PROXY_E2E_DATABASE`` (default ``NOVA_ANALYTICS``).
+Environment overrides: ``LAKESPACE_PROXY_E2E_HOST`` (default ``host.docker.internal``),
+``LAKESPACE_PROXY_E2E_USER`` / ``LAKESPACE_PROXY_E2E_PASSWORD``, ``LAKESPACE_PROXY_E2E_STAGE``
+(default ``products``), ``LAKESPACE_PROXY_E2E_DATABASE`` (default ``NOVA_ANALYTICS``).
 """
 
 from __future__ import annotations
@@ -38,14 +38,14 @@ import pytest
 from app.proxy.server import MySQLProxyServer
 from tests.conftest import s3_credentials
 
-MYSQL_IMAGE = os.getenv("NOVA_PROXY_E2E_IMAGE", "mysql:8.0")
-CLIENT_NETWORK = os.getenv("NOVA_PROXY_E2E_NETWORK", "docker_nova")
-CLIENT_HOST = os.getenv("NOVA_PROXY_E2E_HOST", "host.docker.internal")
-E2E_USER = os.getenv("NOVA_PROXY_E2E_USER", "nova_admin")
-E2E_PASSWORD = os.getenv("NOVA_PROXY_E2E_PASSWORD", "NovaProxy2026!")
-E2E_DATABASE = os.getenv("NOVA_PROXY_E2E_DATABASE", "NOVA_ANALYTICS")
-E2E_STAGE = os.getenv("NOVA_PROXY_E2E_STAGE", "products")
-E2E_STAGE_FILE = os.getenv("NOVA_PROXY_E2E_STAGE_FILE", "products_new.csv")
+MYSQL_IMAGE = os.getenv("LAKESPACE_PROXY_E2E_IMAGE", "mysql:8.0")
+CLIENT_NETWORK = os.getenv("LAKESPACE_PROXY_E2E_NETWORK", "docker_nova")
+CLIENT_HOST = os.getenv("LAKESPACE_PROXY_E2E_HOST", "host.docker.internal")
+E2E_USER = os.getenv("LAKESPACE_PROXY_E2E_USER", "nova_admin")
+E2E_PASSWORD = os.getenv("LAKESPACE_PROXY_E2E_PASSWORD", "NovaProxy2026!")
+E2E_DATABASE = os.getenv("LAKESPACE_PROXY_E2E_DATABASE", "NOVA_ANALYTICS")
+E2E_STAGE = os.getenv("LAKESPACE_PROXY_E2E_STAGE", "products")
+E2E_STAGE_FILE = os.getenv("LAKESPACE_PROXY_E2E_STAGE_FILE", "products_new.csv")
 
 CLIENT_TIMEOUT_SECONDS = 90
 

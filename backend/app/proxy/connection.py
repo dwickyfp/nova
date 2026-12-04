@@ -966,14 +966,15 @@ class ProxyConnection:
         if command == COM_STMT_FETCH:
             await self._write_error(
                 ER_NOT_SUPPORTED_YET,
-                "Server-side cursors are not supported by the Nova MySQL proxy; "
+                "Server-side cursors are not supported by the LakeSpace MySQL proxy; "
                 "results are returned in full",
             )
             return
         if command == COM_CHANGE_USER:
             await self._write_error(
                 ER_NOT_SUPPORTED_YET,
-                "COM_CHANGE_USER is not supported by the Nova MySQL proxy; open a new connection",
+                "COM_CHANGE_USER is not supported by the LakeSpace MySQL proxy; "
+                "open a new connection",
             )
             return
         await self._write_error(ER_UNKNOWN_COM_ERROR, f"Unknown command {command}")

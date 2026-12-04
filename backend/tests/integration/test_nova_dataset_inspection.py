@@ -59,14 +59,14 @@ def catalog_config(directory: Path) -> dict:
         return values[f"NOVA_{role}_CLIENT_ID"] + ":" + values[f"NOVA_{role}_CLIENT_SECRET"]
 
     return {
-        "uri": values["NOVA_CATALOG_POLARIS_URI"], "warehouse": values["NOVA_CATALOG_NAME"],
+        "uri": values["LAKESPACE_CATALOG_POLARIS_URI"], "warehouse": values["LAKESPACE_CATALOG_NAME"],
         "credential": credential("PLANNER"), "ddl_credential": credential("WRITER"),
         "lake_root": f"s3://{values['LAKE_BUCKET']}/warehouse",
         "storage": {"s3.region": "us-east-1", "s3.path-style-access": "true"},
         "engine_db": (
-            f"host={values['NOVA_ENGINE_DB_HOST']} port={values['NOVA_ENGINE_DB_PORT']} "
+            f"host={values['LAKESPACE_ENGINE_DB_HOST']} port={values['LAKESPACE_ENGINE_DB_PORT']} "
             "dbname=nova_engine user=nova_engine_app "
-            f"password={values['NOVA_ENGINE_DB_APP_PASSWORD']}"
+            f"password={values['LAKESPACE_ENGINE_DB_APP_PASSWORD']}"
         ),
     }
 

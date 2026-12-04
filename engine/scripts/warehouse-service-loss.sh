@@ -14,7 +14,7 @@ listener=$(docker port "$src_store" 9000/tcp)
 [[ $listener =~ ^127\.0\.0\.1:[0-9]+$ ]]
 
 work=$(mktemp -d "$RUNNER_TEMP/nova-dr-warehouse.XXXXXXXX")
-export NOVA_DR_CHECKPOINT_DIR="$work/checkpoint"
+export LAKESPACE_DR_CHECKPOINT_DIR="$work/checkpoint"
 mkdir "$work/copy" "$work/readback"
 dst_store=
 stopped=false
@@ -53,7 +53,7 @@ mirror "$work/copy" rw "$warehouse/" /copy/
 awk -F '\t' -v root="s3://$LAKE_BUCKET/warehouse/" '
     NF != 4 || index($2, root) != 1 || length($4) != 64 { exit 1 }
     { print $4 "  " substr($2, length(root) + 1) }
-' "$NOVA_DR_CHECKPOINT_DIR/inventory.tsv" >"$work/inventory.sha256"
+' "$LAKESPACE_DR_CHECKPOINT_DIR/inventory.tsv" >"$work/inventory.sha256"
 [[ -s $work/inventory.sha256 ]]
 (cd "$work/copy" && sha256sum --check --status "$work/inventory.sha256")
 
@@ -80,7 +80,7 @@ source_down
 
 tool=target/debug/nova-dr
 rc=0
-"$tool" restore --stack-dir "$stack" --checkpoint "$NOVA_DR_CHECKPOINT_DIR" \
+"$tool" restore --stack-dir "$stack" --checkpoint "$LAKESPACE_DR_CHECKPOINT_DIR" \
     --name warehouse_empty >"$work/empty.json" || rc=$?
 [[ $rc == 2 ]]
 jq -e '.status == "SAFE_HOLD" and .confirmed_snapshots == {} and

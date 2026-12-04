@@ -5,7 +5,7 @@ The stand-in follows nova-gateway's wire behavior (engine/crates/nova-gateway,
 its payload; a statement is a ``google.protobuf.Any``-wrapped
 ``CommandStatementQuery`` whose ``FlightInfo`` carries the query ID as
 ``app_metadata``; updates answer ``DoPutUpdateResult``; errors carry the
-``nova-*`` fields as metadata. It takes an identity assertion instead of Basic
+``lakespace-*`` fields as metadata. It takes an identity assertion instead of Basic
 credentials, as the identity assertion contract requires.
 """
 
@@ -124,11 +124,11 @@ class FakeGateway(flight.FlightServerBase):
         if query.startswith("SELEC "):
             call = context.get_middleware("calls")
             call.reply.update({
-                "nova-code": "NOVA_SYNTAX_ERROR", "nova-sqlstate": "42601",
-                "nova-line": "1", "nova-column": "1", "nova-query-id": "q-err",
-                "nova-retryable": "no",
+                "lakespace-code": "LAKESPACE_SYNTAX_ERROR", "lakespace-sqlstate": "42601",
+                "lakespace-line": "1", "lakespace-column": "1", "lakespace-query-id": "q-err",
+                "lakespace-retryable": "no",
                 # Non-ASCII goes as binary metadata (nova-gateway, NSQL-ERR-004).
-                "nova-hint-bin": "did you mean café?".encode(),
+                "lakespace-hint-bin": "did you mean café?".encode(),
             })
             raise flight.FlightServerError("syntax error: unexpected SELEC")
         if query.startswith("SHOW "):
@@ -230,10 +230,10 @@ def test_a_nova_error_keeps_its_code_sqlstate_and_query_id(server, client) -> No
     assert not isinstance(error, GatewaySessionExpired)
     assert str(error) == "syntax error: unexpected SELEC"
     assert (error.code, error.sqlstate, error.query_id, error.retryable) == (
-        "NOVA_SYNTAX_ERROR", "42601", "q-err", "no"
+        "LAKESPACE_SYNTAX_ERROR", "42601", "q-err", "no"
     )
     assert error.fields["line"] == "1" and error.fields["column"] == "1"
-    assert error.hint == "did you mean café?"  # read from nova-hint-bin, UTF-8
+    assert error.hint == "did you mean café?"  # read from lakespace-hint-bin, UTF-8
 
 
 def test_a_status_without_nova_fields_is_still_a_gateway_failure(server, client) -> None:

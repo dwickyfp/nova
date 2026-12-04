@@ -5,7 +5,7 @@
 //! `authorization: Nova-Assertion <jws>`. [`AssertionVerifier::verify`] checks
 //! it in the contract's order and stops at the first failure:
 //!
-//! 1. the header is exactly `alg: EdDSA`, `typ: nova-assertion+jwt` and a
+//! 1. the header is exactly `alg: EdDSA`, `typ: lakespace-assertion+jwt` and a
 //!    `kid` [`Refusal::BadHeader`], naming a configured key
 //!    [`Refusal::UnknownKid`];
 //! 2. the signature verifies [`Refusal::BadSignature`];
@@ -200,7 +200,7 @@ impl AssertionVerifier {
             header.get("typ").and_then(Value::as_str),
             header.get("kid").and_then(Value::as_str),
         ) {
-            (3, Some("EdDSA"), Some("nova-assertion+jwt"), Some(kid)) => kid.to_owned(),
+            (3, Some("EdDSA"), Some("lakespace-assertion+jwt"), Some(kid)) => kid.to_owned(),
             _ => return refuse(Refusal::BadHeader, &context),
         };
         context.kid = Some(kid.clone());
@@ -321,7 +321,7 @@ impl Claims {
             return None;
         }
         let text = |k: &str| m.get(k)?.as_str().map(str::to_owned);
-        if text("iss")? != "nova-app" || text("aud")? != "nova-gateway" {
+        if text("iss")? != "lakespace-app" || text("aud")? != "lakespace-gateway" {
             return None;
         }
         let kind = Kind::parse(&text("kind")?)?;

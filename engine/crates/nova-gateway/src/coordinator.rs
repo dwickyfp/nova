@@ -4,7 +4,7 @@
 //! - **Records.** With `coordinator` configured, every admitted statement
 //!   is recorded in the engine database before it runs and closed when it
 //!   ends ([`crate::queries`]). A statement that cannot be recorded does
-//!   not run (`NOVA_STORAGE_UNAVAILABLE`, retryable). Ends are written in
+//!   not run (`LAKESPACE_STORAGE_UNAVAILABLE`, retryable). Ends are written in
 //!   order by one task, so recording never holds up a client.
 //! - **Fencing.** A newer instance of the same name fences this one; the
 //!   heartbeat notices, the gateway turns not ready, refuses statements
@@ -330,7 +330,7 @@ impl Coordinator {
     }
 
     /// The newest `limit` records, of `user` when given; the ends recorded
-    /// so far are written first. `NOVA_FEATURE_UNSUPPORTED` without records.
+    /// so far are written first. `LAKESPACE_FEATURE_UNSUPPORTED` without records.
     pub async fn records(&self, user: Option<&str>, limit: usize) -> Result<Vec<QueryRow>> {
         let log = self.log.as_ref().ok_or_else(no_records)?;
         self.flush().await;

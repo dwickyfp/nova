@@ -1,6 +1,6 @@
 //! Access to the Polaris + MinIO test stack.
 //!
-//! The stack's settings come from an env file (`NOVA_ENGINE_TEST_STACK_ENV`,
+//! The stack's settings come from an env file (`LAKESPACE_ENGINE_TEST_STACK_ENV`,
 //! default `engine/test-stack/.env`). Until the official test stack lands,
 //! point the variable at an equivalent local stack (see the engine README).
 //!
@@ -34,22 +34,24 @@ pub struct TestStack {
 
 impl TestStack {
     pub fn env_file() -> PathBuf {
-        std::env::var_os("NOVA_ENGINE_TEST_STACK_ENV")
+        std::env::var_os("LAKESPACE_ENGINE_TEST_STACK_ENV")
             .map(PathBuf::from)
             .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-stack/.env"))
     }
 
     /// Loads the stack's secrets; panics with a setup hint when missing.
     pub fn load() -> Self {
+        crate::refuse_renamed_engine_env([]);
         let path = Self::env_file();
         let text = std::fs::read_to_string(&path).unwrap_or_else(|_| {
-            panic!("Polaris/MinIO test stack not configured: set NOVA_ENGINE_TEST_STACK_ENV to its env file")
+            panic!("Polaris/MinIO test stack not configured: set LAKESPACE_ENGINE_TEST_STACK_ENV to its env file")
         });
         let env = text
             .lines()
             .filter_map(|l| l.split_once('='))
             .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
-            .collect();
+            .collect::<HashMap<_, _>>();
+        crate::refuse_renamed_engine_env(env.keys().map(String::as_str));
         Self { env }
     }
 

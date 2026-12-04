@@ -3,7 +3,7 @@
 //! function.
 //!
 //! Settings and secrets come from the stack's gitignored `.env` and
-//! `principals.env` (directory `NOVA_ENGINE_CATALOG_STACK_DIR`, default
+//! `principals.env` (directory `LAKESPACE_ENGINE_CATALOG_STACK_DIR`, default
 //! `engine/catalog-stack/`). They are read into this process and never
 //! printed. Tests that need the stack are `#[ignore]`d; run them after
 //! `init-env.sh`, `docker compose up -d --wait` and `bootstrap.sh`.
@@ -27,7 +27,7 @@ pub struct CatalogStack {
 
 impl CatalogStack {
     pub fn dir() -> PathBuf {
-        std::env::var_os("NOVA_ENGINE_CATALOG_STACK_DIR")
+        std::env::var_os("LAKESPACE_ENGINE_CATALOG_STACK_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog-stack"))
     }
@@ -35,13 +35,14 @@ impl CatalogStack {
     /// Loads the stack's settings and principal credentials; panics with a
     /// setup hint when they are missing.
     pub fn load() -> Self {
+        crate::refuse_renamed_engine_env([]);
         let dir = Self::dir();
         let mut env = HashMap::new();
         for file in [".env", "principals.env"] {
             let text = std::fs::read_to_string(dir.join(file)).unwrap_or_else(|_| {
                 panic!(
                     "catalog stack not set up: run init-env.sh, docker compose up and \
-                     bootstrap.sh in engine/catalog-stack (or set NOVA_ENGINE_CATALOG_STACK_DIR)"
+                     bootstrap.sh in engine/catalog-stack (or set LAKESPACE_ENGINE_CATALOG_STACK_DIR)"
                 )
             });
             env.extend(
@@ -50,19 +51,20 @@ impl CatalogStack {
                     .map(|(k, v)| (k.trim().to_string(), v.trim().to_string())),
             );
         }
+        crate::refuse_renamed_engine_env(env.keys().map(String::as_str));
         // A branch whose migrations are not on main runs against its own
         // copy of the engine database, never the shared one.
-        if let Ok(db) = std::env::var("NOVA_ENGINE_DB_NAME") {
-            env.insert("NOVA_ENGINE_DB_NAME".into(), db);
+        if let Ok(db) = std::env::var("LAKESPACE_ENGINE_DB_NAME") {
+            env.insert("LAKESPACE_ENGINE_DB_NAME".into(), db);
         }
         Self { env }
     }
 
-    /// The engine database's name: `nova_engine`, or `NOVA_ENGINE_DB_NAME`
+    /// The engine database's name: `nova_engine`, or `LAKESPACE_ENGINE_DB_NAME`
     /// from the process environment.
     pub fn engine_db_name(&self) -> String {
         self.env
-            .get("NOVA_ENGINE_DB_NAME")
+            .get("LAKESPACE_ENGINE_DB_NAME")
             .cloned()
             .unwrap_or_else(|| "nova_engine".into())
     }
@@ -83,8 +85,8 @@ impl CatalogStack {
     pub fn catalog_config(&self, principal: &str) -> RestCatalogConfig {
         let key = principal.to_uppercase();
         RestCatalogConfig {
-            uri: self.get("NOVA_CATALOG_POLARIS_URI"),
-            warehouse: self.get("NOVA_CATALOG_NAME"),
+            uri: self.get("LAKESPACE_CATALOG_POLARIS_URI"),
+            warehouse: self.get("LAKESPACE_CATALOG_NAME"),
             credential: format!(
                 "{}:{}",
                 self.get(&format!("{key}_CLIENT_ID")),
@@ -115,10 +117,10 @@ impl CatalogStack {
     pub fn engine_db_config(&self) -> String {
         format!(
             "host={} port={} dbname={} user=nova_engine_app password={}",
-            self.get("NOVA_ENGINE_DB_HOST"),
-            self.get("NOVA_ENGINE_DB_PORT"),
+            self.get("LAKESPACE_ENGINE_DB_HOST"),
+            self.get("LAKESPACE_ENGINE_DB_PORT"),
             self.engine_db_name(),
-            self.get("NOVA_ENGINE_DB_APP_PASSWORD")
+            self.get("LAKESPACE_ENGINE_DB_APP_PASSWORD")
         )
     }
 
@@ -128,10 +130,10 @@ impl CatalogStack {
     pub fn engine_db_owner_config(&self) -> String {
         format!(
             "host={} port={} dbname={} user=nova_engine_owner password={}",
-            self.get("NOVA_ENGINE_DB_HOST"),
-            self.get("NOVA_ENGINE_DB_PORT"),
+            self.get("LAKESPACE_ENGINE_DB_HOST"),
+            self.get("LAKESPACE_ENGINE_DB_PORT"),
             self.engine_db_name(),
-            self.get("NOVA_ENGINE_DB_OWNER_PASSWORD")
+            self.get("LAKESPACE_ENGINE_DB_OWNER_PASSWORD")
         )
     }
 

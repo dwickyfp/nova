@@ -112,7 +112,7 @@ pub trait QueryInspector: Debug + Send + Sync {
 }
 
 /// A query ID as the gateway writes it (a UUID, lowercase with hyphens),
-/// or `NOVA_OBJECT_NOT_FOUND`.
+/// or `LAKESPACE_OBJECT_NOT_FOUND`.
 pub(crate) fn query_id(text: &str) -> Result<String> {
     uuid::Uuid::parse_str(text)
         .map(|u| u.hyphenated().to_string())

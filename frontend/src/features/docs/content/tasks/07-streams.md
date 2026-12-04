@@ -97,9 +97,8 @@ SELECT SYSTEM$STREAM_HAS_DATA('orders_changes') AS has_changes;
 ```
 
 Returns 1 (true) when the stream has changes waiting, 0 (false) when not.
-`NOVA_STREAM_HAS_DATA` is the same function under another name. Give it an
-alias such as `AS has_changes`; without one, the column is named `TRUE` or
-`FALSE`.
+Give it an alias such as `AS has_changes`; without one, the column is named
+`TRUE` or `FALSE`.
 
 ## Consume the changes
 

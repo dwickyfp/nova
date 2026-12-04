@@ -23,7 +23,7 @@
 #   docker compose -f docker-compose-engine.yml up -d
 #
 # Access:
-#   StarRocks FE:    not published; clients use the Nova MySQL proxy or API
+#   StarRocks FE:    not published; clients use the LakeSpace MySQL proxy or API
 #   StarRocks BE:    http://localhost:8040
 #   MinIO Console:   http://localhost:9001  (see MINIO_ROOT_USER / MINIO_ROOT_PASSWORD)
 #   MinIO API:       http://localhost:9000

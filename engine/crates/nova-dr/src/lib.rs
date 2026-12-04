@@ -11,7 +11,7 @@
 //!   recorded size and hashes the contents. Open writes, unproved stream
 //!   cursors and mismatched sink commits hold the checkpoint.
 //! - [`restore`] loads the dumps into new scratch databases
-//!   (`nova_dr_<name>_engine`, `nova_dr_<name>_polaris`), never over a live
+//!   (`lakespace_dr_<name>_engine`, `lakespace_dr_<name>_polaris`), never over a live
 //!   one, and verifies them against the manifest and storage. Anything it
 //!   cannot prove puts the result in `SAFE_HOLD` with the reasons.
 //! - [`discard`] drops a drill's scratch databases, and only those.

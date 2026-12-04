@@ -18,7 +18,7 @@ def main(tool, stack_dir, checkpoint):
         for line in (stack / ".env").read_text().splitlines()
         if "=" in line
     )
-    uri = env["NOVA_CATALOG_POLARIS_URI"]
+    uri = env["LAKESPACE_CATALOG_POLARIS_URI"]
     base = uri.removesuffix("/api/catalog") + "/api/management/v1/principals"
     name = "dr_reader_" + uuid4().hex
     headers = {"Polaris-Realm": "nova"}

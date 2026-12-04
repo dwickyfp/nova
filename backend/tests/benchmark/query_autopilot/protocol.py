@@ -117,7 +117,7 @@ async def run(database: str, output: Path, *, repeats: int = 30) -> dict:
                 "--batch",
                 "--skip-column-names",
                 "-h",
-                os.getenv("NOVA_PROXY_E2E_HOST", "host.docker.internal"),
+                os.getenv("LAKESPACE_PROXY_E2E_HOST", "host.docker.internal"),
                 "-P",
                 str(server.bound_port),
                 "-u",

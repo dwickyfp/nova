@@ -10,9 +10,9 @@ set -a; . ./.env; . ./principals.env; set +a
 exec python3 -I - <<'PY'
 import json, os, subprocess, time, urllib.error, urllib.parse, urllib.request, uuid
 
-api = os.environ["NOVA_CATALOG_POLARIS_URI"].removesuffix("/api/catalog")
+api = os.environ["LAKESPACE_CATALOG_POLARIS_URI"].removesuffix("/api/catalog")
 health = api.replace("28201", "28202") + "/q/health/ready"
-cat = os.environ["NOVA_CATALOG_NAME"]
+cat = os.environ["LAKESPACE_CATALOG_NAME"]
 C = f"/api/catalog/v1/{cat}"
 VEND = {"X-Iceberg-Access-Delegation": "vended-credentials"}
 results = []
@@ -64,7 +64,7 @@ def s3(creds, op, key):
     command line. Returns the HTTP status."""
     cfg = 'user = "{}:{}"\nheader = "x-amz-security-token: {}"\n'.format(
         creds["s3.access-key-id"], creds["s3.secret-access-key"], creds["s3.session-token"])
-    url = creds.get("s3.endpoint", os.environ["NOVA_CATALOG_S3_ENDPOINT"]).rstrip("/") + "/" + key
+    url = creds.get("s3.endpoint", os.environ["LAKESPACE_CATALOG_S3_ENDPOINT"]).rstrip("/") + "/" + key
     args = ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-K", "-",
             "--aws-sigv4", "aws:amz:us-east-1:s3"]
     if op == "put":

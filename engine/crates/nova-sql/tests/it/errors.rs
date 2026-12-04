@@ -70,9 +70,7 @@ fn nsql_err_001_structured_fields() {
     assert_eq!(get("sqlstate"), Some("08007"));
     assert_eq!(get("retryable"), Some("never_automatically"));
     assert_eq!(get("commit_outcome"), Some("unknown"));
-    assert!(
-        e.to_string().starts_with(
-            "NOVA_COMMIT_OUTCOME_UNKNOWN (08007) in statement 2 at line 2, column 5: "
-        )
-    );
+    assert!(e.to_string().starts_with(
+        "LAKESPACE_COMMIT_OUTCOME_UNKNOWN (08007) in statement 2 at line 2, column 5: "
+    ));
 }

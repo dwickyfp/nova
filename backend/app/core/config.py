@@ -292,11 +292,11 @@ class Settings(BaseSettings):
     #: The gateway's Flight SQL endpoint on the internal network:
     #: ``grpc+tls://host:port``. Plain ``grpc://`` is accepted for a loopback
     #: host only.
-    NOVA_GATEWAY_LOCATION: str = ""
+    LAKESPACE_GATEWAY_LOCATION: str = ""
     #: PEM file with the CA certificates the gateway's TLS certificate chains
     #: to. Empty uses the system's trusted roots.
-    NOVA_GATEWAY_TLS_ROOT_CERTS: str = ""
-    NOVA_GATEWAY_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0, le=600)
+    LAKESPACE_GATEWAY_TLS_ROOT_CERTS: str = ""
+    LAKESPACE_GATEWAY_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0, le=600)
 
     # --- Centralized authorization (Apache Ranger) ---
     # Ranger is always on: every session activates exactly one named role and

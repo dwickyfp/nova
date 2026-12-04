@@ -219,7 +219,7 @@ class TestSetStatements:
     def test_global_settings_are_refused(self, statement):
         result = handle_set_statement(statement, SessionState())
         assert result.handled is False
-        assert result.error == "SET GLOBAL is not supported through the Nova MySQL proxy"
+        assert result.error == "SET GLOBAL is not supported through the LakeSpace MySQL proxy"
 
     @pytest.mark.parametrize(
         ("statement", "kind"),
