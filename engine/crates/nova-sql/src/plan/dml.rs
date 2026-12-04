@@ -530,10 +530,13 @@ impl NovaSession {
         };
         if let Some((target, context)) = binding {
             let rows = Box::pin(RecordBatchStreamAdapter::new(schema, shaped));
-            let count = self
-                .transaction
-                .as_mut()
-                .expect("bound transaction")
+            let transaction = self.transaction.as_mut().ok_or_else(|| {
+                NovaError::new(
+                    ErrorCode::Internal,
+                    "the transactional INSERT has no open transaction",
+                )
+            })?;
+            let count = transaction
                 .stage(
                     reference,
                     target.base,
