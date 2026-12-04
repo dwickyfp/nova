@@ -347,8 +347,19 @@ async def _bootstrap(
     identity: _Identity,
     heartbeat,
 ) -> None:
-    from app.modules.notebooks.runtime.worker import proxy_port
+    from app.modules.notebooks.runtime.worker import (
+        ProxyTrustUnavailable,
+        proxy_port,
+        proxy_trust,
+    )
 
+    try:
+        trust = proxy_trust()
+    except ProxyTrustUnavailable as exc:
+        logger.warning("Python task runtime %s has no proxy trust: %s", runtime_id, exc)
+        raise NodeExecutionError(
+            "Python tasks cannot reach data on this deployment"
+        ) from None
     issued = await data_tokens.mint(
         identity.session,
         purpose=data_tokens.TASK,
@@ -363,6 +374,7 @@ async def _bootstrap(
             "port": proxy_port(),
             "user": issued.username,
             "token": issued.token,
+            "tls_ca": trust,
             "catalogs": await _catalogs(identity),
         }
     ).encode()

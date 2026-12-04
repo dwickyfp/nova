@@ -36,6 +36,7 @@ import logging
 import secrets
 import time
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -280,6 +281,37 @@ async def revoke_subject(purpose: TokenPurpose, subject: str) -> None:
     await redis.delete(bind_key)
 
 
+async def _live_tokens(
+    username: str, purpose: TokenPurpose
+) -> AsyncIterator[tuple[TokenBinding, str]]:
+    """Each unexpired token of ``username`` for this purpose, with its binding."""
+    redis = _redis()
+    index = purpose.index_prefix + username
+    now = time.time()
+    for raw_id in await redis.zrangebyscore(index, now, "+inf"):
+        token_id = _text(raw_id)
+        stored = await redis.hgetall(purpose.token_prefix + token_id)
+        if not stored:
+            await redis.zrem(index, token_id)
+            continue
+        fields = {_text(k): _text(v) for k, v in stored.items()}
+        if fields.get("username") != username:
+            continue
+        try:
+            token = decrypt_password(fields["token"])
+        except (InvalidToken, KeyError, TypeError, ValueError):
+            continue
+        yield TokenBinding(
+            token_id=token_id,
+            session_id=fields.get("session_id", ""),
+            username=username,
+            active_role=fields.get("active_role", ""),
+            security_context_version=int(fields.get("version") or 0),
+            purpose=purpose.name,
+            subject=fields.get("subject", ""),
+        ), token
+
+
 async def match(
     username: str, scramble: bytes, auth_response: bytes, *, purpose: TokenPurpose
 ) -> TokenBinding | None:
@@ -297,33 +329,27 @@ async def match(
 
     if len(auth_response) != 20 or not username:
         return None
-    redis = _redis()
-    index = purpose.index_prefix + username
-    now = time.time()
-    for raw_id in await redis.zrangebyscore(index, now, "+inf"):
-        token_id = _text(raw_id)
-        stored = await redis.hgetall(purpose.token_prefix + token_id)
-        if not stored:
-            await redis.zrem(index, token_id)
-            continue
-        fields = {_text(k): _text(v) for k, v in stored.items()}
-        if fields.get("username") != username:
-            continue
-        try:
-            token = decrypt_password(fields["token"])
-        except (InvalidToken, KeyError, TypeError, ValueError):
-            continue
-        expected = scramble_native_password(token, scramble)
-        if hmac.compare_digest(expected, auth_response):
-            return TokenBinding(
-                token_id=token_id,
-                session_id=fields.get("session_id", ""),
-                username=username,
-                active_role=fields.get("active_role", ""),
-                security_context_version=int(fields.get("version") or 0),
-                purpose=purpose.name,
-                subject=fields.get("subject", ""),
-            )
+    async for binding, token in _live_tokens(username, purpose):
+        if hmac.compare_digest(scramble_native_password(token, scramble), auth_response):
+            return binding
+    return None
+
+
+async def match_password(
+    username: str, password: str, *, purpose: TokenPurpose
+) -> TokenBinding | None:
+    """Return the binding of the token ``password`` is, if any.
+
+    For a login that receives the password itself (TLS on the gateway engine).
+    Compared in constant time against each live token of ``username``; the
+    binding is returned as stored, for :func:`verify_binding` to decide.
+    """
+    if not username or not password:
+        return None
+    presented = password.encode()
+    async for binding, token in _live_tokens(username, purpose):
+        if hmac.compare_digest(token.encode(), presented):
+            return binding
     return None
 
 

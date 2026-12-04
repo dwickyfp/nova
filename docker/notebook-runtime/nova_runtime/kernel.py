@@ -121,6 +121,22 @@ def _read_credential(path: str | None) -> dict[str, Any] | None:
             os.remove(path)
 
 
+def _tls_options(credential: dict[str, Any]) -> str:
+    """The secret's TLS options: verified against the CA the worker sent, if any.
+
+    The proxy requires TLS on the gateway engine and the worker then sends the
+    certificate to trust. Without one the proxy takes plaintext logins.
+    """
+    ca = credential.get("tls_ca")
+    if not ca:
+        return "SSL_MODE 'disabled'"
+    os.makedirs("/tmp/nova", exist_ok=True)
+    path = "/tmp/nova/proxy-ca.pem"
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write(str(ca))
+    return f"SSL_MODE 'verify_ca', SSL_CA {_sql_literal(path)}"
+
+
 def _alias(name: str) -> str:
     return "nova" if name == "default_catalog" else name
 
@@ -139,6 +155,7 @@ def _attach_nova(con: duckdb.DuckDBPyConnection, credential: dict[str, Any]) -> 
         if previous["alias"] in attached:
             _exec(con, f'DETACH "{previous["alias"]}"')
     states: list[dict[str, Any]] = []
+    tls = _tls_options(credential)
     for index, catalog in enumerate(catalogs):
         name = str(catalog.get("name") or "")
         alias = _alias(name)
@@ -157,7 +174,7 @@ def _attach_nova(con: duckdb.DuckDBPyConnection, credential: dict[str, Any]) -> 
                 f"HOST {_sql_literal(credential['host'])}, PORT {int(credential['port'])}, "
                 f"USER {_sql_literal(credential['user'])}, "
                 f"PASSWORD {_sql_literal(credential['token'])}, "
-                f"DATABASE {_sql_literal(database)}, SSL_MODE 'disabled')",
+                f"DATABASE {_sql_literal(database)}, {tls})",
             )
             _exec(con, f'ATTACH \'\' AS "{alias}" (TYPE mysql, SECRET __nova_secret_{index})')
             item["attached"] = True

@@ -111,7 +111,9 @@ with the engine's error. Clients that bind results at prepare time (DuckDB's
 ### Notebook connections
 
 A Nova Notebook's DuckDB logs in with a notebook data token
-(`access_control/data_tokens.py`) from `NOTEBOOK_SANDBOX_NETWORKS` only. Every
+(`access_control/data_tokens.py`) from `NOTEBOOK_SANDBOX_NETWORKS` only: on
+StarRocks as a `mysql_native_password` response, on the gateway engine as the
+password of the TLS login (`engine_login.open_token_session`). Every
 statement on that connection must be read-only (MySQL error 1792 otherwise,
 audited), and `START TRANSACTION READ ONLY` is answered by the proxy. The
 scanner's catalog queries follow Nova's catalog rule rather than raw

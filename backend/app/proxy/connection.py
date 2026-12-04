@@ -98,6 +98,9 @@ from app.proxy.session import (
 from app.proxy.tls_stream import TLSStream
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from app.proxy.protocol import HandshakeResponse
     from app.sql_frontend.engine.port import EngineSession
 
 logger = logging.getLogger(__name__)
@@ -347,7 +350,9 @@ class ProxyConnection:
         auth_response = response.auth_response
         delegated: data_tokens.TokenSession | None = None
         binding = await self._match_data_token(
-            response.username, upstream.scramble, response.auth_response
+            lambda purpose: data_tokens.match(
+                response.username, upstream.scramble, response.auth_response, purpose=purpose
+            )
         )
         if binding is not None:
             try:
@@ -528,9 +533,19 @@ class ProxyConnection:
         self._ctx.capabilities = response.capabilities & engine_login.TLS_CAPABILITIES
 
         try:
-            user = await engine_login.sign_in(response.username, await self._full_password(
+            password = await self._full_password(
                 response.auth_plugin, response.auth_response, scramble
-            ))
+            )
+            # A sandbox's data token is matched before the user store, so a
+            # token never counts as a failed sign-in towards a lockout.
+            binding = await self._match_data_token(
+                lambda purpose: data_tokens.match_password(
+                    response.username, password, purpose=purpose
+                )
+            )
+            if binding is not None:
+                return await self._token_login_tls(response, binding)
+            user = await engine_login.sign_in(response.username, password)
             session_id = str(uuid.uuid4())
             self._ctx.connection, identity = await engine_login.open_engine_session(
                 self._sessions,
@@ -563,6 +578,46 @@ class ProxyConnection:
         )
         return True
 
+    async def _token_login_tls(
+        self, response: HandshakeResponse, binding: data_tokens.TokenBinding
+    ) -> bool:
+        """Sign a sandbox in with its data token on the gateway engine.
+
+        The connection runs as the web session the token was minted for, with
+        that session's role pinned, until the binding stops holding.
+        """
+        try:
+            token_session = await data_tokens.verify_binding(binding)
+            if token_session.delegated:
+                # Background runs reach the owner through StarRocks
+                # impersonation, which the gateway does not offer.
+                raise data_tokens.DataTokenError(
+                    "Background runs cannot read data on the gateway engine"
+                )
+            self._ctx.connection = await engine_login.open_token_session(self._sessions, binding)
+        except (data_tokens.DataTokenError, engine_login.LoginRefused) as exc:
+            await self._audit_token_refusal(response.username, binding, str(exc))
+            await self._write_error(
+                ER_ACCESS_DENIED_ERROR,
+                f"Access denied for user '{response.username}'",
+                sequence=self._response_sequence,
+            )
+            return False
+        self._ctx.token_binding = binding
+        self._ctx.session.establish_security(
+            principal=binding.username,
+            assigned_roles=(binding.active_role,),
+            default_role=binding.active_role,
+            active_role=binding.active_role,
+        )
+        self._ctx.session.role_locked = True
+        self._ctx.session.notebook_connection = binding.notebook
+        await self._accept_login(
+            binding.username, response.database, session_id=str(uuid.uuid4()),
+            sequence=self._response_sequence,
+        )
+        return True
+
     async def _full_password(
         self, plugin: str | None, auth_response: bytes, scramble: bytes
     ) -> str:
@@ -584,21 +639,21 @@ class ProxyConnection:
         return engine_login.password_from_full_authentication(await self._read_packet())
 
     async def _match_data_token(
-        self, username: str, scramble: bytes, auth_response: bytes
+        self,
+        find: Callable[[data_tokens.TokenPurpose], Awaitable[data_tokens.TokenBinding | None]],
     ) -> data_tokens.TokenBinding | None:
-        """Return the data token this response was computed from, if any.
+        """Return the data token the client signed in with, if any.
 
         A notebook or task token is considered only from a sandbox network.
         Anything else, or any lookup failure, falls through to the ordinary
-        relay, where StarRocks refuses a token it has never seen.
+        login: the StarRocks relay, which refuses a token it has never seen,
+        or the user store on the gateway engine.
         """
         if not data_tokens.sandbox_peer_allowed(self._peer_host):
             return None
         for purpose in (data_tokens.NOTEBOOK, data_tokens.TASK):
             try:
-                binding = await data_tokens.match(
-                    username, scramble, auth_response, purpose=purpose
-                )
+                binding = await find(purpose)
             except Exception:
                 logger.warning("[%s] data token lookup failed", self._ctx.connection_id)
                 continue
