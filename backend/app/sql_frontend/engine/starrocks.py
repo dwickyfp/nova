@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from app.modules.access_control.role_activation import RoleAssignments
     from app.modules.access_control.security_context import SecurityContext
     from app.modules.query.repository import QueryResult, RowSink
-    from app.sql_frontend.binding.models import BoundColumn
+    from app.sql_frontend.binding.models import BoundColumn, BoundTable
     from app.sql_frontend.binding.starrocks import StarRocksCatalogProvider
     from app.sql_frontend.capabilities.starrocks import EngineCapabilities
     from app.sql_frontend.context import ExecutionContext
@@ -261,6 +261,30 @@ class StarRocksEngine:
         from app.sql_frontend.binding.starrocks import StarRocksCatalogProvider
 
         return StarRocksCatalogProvider(query_repo, context, password)
+
+    async def describe_table_projection(
+        self, table: BoundTable, columns: tuple[str, ...], context: ExecutionContext
+    ) -> tuple[BoundColumn, ...]:
+        from app.modules.query.service import query_service
+        from app.sql_frontend.binding.starrocks import source_projection
+        from app.sql_frontend.parser import parse_statement_async, run_sql_cpu
+        from app.sql_frontend.read_queries import schema_query
+
+        projection = source_projection(table, columns, limit=0)
+        parsed = await parse_statement_async(projection)
+        sql = await run_sql_cpu(len(projection), schema_query, parsed)
+        result = await query_service.execute(
+            sql=sql,
+            username=context.username,
+            encrypted_password=context.encrypted_password,
+            database=context.database,
+            schema=context.schema,
+            role=context.role,
+            max_rows=512,
+            session_id=context.session_id,
+            security_context_version=context.security_context_version,
+        )
+        return self.output_schema(result)
 
     def output_schema(self, result: QueryResult) -> tuple[BoundColumn, ...]:
         from app.sql_frontend.binding.starrocks import query_output_schema

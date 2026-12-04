@@ -109,6 +109,20 @@ def _read_varint(data: bytes, position: int) -> tuple[int, int]:
         shift += 7
 
 
+def _message_fields(data: bytes) -> dict[int, bytes]:
+    """The bytes fields of a Flight SQL prepared statement response."""
+    fields: dict[int, bytes] = {}
+    pos = 0
+    while pos < len(data):
+        key, pos = _read_varint(data, pos)
+        length, pos = _read_varint(data, pos)
+        if key & 7 != 2 or length > len(data) - pos:
+            raise ValueError("invalid Flight SQL message")
+        fields[key >> 3] = data[pos:pos + length]
+        pos += length
+    return fields
+
+
 def _update_count(data: bytes) -> int:
     """``DoPutUpdateResult.record_count`` (field 1, int64); 0 when absent."""
     position = 0
@@ -375,6 +389,33 @@ class GatewaySession:
                 return
             if chunk.data is not None:
                 yield chunk.data
+
+    def describe(self, sql: str) -> pa.Schema:
+        """Ask the session's policy-aware planner for a projection's Arrow schema."""
+        def action(name: str, body: bytes) -> list:
+            request = flight.Action(name, _any("Action" + name + "Request", body))
+            return self._client._call(
+                lambda: list(self._client._flight.do_action(request, self._options()))
+            )
+
+        replies = action("CreatePreparedStatement", _bytes_field(1, sql.encode()))
+        try:
+            [reply] = replies
+            envelope = _message_fields(bytes(reply.body))
+            if envelope[1] != (_SQL + "ActionCreatePreparedStatementResult").encode():
+                raise ValueError("unexpected Flight SQL response")
+            prepared = _message_fields(envelope[2])
+            handle = prepared[1]
+            if not handle:
+                raise ValueError("missing prepared statement handle")
+        except (KeyError, ValueError):
+            raise GatewayFailure("Invalid projection description") from None
+        try:
+            return pa.ipc.read_schema(pa.py_buffer(prepared[2]))
+        except (KeyError, pa.ArrowException):
+            raise GatewayFailure("Invalid projection schema") from None
+        finally:
+            action("ClosePreparedStatement", _bytes_field(1, handle))
 
     def tables(
         self,

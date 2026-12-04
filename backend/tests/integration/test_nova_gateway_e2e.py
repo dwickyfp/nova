@@ -27,6 +27,7 @@ import os
 import subprocess
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pyarrow as pa
@@ -84,7 +85,6 @@ def gateway(
     tmp_path: Path, gateway_audit: Path, gateway_ttl: int, request: pytest.FixtureRequest
 ) -> Iterator[str]:
     """The gateway on loopback: alice's analyst role reads eng rows, salary masked."""
-    binary = _binary()
     emp = tmp_path / "emp.parquet"
     pq.write_table(
         pa.table({
@@ -94,8 +94,7 @@ def gateway(
         }),
         emp,
     )
-    config = tmp_path / "gateway.json"
-    config.write_text(json.dumps({
+    settings = {
         "listen": "127.0.0.1:0",
         "session_ttl_secs": gateway_ttl,
         "tables": [{"name": "nova.public.emp", "parquet": str(emp)}],
@@ -108,7 +107,23 @@ def gateway(
              "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}]},
             {"name": "reader", "grants": []},
         ],
-    }))
+    }
+    try:
+        with running_gateway(settings, tmp_path, gateway_audit) as address:
+            yield address
+    finally:
+        kept = os.environ.get("NOVA_GATEWAY_LOG_DIR")
+        if kept and gateway_audit.exists():
+            Path(kept).mkdir(parents=True, exist_ok=True)
+            (Path(kept) / f"{request.node.name}.log").write_text(gateway_audit.read_text())
+
+
+@contextmanager
+def running_gateway(settings: dict, tmp_path: Path, gateway_audit: Path) -> Iterator[str]:
+    config = tmp_path / "gateway.json"
+    config.touch(mode=0o600)
+    config.write_text(json.dumps(settings))
+    binary = _binary()
     audit = gateway_audit.open("w")  # its audit lines go to stderr
     process = subprocess.Popen(
         [str(binary), "--config", str(config)],
@@ -122,12 +137,7 @@ def gateway(
         process.terminate()
         process.wait(timeout=10)
         audit.close()
-        # CI keeps each gateway's log (timestamped audit records, no secrets)
-        # to read after a failure.
-        kept = os.environ.get("NOVA_GATEWAY_LOG_DIR")
-        if kept:
-            Path(kept).mkdir(parents=True, exist_ok=True)
-            (Path(kept) / f"{request.node.name}.log").write_text(gateway_audit.read_text())
+        config.unlink(missing_ok=True)
 
 
 class RecordingNovaEngine(NovaEngine):

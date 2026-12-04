@@ -786,6 +786,10 @@ fn snapshot_at(
 }
 
 impl IcebergTable {
+    pub(crate) fn schema_id(&self) -> i32 {
+        self.probe.binding().schema_id
+    }
+
     pub(crate) fn table_uuid(&self) -> &str {
         &self.probe.binding().table_uuid
     }

@@ -698,21 +698,9 @@ class NativeDatasetService:
         for column in columns:
             _field(request.dataset_id, table, column)
         selected = tuple(column.name for column in columns)
-        projection = source_projection(table, selected, limit=0)
-        parsed = await parse_statement_async(projection)
-        sql = await run_sql_cpu(len(projection), schema_query, parsed)
-        result = await query_service.execute(
-            sql=sql,
-            username=context.username,
-            encrypted_password=encrypted,
-            database=context.database,
-            schema=context.schema,
-            role=context.role,
-            max_rows=512,
-            session_id=context.session_id,
-            security_context_version=context.security_context_version,
+        output_columns = _as_saved(
+            await current_engine().describe_table_projection(table, selected, context), saved
         )
-        output_columns = _as_saved(current_engine().output_schema(result), saved)
         if tuple(column.name for column in output_columns) != selected:
             raise SemanticError("Source projection changed during inspection")
         fields = tuple(_field(request.dataset_id, table, column) for column in output_columns)
