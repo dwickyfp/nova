@@ -34,8 +34,9 @@ from typing import Any
 import asyncmy
 
 from app.common.identifiers import check_identifier
+from app.core.exceptions import StarRocksError
 from app.core.security import decrypt_password, encrypt_password
-from app.modules.query.repository import QueryResult
+from app.modules.query.repository import QueryResult, _runs_its_own_statements
 from app.sql_frontend.session import USER_VARIABLE_NAME, SessionStatement, setting_statement
 
 logger = logging.getLogger(__name__)
@@ -262,8 +263,15 @@ def variable_literal(value: Any, type_name: str | None) -> str | None:
 async def _apply_state(
     connection: Any, state: WorksheetState, role: str | None
 ) -> list[str]:
-    """Apply remembered settings, then variables, to the held connection."""
+    """Apply remembered settings, then variables, to the held connection.
+
+    A session whose engine fixes its role (Nova) confirms the role instead of
+    being sent ``SET ROLE``, which it refuses even for its own role.
+    """
     notices: list[str] = []
+    if role and _runs_its_own_statements(connection):
+        await connection.activate_role(role)
+        role = None
     async with connection.cursor() as cursor:
         if role:
             await cursor.execute(f"SET ROLE {check_identifier(role, field='role')}")
@@ -271,7 +279,7 @@ async def _apply_state(
             try:
                 setting_statement(assignment)
                 await cursor.execute("SET " + assignment)
-            except (ValueError, asyncmy.errors.DatabaseError):
+            except (ValueError, asyncmy.errors.DatabaseError, StarRocksError):
                 state.settings.pop(name, None)
                 notices.append(
                     f"The remembered setting {name} could not be applied again and was cleared."
@@ -283,7 +291,7 @@ async def _apply_state(
                 ):
                     raise ValueError("Unexpected remembered value")
                 await cursor.execute(f"SET @`{name}` = {literal}")
-            except (ValueError, asyncmy.errors.DatabaseError):
+            except (ValueError, asyncmy.errors.DatabaseError, StarRocksError):
                 state.variables.pop(name, None)
                 notices.append(
                     f"The remembered variable @{name} could not be applied again and was cleared."

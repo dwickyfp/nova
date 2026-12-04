@@ -369,3 +369,83 @@ def test_sign_in_waits_for_a_client_that_writes_late(gateway: str) -> None:
     finally:
         client.close()
     assert time.monotonic() - started < 3
+
+
+async def _run_script(user: dict, sql: str, **extra):
+    from app.modules.query.service import query_service
+
+    async with acting_as(SecurityContext.from_session(user)):
+        return await query_service.execute_statements(
+            sql=sql,
+            username=user["username"],
+            encrypted_password=user["encrypted_password"],
+            role=user["active_role"],
+            session_id=user["session_id"],
+            security_context_version=user["security_context_version"],
+            file_id="worksheet-1",
+            **extra,
+        )
+
+
+async def test_a_worksheet_script_runs_each_statement_on_nova(nova, audited) -> None:
+    results = await _run_script(
+        _studio_user(),
+        "SELECT count(*) AS n FROM nova.public.emp;\n"
+        "SELECT name, salary FROM nova.public.emp ORDER BY name",
+    )
+    assert [result.error for result in results] == [None, None]
+    assert results[0].rows == [[2]]
+    assert results[1].rows == [["ana", None], ["bo", None]]
+    assert set(nova.opened) == {("alice", "analyst", 3)}
+
+
+async def test_a_worksheet_session_statement_is_refused_before_anything_runs(
+    nova, audited
+) -> None:
+    results = await _run_script(
+        _studio_user(), "SELECT name FROM nova.public.emp; SET @limit = 1"
+    )
+    assert len(results) == 1 and results[0].error
+    assert nova.opened == []  # refused by the frontend, not by a half-run script
+
+
+async def test_worksheet_state_left_from_starrocks_does_not_break_a_nova_run(
+    nova, audited, monkeypatch
+) -> None:
+    """Redis sessions outlive a restart that switches the engine. A worksheet
+    that remembers StarRocks settings runs on Nova: the held session keeps
+    its fixed role (no ``SET ROLE``), and the settings Nova refuses are
+    cleared with a notice instead of failing the run."""
+    from app.modules.query import worksheet_session
+    from app.modules.query.worksheet_session import WorksheetState
+
+    user = _studio_user()
+    remembered = WorksheetState("alice", "analyst", 3)
+    remembered.settings["query_timeout"] = "query_timeout = 60"
+    remembered.variables["v1"] = "1"
+
+    class Store:
+        def __init__(self) -> None:
+            self.states = {(user["session_id"], "worksheet-1"): worksheet_session._encode(
+                remembered
+            )}
+
+        async def get_worksheet_state(self, session_id, file_id):
+            return self.states.get((session_id, file_id))
+
+        async def set_worksheet_state(self, session_id, file_id, value):
+            self.states[(session_id, file_id)] = value
+            return True
+
+        async def clear_worksheet_state(self, session_id, file_id):
+            self.states.pop((session_id, file_id), None)
+
+    store = Store()
+    monkeypatch.setattr(worksheet_session, "_store", lambda: store)
+
+    results = await _run_script(user, "SELECT name FROM nova.public.emp ORDER BY name")
+    assert [result.error for result in results] == [None]
+    assert results[0].rows == [["ana"], ["bo"]]
+    notices = " ".join(results[0].warnings)
+    assert "query_timeout" in notices and "@v1" in notices
+    assert store.states == {}  # nothing Nova refused is kept for the next run
