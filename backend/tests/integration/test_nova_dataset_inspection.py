@@ -20,14 +20,32 @@ from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.redis import session_store
 from app.core.security import create_access_token
+from app.modules.access_control.security_context import SecurityContext
 from app.modules.viz import document_service, router
-from app.sql_frontend.engine import starrocks
+from app.sql_frontend.engine import selection, starrocks
 from app.sql_frontend.engine.assertion import sign_assertion
 from app.sql_frontend.engine.gateway import GatewayClient
+from app.sql_frontend.engine.nova import NovaEngine, NovaSession
 
-from .test_nova_gateway_e2e import KEY, RecordingNovaEngine, _studio_user, running_gateway
+from .test_nova_gateway_e2e import KEY, _studio_user, running_gateway
 
 pytestmark = pytest.mark.gateway
+
+
+class RecordingNovaEngine(NovaEngine):
+    """The Nova engine, recording each identity it signs an assertion for."""
+
+    def __init__(self, location: str) -> None:
+        self.opened: list[tuple[str, str, int]] = []
+        super().__init__(
+            GatewayClient(location, timeout_seconds=10), KEY, system=starrocks.StarRocksEngine()
+        )
+
+    def _open(self, identity: SecurityContext) -> NovaSession:
+        self.opened.append(
+            (identity.principal, identity.active_role, identity.security_context_version)
+        )
+        return super()._open(identity)
 
 
 def catalog_config(directory: Path) -> dict:
@@ -86,7 +104,7 @@ def warehouse(tmp_path, monkeypatch, request):
     with running_gateway(config, tmp_path, tmp_path / "audit.log") as address:
         client = GatewayClient("grpc://" + address)
         engine = RecordingNovaEngine("grpc://" + address)
-        monkeypatch.setattr(starrocks, "_ENGINE", engine)
+        monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
         try:
             assertion = sign_assertion(KEY, principal="owner", role="builder",
                                        security_context_version=1, session="setup")
