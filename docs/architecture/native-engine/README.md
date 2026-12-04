@@ -29,6 +29,8 @@ product behavior unless it says so.
   to their tests, deferrals.
 - [M3 update write amplification](M3_WRITE_AMPLIFICATION.md): what one
   UPDATE writes per format and mode (engine side; no StarRocks baseline).
+- [Roadmap gap audit](ROADMAP_GAP_AUDIT.md): verified state of M0–M6 and
+  W1–W5 on `main`, conformance coverage and prioritized gaps per lane.
 - [Ranger → Nova policy migration](RANGER_POLICY_MIGRATION.md): cutover tooling
   that translates Ranger roles and policies exactly or reports them (ADR-003 D1.6).
 
