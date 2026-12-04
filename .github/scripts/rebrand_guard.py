@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Rebrand guard: the old names Nova and Neva may only go down.
+
+Counts the tracked lines that still say ``nova`` or ``neva`` (any case),
+per top-level area, after removing the paths and tokens in the allowlist.
+The check fails when any area, or the number of tracked paths that carry an
+old name, rises above the committed baseline. The baseline itself may only go
+down: with ``--base`` the committed baseline is also capped by the baseline
+of the base revision, so a pull request cannot raise it.
+
+The spelling ``Lakespace`` (lowercase ``s``) is refused outright; types use
+``LakeSpace``.
+
+Usage:
+  rebrand_guard.py [--base <rev>]   check against the baseline
+  rebrand_guard.py --update         write the current counts as the baseline
+
+The allowlist (``.github/rebrand-guard/allowlist.toml``) gives a reason and
+the rebrand phase that removes every entry. See the naming rules in AGENTS.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tomllib
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+CONFIG_DIR = Path(".github/rebrand-guard")
+ALLOWLIST = CONFIG_DIR / "allowlist.toml"
+BASELINE = CONFIG_DIR / "baseline.json"
+
+OLD_NAME = re.compile(r"nova|neva", re.IGNORECASE)
+MISSPELLED = re.compile(r"Lakespace")
+AREAS = ("backend", "docs", "engine", "docker", "frontend")
+PATHS_KEY = "paths"
+
+
+@dataclass(frozen=True)
+class Allowlist:
+    paths: tuple[re.Pattern[str], ...]
+    tokens: tuple[re.Pattern[str], ...]
+
+
+def glob_regex(glob: str) -> re.Pattern[str]:
+    """A path glob as a regex: ``**`` spans directories, ``*`` and ``?`` do not."""
+    out = []
+    i = 0
+    while i < len(glob):
+        if glob.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif glob.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif glob[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif glob[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(glob[i]))
+            i += 1
+    return re.compile("".join(out) + r"\Z")
+
+
+def load_allowlist(text: str) -> Allowlist:
+    """Parses the allowlist; every entry must name a reason and a phase."""
+    data = tomllib.loads(text)
+    unknown = set(data) - {"paths", "tokens"}
+    if unknown:
+        raise ValueError(f"unknown allowlist sections: {sorted(unknown)}")
+    for section in ("paths", "tokens"):
+        for entry in data.get(section, []):
+            key = "glob" if section == "paths" else "pattern"
+            missing = [k for k in (key, "reason", "removed_in") if not str(entry.get(k, "")).strip()]
+            if missing:
+                raise ValueError(f"allowlist {section} entry {entry} lacks {', '.join(missing)}")
+    return Allowlist(
+        paths=tuple(glob_regex(e["glob"]) for e in data.get("paths", [])),
+        tokens=tuple(re.compile(e["pattern"]) for e in data.get("tokens", [])),
+    )
+
+
+def area_of(path: str) -> str:
+    top = path.split("/", 1)[0]
+    return top if top in AREAS else "other"
+
+
+def counts_line(line: str, allow: Allowlist) -> bool:
+    """True when the line still carries an old name after allowlisted tokens."""
+    if not OLD_NAME.search(line):
+        return False
+    for token in allow.tokens:
+        line = token.sub("", line)
+    return bool(OLD_NAME.search(line))
+
+
+def scan_text(path: str, text: str, allow: Allowlist) -> tuple[int, list[str]]:
+    """Counted lines and misspellings of one file."""
+    count = 0
+    misspelled = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if counts_line(line, allow):
+            count += 1
+        if MISSPELLED.search(line):
+            misspelled.append(f"{path}:{number}: {line.strip()[:160]}")
+    return count, misspelled
+
+
+def tracked_files() -> list[str]:
+    out = subprocess.run(
+        ["git", "ls-files", "-z"], check=True, capture_output=True
+    ).stdout.decode()
+    return [p for p in out.split("\0") if p]
+
+
+def read_text(path: str) -> str | None:
+    """The file as text, or None for a binary file, a symlink or a deleted path."""
+    if os.path.islink(path):
+        return None
+    try:
+        raw = Path(path).read_bytes()
+    except FileNotFoundError:
+        return None
+    if b"\0" in raw[:8192]:
+        return None
+    return raw.decode("utf-8", errors="replace")
+
+
+def scan(files: list[str], allow: Allowlist) -> tuple[Counter[str], list[str]]:
+    counts: Counter[str] = Counter({area: 0 for area in (*AREAS, "other", PATHS_KEY)})
+    misspelled: list[str] = []
+    for path in files:
+        if any(p.match(path) for p in allow.paths):
+            continue
+        if counts_line(path, allow):
+            counts[PATHS_KEY] += 1
+        text = read_text(path)
+        if text is None:
+            continue
+        lines, bad = scan_text(path, text, allow)
+        counts[area_of(path)] += lines
+        misspelled.extend(bad)
+    return counts, misspelled
+
+
+def baseline_at(rev: str) -> dict[str, int] | None:
+    """The committed baseline at a revision, or None before the guard existed."""
+    shown = subprocess.run(
+        ["git", "show", f"{rev}:{BASELINE.as_posix()}"], capture_output=True
+    )
+    if shown.returncode != 0:
+        return None
+    return json.loads(shown.stdout)["counts"]
+
+
+def added_lines(base: str, allow: Allowlist) -> list[str]:
+    """Lines the change adds that carry an old name, for the failure report."""
+    diff = subprocess.run(
+        ["git", "diff", "--unified=0", "--no-color", f"{base}...HEAD"],
+        check=True, capture_output=True,
+    ).stdout.decode("utf-8", errors="replace")
+    found = []
+    path = ""
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else ""
+        elif line.startswith("+") and path and not any(p.match(path) for p in allow.paths):
+            if counts_line(line[1:], allow):
+                found.append(f"{path}: {line[1:].strip()[:160]}")
+    return found
+
+
+def compare(current: Counter[str], limit: dict[str, int]) -> list[str]:
+    return [
+        f"{key}: {current[key]} > baseline {limit.get(key, 0)}"
+        for key in sorted(current)
+        if current[key] > limit.get(key, 0)
+    ]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--base", help="base revision of a pull request")
+    parser.add_argument("--update", action="store_true", help="rewrite the baseline")
+    args = parser.parse_args(argv)
+
+    allow = load_allowlist(ALLOWLIST.read_text())
+    current, misspelled = scan(tracked_files(), allow)
+    report = {key: current[key] for key in sorted(current)}
+
+    if args.update:
+        BASELINE.write_text(json.dumps({"counts": report}, indent=2) + "\n")
+        print(f"baseline written: {report}")
+        return 0
+
+    committed = json.loads(BASELINE.read_text())["counts"]
+    limit = dict(committed)
+    if args.base:
+        before = baseline_at(args.base)
+        if before is not None:
+            raised = compare(Counter(committed), before)
+            for item in raised:
+                print(f"::error::the baseline may only go down; {item}")
+            if raised:
+                return 1
+            limit = {k: min(v, before.get(k, v)) for k, v in committed.items()}
+
+    print(f"old-name lines outside the allowlist: {report}")
+    failures = compare(current, limit)
+    for item in misspelled:
+        print(f"::error::write LakeSpace or lakespace, not Lakespace: {item}")
+    if failures:
+        for item in failures:
+            print(f"::error::old names went up: {item}")
+        if args.base:
+            print("lines this change adds with Nova/Neva names:")
+            for line in added_lines(args.base, allow):
+                print(f"  {line}")
+        print(
+            "Use the new names (AGENTS.md, 'Naming: LakeSpace'). A name that must"
+            " stay goes in .github/rebrand-guard/allowlist.toml with a reason and a phase."
+        )
+    if failures or misspelled:
+        return 1
+    lower = [k for k in sorted(current) if current[k] < limit.get(k, 0)]
+    if lower:
+        print(
+            "counts went down in "
+            + ", ".join(lower)
+            + ": run .github/scripts/rebrand_guard.py --update to lock the gain in"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

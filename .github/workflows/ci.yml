@@ -48,6 +48,32 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: bash .github/scripts/changed-areas.sh
 
+  rebrand-guard:
+    # Ratchet for the Nova -> LakeSpace rebrand: lines that still carry the
+    # old names may only go down, per area, against the committed baseline
+    # (which itself may only go down). Naming rules are in AGENTS.md.
+    name: Rebrand guard
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Guard tests
+        run: python -m unittest discover -s .github/scripts -p 'test_rebrand_guard.py'
+      - name: Old names may only go down
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ] \
+            && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            python .github/scripts/rebrand_guard.py --base "$BASE"
+          else
+            python .github/scripts/rebrand_guard.py
+          fi
+
   metadata-pg:
     name: PostgreSQL 17 metadata boundaries
     needs: [changes]

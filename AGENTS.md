@@ -161,6 +161,37 @@ requires verification/reconciliation, not automatic replay of a mutation.
   paths, storage vendors, environment variables and credentials out of user flows.
   User-facing file access uses `@stage` and configured connection names.
 
+### Naming: LakeSpace
+
+The product is being renamed Nova → LakeSpace, Neva → Astro and Studio →
+LakeStudio across code, crates, packages, services, environment variables,
+error codes, metrics, schemas and docs (owner decision, 4 December 2026). This
+full scope replaces §3b "Must stay" of the LakeSpace redesign plan
+(`docs/design/lakespace/IMPLEMENTATION_PLAN.md` on `feat/lakespace-redesign`);
+that section is updated when the redesign branch is rebased.
+
+- New code, docs, tests, env vars, metrics and identifiers use the new names:
+  `lakespace-x` (kebab), `lakespace_x` (snake), `LAKESPACE_X` (screaming),
+  `LakeSpaceX` (types, capital S), `X-LakeSpace-*` headers. Persona
+  identifiers use `astro`; brand-neutral modules (`assistant`, `studio`,
+  `/api/...` paths) stay neutral. Never abbreviate the brand (`ls`, `LS_`,
+  `lks`).
+- Renames are 1:1 and mechanical, in small per-area pull requests with a
+  repeatable script under `scripts/rebrand/` so concurrent branches rebase
+  with the same script. Contracts that are not live yet (engine error codes,
+  Flight metadata, engine env) change without aliases. Runtime env vars use a
+  hard cut that refuses to start on old `NOVA_*` names, with no fallback.
+  The only alias is a one-release `novaduck` shim for saved notebooks.
+- History is not rewritten: applied migrations, reports, ticket IDs
+  (`NOVA-<n>`), protocol document IDs (`NOVA-TXN-002`) and `NSQL-*` registry
+  IDs stay. StarRocks names (`NOVA_SYSTEM`, `NOVA_DEMO`, `nova_admin`) and the
+  physical PostgreSQL names stay until the W5 cutover window.
+- CI's rebrand guard (`.github/scripts/rebrand_guard.py`) counts the lines that
+  still carry the old names per area; the count and its baseline may only go
+  down. A name that must stay goes in `.github/rebrand-guard/allowlist.toml`
+  with a reason and the phase that removes it. After a rename, run the guard
+  with `--update` to lock the lower baseline in.
+
 ## Task router
 
 Read cross-scope guides even when the edited file is outside their directory.
