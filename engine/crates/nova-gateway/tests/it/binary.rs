@@ -1670,6 +1670,245 @@ mod iceberg_stack {
         query(cy, &format!("drop table {m}")).await.unwrap();
     }
 
+    /// Table maintenance through SQL on the gateway, as `keeper`, the owner
+    /// of the table `t` (three appended files and a deletion vector) and of
+    /// the table `p` partitioned by `region`:
+    /// NSQL-MNT-001 (`OPTIMIZE` leaves fewer files and the same rows),
+    /// NSQL-MNT-002 (it applies the deletion vectors into the rewritten
+    /// files), NSQL-MNT-003 (`OPTIMIZE WHERE` on a column that is not a
+    /// partition column is refused), NSQL-MNT-004 (a `DRY RUN` changes
+    /// nothing) and NSQL-MNT-006 (`REMOVE ORPHAN FILES` never goes below the
+    /// storage safety floor).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn maintenance_through_sql_rewrites_files_and_keeps_its_floors() {
+        use nova_iceberg_write::actions;
+        use nova_testkit::write_support::{fresh_partitioned_table, pred};
+
+        let stack = CatalogStack::load();
+        let writer = catalog::connect(&stack.catalog_config(WRITER))
+            .await
+            .unwrap();
+        let c = Coordinator {
+            port: Arc::new(
+                RestCommitPort::connect(&stack.catalog_config(WRITER))
+                    .await
+                    .unwrap(),
+            ),
+            store: IntentStore::postgres(&stack.engine_db_config())
+                .await
+                .unwrap(),
+            profiles: StorageProfiles::new()
+                .with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None)),
+            profile: LAKE_WRITE.into(),
+        };
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let name = format!("upkeep_{}", uuid::Uuid::now_v7().simple());
+        let parted = format!("{name}_p");
+        let ident = fresh_table(&writer, &name, FormatVersion::V3).await;
+        fresh_partitioned_table(
+            &writer,
+            &parted,
+            FormatVersion::V3,
+            &[("region", "region", ::iceberg::spec::Transform::Identity)],
+        )
+        .await;
+        let table = format!("{WRITE_NS}.{name}");
+        for ids in [0..10, 10..20, 20..30] {
+            append(&c, &table, ids).await;
+        }
+        actions::delete_mor(&c, &table, pred(|id, _| id == 5))
+            .await
+            .unwrap();
+        let (t, p) = (
+            format!("lake.{WRITE_NS}.{name}"),
+            format!("lake.{WRITE_NS}.{parted}"),
+        );
+
+        let read = stack.catalog_config(PLANNER);
+        let write = stack.catalog_config(WRITER);
+        let upkeep = stack.catalog_config(MAINTENANCE);
+        let dir = dir();
+        let text = serde_json::json!({
+            "listen": "127.0.0.1:0",
+            "coordinator": {"name": name, "db": stack.engine_db_config()},
+            "databases": [{"name": "lake", "iceberg": {
+                "uri": read.uri, "warehouse": read.warehouse,
+                "credential": read.credential, "scope": read.scope,
+                "lake_root": stack.lake_root(),
+                "storage": {"s3.region": "us-east-1", "s3.path-style-access": "true"},
+                "ddl_credential": write.credential,
+                "maintenance_credential": upkeep.credential,
+                "engine_db": stack.engine_db_config()}}],
+            "users": [
+                {"name": "kim", "salt": "0a0b", "password_sha256": password_hash("0a0b", "kim-pw"),
+                 "default_role": "keeper", "roles": ["keeper"]}
+            ],
+            "roles": [
+                {"name": "keeper", "grants": [{"table": t}, {"table": p}],
+                 "privileges": [{"privilege": "ownership", "on": t},
+                                {"privilege": "ownership", "on": p}]}
+            ]
+        });
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, text.to_string()).unwrap();
+        let (mut child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut kim = FlightSqlServiceClient::new(channel);
+        kim.handshake("kim", "kim-pw").await.unwrap();
+        let jobs = MaintenanceScheduler::connect(&stack.engine_db_config())
+            .await
+            .unwrap();
+
+        let rows = format!("select count(*), sum(id), sum(qty) from {t}");
+        let before = query(&mut kim, &rows).await.unwrap();
+        assert_eq!(before, ["29|430|430"]);
+        // snapshot_count, data_file_count, delete_vector_ratio.
+        let health = |kim: &mut FlightSqlServiceClient<Channel>| {
+            let sql = format!("show table health like '{name}' in schema lake.{WRITE_NS}");
+            let mut kim = kim.clone();
+            async move {
+                let rows = query(&mut kim, &sql).await.unwrap();
+                assert_eq!(rows.len(), 1, "{rows:?}");
+                let h: Vec<String> = rows[0].split('|').map(str::to_owned).collect();
+                (
+                    h[3].parse::<i64>().unwrap(),
+                    h[4].parse::<i64>().unwrap(),
+                    h[6].parse::<f64>().unwrap(),
+                )
+            }
+        };
+        let (snapshots, files, deleted) = health(&mut kim).await;
+        assert!(files >= 3, "{files}");
+        assert!(deleted > 0.0, "{deleted}");
+
+        // MNT-004: a dry run reports and changes nothing.
+        let dry = query(
+            &mut kim,
+            &format!("alter table {t} expire snapshots retain last 1 dry run"),
+        )
+        .await
+        .unwrap();
+        assert!(dry[0].starts_with("DRY_RUN|NULL|{"), "{dry:?}");
+        assert_eq!(health(&mut kim).await.0, snapshots);
+        assert_eq!(
+            writer
+                .load_table(&ident)
+                .await
+                .unwrap()
+                .metadata()
+                .snapshots()
+                .count() as i64,
+            snapshots
+        );
+        assert!(jobs.jobs(&table).await.unwrap().is_empty());
+
+        // MNT-003: OPTIMIZE WHERE limits the rewrite to partitions; a
+        // predicate on any other column is refused before any job.
+        for (target, filter, code) in [
+            (&t, "id > 0", "NOVA_INVALID_PROPERTY"),
+            (&p, "id > 0", "NOVA_INVALID_PROPERTY"),
+            (&p, "region = 'north' and qty > 1", "NOVA_INVALID_PROPERTY"),
+            (&p, "region = 'north'", "NOVA_FEATURE_UNSUPPORTED"),
+        ] {
+            assert_eq!(
+                nova_code(
+                    &mut kim,
+                    &format!("alter table {target} optimize where {filter}")
+                )
+                .await,
+                code,
+                "{target} {filter}"
+            );
+        }
+        assert!(jobs.jobs(&table).await.unwrap().is_empty());
+
+        // MNT-001 and MNT-002: OPTIMIZE runs as a job; afterwards fewer
+        // files, no deletion vector, and the same rows.
+        let queued = query(&mut kim, &format!("alter table {t} optimize"))
+            .await
+            .unwrap();
+        let fields: Vec<&str> = queued[0].split('|').collect();
+        assert_eq!(fields[0], "QUEUED", "{queued:?}");
+        let job_id = fields[1].to_owned();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        let done = loop {
+            let job = jobs
+                .jobs(&table)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|j| j.job_id == job_id)
+                .unwrap();
+            if job.state.is_terminal() {
+                break job;
+            }
+            assert!(std::time::Instant::now() < deadline, "{job:?}");
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        };
+        assert_eq!(done.state, JobState::Succeeded, "{done:?}");
+        let (_, files_after, deleted_after) = health(&mut kim).await;
+        assert!(files_after < files, "{files} -> {files_after}");
+        assert_eq!(deleted_after, 0.0);
+        assert_eq!(query(&mut kim, &rows).await.unwrap(), before);
+        let optimized = writer.load_table(&ident).await.unwrap();
+        assert_eq!(
+            optimized
+                .metadata()
+                .current_snapshot()
+                .unwrap()
+                .summary()
+                .operation,
+            ::iceberg::spec::Operation::Replace
+        );
+
+        // MNT-006: an unreferenced file younger than the safety floor is
+        // kept although the statement asks for a shorter age.
+        let orphan = format!(
+            "{}/data/orphan-{}.parquet",
+            optimized.metadata().location(),
+            uuid::Uuid::now_v7().simple()
+        );
+        let io = c.file_io(&table, &orphan).await.unwrap();
+        io.new_output(&orphan)
+            .unwrap()
+            .write(b"not referenced".to_vec().into())
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let swept = query(
+            &mut kim,
+            &format!("alter table {t} remove orphan files older than 1 seconds dry run"),
+        )
+        .await
+        .unwrap();
+        assert!(swept[0].starts_with("DRY_RUN|NULL|{"), "{swept:?}");
+        let report: serde_json::Value =
+            serde_json::from_str(swept[0].splitn(3, '|').nth(2).unwrap()).unwrap();
+        assert!(report["too_young"].as_u64().unwrap() >= 1, "{report}");
+        assert_eq!(report["candidates"], serde_json::json!([]), "{report}");
+        assert!(io.exists(&orphan).await.unwrap());
+        io.delete(&orphan).await.unwrap();
+
+        child.kill().ok();
+        child.wait().ok();
+        let logs = child.take_stderr();
+        for (key, value) in stack.secrets() {
+            assert!(!logs.contains(&value), "the gateway's output carries {key}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// Schemas through the gateway as `cy` (role builder, with `CREATE` on
     /// database `lake` and `OWNERSHIP` of `lake.{sch}`): CREATE SCHEMA makes
     /// the namespace and records owner, comment and retention; DROP SCHEMA
@@ -1895,10 +2134,11 @@ mod iceberg_stack {
             .map(|r| r.len()),
             Ok(1)
         );
-        // OPTIMIZE WHERE is refused before any job.
+        // OPTIMIZE WHERE on a column that is not a partition column is
+        // refused before any job.
         assert_eq!(
             nova_code(dee, &format!("alter table {t} optimize where id > 0")).await,
-            "NOVA_FEATURE_UNSUPPORTED"
+            "NOVA_INVALID_PROPERTY"
         );
     }
 

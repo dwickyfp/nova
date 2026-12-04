@@ -527,6 +527,18 @@ impl TableMaintenance for Upkeep {
             }))
             .collect())
     }
+
+    /// `t` is partitioned by `d`; any other table is missing.
+    async fn partition_columns(&self, table: &TableReference) -> Result<Vec<String>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("partitions {table}"));
+        if table.table() != "t" {
+            return Err(NovaError::new(ErrorCode::ObjectNotFound, "missing"));
+        }
+        Ok(vec!["d".into()])
+    }
 }
 
 /// Runs `sql` as `role` with the maintenance hook (or without); returns the
@@ -726,10 +738,6 @@ fn maintenance_actions_reach_the_hook_checked() {
     // Refused before the hook, nothing dropped.
     for (sql, code) in [
         (
-            "alter table t optimize where n > 1",
-            ErrorCode::FeatureUnsupported,
-        ),
-        (
             "alter table t optimize strategy = zorder",
             ErrorCode::InvalidProperty,
         ),
@@ -746,6 +754,52 @@ fn maintenance_actions_reach_the_hook_checked() {
         assert_eq!(out.unwrap_err().code, code, "{sql}");
         assert!(calls.is_empty(), "{sql}: {calls:?}");
     }
+
+    // NSQL-MNT-003: OPTIMIZE WHERE on a column that is not a partition
+    // column (or on none) is refused with the partition columns as a hint;
+    // on partition columns only it is not served yet. Nothing is queued.
+    for (sql, code) in [
+        (
+            "alter table t optimize where n > 1",
+            ErrorCode::InvalidProperty,
+        ),
+        (
+            "alter table t optimize where d > 1 and n > 1",
+            ErrorCode::InvalidProperty,
+        ),
+        (
+            "alter table t optimize where true",
+            ErrorCode::InvalidProperty,
+        ),
+        (
+            "alter table t optimize where d > date '2026-01-01'",
+            ErrorCode::FeatureUnsupported,
+        ),
+        (
+            "alter table t optimize where t.D > 1",
+            ErrorCode::FeatureUnsupported,
+        ),
+    ] {
+        let (out, _, calls) = maintain("operator", sql, true);
+        let e = out.unwrap_err();
+        assert_eq!(e.code, code, "{sql}");
+        if code == ErrorCode::InvalidProperty {
+            assert!(
+                e.hint
+                    .as_deref()
+                    .is_some_and(|h| h.contains("partition columns are d")),
+                "{sql}: {e:?}"
+            );
+        }
+        assert_eq!(calls, ["partitions nova.public.t"], "{sql}");
+    }
+    let (out, notice, _) = maintain(
+        "operator",
+        "alter table if exists gone optimize where n > 1",
+        true,
+    );
+    assert!(out.unwrap().is_empty());
+    assert!(notice.unwrap().contains("nothing was maintained"));
 
     // A missing table: not found; with IF EXISTS, a notice and no rows.
     let (out, _, _) = maintain("operator", "alter table gone optimize", true);

@@ -1891,14 +1891,24 @@ impl NovaSession {
             &policy::Securable::Table(reference.clone()),
         )
         .await?;
-        let (action, dry_run) = maintenance::plan(m)?;
         let Some(hook) = &self.table_maintenance else {
             return Err(NovaError::new(
                 ErrorCode::FeatureUnsupported,
                 format!("the database of table {reference} does not take maintenance"),
             ));
         };
-        match hook.maintain(&reference, &action, dry_run).await {
+        let checked = match maintenance::filter_columns(m) {
+            Some(read) => match hook.partition_columns(&reference).await {
+                Ok(partitions) => Err(maintenance::refuse_filter(&reference, &read, &partitions)),
+                Err(e) => Err(e),
+            },
+            None => maintenance::plan(m),
+        };
+        let result = match checked {
+            Ok((action, dry_run)) => hook.maintain(&reference, &action, dry_run).await,
+            Err(e) => Err(e),
+        };
+        match result {
             Ok(outcome) => maintenance::outcome_batch(&outcome).map(Some),
             Err(e) if e.code == ErrorCode::ObjectNotFound && a.if_exists => {
                 self.leave_notice(format!(
