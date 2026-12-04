@@ -35,6 +35,9 @@ product behavior unless it says so.
   UPDATE writes per format and mode (engine side; no StarRocks baseline).
 - [Roadmap gap audit](ROADMAP_GAP_AUDIT.md): verified state of M0–M6 and
   W1–W5 on `main`, conformance coverage and prioritized gaps per lane.
+- [StarRocks dependencies before W5](STARROCKS_DEPENDENCIES.md): what still
+  depends on StarRocks and Ranger, by owning lane, and what can go before
+  cutover.
 - [StarRocks → Iceberg v3 table migration](TABLE_MIGRATION.md): cutover
   tooling that maps tables exactly or reports them, and verifies each copy
   by row count and content digest (ADR-003 D4).
