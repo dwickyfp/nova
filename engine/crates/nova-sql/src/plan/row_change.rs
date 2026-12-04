@@ -1,9 +1,11 @@
 //! `UPDATE t SET ... [WHERE ...]` and `DELETE FROM t [WHERE ...]` through the
 //! session (grammar/dml.md §2 and §3).
 //!
-//! - **One table, its own row.** The `WHERE` condition and every `SET` value
-//!   are scalar expressions over the target row. `UPDATE ... FROM`,
-//!   `DELETE ... USING` and subqueries are not served yet.
+//! - **One table.** Without `FROM` or `USING`, the `WHERE` condition and
+//!   every `SET` value are scalar expressions over the target row, and
+//!   subqueries are not served yet. `UPDATE ... FROM` and
+//!   `DELETE ... USING` run their join once ([`super::joined_change`]) and
+//!   become the same kind of row functions.
 //! - **The session binds, the writer evaluates.** The expressions are planned
 //!   like a query over the target (so functions, parameters and types follow
 //!   the dialect), then handed to the [`TableWrite`] hook as row functions
@@ -34,7 +36,7 @@ use datafusion::optimizer::simplify_expressions::{ExprSimplifier, SimplifyContex
 use datafusion::physical_expr::PhysicalExpr;
 use sqlparser::ast::{
     Assignment, AssignmentTarget, Delete, Expr, FromTable, Ident, SelectItem, SetExpr,
-    TableWithJoins, Update, Value, ValueWithSpan,
+    TableWithJoins, Update, UpdateTableFromKind, Value, ValueWithSpan,
 };
 
 use super::ddl::column_name;
@@ -83,29 +85,36 @@ fn unsupported(form: &str) -> NovaError {
 }
 
 /// What the statement names and changes, before planning.
-struct RowStatement<'a> {
-    kind: &'static str,
-    target: &'a TableWithJoins,
-    selection: Option<&'a Expr>,
-    assignments: &'a [Assignment],
+pub(super) struct RowStatement<'a> {
+    pub(super) kind: &'static str,
+    pub(super) target: &'a TableWithJoins,
+    pub(super) selection: Option<&'a Expr>,
+    pub(super) assignments: &'a [Assignment],
+    /// `UPDATE ... FROM` or `DELETE ... USING` relations.
+    pub(super) from: &'a [TableWithJoins],
 }
 
 fn of_update(u: &Update) -> Result<RowStatement<'_>> {
-    if u.from.is_some() {
-        return Err(unsupported("UPDATE ... FROM"));
-    }
+    let from = match &u.from {
+        None => &[][..],
+        Some(UpdateTableFromKind::AfterSet(from)) => from.as_slice(),
+        Some(UpdateTableFromKind::BeforeSet(_)) => {
+            return Err(NovaError::new(
+                ErrorCode::SyntaxError,
+                "UPDATE names FROM after SET",
+            ));
+        }
+    };
     Ok(RowStatement {
         kind: "UPDATE",
         target: &u.table,
         selection: u.selection.as_ref(),
         assignments: &u.assignments,
+        from,
     })
 }
 
 fn of_delete(d: &Delete) -> Result<RowStatement<'_>> {
-    if d.using.is_some() {
-        return Err(unsupported("DELETE ... USING"));
-    }
     let FromTable::WithFromKeyword(tables) = &d.from else {
         return Err(NovaError::new(
             ErrorCode::SyntaxError,
@@ -123,6 +132,7 @@ fn of_delete(d: &Delete) -> Result<RowStatement<'_>> {
         target,
         selection: d.selection.as_ref(),
         assignments: &[],
+        from: d.using.as_deref().unwrap_or(&[]),
     })
 }
 
@@ -368,84 +378,90 @@ impl NovaSession {
             )
         })?;
         let assigned = assignments(row.assignments, &target.columns)?;
-        let mut exprs = vec![
-            row.selection
-                .cloned()
-                .unwrap_or(Expr::Value(ValueWithSpan::from(Value::Boolean(true)))),
-        ];
-        exprs.extend(assigned.iter().map(|(_, e)| e.clone()));
-        let (plan, consumes, _) = self
-            .plan_consuming(&projection(stmt, row.target, exprs)?, params)
-            .await?;
-        if !consumes.is_empty() {
-            return Err(unsupported(&format!("{} of a stream", row.kind)));
-        }
-        let (mut planned, read, scan) = over_target(plan, row.kind)?;
-        let condition = planned.remove(0);
-        let mut bound = vec![condition];
-        for ((column, _), expr) in assigned.iter().zip(planned) {
-            bound.push(cast(expr, column.data_type.clone()));
-        }
-        if in_transaction && bound.iter().any(volatile) {
-            return Err(unsupported(&format!(
-                "a volatile function in {} inside an explicit transaction",
-                row.kind
-            )));
-        }
-        let evaluator = Arc::new(self.evaluator(bound, &read)?);
-        let condition_type = evaluator.exprs[0]
-            .data_type(&evaluator.input)
-            .map_err(engine_error)?;
-        if !matches!(condition_type, DataType::Boolean | DataType::Null) {
-            return Err(NovaError::new(
-                ErrorCode::TypeMismatch,
-                format!(
-                    "the {} condition is {condition_type}, not BOOLEAN",
+        let (matches, assign, scan) = if row.from.is_empty() {
+            let mut exprs = vec![
+                row.selection
+                    .cloned()
+                    .unwrap_or(Expr::Value(ValueWithSpan::from(Value::Boolean(true)))),
+            ];
+            exprs.extend(assigned.iter().map(|(_, e)| e.clone()));
+            let (plan, consumes, _) = self
+                .plan_consuming(&projection(stmt, row.target, exprs)?, params)
+                .await?;
+            if !consumes.is_empty() {
+                return Err(unsupported(&format!("{} of a stream", row.kind)));
+            }
+            let (mut planned, read, scan) = over_target(plan, row.kind)?;
+            let condition = planned.remove(0);
+            let mut bound = vec![condition];
+            for ((column, _), expr) in assigned.iter().zip(planned) {
+                bound.push(cast(expr, column.data_type.clone()));
+            }
+            if in_transaction && bound.iter().any(volatile) {
+                return Err(unsupported(&format!(
+                    "a volatile function in {} inside an explicit transaction",
                     row.kind
-                ),
-            ));
-        }
-        let matches: RowMatch = {
-            let evaluator = evaluator.clone();
-            Arc::new(move |batch: &RecordBatch| {
-                let values = evaluator.evaluate(batch)?;
-                Ok(match values[0].as_any().downcast_ref::<BooleanArray>() {
-                    // A NULL condition matches nothing.
-                    Some(mask) if mask.null_count() > 0 => prep_null_mask_filter(mask),
-                    Some(mask) => mask.clone(),
-                    None => BooleanArray::from(vec![false; batch.num_rows()]),
+                )));
+            }
+            let evaluator = Arc::new(self.evaluator(bound, &read)?);
+            let condition_type = evaluator.exprs[0]
+                .data_type(&evaluator.input)
+                .map_err(engine_error)?;
+            if !matches!(condition_type, DataType::Boolean | DataType::Null) {
+                return Err(NovaError::new(
+                    ErrorCode::TypeMismatch,
+                    format!(
+                        "the {} condition is {condition_type}, not BOOLEAN",
+                        row.kind
+                    ),
+                ));
+            }
+            let matches: RowMatch = {
+                let evaluator = evaluator.clone();
+                Arc::new(move |batch: &RecordBatch| {
+                    let values = evaluator.evaluate(batch)?;
+                    Ok(match values[0].as_any().downcast_ref::<BooleanArray>() {
+                        // A NULL condition matches nothing.
+                        Some(mask) if mask.null_count() > 0 => prep_null_mask_filter(mask),
+                        Some(mask) => mask.clone(),
+                        None => BooleanArray::from(vec![false; batch.num_rows()]),
+                    })
                 })
-            })
-        };
-        let assign: Option<RowAssign> = (row.kind == "UPDATE").then(|| {
-            let names: Vec<String> = assigned.iter().map(|(c, _)| c.name.clone()).collect();
-            let nullable: Vec<bool> = assigned.iter().map(|(c, _)| c.nullable).collect();
-            let evaluator = evaluator.clone();
-            Arc::new(move |batch: &RecordBatch| {
-                let values = evaluator.evaluate(batch)?;
-                let mut columns = batch.columns().to_vec();
-                let schema = batch.schema();
-                for ((name, nullable), value) in names.iter().zip(&nullable).zip(&values[1..]) {
-                    if !nullable && value.null_count() > 0 {
-                        return Err(NovaError::new(
-                            ErrorCode::ConstraintViolation,
-                            format!("column {name} is NOT NULL and the UPDATE gives it NULL"),
-                        ));
+            };
+            let assign: Option<RowAssign> = (row.kind == "UPDATE").then(|| {
+                let names: Vec<String> = assigned.iter().map(|(c, _)| c.name.clone()).collect();
+                let nullable: Vec<bool> = assigned.iter().map(|(c, _)| c.nullable).collect();
+                let evaluator = evaluator.clone();
+                Arc::new(move |batch: &RecordBatch| {
+                    let values = evaluator.evaluate(batch)?;
+                    let mut columns = batch.columns().to_vec();
+                    let schema = batch.schema();
+                    for ((name, nullable), value) in names.iter().zip(&nullable).zip(&values[1..]) {
+                        if !nullable && value.null_count() > 0 {
+                            return Err(NovaError::new(
+                                ErrorCode::ConstraintViolation,
+                                format!("column {name} is NOT NULL and the UPDATE gives it NULL"),
+                            ));
+                        }
+                        let (i, _) = schema.column_with_name(name).ok_or_else(|| {
+                            NovaError::new(
+                                ErrorCode::SerializationConflict,
+                                format!("the target no longer has column {name}"),
+                            )
+                        })?;
+                        // The writer's batch can spell a type differently (for
+                        // example a string view); keep its field types exactly.
+                        columns[i] = arrow::compute::cast(value, schema.field(i).data_type())
+                            .map_err(|e| engine_error(e.into()))?;
                     }
-                    let (i, _) = schema.column_with_name(name).ok_or_else(|| {
-                        NovaError::new(
-                            ErrorCode::SerializationConflict,
-                            format!("the target no longer has column {name}"),
-                        )
-                    })?;
-                    // The writer's batch can spell a type differently (for
-                    // example a string view); keep its field types exactly.
-                    columns[i] = arrow::compute::cast(value, schema.field(i).data_type())
-                        .map_err(|e| engine_error(e.into()))?;
-                }
-                RecordBatch::try_new(schema, columns).map_err(|e| engine_error(e.into()))
-            }) as RowAssign
-        });
+                    RecordBatch::try_new(schema, columns).map_err(|e| engine_error(e.into()))
+                }) as RowAssign
+            });
+            (matches, assign, scan)
+        } else {
+            self.joined_change(stmt, params, &row, &target.columns, &assigned)
+                .await?
+        };
         self.authorize_row_change(&reference, privilege, row.kind)
             .await?;
         if self.policy.as_ref().map(|p| p.revision()).transpose()? != revision {

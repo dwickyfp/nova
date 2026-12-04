@@ -458,11 +458,6 @@ fn forms_outside_one_table_and_its_row_are_refused_before_writing() {
             "UPDATE t SET qty = (SELECT 1)",
             ErrorCode::FeatureUnsupported,
         ),
-        (
-            "UPDATE t SET qty = 1 FROM t AS o",
-            ErrorCode::FeatureUnsupported,
-        ),
-        ("DELETE FROM t USING t AS o", ErrorCode::FeatureUnsupported),
         ("UPDATE t SET qty = 1, qty = 2", ErrorCode::AmbiguousName),
         ("UPDATE t SET nope = 1", ErrorCode::ColumnNotFound),
         ("UPDATE t SET id = DEFAULT", ErrorCode::ConstraintViolation),
@@ -755,4 +750,122 @@ fn a_transactional_merge_is_refused_like_a_standalone_one() {
     );
     assert!(store.commits.lock().unwrap().is_empty());
     assert_eq!(store.rows(), ["1|ana|10", "2|bo|NULL", "3|NULL|30"]);
+}
+
+/// `UPDATE ... FROM` and `DELETE ... USING` change the target rows their
+/// join matches, a row with `NULL`s included, through the same writer hook.
+#[test]
+fn update_from_and_delete_using_change_the_rows_the_join_matches() {
+    let store = Store::new();
+    // Each statement in its own session, which reads the table as it is.
+    let outcomes: Vec<_> = [
+        "UPDATE t SET name = s.name, qty = s.qty + t.id FROM s WHERE t.id = s.id",
+        "UPDATE t AS x SET qty = 0 FROM s AS y WHERE y.id = x.id + 10",
+        "DELETE FROM t USING s WHERE s.id = t.id + 2",
+    ]
+    .iter()
+    .map(|sql| run(&store, "owner", &[sql]).unwrap())
+    .collect();
+    assert_eq!(outcomes[0], (vec!["1".into()], Some("rows_updated".into())));
+    assert_eq!(outcomes[1].0, ["0"]);
+    // Rows 2 and 3 (whose name is NULL) match.
+    assert_eq!(outcomes[2], (vec!["2".into()], Some("rows_deleted".into())));
+    assert_eq!(store.rows(), ["1|ana|10"]);
+    assert_eq!(store.changed(), 3);
+}
+
+/// An `UPDATE` target row that matches two source rows has no single new
+/// value; a `DELETE` removes such a row once.
+#[test]
+fn an_update_row_matching_two_source_rows_is_nondeterministic() {
+    let store = Store::new();
+    for sql in [
+        "UPDATE t SET qty = s.qty FROM s WHERE t.id < s.id",
+        "UPDATE t SET qty = 1 FROM t AS o",
+    ] {
+        assert_eq!(
+            code(run(&store, "owner", &[sql])),
+            ErrorCode::DmlNondeterministic,
+            "{sql}"
+        );
+    }
+    assert_eq!(store.rows(), ["1|ana|10", "2|bo|NULL", "3|NULL|30"]);
+    let (rows, _) = run(
+        &store,
+        "owner",
+        &["DELETE FROM t USING s WHERE t.id < s.id"],
+    )
+    .unwrap();
+    assert_eq!(rows, ["3"]);
+    assert!(store.rows().is_empty());
+}
+
+/// Inside `BEGIN` the join reads the transaction's view: rows it inserted
+/// match like pinned ones, and an inserted copy of a pinned row changes with
+/// it. `COMMIT` writes the result as one change.
+#[test]
+fn joined_changes_inside_a_transaction_commit_with_it() {
+    let store = Store::new();
+    let read = "SELECT id, name, qty FROM t ORDER BY id, name";
+    let outcomes = run_each(
+        &store,
+        "owner",
+        &[
+            "BEGIN",
+            "INSERT INTO t VALUES (4, 'x', 0), (2, 'bo', NULL)",
+            "UPDATE t SET qty = s.qty FROM s WHERE t.id = s.id",
+            read,
+            "DELETE FROM t USING s WHERE t.id = s.id AND s.qty > 30",
+            read,
+            "COMMIT",
+        ],
+    );
+    let rows: Vec<Vec<String>> = outcomes.into_iter().map(|o| o.unwrap().0).collect();
+    assert_eq!(rows[2], ["3"]);
+    assert_eq!(
+        rows[3],
+        ["1|ana|10", "2|bo|20", "2|bo|20", "3|NULL|30", "4|x|40"]
+    );
+    assert_eq!(rows[4], ["1"]);
+    assert_eq!(rows[5], ["1|ana|10", "2|bo|20", "2|bo|20", "3|NULL|30"]);
+    assert_eq!(*store.commits.lock().unwrap(), [(1, 2)]);
+    assert_eq!(
+        store.rows(),
+        ["1|ana|10", "2|bo|20", "2|bo|20", "3|NULL|30"]
+    );
+    assert_eq!(store.changed(), 0);
+}
+
+/// The target rules hold with FROM: a masked or filtered target is refused,
+/// a source the role cannot read is refused, and a NULL for a NOT NULL
+/// column fails. Nothing is written.
+#[test]
+fn joined_changes_keep_the_target_and_source_rules() {
+    let store = Store::new();
+    for (role, sql, expected) in [
+        (
+            "masked",
+            "UPDATE t SET qty = 1 FROM s WHERE t.id = s.id",
+            ErrorCode::PermissionDenied,
+        ),
+        (
+            "filtered",
+            "DELETE FROM t USING s WHERE t.id = s.id",
+            ErrorCode::PermissionDenied,
+        ),
+        (
+            "updater",
+            "UPDATE t SET qty = s.qty FROM s WHERE t.id = s.id",
+            ErrorCode::PermissionDenied,
+        ),
+        (
+            "owner",
+            "UPDATE t SET id = CAST(NULL AS BIGINT) FROM s WHERE t.id = s.id",
+            ErrorCode::ConstraintViolation,
+        ),
+    ] {
+        assert_eq!(code(run(&store, role, &[sql])), expected, "{role}: {sql}");
+    }
+    assert_eq!(store.rows(), ["1|ana|10", "2|bo|NULL", "3|NULL|30"]);
+    assert_eq!(store.changed(), 0);
 }

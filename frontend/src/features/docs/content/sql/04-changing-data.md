@@ -104,9 +104,12 @@ Nova asks you to confirm, then reports `Affected rows: 1`.
 ### Update and delete rows in native Flight SQL
 
 On a native Flight connection, `UPDATE` and `DELETE` change one table at a
-time. The `WHERE` condition and each new value can use only the columns of
-that table: subqueries, `UPDATE ... FROM` and `DELETE ... USING` are not
-available yet. Your active role must read the whole table, without a row
+time. To use values from other tables, name them with `UPDATE ... FROM` or
+`DELETE ... USING` and join them in the `WHERE` condition. An `UPDATE` fails
+when a row it changes matches more than one row of the other tables, because
+the new value would be ambiguous; a `DELETE` removes such a row once. Without
+`FROM` or `USING`, the condition and new values can use only the columns of
+the table, and subqueries are not available yet. Your active role must read the whole table, without a row
 filter or masked columns. A row whose condition is unknown (`NULL`) is not
 changed, and a statement that changes no rows reports `0`. If another writer
 changes the table first, run the statement again after the serialization

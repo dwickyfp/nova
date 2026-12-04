@@ -68,9 +68,18 @@ parameter turns this check off.
 What the engine serves today (`nova-sql` with `nova-gateway`), for `UPDATE`
 and `DELETE` alike:
 
-- One table without `FROM` or `USING`. The `WHERE` condition and each `SET`
-  value are scalar expressions over the target row; a subquery, `UPDATE ...
-  FROM` and `DELETE ... USING` fail with `NOVA_FEATURE_UNSUPPORTED`.
+- One target table. Without `FROM` or `USING`, the `WHERE` condition and
+  each `SET` value are scalar expressions over the target row, and a
+  subquery fails with `NOVA_FEATURE_UNSUPPORTED`.
+- With `UPDATE ... FROM` or `DELETE ... USING`, the target is joined with
+  the other relations under the `WHERE` condition when the statement runs;
+  the other relations are read under the role's policies. Each matched
+  target row is then changed in the bound version, identified by its whole
+  value (identical rows change together and take the values computed for
+  the first of them). An `UPDATE` target row that matches more than one row
+  fails with `NOVA_DML_NONDETERMINISTIC`; `DELETE` removes such a row once.
+  The matched rows are held in memory (64 MiB). A stream source is
+  `NOVA_FEATURE_UNSUPPORTED`.
 - The statement is bound against the table version current at its start and
   commits one snapshot, copy-on-write or merge-on-read as the table's
   `write.update.mode` / `write.delete.mode` select. If the table changed
