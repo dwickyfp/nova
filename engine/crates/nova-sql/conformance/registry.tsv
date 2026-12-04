@@ -132,6 +132,7 @@ NSQL-TXN-009	v1	pass	tests/it/frontend.rs	-
 NSQL-TXN-010	v1	pass	../nova-gateway/tests/it/binary/transactions.rs	-
 NSQL-TXN-011	v1.x	pass	../nova-gateway/tests/it/binary/transaction_stream.rs	-
 NSQL-TXN-012	v1	pass	../nova-gateway/tests/it/binary/transaction_rows.rs	-
+NSQL-TXN-013	v1	pass	../nova-gateway/tests/it/binary/transaction_rows.rs	-
 NSQL-STG-001	v1	pending	-	B-W3
 NSQL-STG-002	v1	pending	-	B-W3
 NSQL-STG-003	v1	pending	-	B-W3

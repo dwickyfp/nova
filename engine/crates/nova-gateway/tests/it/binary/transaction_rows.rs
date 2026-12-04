@@ -8,8 +8,8 @@ use nova_testkit::catalog_stack::{CatalogStack, PLANNER, WRITER};
 use nova_testkit::write_support::WRITE_NS;
 use serde_json::json;
 
-/// NSQL-TXN-012/013: inside `BEGIN`, `INSERT ... SELECT`, `UPDATE`, `DELETE`
-/// and `MERGE`
+/// NSQL-TXN-012 and NSQL-TXN-013: inside `BEGIN`, `INSERT ... SELECT`,
+/// `UPDATE`, `DELETE` and `MERGE`
 /// change the transaction's private view of one table: later statements see
 /// them, other sessions and the catalog do not. `COMMIT` publishes them as
 /// one snapshot of the version the transaction pinned, `ROLLBACK` leaves
