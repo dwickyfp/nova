@@ -2341,11 +2341,12 @@ mod iceberg_stack {
         }
         std::fs::remove_dir_all(&dir).ok();
     }
-    /// Streams through the gateway (grammar/pipelines.md §4): the engine
-    /// half of NSQL-STRM-001, NSQL-STRM-003, NSQL-STRM-004, NSQL-STRM-005 and
-    /// NSQL-STRM-006. `cy` (builder) owns the source and the streams;
-    /// `alice` (analyst) reads them through the source's row filter and
-    /// mask; `bob` (reader) holds a stream but not its source.
+    /// Streams through the gateway (grammar/pipelines.md §4): NSQL-STRM-001,
+    /// NSQL-STRM-003, NSQL-STRM-004, NSQL-STRM-005 and NSQL-STRM-006, read
+    /// through SQL over changes the engine commits to the source. `cy`
+    /// (builder) owns the source and the streams; `alice` (analyst) reads
+    /// them through the source's row filter and mask; `bob` (reader) holds a
+    /// stream but not its source.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore = "needs the catalog stack (engine/catalog-stack)"]
     async fn streams_read_change_events_under_the_source_policy() {
@@ -3312,7 +3313,12 @@ mod iceberg_stack {
     }
 
     /// All six TASK commands through Flight SQL, including a run submitted by
-    /// a different role and a scheduled run on the gateway's clock.
+    /// a different role and a scheduled run on the gateway's clock:
+    /// NSQL-TASK-001 (a new task is suspended, `RESUME` schedules it),
+    /// NSQL-TASK-004 (`AFTER` graphs, cycles refused), NSQL-TASK-005 (the
+    /// creator's user and role, a revoked role stops the run), NSQL-TASK-006
+    /// (`EXECUTE TASK` runs once) and NSQL-TASK-008 (a block stops at its
+    /// first error; `BEGIN` inside a block is refused).
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore = "needs the catalog stack (engine/catalog-stack)"]
     async fn task_lifecycle_uses_the_creators_role_and_gateway_runner() {
@@ -3396,6 +3402,17 @@ mod iceberg_stack {
             .unwrap();
         let id = run[0].split('|').next_back().unwrap();
         assert_eq!(await_run(&pg, id).await, ("succeeded".into(), None));
+        // One EXECUTE TASK is one run, and a suspended task has no other.
+        let runs: i64 = pg
+            .query_one(
+                "SELECT count(*) FROM nova_engine.engine_task_runs WHERE task_id=\
+                 (SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid)",
+                &[&id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(runs, 1);
         assert_eq!(
             nova_code(&mut operator, &format!("ALTER TASK {name} SET RETRIES = 2")).await,
             "NOVA_PERMISSION_DENIED"
@@ -3431,6 +3448,15 @@ mod iceberg_stack {
         query(&mut operator, &format!("ALTER TASK {name} SUSPEND"))
             .await
             .unwrap();
+        // A transaction cannot open inside a task block.
+        assert_eq!(
+            nova_code(
+                &mut owner,
+                &format!("CREATE OR REPLACE TASK {name} SCHEDULE = EVERY 1 DAY AS BEGIN BEGIN; SELECT 1; COMMIT; END")
+            )
+            .await,
+            "NOVA_SYNTAX_ERROR"
+        );
         query(&mut owner, &format!("CREATE OR REPLACE TASK {name} SCHEDULE = EVERY 1 DAY AS BEGIN SELECT 1; SELECT CAST('bad value' AS INT); SELECT 3; END")).await.unwrap();
         let run = query(&mut operator, &format!("EXECUTE TASK {name}"))
             .await
