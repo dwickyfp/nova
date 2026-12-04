@@ -21,8 +21,9 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from app.common.identifiers import check_identifier
-from app.core.exceptions import InsufficientRoleError
+from app.core.exceptions import InsufficientRoleError, StarRocksError
 from app.core.security import session_password
+from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.sql_frontend.engine import current_engine
 
 log = logging.getLogger(__name__)
@@ -110,12 +111,81 @@ class CallerMetadata:
         return {row[0].split("(")[0] for row in rows if row and row[0]}
 
 
+class GatewayCallerMetadata:
+    """Catalog metadata as one caller sees it on the gateway engine.
+
+    One Flight SQL ``GetTables`` listing on the caller's own gateway session
+    answers every question: the gateway lists only the tables the session's
+    role may read, with the columns a ``SELECT *`` returns under its policy.
+    Gateway databases are the tree's catalogs and their schemas its databases,
+    as three-part SQL names read them (``database.schema.table``). The gateway
+    has no functions here. A listing that fails is unreachable, never a
+    partial answer.
+    """
+
+    def __init__(self, session: Any) -> None:
+        self._session = session
+        self._listing: list[Any] | None = None
+        self.unreachable = False
+
+    async def tables(self) -> list[Any]:
+        if self._listing is None:
+            try:
+                self._listing = await self._session._tables(None, None, None)
+            except StarRocksError as exc:
+                self.unreachable = True
+                log.info("Gateway catalog listing failed: %s", exc)
+                self._listing = []
+        return self._listing
+
+    async def catalogs(self) -> list[dict]:
+        names = sorted({t.database for t in await self.tables() if t.database})
+        return [{"name": name, "type": "Internal", "comment": None} for name in names]
+
+    async def databases(self, catalog: str) -> list[str]:
+        return sorted({t.schema for t in await self.tables() if t.database == catalog})
+
+    async def relations(self, catalog: str, database: str) -> dict[str, str]:
+        return {
+            t.name: "VIEW" if t.table_type == "VIEW" else "BASE TABLE"
+            for t in await self.tables()
+            if t.database == catalog and t.schema == database
+        }
+
+    async def function_names(self, database: str) -> set[str]:
+        return set()
+
+    async def table(self, catalog: str, database: str, name: str) -> Any | None:
+        """The listed table, with its policy-visible Arrow schema, or ``None``."""
+        for t in await self.tables():
+            if (t.database, t.schema, t.name) == (catalog, database, name):
+                return t
+        return None
+
+
+def on_gateway() -> bool:
+    """Whether catalog metadata comes from the caller's gateway session."""
+    return current_engine().name == "nova"
+
+
 @contextlib.asynccontextmanager
-async def caller_metadata(user: dict) -> AsyncIterator[CallerMetadata]:
+async def caller_metadata(user: dict) -> AsyncIterator[Any]:
     """Open the caller's engine session under their active role."""
     active_role = user.get("active_role")
     if not active_role:
         raise InsufficientRoleError("An active role is required")
+    if on_gateway():
+        # The gateway signs the caller in by identity: principal, active role,
+        # security context version and session. Nothing falls back.
+        try:
+            identity = SecurityContext.from_session(user)
+        except SecurityContextError:
+            raise InsufficientRoleError("An active role is required") from None
+        async with current_engine().connect_as_caller(
+            user["username"], "", identity=identity
+        ) as session:
+            yield GatewayCallerMetadata(session)
+        return
     password = session_password(user["encrypted_password"])
     async with (
         current_engine().connect_as_caller(user["username"], password) as session,

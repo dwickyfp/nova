@@ -124,7 +124,8 @@ def _sql_type(kind: pa.DataType) -> str:
     return named.get(kind, str(kind))
 
 
-def _column_type(field: pa.Field) -> str:
+def column_type(field: pa.Field) -> str:
+    """The SQL type name of a gateway column, as cursors and catalogs show it."""
     return _sql_type(field.type)
 
 
@@ -160,7 +161,7 @@ class NovaCursor:
             result = await self._session._query(sql)
             self._names = list(result.schema.names)
             self.description = tuple(
-                (field.name, _column_type(field), None, None, None, None, field.nullable)
+                (field.name, column_type(field), None, None, None, None, field.nullable)
                 for field in result.schema
             )
             self._pending = result.batches
@@ -305,7 +306,7 @@ class NovaSession:
             return result
         answer = await self._query(sql)
         result.columns = list(answer.schema.names)
-        result.column_types = tuple(_column_type(field) for field in answer.schema)
+        result.column_types = tuple(column_type(field) for field in answer.schema)
         if answer.query_id:
             from app.modules.query_autopilot.telemetry import EXECUTION
 
@@ -428,7 +429,7 @@ def _bound_columns(schema: pa.Schema) -> tuple[BoundColumn, ...]:
     from app.sql_frontend.binding.models import BoundColumn
 
     return tuple(
-        BoundColumn(field.name, _column_type(field), index, field.nullable)
+        BoundColumn(field.name, column_type(field), index, field.nullable)
         for index, field in enumerate(schema, 1)
     )
 

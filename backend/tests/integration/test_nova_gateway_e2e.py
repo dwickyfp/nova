@@ -469,3 +469,23 @@ async def test_worksheet_state_left_from_starrocks_does_not_break_a_nova_run(
     notices = " ".join(results[0].warnings)
     assert "query_timeout" in notices and "@v1" in notices
     assert store.states == {}  # nothing Nova refused is kept for the next run
+
+
+async def test_the_explorer_lists_what_the_role_may_read_from_the_gateway(nova) -> None:
+    from app.modules.explorer.service import explorer_service
+
+    alice = _studio_user()
+    catalogs = (await explorer_service.get_catalogs(alice)).catalogs
+    assert [(c.name, c.databases) for c in catalogs] == [("nova", ["public"])]
+    objects = await explorer_service.get_database_objects("public", catalog="nova", user=alice)
+    assert objects is not None and [t.name for t in objects.tables] == ["emp"]
+    detail = await explorer_service.get_table_detail("public", "emp", user=alice, catalog="nova")
+    assert detail is not None
+    assert [(c.name, c.data_type) for c in detail.columns] == [
+        ("dept", "VARCHAR"), ("name", "VARCHAR"), ("salary", "INT")
+    ]
+
+    bob = _studio_user("bob", "reader")  # no grant: nothing to list
+    assert (await explorer_service.get_catalogs(bob)).catalogs == []
+    assert await explorer_service.get_table_detail("public", "emp", user=bob,
+                                                   catalog="nova") is None
