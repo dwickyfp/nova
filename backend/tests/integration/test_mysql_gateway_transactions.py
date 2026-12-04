@@ -22,7 +22,7 @@ from app.proxy.auth import AuthenticationError
 from app.proxy.protocol import generate_scramble, scramble_native_password
 from app.proxy.server import MySQLProxyServer
 from app.sql_frontend.engine import current_engine, selection
-from app.sql_frontend.engine.gateway import GatewaySessionExpired
+from app.sql_frontend.engine.gateway import GatewayFailure, GatewaySessionExpired
 
 from .test_nova_dataset_inspection import RecordingNovaEngine
 from .test_nova_gateway_e2e import KEY, running_gateway
@@ -239,6 +239,11 @@ async def test_mysql_socket_loss_discards_staged_values(lake, monkeypatch):
                     await asyncio.to_thread(lambda: list(original.query("SELECT 1").batches))
                 except GatewaySessionExpired:
                     break
+                except GatewayFailure as error:
+                    # The socket's close can cancel a probe already running;
+                    # only a refused session proves the close finished.
+                    if error.code != "NOVA_QUERY_CANCELLED":
+                        raise
                 await asyncio.sleep(0.02)
 
         fresh = await connect()
