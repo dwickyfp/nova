@@ -1,6 +1,6 @@
 [package]
 name = "nova-migrate"
-description = "StarRocks to Iceberg v3 table migration (ADR-003 D4): exact type and table-model mapping, and verification of row counts and content checksums from an export, without running StarRocks"
+description = "StarRocks to Iceberg v3 table migration (ADR-003 D4): exact type and table-model mapping, a repeatable load into empty Iceberg tables, and verification of row counts and content checksums from an export, without running StarRocks"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,9 +11,11 @@ autotests = false
 
 [dependencies]
 datafusion = { workspace = true }
+async-trait = { workspace = true }
 iceberg = { workspace = true }
 nova-gateway = { path = "../nova-gateway" }
 nova-iceberg = { path = "../nova-iceberg" }
+nova-iceberg-write = { path = "../nova-iceberg-write" }
 nova-sql = { path = "../nova-sql" }
 futures = { workspace = true }
 serde = { workspace = true }
@@ -21,13 +23,13 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 sqlparser = { workspace = true }
 tokio = { workspace = true }
+uuid = { workspace = true }
 
 [[bin]]
 name = "nova-migrate"
 path = "src/main.rs"
 
 [dev-dependencies]
-nova-iceberg-write = { path = "../nova-iceberg-write" }
 tempfile = "3"
 
 [lints]

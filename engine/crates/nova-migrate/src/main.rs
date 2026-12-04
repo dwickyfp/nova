@@ -3,12 +3,13 @@
 //!
 //! ```text
 //! nova-migrate plan   --export DIR
+//! nova-migrate load   --export DIR --targets FILE
 //! nova-migrate verify --export DIR --targets FILE
 //! ```
 //!
-//! Prints the report as JSON. Exits 0 when the result is `EXACT` (plan) or
-//! `VERIFIED` (verify), 2 when it is `NOT_VERIFIED`, and 1 on a refusal or
-//! error.
+//! Prints the report as JSON. Exits 0 when the result is `EXACT` (plan),
+//! `LOADED` (load) or `VERIFIED` (verify), 2 when it is `NOT_VERIFIED`, and
+//! 1 on a refusal or error.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -18,6 +19,7 @@ use nova_migrate::target::TargetsFile;
 
 const USAGE: &str = "usage:
   nova-migrate plan   --export DIR
+  nova-migrate load   --export DIR --targets FILE
   nova-migrate verify --export DIR --targets FILE";
 
 #[derive(Default)]
@@ -50,7 +52,7 @@ async fn run() -> Result<(serde_json::Value, bool), String> {
     let export = Export::open(&need(a.export, "--export")?)?;
     match command.as_str() {
         "plan" => Ok(nova_migrate::verify::plan(&export)),
-        "verify" => {
+        "load" | "verify" => {
             let path = need(a.targets, "--targets")?;
             let text = std::fs::read_to_string(&path)
                 .map_err(|e| format!("targets file {}: {e}", path.display()))?;
@@ -63,7 +65,11 @@ async fn run() -> Result<(serde_json::Value, bool), String> {
                     e.column()
                 )
             })?;
-            nova_migrate::verify::verify(&export, &file).await
+            if command == "load" {
+                nova_migrate::load::load(&export, &file).await
+            } else {
+                nova_migrate::verify::verify(&export, &file).await
+            }
         }
         _ => Err(USAGE.to_owned()),
     }

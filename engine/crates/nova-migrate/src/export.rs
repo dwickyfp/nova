@@ -123,21 +123,40 @@ impl Export {
         std::fs::read_to_string(self.path(&t.ddl)?).map_err(|e| format!("{}: {e}", t.ddl))
     }
 
+    /// Every batch of `t`'s files, in file order, with the file it is from.
+    pub fn batches<'a>(
+        &'a self,
+        t: &'a ExportTable,
+    ) -> impl Iterator<Item = Result<(&'a str, RecordBatch), String>> + 'a {
+        t.files.iter().flat_map(move |f| {
+            let reader = self.path(f).and_then(|path| {
+                let file = File::open(path).map_err(|e| format!("{f}: {e}"))?;
+                ParquetRecordBatchReaderBuilder::try_new(file)
+                    .and_then(|b| b.with_batch_size(BATCH_ROWS).build())
+                    .map_err(|e| format!("{f}: not a readable Parquet file: {e}"))
+            });
+            let batches: Box<dyn Iterator<Item = Result<(&'a str, RecordBatch), String>>> =
+                match reader {
+                    Ok(reader) => {
+                        Box::new(reader.map(move |b| {
+                            b.map(|b| (f.as_str(), b)).map_err(|e| format!("{f}: {e}"))
+                        }))
+                    }
+                    Err(e) => Box::new(std::iter::once(Err(e))),
+                };
+            batches
+        })
+    }
+
     /// Calls `each` with every batch of `t`'s files, in file order.
     pub fn for_each_batch(
         &self,
         t: &ExportTable,
         mut each: impl FnMut(&str, RecordBatch) -> Result<(), String>,
     ) -> Result<(), String> {
-        for f in &t.files {
-            let file = File::open(self.path(f)?).map_err(|e| format!("{f}: {e}"))?;
-            let reader = ParquetRecordBatchReaderBuilder::try_new(file)
-                .and_then(|b| b.with_batch_size(BATCH_ROWS).build())
-                .map_err(|e| format!("{f}: not a readable Parquet file: {e}"))?;
-            for batch in reader {
-                let batch = batch.map_err(|e| format!("{f}: {e}"))?;
-                each(f, batch)?;
-            }
+        for b in self.batches(t) {
+            let (file, batch) = b?;
+            each(file, batch)?;
         }
         Ok(())
     }

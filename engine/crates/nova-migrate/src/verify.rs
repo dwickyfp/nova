@@ -20,6 +20,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use datafusion::arrow::array::ArrayRef;
+use datafusion::arrow::record_batch::RecordBatch;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -40,6 +42,8 @@ pub enum Status {
     Verified,
     Mismatch,
     Error,
+    /// Load only: the target holds the export's rows.
+    Loaded,
 }
 
 #[derive(Debug, Serialize)]
@@ -69,12 +73,15 @@ pub struct TableReport {
     pub snapshot_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_digest: Option<String>,
+    /// Load into a local warehouse: the table's new metadata file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata_location: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
 impl TableReport {
-    fn new(source: String, status: Status) -> Self {
+    pub(crate) fn new(source: String, status: Status) -> Self {
         Self {
             source,
             target: None,
@@ -89,11 +96,12 @@ impl TableReport {
             target_rows: None,
             snapshot_id: None,
             content_digest: None,
+            metadata_location: None,
             error: None,
         }
     }
 
-    fn error(source: String, e: String) -> Self {
+    pub(crate) fn error(source: String, e: String) -> Self {
         let mut r = Self::new(source, Status::Error);
         r.error = Some(e);
         r
@@ -101,7 +109,12 @@ impl TableReport {
 }
 
 /// The run's result: `pass` when every table reached `want`.
-fn report(kind: &str, tables: Vec<TableReport>, want: Status, pass: &str) -> (Value, bool) {
+pub(crate) fn report(
+    kind: &str,
+    tables: Vec<TableReport>,
+    want: Status,
+    pass: &str,
+) -> (Value, bool) {
     let ok = tables.iter().all(|t| t.status == want);
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for t in &tables {
@@ -125,7 +138,10 @@ fn report(kind: &str, tables: Vec<TableReport>, want: Status, pass: &str) -> (Va
 }
 
 /// Reads the export's definition of `t` and maps it.
-fn mapped(export: &Export, t: &ExportTable) -> Result<Result<Mapping, TableReport>, String> {
+pub(crate) fn mapped(
+    export: &Export,
+    t: &ExportTable,
+) -> Result<Result<Mapping, TableReport>, String> {
     let text = export.ddl(t)?;
     Ok(match ddl::parse(&text) {
         Ok(SourceObject::Table(table)) => Ok(mapping::map_table(&table)),
@@ -179,7 +195,7 @@ pub fn plan(export: &Export) -> (Value, bool) {
 }
 
 /// Checks the targets file against the export before anything is read.
-fn check_targets(export: &Export, file: &TargetsFile) -> Result<(), String> {
+pub(crate) fn check_targets(export: &Export, file: &TargetsFile) -> Result<(), String> {
     let sources: BTreeSet<String> = export.manifest.tables.iter().map(|t| t.source()).collect();
     let mut seen = BTreeSet::new();
     for t in &file.tables {
@@ -240,21 +256,24 @@ pub async fn verify(export: &Export, file: &TargetsFile) -> Result<(Value, bool)
     Ok(report("verify", tables, Status::Verified, "VERIFIED"))
 }
 
-async fn verify_table(
+/// Maps `t` for `target` and applies the target's accepted decisions. A
+/// table that still needs a decision (or is not a table) comes back as its
+/// finished report.
+pub(crate) fn decided(
     export: &Export,
     t: &ExportTable,
     target: &TargetTable,
-    targets: &Targets,
-) -> Result<TableReport, String> {
+    status: Status,
+) -> Result<Result<(Mapping, TableReport), TableReport>, String> {
     let m = match mapped(export, t)? {
         Ok(m) => m,
         Err(mut r) => {
             r.target = Some(target.table.clone());
-            return Ok(r);
+            return Ok(Err(r));
         }
     };
     let accepted: BTreeSet<String> = target.accept.iter().cloned().collect();
-    let mut r = TableReport::new(t.source(), Status::Verified);
+    let mut r = TableReport::new(t.source(), status);
     r.target = Some(target.table.clone());
     r.source_rows = Some(t.rows);
     r.info = m.info.clone();
@@ -272,23 +291,39 @@ async fn verify_table(
     if !pending.is_empty() {
         r.status = Status::DecisionNeeded;
         r.decisions = pending;
-        return Ok(r);
+        return Ok(Err(r));
     }
-    let columns: Vec<_> = m.columns.iter().map(|c| c.column.clone()).collect();
     r.columns_sql = Some(m.columns_sql());
+    Ok(Ok((m, r)))
+}
+
+/// The finding for an export whose files hold another number of rows than
+/// the source counted.
+pub(crate) fn incomplete(exported: u64, counted: u64) -> Finding {
+    Finding {
+        column: None,
+        code: "export_incomplete",
+        detail: format!("the export files hold {exported} rows, the source counted {counted}"),
+    }
+}
+
+async fn verify_table(
+    export: &Export,
+    t: &ExportTable,
+    target: &TargetTable,
+    targets: &Targets,
+) -> Result<TableReport, String> {
+    let (m, mut r) = match decided(export, t, target, Status::Verified)? {
+        Ok(d) => d,
+        Err(r) => return Ok(r),
+    };
+    let columns: Vec<_> = m.columns.iter().map(|c| c.column.clone()).collect();
 
     let exported = digest_export(export, t, &m, &mut r.mismatches)?;
     if let Some(d) = &exported {
         r.export_rows = Some(d.rows);
         if d.rows != t.rows {
-            r.mismatches.push(Finding {
-                column: None,
-                code: "export_incomplete",
-                detail: format!(
-                    "the export files hold {} rows, the source counted {}",
-                    d.rows, t.rows
-                ),
-            });
+            r.mismatches.push(incomplete(d.rows, t.rows));
         }
     }
 
@@ -331,21 +366,36 @@ async fn verify_table(
     Ok(r)
 }
 
-/// Digests the export files of `t`, or records why a column cannot be
-/// compared and returns `None`.
-fn digest_export(
-    export: &Export,
-    t: &ExportTable,
-    m: &Mapping,
-    mismatches: &mut Vec<Finding>,
-) -> Result<Option<TableDigest>, String> {
-    let columns: Vec<_> = m.columns.iter().map(|c| c.column.clone()).collect();
-    let mut digester = Digester::new(&columns)?;
-    let mut failed = false;
-    let mut reported = BTreeSet::new();
-    export.for_each_batch(t, |file, batch| {
-        if failed {
-            return Ok(());
+/// Reads the export batches of one table: brings each mapped column to its
+/// Nova type and digests the rows. The first problem (an unmapped or missing
+/// column, a value that does not convert exactly) is recorded once and stops
+/// the digest.
+pub(crate) struct ExportReader<'a> {
+    m: &'a Mapping,
+    digester: Digester,
+    failed: bool,
+}
+
+impl<'a> ExportReader<'a> {
+    pub(crate) fn new(m: &'a Mapping) -> Result<Self, String> {
+        let columns: Vec<_> = m.columns.iter().map(|c| c.column.clone()).collect();
+        Ok(Self {
+            m,
+            digester: Digester::new(&columns)?,
+            failed: false,
+        })
+    }
+
+    /// The conformed columns of `batch` (from `file`), in mapped order, or
+    /// `None` once a problem was recorded in `mismatches`.
+    pub(crate) fn batch(
+        &mut self,
+        file: &str,
+        batch: &RecordBatch,
+        mismatches: &mut Vec<Finding>,
+    ) -> Result<Option<Vec<ArrayRef>>, String> {
+        if self.failed {
+            return Ok(None);
         }
         let schema = batch.schema();
         // Every column of the file must be a mapped column, by source name.
@@ -353,7 +403,13 @@ fn digest_export(
             .fields()
             .iter()
             .map(|f| f.name().clone())
-            .filter(|n| !m.columns.iter().any(|c| c.source.eq_ignore_ascii_case(n)))
+            .filter(|n| {
+                !self
+                    .m
+                    .columns
+                    .iter()
+                    .any(|c| c.source.eq_ignore_ascii_case(n))
+            })
             .collect();
         if !extra.is_empty() {
             mismatches.push(Finding {
@@ -364,11 +420,11 @@ fn digest_export(
                     extra.join(", ")
                 ),
             });
-            failed = true;
-            return Ok(());
+            self.failed = true;
+            return Ok(None);
         }
         let mut conformed = vec![];
-        for (i, c) in m.columns.iter().enumerate() {
+        for (i, c) in self.m.columns.iter().enumerate() {
             let found: Vec<usize> = schema
                 .fields()
                 .iter()
@@ -382,23 +438,45 @@ fn digest_export(
                     code: "export_schema",
                     detail: format!("{file} does not hold the column exactly once"),
                 });
-                failed = true;
-                return Ok(());
+                self.failed = true;
+                return Ok(None);
             };
-            match digester.conform(i, batch.column(*at)) {
+            // Every column of this batch that does not convert is named.
+            match self.digester.conform(i, batch.column(*at)) {
                 Ok(a) => conformed.push(a),
                 Err(e) => {
-                    if reported.insert(i) {
-                        mismatches.push(column_finding(&c.source, "export", &e));
-                    }
-                    failed = true;
+                    mismatches.push(column_finding(&c.source, "export", &e));
+                    self.failed = true;
                 }
             }
         }
-        if !failed {
-            digester.update(&conformed)?;
+        if self.failed {
+            return Ok(None);
         }
-        Ok(())
-    })?;
-    Ok((!failed).then(|| digester.finish()))
+        self.digester.update(&conformed)?;
+        Ok(Some(conformed))
+    }
+
+    /// The digest, when every batch was read without a problem.
+    pub(crate) fn finish(self) -> Option<TableDigest> {
+        (!self.failed).then(|| self.digester.finish())
+    }
+}
+
+/// Digests the export files of `t`, or records why a column cannot be
+/// compared and returns `None`.
+pub(crate) fn digest_export(
+    export: &Export,
+    t: &ExportTable,
+    m: &Mapping,
+    mismatches: &mut Vec<Finding>,
+) -> Result<Option<TableDigest>, String> {
+    let mut reader = ExportReader::new(m)?;
+    for b in export.batches(t) {
+        let (file, batch) = b?;
+        if reader.batch(file, &batch, mismatches)?.is_none() {
+            break;
+        }
+    }
+    Ok(reader.finish())
 }

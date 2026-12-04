@@ -3682,6 +3682,7 @@ dependencies = [
 name = "nova-migrate"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "datafusion",
  "futures",
  "iceberg",
@@ -3695,6 +3696,7 @@ dependencies = [
  "sqlparser",
  "tempfile",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

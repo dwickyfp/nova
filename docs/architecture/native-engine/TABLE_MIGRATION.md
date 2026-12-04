@@ -4,10 +4,14 @@
 - Code: `engine/crates/nova-migrate` (the `nova-migrate` tool).
 - Tests: `engine/crates/nova-migrate/tests/it/` (local files only).
 
-This is cutover tooling for roadmap wave W5. StarRocks stays the only
-product engine until then; nothing here is active product behavior. The
-tool reads only. It never connects to StarRocks, never writes a table and
-never deletes a source. Loading the data into Iceberg is a separate step.
+This is cutover tooling for roadmap wave W5 (M6-007, the data part).
+StarRocks stays the only product engine until then; nothing here is active
+product behavior. The tool never connects to StarRocks and never deletes a
+source. Only `load` writes, and only into empty target tables that
+`CREATE TABLE` made through the gateway.
+
+The load of a migration belongs to `nova-migrate`. `COPY INTO` in the
+gateway is a separate product path (Lane B) and is not used here.
 
 ## Export
 
@@ -112,9 +116,98 @@ Reports name tables, columns and reason codes. They carry no stored value
 and no credential; a targets file that does not parse is reported by line
 and column only.
 
+## Load
+
+`nova-migrate load --export DIR --targets FILE` writes each export table
+named in the targets file into its target, as one snapshot:
+
+1. The export is read and digested as `verify` reads it. A value that does
+   not convert exactly, or files that hold another number of rows than the
+   source counted, stop the table before anything is written.
+2. The target must be format 3 with exactly the mapped columns (the
+   `target_format_version` and `target_schema` checks of `verify`) and
+   hold no rows: `target_not_empty` otherwise.
+3. The export is read again and written as Parquet data files with the
+   gateway's writer (`nova-iceberg-write`), then committed as one append
+   through the writer's snapshot producer (v3 row lineage included). The
+   snapshot summary carries `starrocks-migration.export-digest` (the content
+   digest) and `starrocks-migration.source`. If the second read differs from
+   the first, nothing is committed (`export_changed`).
+
+A load is safe to run again. A target whose `main` history already holds
+the digest of this export is `loaded` with info `already_loaded` and is not
+written. A rerun after an error, a conflict or a commit whose outcome was
+unknown therefore completes the load without writing rows twice. A target
+loaded from another export, or by another build of the tool, is refused
+(`target_loaded_from_other_export`). An empty export writes no snapshot
+(info `empty_export`). Files written by a load that did not commit are left
+for orphan removal.
+
+With `catalog`, the load connects as the database's writer principal
+(`ddl_credential`, as the gateway sends DDL and writes) with vended,
+table-scoped storage credentials inside `lake_root`, and commits through the
+catalog: a conflict or an unknown outcome is reported, never retried. With
+`local_root`, it commits to the local warehouse by writing the next
+metadata file. The report gives that file as `metadata_location`, and the
+next run and `verify` use it. The local form is for rehearsal on a copy and
+for tests: one process at a time.
+
+The run is `LOADED` (exit 0) when every target is `loaded`, `NOT_VERIFIED`
+(exit 2) otherwise. `snapshot_id` in a targets file is ignored by `load`.
+
+## Runbook (M6-007 data migration)
+
+Per migration window, for each StarRocks database to move. The export and
+the gateway statements are operator steps; the `nova-migrate` steps can run
+again at any point with the same result.
+
+1. **Stop writes** to the tables being moved (migration window, ADR-003
+   D4). Writes after the export are not migrated.
+2. **Export** each table into one directory, from StarRocks:
+   - `SHOW CREATE TABLE db.t` into `db/t.sql`;
+   - `SELECT COUNT(*) FROM db.t` into the manifest's `rows`;
+   - the rows as Parquet, for example
+     `INSERT INTO FILES('path' = '<dir>/db/t/', 'format' = 'parquet', ...) SELECT * FROM db.t`
+     without `partition_by` (the files must hold every column);
+   - `manifest.json` listing each table and its files.
+
+   These StarRocks statements are the operator's; this tool and its tests
+   never run StarRocks.
+3. **Plan:** `nova-migrate plan --export DIR`. Every table is `exact`, or
+   its `decisions` go to the table owner. Record accepted decisions in the
+   targets file's `accept`; a table with an unacceptable code stays on
+   StarRocks.
+4. **Create the targets** through the gateway, as the role that will own
+   each table: `CREATE TABLE ns.t (<columns_sql>)`, with `columns_sql` from
+   the plan. The gateway creates Iceberg format 3 tables and records their
+   owner.
+5. **Targets file:** the gateway's database setting as `catalog`, including
+   `ddl_credential`, and one entry per table (`source`, `table`, `accept`).
+   It holds credentials: keep it outside Git with restricted permissions.
+6. **Load:** `nova-migrate load --export DIR --targets FILE`. Repeat until
+   the result is `LOADED`. A `mismatch` names what to fix: the export
+   (`export_incomplete`, `export_schema`, `column_type`, `inexact_value`) or
+   the target (`target_schema`, `target_not_empty`). Fix the input and run
+   again; a loaded table is not written twice.
+7. **Verify:** `nova-migrate verify --export DIR --targets FILE`, with each
+   table's `snapshot_id` from the load report to pin what is verified. Keep
+   the `VERIFIED` report as acceptance evidence for the table.
+8. **Cut over** only tables that are `verified`. Until W5 sign-off, the
+   source is kept: rolling a table back means routing it to StarRocks again
+   and dropping its target, and nothing on StarRocks has to be restored.
+
+Offline rehearsal: the same steps run against a copy of the warehouse with
+`local_root` and each table's `metadata_location` instead of `catalog`. The
+tests in `tests/it/load.rs` run steps 3 to 7 on local files in CI: load,
+verify, rerun without a second write, and refusal of a target that holds
+rows or another export.
+
 ## Not covered yet
 
-- The load itself (export to Iceberg v3 through the Nova writer): Lane B.
+- The export itself is not automated: the operator runs the StarRocks
+  statements of step 2.
 - Partition layout and sort order of the target: physical, not verified.
 - Owner decisions for the non-acceptable codes, for example a `JSON` to
   `VARIANT` rule, once the gateway serves `VARIANT`.
+- Canary, shadow reads and the read/write switch of M6-007 belong to the
+  cutover of the proxy and the app path, not to this tool.
