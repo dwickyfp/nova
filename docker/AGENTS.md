@@ -13,6 +13,11 @@ commands run from the repository root unless stated otherwise. Read
   guide for host-process ownership; do not infer scheduler or agent startup
   from a Compose profile name. Process changes also follow the
   [runtime guide](../backend/app/worker/AGENTS.md).
+- The `nova-engine` profile of `docker/docker-compose-engine.yml` runs the
+  Rust gateway, Polaris, the lake and the engine database beside the default
+  stack, pre-cutover ([docker/nova-engine/README.md](nova-engine/README.md)).
+  It never replaces StarRocks or Ranger; the app uses it only when a
+  deployment sets `NOVA_ENGINE=nova`.
 - `docker/docker-compose.split.yml` is an opt-in override that replaces the
   single backend with scalable web, query and MySQL proxy tiers behind the
   `docker/gateway/` nginx gateway. `NOVA_PROCESS_ROLE` decides which startup
