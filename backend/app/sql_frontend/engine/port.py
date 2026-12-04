@@ -16,7 +16,9 @@ Identity rules from the root contract hold at this boundary:
 * every statement names exactly one active role (``execute`` refuses none);
 * credentials pass through and are never kept on the session or in results.
 
-StarRocks (``app.sql_frontend.engine.starrocks``) is the only implementation.
+StarRocks (``app.sql_frontend.engine.starrocks``) is the default
+implementation and Nova (``app.sql_frontend.engine.nova``) the other;
+``NOVA_ENGINE`` selects one per deployment (``selection.py``).
 """
 
 from __future__ import annotations

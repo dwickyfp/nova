@@ -14,9 +14,10 @@ The differences are Nova's rules, not gaps:
 * ``wire_values`` never applies; Arrow results carry typed values;
 * bound parameters are refused until the gateway serves prepared statements.
 
-Nothing in the product path opens a Nova session: StarRocks is the only
-engine until the W5 cutover (ADR-001, ADR-003). The W2 end-to-end test sets
-the Nova engine inside the test only.
+A deployment selects this engine with ``NOVA_ENGINE=nova``
+(``selection.py``); StarRocks stays the default until the W5 cutover
+(ADR-001, ADR-003). Which product paths serve it is tracked in
+docs/architecture/production-refactor/ENGINE_PORT_CUTOVER_AUDIT.md.
 """
 
 from __future__ import annotations
@@ -487,7 +488,7 @@ class NovaEngine:
     own control metadata stays with ``system`` (the engine that owns
     ``NOVA_SYSTEM``) until its verified cutover.
 
-    Nothing in the product selects this engine before the W5 cutover.
+    ``NOVA_ENGINE=nova`` selects it; StarRocks is the default before W5.
     """
 
     name = "nova"

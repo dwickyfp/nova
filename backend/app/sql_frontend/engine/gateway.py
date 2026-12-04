@@ -19,8 +19,8 @@ expired session raises ``GatewaySessionExpired``: the caller signs a fresh
 assertion and opens a new session, and never replays a statement whose
 outcome is unknown.
 
-Nothing in the product path uses this yet: StarRocks is the only engine until
-the W5 cutover. The Flight SQL messages are a handful of short protobuf
+The Nova engine uses it when ``NOVA_ENGINE=nova``; StarRocks stays the default
+until the W5 cutover. The Flight SQL messages are a handful of short protobuf
 messages, encoded here by hand so no protobuf runtime is needed.
 """
 

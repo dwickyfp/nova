@@ -1,8 +1,9 @@
 """W2 exit: the first SELECT from Studio and Dataviz runs end to end on Nova.
 
 Starts the ``nova-gateway`` binary (engine/crates/nova-gateway) on loopback
-with one Parquet table under a static policy, sets ``current_engine()`` to
-the Nova engine *inside this test only*, and drives:
+with one Parquet table under a static policy, selects the Nova engine the
+way a deployment does (``NOVA_ENGINE=nova`` with the gateway location and the
+assertion key, read by ``current_engine()``), and drives:
 
 * Studio's query path: ``QueryService.execute`` (parse, bind through the
   engine's catalog, plan, execute on the caller's own engine session);
@@ -10,9 +11,9 @@ the Nova engine *inside this test only*, and drives:
   (``held_engine_session``), the query service, and the engine's output
   schema.
 
-The product selects StarRocks until the W5 cutover; nothing here changes
-that. No Docker and no StarRocks: audit and metadata writes are recorded in
-memory, because they are not user data and stay with ``NOVA_SYSTEM``.
+StarRocks stays the default engine until the W5 cutover. No Docker and no
+StarRocks: audit and metadata writes are recorded in memory, because they are
+not user data and stay with ``NOVA_SYSTEM``.
 
 Sessions open by identity assertion (IDENTITY_ASSERTION.md), signed with a
 key generated for this test and verified by the gateway with its public key.
@@ -34,15 +35,20 @@ import pyarrow.flight as flight
 import pyarrow.parquet as pq
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    PublicFormat,
+)
+from pydantic import SecretStr
 
 from app.core.exceptions import StarRocksError
 from app.core.metadata_scope import acting_as
 from app.core.security import encrypt_password
 from app.modules.access_control.security_context import SecurityContext
-from app.sql_frontend.engine import starrocks
+from app.sql_frontend.engine import current_engine, selection
 from app.sql_frontend.engine.assertion import AssertionKey, authorization_header, sign_assertion
-from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.nova import NovaEngine, NovaSession
 
 pytestmark = pytest.mark.gateway
@@ -130,26 +136,34 @@ def gateway(
             (Path(kept) / f"{request.node.name}.log").write_text(gateway_audit.read_text())
 
 
-class RecordingNovaEngine(NovaEngine):
-    """The Nova engine, recording each identity it signs an assertion for."""
+@pytest.fixture
+def nova(gateway: str, monkeypatch) -> Iterator[NovaEngine]:
+    """The engine ``current_engine()`` builds from Nova settings, recording
+    each identity it signs an assertion for in ``opened``."""
+    from app.core.config import settings
 
-    def __init__(self, location: str) -> None:
-        self.opened: list[tuple[str, str, int]] = []
-        super().__init__(
-            GatewayClient(location, timeout_seconds=10), KEY, system=starrocks.StarRocksEngine()
-        )
+    raw = KEY.private_key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
+    monkeypatch.setattr(settings, "NOVA_ENGINE", "nova")
+    monkeypatch.setattr(settings, "NOVA_GATEWAY_LOCATION", f"grpc://{gateway}")
+    monkeypatch.setattr(settings, "NOVA_GATEWAY_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(settings, "NOVA_ASSERTION_KEY_ID", KEY.kid)
+    monkeypatch.setattr(
+        settings, "NOVA_ASSERTION_SIGNING_KEY", SecretStr(base64.b64encode(raw).decode())
+    )
+    monkeypatch.setattr(selection, "_ENGINE", None)  # built from the settings above
+    engine = current_engine()
+    assert isinstance(engine, NovaEngine)
+    opened: list[tuple[str, str, int]] = []
+    open_identity = engine._open
 
-    def _open(self, identity: SecurityContext) -> NovaSession:
-        self.opened.append(
+    def recording(identity: SecurityContext) -> NovaSession:
+        opened.append(
             (identity.principal, identity.active_role, identity.security_context_version)
         )
-        return super()._open(identity)
+        return open_identity(identity)
 
-
-@pytest.fixture
-def nova(gateway: str, monkeypatch) -> Iterator[RecordingNovaEngine]:
-    engine = RecordingNovaEngine(f"grpc://{gateway}")
-    monkeypatch.setattr(starrocks, "_ENGINE", engine)  # this test only
+    monkeypatch.setattr(engine, "_open", recording)
+    monkeypatch.setattr(engine, "opened", opened, raising=False)
     try:
         yield engine
     finally:
@@ -240,7 +254,7 @@ async def test_dataviz_reads_through_one_held_session_on_nova(nova, audited) -> 
         assert len(nova.opened) == opened_for_request  # both ran on the held session
     assert first.rows == [["eng", "ana"], ["eng", "bo"]]
     assert second.rows == [[2]]
-    schema = starrocks.current_engine().output_schema(first)
+    schema = current_engine().output_schema(first)
     assert [(column.name, column.data_type) for column in schema] == [
         ("dept", "VARCHAR"), ("name", "VARCHAR")
     ]
