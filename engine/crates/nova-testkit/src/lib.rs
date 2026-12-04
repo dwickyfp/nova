@@ -39,14 +39,9 @@ pub fn renamed_engine_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> Vec<S
 /// Panics when the process environment or an env file (`file_keys`) still
 /// sets an old engine setting name: there is no fallback to them.
 pub fn refuse_renamed_engine_env<'a>(file_keys: impl IntoIterator<Item = &'a str>) {
-    let process: Vec<String> = std::env::vars_os()
-        .filter_map(|(k, _)| k.into_string().ok())
-        .collect();
-    let old = renamed_engine_keys(
-        file_keys
-            .into_iter()
-            .chain(process.iter().map(String::as_str)),
-    );
+    let mut keys: Vec<String> = file_keys.into_iter().map(str::to_owned).collect();
+    keys.extend(std::env::vars_os().filter_map(|(k, _)| k.into_string().ok()));
+    let old = renamed_engine_keys(keys.iter().map(String::as_str));
     assert!(
         old.is_empty(),
         "{} renamed to LAKESPACE_*: rename them in the environment or run \
