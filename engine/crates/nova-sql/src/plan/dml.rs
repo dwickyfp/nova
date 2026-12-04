@@ -348,12 +348,15 @@ impl NovaSession {
         })?;
         let mut stream_source = None;
         let binding = if let Some(txn) = &self.transaction {
-            if insert.overwrite || insert.source.with.is_some() {
-                return Err(unsupported("this write inside an explicit transaction"));
+            if insert.overwrite {
+                return Err(unsupported(
+                    "INSERT OVERWRITE inside an explicit transaction",
+                ));
             }
-            if !matches!(insert.source.body.as_ref(), SetExpr::Values(_)) {
-                let name = super::streams::direct_source(&insert.source)
-                    .ok_or_else(|| unsupported("this query inside a transactional INSERT"))?;
+            // A stream is consumed only when it is the direct source.
+            if !matches!(insert.source.body.as_ref(), SetExpr::Values(_))
+                && let Some(name) = super::streams::direct_source(&insert.source)
+            {
                 stream_source = Some(self.full_name(name)?);
             }
             let store = hook
@@ -407,29 +410,15 @@ impl NovaSession {
             ..stmt.clone()
         };
         let (plan, consumes, access) = self.plan_consuming(&parsed, params).await?;
-        if let Some(stream) = &stream_source {
-            if !matches!(consumes.as_slice(), [range] if range.stream.name == *stream && stream.catalog() == reference.catalog())
-            {
+        if binding.is_some() && !consumes.is_empty() {
+            let direct = stream_source.as_ref().is_some_and(|stream| {
+                matches!(consumes.as_slice(), [range] if range.stream.name == *stream && stream.catalog() == reference.catalog())
+            });
+            if !direct {
                 return Err(unsupported(
-                    "transactional INSERT from anything other than one stream in the target database",
+                    "transactional INSERT that reads a stream other than as its one direct source in the target database",
                 ));
             }
-        } else if binding.is_some() {
-            if !consumes.is_empty() {
-                return Err(unsupported(
-                    "transactional VALUES containing a stream query",
-                ));
-            }
-            use datafusion::common::tree_node::TreeNodeRecursion;
-            plan.apply_with_subqueries(|p| {
-                if matches!(p, datafusion::logical_expr::LogicalPlan::TableScan(_)) {
-                    return Err(super::semantics::nova(unsupported(
-                        "transactional INSERT from a query",
-                    )));
-                }
-                Ok(TreeNodeRecursion::Continue)
-            })
-            .map_err(engine_error)?;
         }
         if insert.overwrite && !consumes.is_empty() {
             return Err(unsupported("INSERT OVERWRITE that reads a stream"));

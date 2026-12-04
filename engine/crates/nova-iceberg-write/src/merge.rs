@@ -304,6 +304,7 @@ async fn merge_with_base(
             op,
             pred,
             update,
+            rewrite: None,
             after,
             write_base: Some(base),
             observer,

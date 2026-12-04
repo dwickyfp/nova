@@ -46,8 +46,10 @@ What the engine serves today (`nova-sql` with `nova-gateway`):
 - An `INSERT` whose query reads a stream consumes it: the stream's offset
   moves once the write commits ([pipelines.md §4](pipelines.md)).
 - Not yet: columns with a `write-default` (refused with
-  `NOVA_FEATURE_UNSUPPORTED`), query-sourced and overwrite inserts inside an explicit transaction,
-  and `INSERT OVERWRITE` that reads a stream. `UPDATE` and `DELETE` are
+  `NOVA_FEATURE_UNSUPPORTED`), `INSERT OVERWRITE` inside an explicit
+  transaction, and `INSERT OVERWRITE` that reads a stream. Inside `BEGIN`,
+  a query-sourced insert reads the transaction's view; a query that reads a
+  stream must read it directly as its only source. `UPDATE` and `DELETE` are
   in §2 and §3.
 
 ## 2. UPDATE `[v1]`
@@ -86,8 +88,14 @@ and `DELETE` alike:
   update returns the same count. When the commit outcome is unknown the
   statement fails with `NOVA_COMMIT_OUTCOME_UNKNOWN`; `DESCRIBE QUERY` with
   its query ID verifies the outcome without sending the change again.
-- Outside an explicit transaction only: inside `BEGIN` the statement fails
-  with `NOVA_FEATURE_UNSUPPORTED` and aborts the transaction (§5).
+- Inside `BEGIN` (§5) the statement changes the transaction's private view:
+  its count, `NOT NULL` check and privilege checks run when it executes,
+  later statements see its result, and `COMMIT` publishes every change of
+  the transaction as one snapshot of the table version pinned by its first
+  write. A function whose value changes per call (`RANDOM()`, `UUID()`) fails
+  with `NOVA_FEATURE_UNSUPPORTED`, because the commit reapplies the same
+  change to the pinned rows. A transaction that consumes a stream cannot
+  also update or delete rows.
 
 ## 3. DELETE `[v1]`
 

@@ -4,6 +4,7 @@ use nova_iceberg_write::merge::BeforeMergeCommit;
 use nova_iceberg_write::producer::{Change, WriteBase};
 use nova_iceberg_write::txn::{Begun, EXPLICIT_APPEND};
 use nova_sql::plan::transactions::{TransactionalAppend, conflict, stream_conflict};
+use nova_sql::plan::txn_changes::{self, BaseChange};
 
 fn outcome(state: Option<TxnState>) -> NovaResult<()> {
     match state {
@@ -63,8 +64,18 @@ impl TransactionalAppend for IcebergDdl {
         base: MergeBase,
         batches: Vec<RecordBatch>,
         consumed: Option<ConsumedStream>,
+        changes: Vec<BaseChange>,
         query_id: &str,
     ) -> NovaResult<()> {
+        if !changes.is_empty() {
+            if consumed.is_some() {
+                return Err(NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    "an explicit transaction that consumes a stream cannot also UPDATE or DELETE",
+                ));
+            }
+            return self.commit_rewrite(table, base, batches, changes).await;
+        }
         let (writer, ident) = self.writer(table)?;
         let c = &writer.coordinator;
         let receipt = crate::merge_receipt::Receipt::for_operation(
@@ -189,5 +200,74 @@ impl TransactionalAppend for IcebergDdl {
             receipt.confirmed();
         }
         result
+    }
+}
+
+impl IcebergDdl {
+    /// Commits a transaction that updated or deleted rows of its pinned
+    /// target, with the rows it inserted, as one snapshot. It is verified by
+    /// query ID like a standalone `UPDATE` or `DELETE`.
+    async fn commit_rewrite(
+        &self,
+        table: &TableReference,
+        base: MergeBase,
+        batches: Vec<RecordBatch>,
+        changes: Vec<BaseChange>,
+    ) -> NovaResult<()> {
+        use nova_iceberg_write::actions::{
+            NO_ROWS_MATCHED, PinnedRewrite, RowPredicate, RowRewrite, rewrite_rows_at,
+        };
+        let (writer, ident) = self.writer(table)?;
+        let name = format!("{}.{}", ident.namespace().join("."), ident.name());
+        let updates = changes.iter().any(|c| c.assign.is_some());
+        let base = WriteBase {
+            table_uuid: base.table_uuid,
+            schema_id: base.schema_id,
+            snapshot_id: base.snapshot_id,
+        };
+        let receipt = crate::merge_receipt::Receipt::for_operation(
+            table.catalog().unwrap_or_default(),
+            &base.table_uuid,
+            "rewrite",
+        )?;
+        let (touched, rewrite) = txn_changes::commit_functions(changes);
+        let failed = RowFailure::default();
+        let pred: RowPredicate = {
+            let failed = failed.clone();
+            Arc::new(move |b| touched(b).map_err(|e| failed.keep(e)))
+        };
+        let rewrite: RowRewrite = {
+            let failed = failed.clone();
+            Arc::new(move |b| rewrite(b).map_err(|e| failed.keep(e)))
+        };
+        let observer = receipt.clone().map(|r| r as Arc<dyn BeforeMergeCommit>);
+        let result = rewrite_rows_at(
+            &writer.coordinator,
+            &name,
+            base,
+            PinnedRewrite {
+                pred,
+                rewrite,
+                appended: batches,
+                updates,
+            },
+            observer,
+        )
+        .await;
+        if let (Err(_), Some(e)) = (&result, failed.take()) {
+            return Err(e);
+        }
+        match result {
+            Ok(report) => {
+                committed(table, report)?;
+                if let Some(r) = receipt {
+                    r.confirmed();
+                }
+                Ok(())
+            }
+            // The transaction changed and added no row.
+            Err(e) if e.message() == NO_ROWS_MATCHED => Ok(()),
+            Err(e) => Err(row_write_error("transaction", &e)),
+        }
     }
 }

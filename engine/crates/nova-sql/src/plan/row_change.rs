@@ -14,7 +14,11 @@
 //!   `DELETE`, or ownership. As for `MERGE`, the role must read the target
 //!   without a row filter or mask: a statement never changes rows the role
 //!   cannot see whole.
-//! - **Transactions.** Outside `BEGIN` only, like `MERGE`.
+//! - **Transactions.** Inside `BEGIN` the statement is staged against the
+//!   transaction's pinned target ([`super::txn_changes`]): its count and the
+//!   transaction's later reads see it, and `COMMIT` writes it with the
+//!   transaction's other changes as one snapshot. Volatile functions are
+//!   refused there, since every read evaluates the change again.
 //!
 //! [`TableWrite`]: super::dml::TableWrite
 
@@ -37,6 +41,7 @@ use super::ddl::column_name;
 use super::dml::{InsertColumn, rows_result};
 use super::merge::MergeBase;
 use super::policy::{Privilege, Securable};
+use super::txn_changes::BaseChange;
 use super::{NovaParser, NovaSession, Parameters, engine_error};
 use crate::ast::{ParsedStatement, Statement};
 use crate::error::{ErrorCode, NovaError, Result};
@@ -208,9 +213,12 @@ fn projection(
     })
 }
 
-/// The projected expressions of `plan` and the scan's schema they read,
-/// when `plan` reads the target table alone.
-fn over_target(plan: LogicalPlan, kind: &str) -> Result<(Vec<DfExpr>, Arc<DFSchema>)> {
+/// The projected expressions of `plan`, the scan's schema they read and the
+/// scan itself, when `plan` reads the target table alone.
+fn over_target(
+    plan: LogicalPlan,
+    kind: &str,
+) -> Result<(Vec<DfExpr>, Arc<DFSchema>, Arc<LogicalPlan>)> {
     let LogicalPlan::Projection(projection) = plan else {
         return Err(unsupported(&format!("this {kind} condition")));
     };
@@ -236,7 +244,23 @@ fn over_target(plan: LogicalPlan, kind: &str) -> Result<(Vec<DfExpr>, Arc<DFSche
     if subquery {
         return Err(unsupported(&format!("a subquery in {kind}")));
     }
-    Ok((projection.expr, projection.input.schema().clone()))
+    Ok((
+        projection.expr,
+        projection.input.schema().clone(),
+        projection.input,
+    ))
+}
+
+/// Whether `expr` calls a function whose result can change between calls.
+fn volatile(expr: &DfExpr) -> bool {
+    expr.exists(|e| {
+        Ok(matches!(
+            e,
+            DfExpr::ScalarFunction(f)
+                if f.func.signature().volatility == datafusion::logical_expr::Volatility::Volatile
+        ))
+    })
+    .unwrap_or(true)
 }
 
 /// Evaluates bound expressions over a batch of target rows.
@@ -282,7 +306,7 @@ impl Evaluator {
 impl NovaSession {
     /// Runs an `UPDATE` or `DELETE` and returns its affected-row count.
     pub(super) async fn run_row_change(
-        &self,
+        &mut self,
         stmt: &ParsedStatement,
         dml: &sqlparser::ast::Statement,
         params: &Parameters,
@@ -292,12 +316,7 @@ impl NovaSession {
             sqlparser::ast::Statement::Delete(d) => of_delete(d)?,
             _ => return Err(NovaError::new(ErrorCode::Internal, "not UPDATE or DELETE")),
         };
-        if self.in_transaction() {
-            return Err(unsupported(&format!(
-                "{} inside an explicit transaction",
-                row.kind
-            )));
-        }
+        let in_transaction = self.in_transaction();
         if !row.target.joins.is_empty() {
             return Err(NovaError::new(
                 ErrorCode::SyntaxError,
@@ -327,7 +346,22 @@ impl NovaSession {
             .table_write
             .as_ref()
             .ok_or_else(|| unsupported(&format!("{} for this database", row.kind)))?;
-        let target = hook.merge_target(&reference).await?.ok_or_else(|| {
+        let (target, context) = if in_transaction {
+            let store = hook.transactional_append().ok_or_else(|| {
+                unsupported(&format!(
+                    "{} inside a transaction for this database",
+                    row.kind
+                ))
+            })?;
+            let target = store.append_target(&reference).await?;
+            if let Some(txn) = &self.transaction {
+                txn.check_target(&reference, &target.base)?;
+            }
+            (Some(target), Some(self.refresh_context()?))
+        } else {
+            (hook.merge_target(&reference).await?, None)
+        };
+        let target = target.ok_or_else(|| {
             NovaError::new(
                 ErrorCode::ObjectNotFound,
                 format!("table {reference} does not exist"),
@@ -346,11 +380,17 @@ impl NovaSession {
         if !consumes.is_empty() {
             return Err(unsupported(&format!("{} of a stream", row.kind)));
         }
-        let (mut planned, read) = over_target(plan, row.kind)?;
+        let (mut planned, read, scan) = over_target(plan, row.kind)?;
         let condition = planned.remove(0);
         let mut bound = vec![condition];
         for ((column, _), expr) in assigned.iter().zip(planned) {
             bound.push(cast(expr, column.data_type.clone()));
+        }
+        if in_transaction && bound.iter().any(volatile) {
+            return Err(unsupported(&format!(
+                "a volatile function in {} inside an explicit transaction",
+                row.kind
+            )));
         }
         let evaluator = Arc::new(self.evaluator(bound, &read)?);
         let condition_type = evaluator.exprs[0]
@@ -414,6 +454,12 @@ impl NovaSession {
                 format!("the access policy changed while binding the {}", row.kind),
             ));
         }
+        if let Some(context) = context {
+            return self
+                .stage_row_change(reference, target.base, context, scan, matches, assign)
+                .await
+                .and_then(|rows| rows_result(column, rows));
+        }
         let rows = hook
             .change_rows(
                 &reference,
@@ -427,7 +473,54 @@ impl NovaSession {
         rows_result(column, rows)
     }
 
-    async fn authorize_row_change(
+    /// Counts the rows of the transaction's view of the target that
+    /// `matches` selects, with the same functions `COMMIT` applies, checks
+    /// their new values, then stages the change.
+    async fn stage_row_change(
+        &mut self,
+        reference: TableReference,
+        base: MergeBase,
+        context: (String, String, String),
+        scan: Arc<LogicalPlan>,
+        matches: RowMatch,
+        assign: Option<RowAssign>,
+    ) -> Result<u64> {
+        let batches = self
+            .ctx
+            .execute_logical_plan(self.pin_read_inputs(scan.as_ref().clone())?)
+            .await
+            .map_err(engine_error)?
+            .collect()
+            .await
+            .map_err(engine_error)?;
+        let mut rows = 0u64;
+        for batch in &batches {
+            let mask = matches(batch)?;
+            rows += mask.true_count() as u64;
+            // New values fail here, as they do outside a transaction, rather
+            // than at a later read or at COMMIT.
+            if let Some(assign) = &assign
+                && mask.true_count() > 0
+            {
+                let hits = arrow::compute::filter_record_batch(batch, &mask)
+                    .map_err(|e| engine_error(e.into()))?;
+                assign(&hits)?;
+            }
+        }
+        if self.refresh_context()? != context {
+            return Err(NovaError::new(
+                ErrorCode::PermissionDenied,
+                "the transaction's security context changed",
+            ));
+        }
+        let transaction = self.transaction.as_mut().ok_or_else(|| {
+            NovaError::new(ErrorCode::Internal, "the change has no open transaction")
+        })?;
+        transaction.stage_change(reference, base, context, BaseChange { matches, assign })?;
+        Ok(rows)
+    }
+
+    pub(super) async fn authorize_row_change(
         &self,
         table: &TableReference,
         privilege: Privilege,

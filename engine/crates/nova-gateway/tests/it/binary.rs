@@ -26,6 +26,7 @@ mod merge_authorization;
 mod merge_recovery;
 mod row_change;
 mod spark_connect;
+mod transaction_rows;
 mod transaction_stream;
 mod transactions;
 
