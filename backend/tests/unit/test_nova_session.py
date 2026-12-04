@@ -628,3 +628,16 @@ def test_a_gateway_failure_leaves_a_with_block_intact() -> None:
             raise failure
         assert raised.value is failure and raised.value.__traceback__ is not None
         assert failure in {failure}  # hashable by identity
+
+
+@pytest.mark.parametrize(
+    ("failure", "unavailable"),
+    [
+        (gateway.GatewayFailure("failed to connect", unreachable=True), True),
+        (gateway.GatewayFailure("busy", {"retryable": "yes"}), True),
+        (gateway.GatewayFailure("denied", {"code": "NOVA_PERMISSION_DENIED"}), False),
+    ],
+)
+def test_an_outage_is_unavailable_and_a_refusal_is_not(failure, unavailable) -> None:
+    # Callers answer 503 for an unavailable engine and 403 for a refusal.
+    assert nova._engine_error(failure).engine_unavailable is unavailable

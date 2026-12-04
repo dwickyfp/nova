@@ -156,12 +156,18 @@ class GatewayFailure(Exception):
     A plain exception with read-only properties: Python sets
     ``__traceback__`` and ``__context__`` as an exception propagates, which a
     frozen dataclass would refuse.
+
+    ``unreachable`` is true when the call never got a gateway answer (gRPC
+    ``UNAVAILABLE`` or a deadline): an outage, not a refusal.
     """
 
-    def __init__(self, message: str, fields: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self, message: str, fields: Mapping[str, str] | None = None, *, unreachable: bool = False
+    ) -> None:
         super().__init__(message)
         self._message = message
         self._fields: Mapping[str, str] = MappingProxyType(dict(fields or {}))
+        self.unreachable = unreachable
 
     def __str__(self) -> str:
         return self._message
@@ -301,7 +307,8 @@ def _failure(
         if signing_in:
             return GatewaySignInRefused("The gateway refused the identity assertion", fields)
         return GatewaySessionExpired(message, fields, before_statement=before_statement)
-    return GatewayFailure(message, fields)
+    unreachable = isinstance(error, (flight.FlightUnavailableError, flight.FlightTimedOutError))
+    return GatewayFailure(message, fields, unreachable=unreachable)
 
 
 # ── client and sessions ───────────────────────────────────────────────

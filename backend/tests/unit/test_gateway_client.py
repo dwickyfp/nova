@@ -252,3 +252,18 @@ def test_update_counts_decode_from_the_protobuf_wire_format(payload, expected) -
 def test_statements_are_any_wrapped_flight_sql_commands() -> None:
     command = gateway._statement("CommandStatementQuery", "SELECT 'é'")
     assert _unpack(command) == ("CommandStatementQuery", "SELECT 'é'")
+
+
+@pytest.mark.parametrize(
+    ("error", "unreachable"),
+    [
+        (flight.FlightUnavailableError("failed to connect to all addresses"), True),
+        (flight.FlightTimedOutError("Deadline Exceeded"), True),
+        (flight.FlightServerError("permission denied"), False),
+        (flight.FlightInternalError("internal"), False),
+    ],
+)
+def test_only_a_call_without_a_gateway_answer_is_unreachable(error, unreachable) -> None:
+    failure = gateway._failure(error, {}, signing_in=False)
+    assert type(failure) is gateway.GatewayFailure
+    assert failure.unreachable is unreachable
