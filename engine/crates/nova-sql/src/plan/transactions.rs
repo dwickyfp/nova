@@ -314,16 +314,20 @@ impl NovaSession {
             let source = range.stream.source.as_ref().ok_or_else(|| {
                 NovaError::new(ErrorCode::StreamStale, "the stream source is unavailable")
             })?;
-            self.policy
-                .as_ref()
-                .expect("verified security context")
-                .table_policy(source, &staged.context.1)?;
-            let current = self
-                .table_ddl
-                .as_ref()
-                .expect("bound stream")
-                .stream(&range.stream.name)
-                .await?;
+            let policy = self.policy.as_ref().ok_or_else(|| {
+                NovaError::new(
+                    ErrorCode::PermissionDenied,
+                    "consuming a stream requires an access policy",
+                )
+            })?;
+            policy.table_policy(source, &staged.context.1)?;
+            let streams = self.table_ddl.as_ref().ok_or_else(|| {
+                NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    "this database does not keep streams",
+                )
+            })?;
+            let current = streams.stream(&range.stream.name).await?;
             if current.as_ref() != Some(&range.stream) {
                 return Err(stream_conflict());
             }
