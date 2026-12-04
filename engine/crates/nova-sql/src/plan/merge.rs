@@ -5,14 +5,13 @@
 //! materialized source, and its not-matched source rows are staged as
 //! inserts ([`super::txn_changes`]).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use arrow::array::{Array, ArrayRef, BooleanArray, UInt32Array};
+use arrow::array::{Array, BooleanArray, UInt32Array};
 use arrow::compute::{cast, concat_batches, filter_record_batch, take_record_batch};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
-use arrow::row::{OwnedRow, RowConverter, Rows, SortField};
 use datafusion::common::{DFSchema, TableReference};
 use datafusion::logical_expr::{Expr as DfExpr, LogicalPlanBuilder};
 use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
@@ -24,8 +23,8 @@ use sqlparser::ast::{
 
 use super::ddl::column_name;
 use super::dml::{InsertColumn, rows_result};
+use super::keyed_rows::{KeyKind, KeyedRows, fail};
 use super::policy::{Privilege, Securable};
-use super::row_change::{RowAssign, RowMatch};
 use super::txn_changes::BaseChange;
 use super::{NovaParser, NovaSession, Parameters, engine_error};
 use crate::ast::{ParsedStatement, Statement};
@@ -527,18 +526,36 @@ impl NovaSession {
             .collect::<Result<Vec<_>>>()?;
         let schema = merge.source[0].schema();
         let source = concat_batches(&schema, &merge.source).map_err(|e| engine_error(e.into()))?;
-        let index = Arc::new(SourceIndex::new(source, merge.keys, types)?);
+        let keys = merge
+            .keys
+            .iter()
+            .map(|k| {
+                source
+                    .column_by_name(k)
+                    .cloned()
+                    .ok_or_else(|| fail(ErrorCode::Internal, format!("the source has no key {k}")))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let index = Arc::new(KeyedRows::new(
+            &keys,
+            merge.keys,
+            types,
+            source,
+            KeyKind::Merge,
+            "MERGE",
+        )?);
         let assign = match &merge.matched {
-            Some(MatchedAction::Update(names)) => Some(set_from_source(
-                index.clone(),
-                names
-                    .iter()
-                    .map(|n| {
-                        let nullable = columns.iter().any(|c| &c.name == n && c.nullable);
-                        (n.clone(), nullable)
-                    })
-                    .collect(),
-            )),
+            Some(MatchedAction::Update(names)) => Some(
+                index.assign(
+                    names
+                        .iter()
+                        .map(|n| {
+                            let nullable = columns.iter().any(|c| &c.name == n && c.nullable);
+                            (n.clone(), nullable)
+                        })
+                        .collect(),
+                ),
+            ),
             _ => None,
         };
         let rows = self
@@ -566,10 +583,10 @@ impl NovaSession {
             }
         }
         let inserts = if merge.insert {
-            let keep: Vec<u32> = (0..index.source.num_rows() as u32)
+            let keep: Vec<u32> = (0..index.values().num_rows() as u32)
                 .filter(|i| !used.contains(i))
                 .collect();
-            let rows = take_record_batch(&index.source, &UInt32Array::from(keep))
+            let rows = take_record_batch(index.values(), &UInt32Array::from(keep))
                 .map_err(|e| engine_error(e.into()))?;
             Some(insert_rows(rows, columns)?)
         } else {
@@ -586,19 +603,14 @@ impl NovaSession {
             .as_mut()
             .ok_or_else(|| fail(ErrorCode::Internal, "the MERGE has no open transaction"))?;
         if changed > 0 {
-            let matches: RowMatch = {
-                let index = index.clone();
-                Arc::new(move |batch: &RecordBatch| {
-                    Ok(BooleanArray::from_iter(
-                        index.matches(batch)?.iter().map(|m| Some(m.is_some())),
-                    ))
-                })
-            };
             transaction.stage_change(
                 reference.clone(),
                 merge.base.clone(),
                 context.clone(),
-                BaseChange { matches, assign },
+                BaseChange {
+                    matches: index.row_match(),
+                    assign,
+                },
             )?;
         }
         let mut inserted = 0;
@@ -617,129 +629,6 @@ impl NovaSession {
         }
         Ok(changed + inserted)
     }
-}
-
-/// The materialized MERGE source, indexed by its non-null keys.
-struct SourceIndex {
-    names: Vec<String>,
-    types: Vec<DataType>,
-    converter: RowConverter,
-    source: RecordBatch,
-    index: HashMap<OwnedRow, Vec<u32>>,
-}
-
-impl SourceIndex {
-    fn new(source: RecordBatch, names: Vec<String>, types: Vec<DataType>) -> Result<Self> {
-        let converter = RowConverter::new(types.iter().cloned().map(SortField::new).collect())
-            .map_err(|e| engine_error(e.into()))?;
-        let mut built = SourceIndex {
-            names,
-            types,
-            converter,
-            source,
-            index: HashMap::new(),
-        };
-        let (rows, valid) = built.keys(&built.source)?;
-        for (i, ok) in valid.iter().enumerate() {
-            if *ok {
-                built
-                    .index
-                    .entry(rows.row(i).owned())
-                    .or_default()
-                    .push(i as u32);
-            }
-        }
-        Ok(built)
-    }
-
-    /// The key rows of `batch`, cast to the target's key types, and whether
-    /// each key has no NULL part (a NULL part matches nothing).
-    fn keys(&self, batch: &RecordBatch) -> Result<(Rows, Vec<bool>)> {
-        let columns = self
-            .names
-            .iter()
-            .zip(&self.types)
-            .map(|(name, t)| {
-                let column = batch.column_by_name(name).ok_or_else(|| {
-                    fail(
-                        ErrorCode::SerializationConflict,
-                        format!("the target no longer has key column {name}"),
-                    )
-                })?;
-                cast(column, t).map_err(|e| engine_error(e.into()))
-            })
-            .collect::<Result<Vec<ArrayRef>>>()?;
-        let valid = (0..batch.num_rows())
-            .map(|i| columns.iter().all(|c| c.is_valid(i)))
-            .collect();
-        let rows = self
-            .converter
-            .convert_columns(&columns)
-            .map_err(|e| engine_error(e.into()))?;
-        Ok((rows, valid))
-    }
-
-    /// The source row each target row of `batch` matches. A target row that
-    /// matches several is the nondeterministic MERGE the writer refuses.
-    fn matches(&self, batch: &RecordBatch) -> Result<Vec<Option<u32>>> {
-        let (rows, valid) = self.keys(batch)?;
-        (0..batch.num_rows())
-            .map(|i| {
-                if !valid[i] {
-                    return Ok(None);
-                }
-                match self.index.get(&rows.row(i).owned()).map(Vec::as_slice) {
-                    None => Ok(None),
-                    Some([one]) => Ok(Some(*one)),
-                    Some(_) => Err(fail(
-                        ErrorCode::DmlNondeterministic,
-                        "a target row matched multiple source rows",
-                    )),
-                }
-            })
-            .collect()
-    }
-}
-
-/// `UPDATE SET c = source.c` for `columns`, as a row function over the
-/// target's rows; `nullable` gives each column's `NOT NULL` rule.
-fn set_from_source(index: Arc<SourceIndex>, columns: Vec<(String, bool)>) -> RowAssign {
-    Arc::new(move |batch: &RecordBatch| {
-        let idx = index
-            .matches(batch)?
-            .into_iter()
-            .map(|m| {
-                m.ok_or_else(|| fail(ErrorCode::Internal, "a matched row lost its source row"))
-            })
-            .collect::<Result<Vec<u32>>>()?;
-        let aligned = take_record_batch(&index.source, &UInt32Array::from(idx))
-            .map_err(|e| engine_error(e.into()))?;
-        let schema = batch.schema();
-        let mut out = batch.columns().to_vec();
-        for (name, nullable) in &columns {
-            let value = aligned.column_by_name(name).ok_or_else(|| {
-                fail(
-                    ErrorCode::Internal,
-                    format!("the source has no column {name}"),
-                )
-            })?;
-            if !nullable && value.null_count() > 0 {
-                return Err(fail(
-                    ErrorCode::ConstraintViolation,
-                    format!("column {name} is NOT NULL and the MERGE gives it NULL"),
-                ));
-            }
-            let (i, field) = schema.column_with_name(name).ok_or_else(|| {
-                fail(
-                    ErrorCode::SerializationConflict,
-                    format!("the target no longer has column {name}"),
-                )
-            })?;
-            // Keep the reading batch's field types exactly.
-            out[i] = cast(value, field.data_type()).map_err(|e| engine_error(e.into()))?;
-        }
-        RecordBatch::try_new(schema, out).map_err(|e| engine_error(e.into()))
-    })
 }
 
 /// Not-matched source rows shaped as the target's rows. `INSERT` names every
@@ -770,9 +659,4 @@ fn insert_rows(rows: RecordBatch, columns: &[InsertColumn]) -> Result<RecordBatc
         })
         .collect::<Result<Vec<_>>>()?;
     RecordBatch::try_new(schema, values).map_err(|e| engine_error(e.into()))
-}
-
-/// A refusal or internal error of the transactional MERGE.
-fn fail(code: ErrorCode, message: impl Into<String>) -> NovaError {
-    NovaError::new(code, message)
 }

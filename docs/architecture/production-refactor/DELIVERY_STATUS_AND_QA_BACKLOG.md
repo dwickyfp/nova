@@ -122,8 +122,14 @@ stack tests run in CI only. Equality-key `MERGE` inside `BEGIN`
 change keyed by that source and its not-matched rows as inserts; the session
 suite covers matches against staged and pinned rows, cardinality, NOT NULL,
 a masked target and a moved base, and `binary/transaction_rows.rs` covers a
-transactional MERGE through Flight. Open: `UPDATE ... FROM` and
-`DELETE ... USING` (NSQL-DML-005/006/007) and subqueries.
+transactional MERGE through Flight. `UPDATE ... FROM` and
+`DELETE ... USING` (NSQL-DML-005/006/007) run the join once, number the
+target rows to refuse an `UPDATE` row with two matches, and apply the change
+by whole-row value in autocommit and inside `BEGIN`; the session suite covers
+matches with `NULL`s, aliases, nondeterminism, self-joins, transactional
+copies of pinned rows and policy refusals, and `binary/joined_change.rs`
+covers Iceberg updates, the refusal, a transactional join and merge-on-read
+delete files. Open: subqueries without `FROM`/`USING`.
 
 ## Implementation order from this checkpoint
 

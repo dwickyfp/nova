@@ -26,6 +26,8 @@ pub mod dynamic;
 mod explain;
 mod flatten;
 mod functions;
+mod joined_change;
+mod keyed_rows;
 mod listing;
 mod lower;
 pub mod maintenance;
