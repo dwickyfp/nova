@@ -543,6 +543,7 @@ class NovaEngine:
     """
 
     name = "nova"
+    signs_in_by_identity = True
 
     def __init__(self, client: GatewayClient, key: AssertionKey, *, system: Engine) -> None:
         self._client = client

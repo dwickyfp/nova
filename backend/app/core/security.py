@@ -90,7 +90,7 @@ def session_password(encrypted: object) -> str:
     if not encrypted:
         from app.sql_frontend.engine import current_engine
 
-        if current_engine().name == "nova":
+        if current_engine().signs_in_by_identity:
             return ""
         raise ValueError("The session holds no engine password")
     return decrypt_password(str(encrypted))
@@ -107,7 +107,7 @@ def session_can_connect(encrypted: object) -> bool:
         return True
     from app.sql_frontend.engine import current_engine
 
-    return current_engine().name == "nova"
+    return current_engine().signs_in_by_identity
 
 
 __all__ = [

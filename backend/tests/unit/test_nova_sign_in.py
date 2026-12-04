@@ -33,6 +33,7 @@ class Gateway:
     """The Nova engine as sign-in sees it: one probe session per identity."""
 
     name = "nova"
+    signs_in_by_identity = True
 
     def __init__(self) -> None:
         self.opened: list[SecurityContext] = []
@@ -96,7 +97,7 @@ def sessions(monkeypatch) -> Sessions:
         monkeypatch.setattr(service_module.session_store, name, getattr(store, name),
                             raising=False)
     def never_encrypted(_password):
-        raise AssertionError("a password was encrypted for the session on the Nova engine")
+        raise AssertionError("a password was encrypted for a gateway session")
 
     monkeypatch.setattr(service_module, "encrypt_password", never_encrypted)
     monkeypatch.setattr(service_module, "create_access_token", lambda user, sid: "tok-" + sid)
@@ -319,6 +320,7 @@ async def test_a_password_change_for_another_user_is_refused(gateway, own_passwo
 async def test_the_starrocks_engine_never_asks_the_user_store(monkeypatch) -> None:
     class StarRocks:
         name = "starrocks"
+        signs_in_by_identity = False
 
     monkeypatch.setattr(service_module, "current_engine", lambda: StarRocks())
 
@@ -454,21 +456,21 @@ async def test_setup_without_the_current_password_changes_nothing(
 
 
 class _Engine:
-    def __init__(self, name: str) -> None:
-        self.name = name
+    def __init__(self, by_identity: bool) -> None:
+        self.signs_in_by_identity = by_identity
 
 
 def test_a_session_without_a_password_opens_with_none_on_the_gateway(monkeypatch) -> None:
     from app.core.security import session_password
 
-    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Engine("nova"))
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Engine(True))
     assert session_password("") == "" and session_password(None) == ""
 
 
 def test_a_session_without_a_password_is_unusable_on_starrocks(monkeypatch) -> None:
     from app.core.security import session_password
 
-    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Engine("starrocks"))
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Engine(False))
     with pytest.raises(ValueError):
         session_password("")
 
@@ -478,7 +480,7 @@ def test_a_stored_password_still_decrypts(monkeypatch) -> None:
 
     from app.core.security import encrypt_password, session_password
 
-    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Engine("nova"))
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Engine(True))
     assert session_password(encrypt_password("pw")) == "pw"
     with pytest.raises(InvalidToken):
         session_password("not a fernet token")

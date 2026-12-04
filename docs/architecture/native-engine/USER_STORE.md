@@ -107,7 +107,7 @@ change their password, before anything is signed.
   default role as the active role and security context version 1, and **no
   password** (D3.3): every engine session is opened by identity assertion.
   `app.core.security.session_password` is what every caller path opens with;
-  it answers the empty string for such a session on the Nova engine and
+  it answers the empty string for such a session on the gateway engine and
   refuses one on StarRocks, where a session without its password is expired.
 - Before the token is issued, the app opens one gateway session for that
   identity. The gateway checks the assertion and its own role grant. A
@@ -124,7 +124,7 @@ change their password, before anything is signed.
 - **Password change** and first-login setup call `change_own_password` as
   the signed-in user, which checks the current password and ends a forced
   change in the same transaction. StarRocks is never asked. Setup therefore
-  takes `current_password` on the Nova engine; sign-in there never answers
+  takes `current_password` on the gateway engine; sign-in there never answers
   `SETUP_REQUIRED`, only `PASSWORD_CHANGE_REQUIRED`, whose form sends it.
 
 `backend/tests/unit/test_nova_sign_in.py` covers each refusal, and
@@ -172,9 +172,9 @@ stays.
   until it gets a client authentication method that yields a password the
   store can verify.
 - Caller paths open the caller's engine session through the Engine Port,
-  which on the Nova engine signs an assertion and ignores the password. The
+  which on the gateway engine signs an assertion and ignores the password. The
   role list (`AuthService.get_user_roles`) read StarRocks directly with the
-  session password; it reads the user store on the Nova engine from #486.
+  session password; it reads the user store on the gateway engine from #486.
   Administrative reads through `current_engine().admin(...)` use service
   credentials, not the caller's, and are tracked in
   `ENGINE_PORT_CUTOVER_AUDIT.md`.

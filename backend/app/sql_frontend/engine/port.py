@@ -163,6 +163,11 @@ class Engine(Protocol):
     @property
     def name(self) -> str: ...
 
+    @property
+    def signs_in_by_identity(self) -> bool:
+        """Whether a caller's session opens by identity assertion, without a password."""
+        ...
+
     def connect_as_caller(
         self,
         username: str,

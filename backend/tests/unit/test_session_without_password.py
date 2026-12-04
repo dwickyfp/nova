@@ -20,8 +20,11 @@ from app.modules.access_control import data_tokens
 
 
 class _Engine:
-    def __init__(self, name: str) -> None:
-        self.name = name
+    def __init__(self, by_identity: bool) -> None:
+        self.signs_in_by_identity = by_identity
+
+
+GATEWAY, STARROCKS = True, False
 
 
 @pytest.fixture
@@ -34,8 +37,8 @@ async def redis(monkeypatch):
         await fake.aclose()
 
 
-def _on(monkeypatch, name: str) -> None:
-    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Engine(name))
+def _on(monkeypatch, by_identity: bool) -> None:
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Engine(by_identity))
 
 
 async def _session() -> str:
@@ -54,7 +57,7 @@ async def _request_user(session_id: str) -> dict:
 async def test_a_gateway_session_without_a_password_authenticates_requests(
     redis, monkeypatch
 ) -> None:
-    _on(monkeypatch, "nova")
+    _on(monkeypatch, GATEWAY)
     session_id = await _session()
     user = await _request_user(session_id)
     assert (user["username"], user["active_role"]) == ("alice", "analyst")
@@ -62,7 +65,7 @@ async def test_a_gateway_session_without_a_password_authenticates_requests(
 
 
 async def test_a_starrocks_session_without_a_password_is_expired(redis, monkeypatch) -> None:
-    _on(monkeypatch, "starrocks")
+    _on(monkeypatch, STARROCKS)
     session_id = await _session()
     with pytest.raises(SessionExpiredError):
         await _request_user(session_id)
@@ -72,7 +75,7 @@ async def test_a_starrocks_session_without_a_password_is_expired(redis, monkeypa
 async def test_a_data_token_binds_to_a_gateway_session_without_a_password(
     redis, monkeypatch
 ) -> None:
-    _on(monkeypatch, "nova")
+    _on(monkeypatch, GATEWAY)
     session = await data_tokens.resolve_session(await _session())
     assert (session.username, session.active_role) == ("alice", "analyst")
     assert session.encrypted_password == ""
@@ -81,12 +84,14 @@ async def test_a_data_token_binds_to_a_gateway_session_without_a_password(
 async def test_no_data_token_for_a_starrocks_session_without_a_password(
     redis, monkeypatch
 ) -> None:
-    _on(monkeypatch, "starrocks")
+    _on(monkeypatch, STARROCKS)
     with pytest.raises(data_tokens.DataTokenError):
         await data_tokens.resolve_session(await _session())
 
 
-@pytest.mark.parametrize(("engine", "usable"), [("nova", True), ("starrocks", False)])
+@pytest.mark.parametrize(
+    ("engine", "usable"), [(GATEWAY, True), (STARROCKS, False)], ids=["gateway", "starrocks"]
+)
 def test_a_tool_runs_as_a_password_less_caller_only_on_the_gateway(
     monkeypatch, engine, usable
 ) -> None:
@@ -108,8 +113,8 @@ def test_a_tool_runs_as_a_password_less_caller_only_on_the_gateway(
 def test_a_session_with_its_password_can_connect_on_either_engine(monkeypatch) -> None:
     from app.core.security import session_can_connect
 
-    for engine in ("nova", "starrocks"):
+    for engine in (GATEWAY, STARROCKS):
         _on(monkeypatch, engine)
         assert session_can_connect("sealed")
-    _on(monkeypatch, "starrocks")
+    _on(monkeypatch, STARROCKS)
     assert not session_can_connect("") and not session_can_connect(None)

@@ -346,33 +346,31 @@ class AuthService:
                 raise InvalidCredentialsError("Enter your current password")
             # The store checks the current password and ends the forced change
             # in the same transaction. The session holds no password to update.
-            await self._change_own_password_nova(actor, current_password, new_password)
-            await mark_setup_complete(actor)
-            return {"status": "SETUP_COMPLETE", "message": "Password changed. Welcome to Nova!"}
-
-        # Change password in StarRocks via root connection
-        await _admin().change(
-            f"ALTER USER 'nova_admin' IDENTIFIED BY '{self._escape(new_password)}'",
-            action="set_password",
-            object_type="user",
-            object_name="nova_admin",
-        )
-
-        # Update session with new encrypted password
-        enc_password = encrypt_password(new_password)
-        session = await session_store.get(session_id)
-        if session:
-            # Delete old session, create new with updated password
-            roles = session["roles"]
-            await session_store.delete(session_id)
-            await session_store.create(
-                "nova_admin",
-                enc_password,
-                roles,
-                default_role=session.get("default_role"),
-                active_role=session.get("active_role"),
+            await self._change_own_password_in_user_store(actor, current_password, new_password)
+        else:
+            # Change password in StarRocks via root connection
+            await _admin().change(
+                f"ALTER USER 'nova_admin' IDENTIFIED BY '{self._escape(new_password)}'",
+                action="set_password",
+                object_type="user",
+                object_name="nova_admin",
             )
-            # Note: caller should issue new JWT with new session_id
+
+            # Update session with new encrypted password
+            enc_password = encrypt_password(new_password)
+            session = await session_store.get(session_id)
+            if session:
+                # Delete old session, create new with updated password
+                roles = session["roles"]
+                await session_store.delete(session_id)
+                await session_store.create(
+                    "nova_admin",
+                    enc_password,
+                    roles,
+                    default_role=session.get("default_role"),
+                    active_role=session.get("active_role"),
+                )
+                # Note: caller should issue new JWT with new session_id
 
         # Mark setup complete
         await mark_setup_complete(actor)
@@ -398,7 +396,7 @@ class AuthService:
         if _on_nova():
             if actor.principal != username:
                 raise InvalidCredentialsError("Session expired")
-            await self._change_own_password_nova(actor, current_password, new_password)
+            await self._change_own_password_in_user_store(actor, current_password, new_password)
             return {"status": "PASSWORD_CHANGED", "message": "Password updated successfully"}
 
         # Verify current password
@@ -534,7 +532,7 @@ class AuthService:
         }
 
     @staticmethod
-    async def _change_own_password_nova(
+    async def _change_own_password_in_user_store(
         actor: SecurityContext, current_password: str, new_password: str
     ) -> None:
         try:
