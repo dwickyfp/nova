@@ -119,7 +119,7 @@ MoR commits and a stale base; the gateway catalog-stack test
 concurrent writer (`40001`) and an unknown commit verified by query ID. These
 stack tests run in CI only. Equality-key `MERGE` inside `BEGIN`
 (NSQL-TXN-013) reads its source once, stages its matched rows as one row
-change keyed by that source and its not-matched rows as inserts; the nova-sql
+change keyed by that source and its not-matched rows as inserts; the session
 suite covers matches against staged and pinned rows, cardinality, NOT NULL,
 a masked target and a moved base, and `binary/transaction_rows.rs` covers a
 transactional MERGE through Flight. Open: `UPDATE ... FROM` and

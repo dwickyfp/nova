@@ -218,7 +218,7 @@ original ID for time travel after reconnecting. Once Nova verifies the commit,
 `BEFORE` reads the preceding snapshot of the selected table.
 
 Inside `BEGIN`, a MERGE matches the rows your transaction sees, including rows
-it inserted, changed or deleted earlier. Nova reads the source when the MERGE
+it inserted, changed or deleted earlier. The source is read once when the MERGE
 runs, so a later change to the source does not change the result. The merged
 rows are saved with the rest of the transaction on `COMMIT`.
 
