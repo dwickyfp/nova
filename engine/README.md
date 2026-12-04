@@ -401,8 +401,27 @@ source containers still stopped, a second scratch restore must return
 `VERIFIED`. A fresh native reader resolves the table by name through the
 replacement server, checks its UUID, metadata location and snapshot, and
 reads all 80 expected orders. The fixture retains the runner, checkpoint,
-MinIO data, service configuration and credentials. Off-host retention,
-object-store or host loss, and historical key recovery remain open.
+MinIO data, service configuration and credentials.
+
+The CI step **Recover the Iceberg warehouse after object store loss** takes
+an unscoped checkpoint of the two-table fixture and copies the entire warehouse
+prefix to the runner. It checks the inventoried files against the checkpoint
+digests before stopping the source MinIO. A different MinIO process starts
+on empty tmpfs at the same endpoint. The drill confirms it has no buckets,
+provisions its bucket and storage identity, and requires `SAFE_HOLD` before
+uploading any objects.
+
+Recovery uploads the read-only backup and compares every downloaded file on
+the replacement with the copy. A verified scratch restore must confirm both
+table heads. For each table, Nova’s Iceberg provider resolves its name through
+Polaris and binds the requested snapshot. The test checks the binding’s table
+UUID, metadata location and snapshot ID, then registers it as `recovered_orders`
+in DataFusion. A `SELECT * FROM recovered_orders` must return all 40 expected
+historical rows or all 80 expected current rows for that table.
+The source MinIO stays stopped through those reads. PostgreSQL,
+the checkpoint, runner disk, images, configuration and credentials survive.
+Polaris restarts against its existing catalog. Off-host retention, host loss,
+and historical key recovery remain open.
 
 ## Build and check
 
@@ -424,7 +443,7 @@ Java 1.12 programs that write the test tables and act as the reference reader
 
 ```sh
 fixtures/generate.sh                     # test tables + reference rows in target/fixtures
-cargo test --workspace --locked -- --ignored --skip postgres_service_loss::
+cargo test --workspace --locked -- --ignored --skip postgres_service_loss:: --skip warehouse_service_loss::
 ```
 
 The stack tests (`write_append`, `write_distributed`, `write_gate`,
@@ -438,7 +457,7 @@ cd engine/test-stack
 ./init-env.sh                    # .env: generated secrets + connection settings (mode 600)
 docker compose up -d
 ./bootstrap.sh                   # waits for Polaris, creates the catalog and namespaces
-cd .. && cargo test --workspace --locked -- --ignored --test-threads=1 --skip postgres_service_loss::
+cd .. && cargo test --workspace --locked -- --ignored --test-threads=1 --skip postgres_service_loss:: --skip warehouse_service_loss::
 docker compose -f test-stack/compose.yaml down -v   # by project, never the Nova stack
 ```
 
