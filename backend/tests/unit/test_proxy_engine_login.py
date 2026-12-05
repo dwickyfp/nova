@@ -125,6 +125,7 @@ class Session:
 
 class Engine:
     name = "nova"
+    signs_in_by_identity = True
 
     def __init__(self) -> None:
         self.opened: list[tuple[str, str, str | None]] = []
@@ -169,6 +170,7 @@ def engine(monkeypatch) -> Engine:
     held = Engine()
     monkeypatch.setattr(engine_login, "current_engine", lambda: held)
     monkeypatch.setattr(server_module, "current_engine", lambda: held)
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: held)
     return held
 
 

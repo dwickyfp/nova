@@ -169,9 +169,26 @@ nothing to relay to; the proxy verifies the password with the same
   version go to the gateway in the assertion, the role is pinned, and every
   command re-checks the binding, so a role switch, sign-out or stopped
   runtime ends it. A refusal is 1045 and is audited
-  (`NOTEBOOK_PROXY_LOGIN`). A scheduled run's delegated token is refused:
-  it reaches the owner through StarRocks impersonation, which the gateway
-  does not offer.
+  (`NOTEBOOK_PROXY_LOGIN`).
+- A scheduled Python task run has no signed-in owner and the gateway has no
+  impersonation, so the app signs a run grant
+  (`access_control/run_delegation.py`). The grant is a compact JWS under the
+  assertion key, with its own `typ` (`run-delegation+jwt`). It names the
+  owner, the run's role, the delegated session and the run (its sandbox
+  runtime), and it expires with the run's lifetime.
+  - Before any token exists, the run checks that the owner is not a
+    privileged or service account and opens one gateway session as the owner
+    under that role. A disabled owner or a role the owner no longer holds
+    fails the run there.
+  - The delegated session record carries the grant, and every resolution of
+    that session verifies it. Each of these is refused and audited: a record
+    without its grant, a grant for another owner, role, session or run, an
+    expired grant, a grant under another key or `kid`, and a task token
+    presented for a run other than its grant's.
+  - The session and its tokens end with the run. An open connection ends at
+    its next command once the grant stops holding.
+  - A grant does not survive a rotation of the assertion key: a run in
+    flight fails and the next run is granted under the new key.
 - The sandbox verifies the proxy: on the gateway engine the worker puts the
   certificate to trust in the sandbox's one-time credential file
   (`PROXY_TLS_CA_FILE`, or the proxy's own self-signed `PROXY_TLS_CERT_FILE`),
@@ -230,8 +247,6 @@ stays.
 
 - StarRocks stays the default engine until W5, and on it sign-in still goes to
   StarRocks, as does the MySQL proxy.
-- Scheduled Python task runs, whose tokens are delegated, cannot read data
-  on the Nova engine until the gateway accepts a delegated identity.
 - Caller paths open the caller's engine session through the Engine Port,
   which on the gateway engine signs an assertion and ignores the password. The
   role list (`AuthService.get_user_roles`) read StarRocks directly with the

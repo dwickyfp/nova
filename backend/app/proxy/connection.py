@@ -584,18 +584,19 @@ class ProxyConnection:
         """Sign a sandbox in with its data token on the gateway engine.
 
         The connection runs as the web session the token was minted for, with
-        that session's role pinned, until the binding stops holding.
+        that session's role pinned, until the binding stops holding. A
+        scheduled run's token runs as its owner under its signed run grant.
         """
+        from app.modules.task_orchestration.delegation import DelegationError, check_principal
+
         try:
             token_session = await data_tokens.verify_binding(binding)
             if token_session.delegated:
-                # Background runs reach the owner through StarRocks
-                # impersonation, which the gateway does not offer.
-                raise data_tokens.DataTokenError(
-                    "Background runs cannot read data on the gateway engine"
-                )
+                # A scheduled run: verify_binding has checked its signed run
+                # grant. Privileged and service accounts are never delegated to.
+                check_principal(token_session.username)
             self._ctx.connection = await engine_login.open_token_session(self._sessions, binding)
-        except (data_tokens.DataTokenError, engine_login.LoginRefused) as exc:
+        except (data_tokens.DataTokenError, DelegationError, engine_login.LoginRefused) as exc:
             await self._audit_token_refusal(response.username, binding, str(exc))
             await self._write_error(
                 ER_ACCESS_DENIED_ERROR,
