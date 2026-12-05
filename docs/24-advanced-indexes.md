@@ -43,7 +43,7 @@ DUPLICATE KEY(id)
 DISTRIBUTED BY HASH(id) BUCKETS 1
 PROPERTIES ("replication_num" = "1", "replicated_storage" = "false");
 
--- Added after creation (what Nova's /api/v1/indexes/create emits)
+-- Added after creation (what LakeSpace's /api/v1/indexes/create emits)
 ALTER TABLE articles ADD INDEX idx_content (content) USING GIN ("parser" = "english");
 
 -- Equivalent

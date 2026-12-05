@@ -111,9 +111,9 @@ default_catalog (Internal Catalog)
 │   │   ├── QUALITY_TABLE_STATS        ← Duplicate Key — table health snapshots
 │   │   └── USAGE_QUERY_STATS          ← Duplicate Key, range partitioned — query analytics
 │   │
-│   ├── 📁 NOVA CUSTOM LAYER (not native StarRocks — 🔧 Nova backend managed)
+│   ├── 📁 NOVA CUSTOM LAYER (not native StarRocks — 🔧 LakeSpace backend managed)
 │   │   │
-│   │   │  These are virtual objects implemented by Nova backend.
+│   │   │  These are virtual objects implemented by LakeSpace backend.
 │   │   │  Metadata lives in NOVA_SYSTEM tables, data lives in object storage.
 │   │   │  SQL `@stage` syntax is rewritten to StarRocks `FILES()` by backend.
 │   │   │
@@ -136,7 +136,7 @@ default_catalog (Internal Catalog)
 │   │   │   ├── Access Control: Schema-bound (SELECT=read, INSERT=write, ALL=delete)
 │   │   │   └── Providers: MinIO, S3, Azure Blob, GCS, OSS, Ceph (pluggable)
 │   │   │
-│   │   └── 🗂️ WORKSPACE ENTRY        ← User's virtual file tree in Nova UI
+│   │   └── 🗂️ WORKSPACE ENTRY        ← User's virtual file tree in LakeSpace UI
 │   │       │  Metadata: CONFIG_WORKSPACE_ENTRIES (id, user_name, parent_path, name,
 │   │       │            entry_type, object_key, size_bytes, etag, is_deleted)
 │   │       │  Storage: Object storage (same provider as stages)
@@ -179,7 +179,7 @@ default_catalog (Internal Catalog)
 │   │   ├── customers                  ← PK table — 10 rows
 │   │   ├── orders                     ← PK table — 15 rows
 │   │   └── order_items                ← PK table — 16 rows
-│   ├── 📁 STAGES (planned — 🔲 via Nova custom layer)
+│   ├── 📁 STAGES (planned — 🔲 via LakeSpace custom layer)
 │   │   └── @demo_stage/               ← Stage for demo data uploads
 │   ├── 👁️ VIEWS (planned — 🔲)
 │   │   ├── v_customer_order_summary   ← JOIN customers + orders + order_items
@@ -192,7 +192,7 @@ default_catalog (Internal Catalog)
 │   │   ├── products                   ← PK table — 12 rows
 │   │   ├── categories                 ← PK table — 7 rows (hierarchical)
 │   │   └── warehouses                 ← PK table — 4 rows
-│   ├── 📁 STAGES (planned — 🔲 via Nova custom layer)
+│   ├── 📁 STAGES (planned — 🔲 via LakeSpace custom layer)
 │   │   └── @catalog_stage/            ← Stage for product catalog file imports
 │   ├── 👁️ VIEWS (planned — 🔲)
 │   │   ├── v_product_catalog          ← JOIN products + categories
@@ -206,7 +206,7 @@ default_catalog (Internal Catalog)
 │   │   ├── channel_performance        ← PK table — 12 rows
 │   │   ├── invoices                   ← PK table — 10 rows
 │   │   └── monthly_revenue            ← PK table — 7 rows
-│   ├── 📁 STAGES (planned — 🔲 via Nova custom layer)
+│   ├── 📁 STAGES (planned — 🔲 via LakeSpace custom layer)
 │   │   └── @analytics_stage/          ← Stage for analytics data imports
 │   ├── 👁️ VIEWS (planned — 🔲)
 │   │   ├── v_campaign_roi             ← JOIN campaigns + channel_performance
@@ -223,7 +223,7 @@ default_catalog (Internal Catalog)
 Instance-Level Objects:
 ├── 👤 USER: nova_admin (ACCOUNTADMIN)
 ├── 🎭 ROLE: ACCOUNTADMIN
-├── 🔧 Nova Backend (custom — not StarRocks native)
+├── 🔧 LakeSpace Backend (custom — not StarRocks native)
 │   ├── 📦 Storage Connections         ← Configured in nova.yaml (MinIO/S3/Azure/GCS/OSS)
 │   │   ├── production                 ← minio://nova-stages/
 │   │   └── backup                     ← s3://nova-backup/
@@ -330,9 +330,9 @@ SHOW BUILTIN FUNCTIONS LIKE 'ai%';
 #### How LakeSpace Custom Objects Relate to StarRocks Native
 
 ```
-┌─ Nova Custom Layer ─────────────────────────────────┐
+┌─ LakeSpace Custom Layer ────────────────────────────┐
 │                                                       │
-│  Stage (Nova) ──rewrite──→ FILES() (StarRocks)       │
+│  Stage (LakeSpace) ──rewrite──→ FILES() (StarRocks)  │
 │       │                        │                      │
 │       │ metadata               │ loads data           │
 │       ▼                        ▼                      │

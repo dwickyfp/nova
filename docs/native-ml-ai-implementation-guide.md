@@ -381,7 +381,7 @@ SELECT ai_query(
 );
 
 -- With provider config from CONFIG_AI_PROVIDERS
--- (Nova backend resolves provider → injects config)
+-- (LakeSpace backend resolves provider → injects config)
 SELECT ai_query(
     CONCAT('Rate 1-5: ', review_text),
     '{"model": "gpt-4o-mini", "api-key": "sk-...", "max-tokens": 10}'
@@ -604,7 +604,7 @@ User writes SQL:
   TARGET churned;
       │
       ▼
-Nova SQL Parser intercepts DDL
+LakeSpace SQL Parser intercepts DDL
       │
       ▼
 ML Service:
@@ -1462,7 +1462,7 @@ If Python UDFs are not available on BE nodes, use **backend-mediated inference**
 -- User writes:
 SELECT ML_PREDICT('churn_v1', age, income, tenure) FROM customers;
 
--- Nova SQL parser rewrites to:
+-- LakeSpace SQL parser rewrites to:
 -- 1. Backend fetches model + preprocessor from MinIO
 -- 2. Backend runs prediction in-process
 -- 3. Results injected back into query response

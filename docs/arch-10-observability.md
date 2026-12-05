@@ -9,9 +9,9 @@
 ```text
 StarRocks FE :8030/metrics ───┐
 StarRocks BE :8040/metrics ───┤
-Nova API :8000/metrics ───────┤
+LakeSpace API :8000/metrics ──┤
 Scheduler :9101/metrics ──────┤
-Task worker :9102/metrics ────┼──> Prometheus ──> Grafana / Nova dashboards
+Task worker :9102/metrics ────┼──> Prometheus ──> Grafana / LakeSpace dashboards
 Agent worker :9103/metrics ───┤        │
 Redis exporter :9121 ─────────┤        └────────> alert rules
 Docker Linux runtime :9100 ──┤

@@ -15,7 +15,7 @@ Catalogs
 │   │   │   ├── Views/
 │   │   │   ├── Materialized Views/
 │   │   │   ├── Functions/
-│   │   │   └── Stages/ ← Nova custom
+│   │   │   └── Stages/ ← LakeSpace custom
 │   │   ├── silver/
 │   │   └── gold/
 │   └── ANALYTICS/
@@ -253,7 +253,7 @@ In addition to standard StarRocks objects, each database.schema shows:
 ├── Views/
 ├── Materialized Views/
 ├── Functions/
-└── Stages/          ← Nova custom object
+└── Stages/          ← LakeSpace custom object
     ├── stage1/
     │   ├── file1.csv
     │   └── data/

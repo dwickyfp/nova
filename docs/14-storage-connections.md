@@ -158,7 +158,7 @@ AWS_SECRET_ACCESS_KEY=***
 ┌─ Storage Connections ───────────────────────────────────┐
 │                                                          │
 │  ℹ️ Connections are configured in nova.yaml              │
-│     Edit nova.yaml and restart Nova to modify.           │
+│     Edit nova.yaml and restart LakeSpace to modify.      │
 │                                                          │
 │  Name          Type      Endpoint          Status        │
 │  production    MinIO     minio:9000        🟢 Connected │
@@ -176,7 +176,7 @@ AWS_SECRET_ACCESS_KEY=***
 │  1. Edit nova.yaml → storage.connections section         │
 │  2. Add connection details (type, endpoint, bucket)      │
 │  3. Add secrets to .env                                  │
-│  4. Restart Nova                                         │
+│  4. Restart LakeSpace                                    │
 │  5. Create a Stage that references the new connection    │
 └──────────────────────────────────────────────────────────┘
 ```

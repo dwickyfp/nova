@@ -9,7 +9,10 @@ branch's own changes:
 
 It applies the R6e rules (scripts/rebrand/r6e-docs-prose.py: "Nova Studio" ->
 "LakeStudio", the word "Nova" -> "LakeSpace" in prose, headings, link text and
-Mermaid labels, and links to changed anchors) to:
+Mermaid labels, and links to changed anchors) to the files below. Here the
+word also renames inside code blocks, which in these pages hold diagrams, UI
+mockups and comments; compound code names (NovaEngine, NOVA_SYSTEM, nova.yaml)
+still stay. The files:
   * Markdown directly under docs/ and under docs/sql_docs and docs/roadmap,
     except dated reviews and audits (a date in the file name), which are history;
   * the README of each docs/benchmarks run.
@@ -69,7 +72,7 @@ def main() -> int:
         print("run from the repository root", file=sys.stderr)
         return 1
     r6e = load_r6e()
-    r6e.rename_docs(*PROSE)
+    r6e.rename_docs(*PROSE, fences=True)
     setting = r3d_settings()
     for path in r6e.tracked(*RUN_DOCS):
         lines = path.read_text().splitlines(keepends=True)

@@ -12,7 +12,7 @@ Snowflake exposes `account.snowflakecomputing.com:443` — clients connect with 
 ```
 Client (any MySQL client)
     → connects to www.nova.io:4406
-    → Nova Proxy authenticates against StarRocks
+    → LakeSpace Proxy authenticates against StarRocks
     → SQL is rewritten (@stage → FILES() + creds)
     → Forwarded to StarRocks (port 9030)
     → Results returned to client
@@ -37,7 +37,7 @@ Client (any MySQL client)
                            │ MySQL protocol (port 4406)
                            ▼
 ┌──────────────────────────────────────────────────────────┐
-│                 Nova MySQL Proxy                           │
+│                 LakeSpace MySQL Proxy                      │
 │                                                            │
 │  1. Accept MySQL connection (handshake)                   │
 │  2. Authenticate user against StarRocks                   │
@@ -183,7 +183,7 @@ class NovaMySQLProxy:
         server = await asyncio.start_server(
             self._handle_connection, self.host, self.port
         )
-        print(f"✅ Nova MySQL Proxy listening on {self.host}:{self.port}")
+        print(f"✅ LakeSpace MySQL Proxy listening on {self.host}:{self.port}")
         async with server:
             await server.serve_forever()
     
@@ -570,7 +570,7 @@ stream {
 ## Summary
 
 ```
-www.nova.io:4406  →  Nova MySQL Proxy  →  StarRocks :9030
+www.nova.io:4406  →  LakeSpace MySQL Proxy  →  StarRocks :9030
                       ├── Auth (StarRocks native)
                       ├── SQL rewrite (@stage → FILES())
                       ├── Audit logging

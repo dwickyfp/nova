@@ -115,7 +115,7 @@ name, so a graph run is unambiguous across schemas.
 > schema-scoped, and keeps the single-database rule (`NOVA_SYSTEM` owns state).
 
 ```sql
--- Cron root task in analytics.etl (Nova cron, not an engine cron)
+-- Cron root task in analytics.etl (LakeSpace cron, not an engine cron)
 CREATE TASK analytics.etl.etl_root
   SCHEDULE = 'USING CRON 0 2 * * * Asia/Jakarta'
   AS INSERT OVERWRITE agg_daily SELECT * FROM staging;
@@ -230,7 +230,7 @@ Resume/Suspend button on scheduled and stream graphs
 ### `SHOW TASKS` and `DESCRIBE TASK`
 
 ```sql
-SHOW TASKS;                          -- every Nova task your role owns
+SHOW TASKS;                          -- every LakeSpace task your role owns
 SHOW TASKS IN analytics.etl;         -- one database.schema (or IN analytics)
 DESCRIBE TASK analytics.etl.etl_root;
 ```

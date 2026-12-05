@@ -141,9 +141,9 @@ owner.
 
 ```
 ┌─ Connections ──────────────────────────────────── [⟳] [+ Add connection] ┐
-│  Name         Type        Credentials      Catalogs   Owner          ⋯  │
-│  shop_pg      PostgreSQL  Stored in Nova   pg_shop    nova_admin     ⋯  │
-│  sales_sf     Snowflake   Stored in Nova   sf_sales   nova_admin     ⋯  │
+│  Name         Type        Credentials          Catalogs   Owner      ⋯  │
+│  shop_pg      PostgreSQL  Stored in LakeSpace  pg_shop    nova_admin ⋯  │
+│  sales_sf     Snowflake   Stored in LakeSpace  sf_sales   nova_admin ⋯  │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 

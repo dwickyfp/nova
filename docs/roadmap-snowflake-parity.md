@@ -233,7 +233,7 @@ building a native registry.
 ### 3.2 Architecture
 
 ```
-        ┌──────────────────────── Nova ────────────────────────┐
+        ┌──────────────────────── LakeSpace ───────────────────┐
         │  FastAPI  ── ml_engine router ──┐                    │
         │  (request path)                 │ pointer only       │
         └─────────────────────────────────┼────────────────────┘

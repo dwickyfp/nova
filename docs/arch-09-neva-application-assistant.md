@@ -7,7 +7,7 @@
 ## Architecture
 
 ```text
-Nova page → useNevaSurface → AssistantProvider → app_context → Neva turn
+LakeSpace page → useNevaSurface → AssistantProvider → app_context → Neva turn
    │              │                 │                             │
    │         typed actions       recent events               planner/tools
    │              ↑                 ↑                             │

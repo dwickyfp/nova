@@ -10,7 +10,7 @@ Storage Volumes are StarRocks-native objects that define storage backends for **
 
 ```
 Storage Volume (StarRocks native)  →  cloud-native table storage
-Nova Stage (Nova custom)           →  user file staging area
+LakeSpace Stage (LakeSpace custom) →  user file staging area
 ```
 
 ---

@@ -12,7 +12,7 @@ that the marker role is assigned. The patched FE sends that same role to Ranger
 for object access, row filtering, and masking.
 
 ```text
-client -> Nova session -> SecurityContext(principal, active_role)
+client -> LakeSpace session -> SecurityContext(principal, active_role)
        -> SET ROLE active_role -> patched StarRocks FE
        -> Ranger request userRoles={active_role}
        -> permission + row filter + mask -> result

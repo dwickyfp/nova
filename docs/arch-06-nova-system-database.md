@@ -31,7 +31,7 @@
 │  QUALITY     ← table health snapshots (scheduled)     │
 │  USAGE       ← query analytics (daily aggregation)    │
 │                                                        │
-│  All schemas auto-created on Nova startup.             │
+│  All schemas auto-created on LakeSpace startup.        │
 │  CONFIG tables: Primary Key (supports UPDATE/DELETE)   │
 │  Analytics tables: Duplicate Key (append-only)         │
 │                                                        │

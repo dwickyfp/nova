@@ -26,7 +26,7 @@ Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis 
       con = novaduck ── ATTACH nova, pg_shop, sf_… (TYPE mysql) ──► MySQL proxy :4406
                          one attach per catalog, notebook data token, as the user's role
       con.write / merge_into / put ── request file + stderr marker ──► worker (as the user)
-                         Nova: QueryService · stage: stage service · Postgres/Snowflake: write-back
+                         LakeSpace: QueryService · stage: stage service · Postgres/Snowflake: write-back
 ```
 
 | Piece | Owner | Notes |

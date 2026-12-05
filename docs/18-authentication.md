@@ -24,7 +24,7 @@ Step 1: Docker starts
   starrocks-init → CREATE USER 'nova_admin' IDENTIFIED BY 'nova'
                  → GRANT ALL ON *.* TO USER 'nova_admin'
 
-Step 2: User opens Nova (http://localhost:3000)
+Step 2: User opens LakeSpace (http://localhost:3000)
   Login: nova_admin / !1password (default password, docker/init-nova.sql)
 
 Step 3: API detects first login
@@ -35,7 +35,7 @@ Step 3: API detects first login
 Step 4: Force password change
   UI shows setup wizard:
   ┌─────────────────────────────────────────────┐
-  │  Welcome to Nova!                            │
+  │  Welcome to LakeSpace!                       │
   │  Please set a new admin password.            │
   │                                              │
   │  New Password:     [••••••••••••]            │
@@ -47,7 +47,7 @@ Step 4: Force password change
 Step 5: Password changed
   API runs: ALTER USER 'nova_admin' IDENTIFIED BY 'new_password'
   API sets: setup_complete = true in NOVA_SYSTEM
-  User redirected to Nova dashboard
+  User redirected to LakeSpace dashboard
 
 Step 6: Create other users
   As nova_admin:
@@ -139,7 +139,7 @@ async def setup(session_id: str, new_password: str, confirm_password: str):
         VALUES ('__system__', 'setup_complete', 'true', NOW())
     """)
 
-    return {"status": "SETUP_COMPLETE", "message": "Password changed. Welcome to Nova!"}
+    return {"status": "SETUP_COMPLETE", "message": "Password changed. Welcome to LakeSpace!"}
 ```
 
 ### System Setup Check
@@ -306,7 +306,7 @@ def guard_sql(sql: str) -> None:
 The MySQL proxy (port 4406) also authenticates against StarRocks:
 
 ```bash
-# Connect via Nova MySQL Proxy
+# Connect via LakeSpace MySQL Proxy
 mysql -h localhost -P 4406 -u nova_admin -p
 
 # Same auth flow:
