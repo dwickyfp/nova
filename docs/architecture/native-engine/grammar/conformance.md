@@ -143,6 +143,14 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-TYPE-013 | v1 | `UUID` round-trips as Iceberg `uuid` and Arrow `arrow.uuid` |
 | NSQL-TYPE-014 | v1 | Nested struct fields evolve by field ID after rename |
 
+NSQL-TYPE-009, and with it NSQL-TYPE-001, stay pending because iceberg-rust
+(the pinned revision and upstream main) cannot write variant columns to
+Parquet. Nova will write them through its own variant data-file path in
+`nova-iceberg-write`, checked against the Java oracle. Table migration does
+not map StarRocks `JSON` to `VARIANT` yet (`no_exact_type`, an owner
+decision); if that decision maps it, this path must land before the W5
+cutover.
+
 ## FN: functions (LANG-002, LANG-005)
 
 | ID | Phase | Case |
