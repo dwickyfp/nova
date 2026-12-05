@@ -612,24 +612,14 @@ def _sql_from(invocation: ToolInvocation) -> str:
 async def _classify_on_engine(
     sql: str, context: Any
 ) -> tuple[ToolClassification, list[policy.StatementDecision]]:
-    """The policy's verdict from the engine's analysis as the caller (W5 R11).
-
-    The analysis runs on the caller's own session, under their active role and
-    the context database; nothing runs. When the engine cannot answer, the
-    payload is denied: nothing falls back to the app's grammar.
-    """
-    from app.modules.access_control.security_context import SecurityContext
-
-    try:
-        identity = SecurityContext.from_session(getattr(context, "user", None) or {})
-        async with current_engine().connect_as_caller(
-            identity.principal,
-            "",
-            identity=identity,
-            database=_context_value(context, "database"),
-        ) as session:
-            analysis = await session.analyze(sql)
-    except Exception:  # noqa: BLE001 - an unanswered check denies, it never allows
+    """The policy's verdict from the engine's analysis as the caller (W5 R11)."""
+    analysis = await policy.analyze_as_caller(
+        sql,
+        user=getattr(context, "user", None) or {},
+        database=_context_value(context, "database"),
+        engine=current_engine(),
+    )
+    if analysis is None:
         return "denied", [
             policy.StatementDecision(
                 statement=sql,
