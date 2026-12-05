@@ -269,3 +269,32 @@ The pipe and its file list are removed. Rows it loaded stay in the table.
 | `Pipe <name> already exists` | Use `CREATE OR REPLACE PIPE` or `IF NOT EXISTS`, or another name. |
 | `Only the owner role <role> can ... this pipe` | Activate the owner role. |
 | `File <name> does not belong to pipe ...` / `... has not failed` | Use a `FILE_NAME` from `information_schema.pipe_files` that is in `ERROR`. |
+
+## On the LakeSpace engine
+
+When your workspace runs SQL on the LakeSpace engine, a pipe belongs to the
+engine. It loads with `COPY INTO` instead of `INSERT INTO ... SELECT`, and it
+lives in a schema:
+
+```sql
+CREATE [OR REPLACE] PIPE [IF NOT EXISTS] <database>.<schema>.<pipe_name>
+[AUTO_INGEST = TRUE | FALSE] [COMMENT = '<text>']
+AS COPY INTO <table> FROM @<stage>[/<folder>/] [FILE_FORMAT = (...)] [ON_ERROR = ...]
+```
+
+- A running pipe looks for new files every minute and loads each file once.
+  `POLL_INTERVAL`, `BATCH_SIZE` and `BATCH_FILES` do not apply.
+- With `AUTO_INGEST = TRUE` the pipe starts when it is created; with `FALSE`
+  it waits for `ALTER PIPE ... RESUME`.
+- Each load runs as the user who created the pipe, under the role that
+  created it. Both are checked again before every load.
+- Without `ON_ERROR`, one bad file is skipped so the others still load.
+- The table and the stage must be in the pipe's database.
+
+The **Pipes** page creates, pauses, resumes and removes these pipes as you,
+under your active role. It shows each pipe's state and its last load. The
+list of loaded files for each pipe is not available yet.
+
+Pipes made in the StarRocks form (`AS INSERT INTO ... SELECT`) do not run on
+the LakeSpace engine. In the SQL workspace their statements stop with an
+error that names the LakeSpace form; create the pipe again in that form.
