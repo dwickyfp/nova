@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.common.sql_guard import strip_sql_comments
 from app.modules.assistant.schemas import ToolClassification
@@ -36,6 +36,7 @@ from app.sql_frontend.read_only import is_read_only_statement, statement_effects
 
 if TYPE_CHECKING:
     from app.sql_frontend.analysis.effects import PlanEffects
+    from app.sql_frontend.engine.port import Engine
 
 #: Row prefix a read-only statement may start with. ``WITH`` and ``EXPLAIN``
 #: are handled separately: ``WITH`` because only a CTE resolving to ``SELECT``
@@ -545,3 +546,24 @@ __all__ = [
     "lexically_allowed",
     "tool_classification",
 ]
+
+
+async def analyze_as_caller(
+    sql: str, *, user: dict[str, Any], database: str | None, engine: Engine
+) -> StatementAnalysis | None:
+    """The engine's analysis of ``sql`` on the caller's own session (W5 R11).
+
+    It runs under the caller's active role and ``database``; nothing executes.
+    ``None`` means the engine could not answer, which callers treat as a
+    denial: nothing falls back to the app's grammar.
+    """
+    from app.modules.access_control.security_context import SecurityContext
+
+    try:
+        identity = SecurityContext.from_session(user)
+        async with engine.connect_as_caller(
+            identity.principal, "", identity=identity, database=database
+        ) as session:
+            return await session.analyze(sql)
+    except Exception:  # noqa: BLE001 - an unanswered check denies, it never allows
+        return None
