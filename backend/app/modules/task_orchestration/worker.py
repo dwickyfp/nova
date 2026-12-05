@@ -464,6 +464,7 @@ class GraphRunWorker:
             active_role=task.get("owner_role"),
             execution_session_id=job.execution_session_id if job.trigger_type == "manual" else None,
             schema=task.get("schema_name"),
+            work=f"task:{task['id']}",
         )
         try:
             allowed = await self._executor.evaluate_when(expression, spec=spec, owner=owner)
@@ -527,6 +528,7 @@ class GraphRunWorker:
             active_role=task.get("owner_role"),
             execution_session_id=job.execution_session_id if job.trigger_type == "manual" else None,
             schema=task.get("schema_name"),
+            work=f"task:{task['id']}",
             native_name=native_attempt_name(run_id),
         )
 
@@ -603,6 +605,7 @@ class GraphRunWorker:
             active_role=task.get("owner_role"),
             execution_session_id=job.execution_session_id if job.trigger_type == "manual" else None,
             schema=task.get("schema_name"),
+            work=f"task:{task['id']}",
         )
 
         async def heartbeat() -> None:

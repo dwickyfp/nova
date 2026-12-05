@@ -37,6 +37,8 @@ MAX_LIFETIME_SECONDS = 60
 TASK_WORKER_IMPERSONATION = "task_worker_impersonation"
 #: The only service principal the gateway lets act as a task's owner.
 TASK_WORKER = "task_worker"
+#: The prefix of the only work reference the gateway accepts in ``act``.
+TASK_WORK = "task:"
 
 Kind = Literal["user", "service"]
 
@@ -149,7 +151,8 @@ def sign_assertion(
     a known purpose, a user with one, or a lifetime over 60 seconds.
 
     ``act`` is the task owner the task worker acts as: exactly ``sub``,
-    ``role`` and ``task``, each non-empty. It is signed only by the
+    ``role`` and ``task``, each non-empty, ``task`` being the typed work
+    reference ``task:<id>``. It is signed only by the
     ``task_worker`` service for ``task_worker_impersonation``, and that
     purpose always carries it.
     """
@@ -176,6 +179,8 @@ def sign_assertion(
             isinstance(value, str) and value for value in act.values()
         ):
             raise AssertionRefused("act names the owner, its role and the task")
+        if not act["task"].startswith(TASK_WORK) or act["task"] == TASK_WORK:
+            raise AssertionRefused("act names task work as task:<id>")
     if type(lifetime_seconds) is not int or not 1 <= lifetime_seconds <= MAX_LIFETIME_SECONDS:
         raise AssertionRefused("an assertion lives at most 60 seconds")
 

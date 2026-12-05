@@ -51,7 +51,7 @@ Claims:
 | `scv` | Security context version, an integer ≥ 1 | Bound to the gateway session (see below) |
 | `sid` | The LakeSpace session the identity comes from; for service work, the purpose and run | Opaque to the gateway; recorded in its audit |
 | `purpose` | Service principals only: `task_worker_impersonation`, `stream_writer`, … | One of the gateway's configured purposes |
-| `act` | `task_worker_impersonation` only: the task's owner, as `{"sub", "role", "task"}` (owner, the owner's role, task ID) | Present exactly on that purpose; only the `task_worker` service signs it. The owner is an enabled user who holds the role now, and the service's `role` holds `IMPERSONATE` on the owner |
+| `act` | `task_worker_impersonation` only: the task's owner, as `{"sub", "role", "task"}` (owner, the owner's role, the work reference `task:<id>`) | Present exactly on that purpose; only the `task_worker` service signs it. The owner is an enabled user who holds the role now, and the service's `role` holds `IMPERSONATE` on the owner |
 | `iat` | Issued at, seconds | Not in the future, allowing 5 seconds of clock skew |
 | `exp` | Expiry, seconds | At most 60 seconds after `iat` |
 | `jti` | 128 random bits, base64url | Accepted once; the gateway keeps used IDs until they expire |
@@ -114,7 +114,10 @@ reason for each step is in brackets.
 3. The claims are exactly the contract's set, `iss` and `aud` match, `role`
    is not empty, only a `service` assertion has `purpose`, and `act` is
    present exactly when `purpose` is `task_worker_impersonation`, with
-   non-empty `sub`, `role` and `task` and nothing else [`bad_claims`].
+   non-empty `sub`, `role` and `task` and nothing else, where `task` is a
+   typed work reference `task:<id>`; other work kinds (`automation:`,
+   `pipe:`, `delegation:`) are refused until the gateway accepts them
+   [`bad_claims`].
 4. `exp` is at most 60 seconds after `iat` [`bad_lifetime`], `iat` is not more
    than 5 seconds in the future [`not_yet_valid`], `exp` has not passed
    [`expired`], and `iat` is not earlier than the gateway process's start
@@ -233,10 +236,21 @@ gives it (decided 2026-12-01; no quoting, no case-preserving names).
 Its `connect_as_caller` signs for the caller's security context, passed as
 `identity` or taken from the actor bound to the request, and fails closed
 when there is none or it names another principal; LakeSpace never receives the
-caller's login password. `connect_as_service_principal` and
-`adopt_authenticated` are refused until the W5 cutover; the gateway already
-verifies the task worker's `act` assertion, and the app's task and stream
-callers move to it in R7. No product setting
+caller's login password. Its `connect_as_service_principal` signs a
+`service` assertion for the purpose under the service's own `role`, which is
+required: there is no default role. With `acting_as` (an `ActingAs` of the
+owner, the role the work records and a typed work reference, see `port.py`)
+the task worker's assertion carries `act`, and the session runs as the
+owner under that role. The work reference is `<kind>:<id>`. Only `task:`
+signs in today. A caller that records no role or work reference is refused
+before signing, and is never given the owner's default role. These callers
+are still refused: Query Autopilot, Studio agent automations,
+`delegation.py` and the internal task handlers. Pipes do not need it: on
+LakeSpace the gateway's task runner loads a pipe as its owner. The scheduled task worker
+(`task:<task id>`) and the stream writer use it. On StarRocks the same call
+logs in with the service account, activates and confirms its role, and
+impersonates the owner with `EXECUTE AS`. `adopt_authenticated` is refused
+until the W5 cutover. No product setting
 selects `NovaEngine`: the W2 end-to-end test
 (`backend/tests/integration/test_nova_gateway_e2e.py`) sets it inside the
 test and runs Studio's and Dataviz's query path against the `lakespace-gateway`

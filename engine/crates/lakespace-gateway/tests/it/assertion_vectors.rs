@@ -190,7 +190,7 @@ fn the_verified_identity_is_the_signed_one() {
         Some(Delegation {
             service: "task_worker".into(),
             service_role: "TASK_ROLE".into(),
-            task: "task-7".into(),
+            task: "task:7".into(),
         })
     );
 
@@ -206,7 +206,7 @@ fn the_verified_identity_is_the_signed_one() {
             context.owner.as_deref(),
             context.task.as_deref()
         ),
-        (Some("task_worker"), Some("carol"), Some("task-7"))
+        (Some("task_worker"), Some("carol"), Some("task:7"))
     );
 
     // A fresh verifier started after the vectors were signed refuses them.

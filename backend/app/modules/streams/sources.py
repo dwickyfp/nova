@@ -185,7 +185,9 @@ async def writer_conn() -> AsyncIterator[Any]:
     """An engine session as the stream writer account, with its role active.
 
     The writer is the only account that commits captured writes; Ranger grants
-    it each registered source and its journal, nothing else.
+    it each registered source and its journal, nothing else. The engine
+    activates and confirms the role; on Nova the service assertion names it,
+    and a writer without one is refused.
     """
     if not writer_configured():
         raise StreamError(
@@ -193,11 +195,18 @@ async def writer_conn() -> AsyncIterator[Any]:
             "Streams need the stream writer account (STREAM_WRITER_USER), which is not set "
             "up on this deployment",
         )
+    from app.common.identifiers import check_identifier
     from app.sql_frontend.engine import current_engine
 
+    role = (
+        check_identifier(settings.STREAM_WRITER_ROLE, field="stream writer role")
+        if settings.STREAM_WRITER_ROLE
+        else None
+    )
     try:
         connection = current_engine().connect_as_service_principal(
-            settings.STREAM_WRITER_USER, settings.STREAM_WRITER_PASSWORD, purpose="stream_writer"
+            settings.STREAM_WRITER_USER, settings.STREAM_WRITER_PASSWORD,
+            purpose="stream_writer", role=role,
         )
         conn = await connection.__aenter__()
     except Exception:
@@ -205,12 +214,6 @@ async def writer_conn() -> AsyncIterator[Any]:
             "STREAM_CHANGE_TRACKING_UNAVAILABLE", "The stream writer account could not connect"
         ) from None
     try:
-        if settings.STREAM_WRITER_ROLE:
-            from app.common.identifiers import check_identifier
-
-            role = check_identifier(settings.STREAM_WRITER_ROLE, field="stream writer role")
-            async with conn.cursor() as cur:
-                await cur.execute(f"SET ROLE {role}")
         yield conn
     finally:
         await connection.__aexit__(None, None, None)
