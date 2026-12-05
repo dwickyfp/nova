@@ -9,10 +9,15 @@
 //!   ([`PolicyProvider::may`](super::policy::PolicyProvider::may), which
 //!   denies by default). A refused role gets `LAKESPACE_PERMISSION_DENIED` and
 //!   learns nothing about whether the object exists.
-//! - **Only what the hook can keep.** A clause it does not serve yet (`OR
-//!   REPLACE`, `AS query`, `DEFAULT`, `PRIMARY KEY`, `CLUSTER BY`,
-//!   `VARCHAR(n)`, `VARIANT`) is `LAKESPACE_FEATURE_UNSUPPORTED`; nothing is
-//!   dropped silently.
+//! - **Only what the hook can keep.** A clause it does not serve yet
+//!   (`DEFAULT`, `PRIMARY KEY`, `CLUSTER BY`, `VARCHAR(n)`, `VARIANT`,
+//!   `OR REPLACE` with `AS query`) is `LAKESPACE_FEATURE_UNSUPPORTED`; nothing
+//!   is dropped silently.
+//! - **`AS query` commits table and rows together** (NSQL-DDL-015): the
+//!   session plans the query under the role's read policy, takes the
+//!   columns from it (or from the column list, cast by position), and
+//!   [`TableDdl::create_table_as`] makes the table appear with all its rows
+//!   or not at all.
 //! - **Object properties.** `COMMENT` and `RETENTION` (whole days) on
 //!   `CREATE TABLE`, and `ALTER TABLE ... SET | UNSET` of them, go to the
 //!   hook with the creating role as the table's owner. The hook keeps them
@@ -159,6 +164,20 @@ pub struct Created {
 pub trait TableDdl: Debug + Send + Sync {
     /// Creates `table`; `LAKESPACE_OBJECT_EXISTS` if it exists.
     async fn create_table(&self, table: &TableReference, definition: &NewTable) -> Result<Created>;
+
+    /// Creates `table` from `definition` holding `rows`, and returns how many
+    /// rows it holds. The table appears under its name with all its rows or
+    /// not at all: an error in `rows`, a failed write or a lost race for the
+    /// name (`LAKESPACE_OBJECT_EXISTS`) leaves no table behind.
+    async fn create_table_as(
+        &self,
+        table: &TableReference,
+        definition: &NewTable,
+        rows: datafusion::execution::SendableRecordBatchStream,
+    ) -> Result<(Created, u64)> {
+        let _ = (table, definition, rows);
+        Err(unsupported("CREATE TABLE ... AS SELECT"))
+    }
 
     /// Changes `table`; `LAKESPACE_OBJECT_NOT_FOUND` if it does not exist, and
     /// `LAKESPACE_COLUMN_NOT_FOUND` for a column it does not have.
@@ -415,6 +434,23 @@ pub(crate) enum Planned {
     },
 }
 
+/// `CREATE TABLE ... AS query`, checked. `definition` holds the declared
+/// columns, if any; without them the session takes the columns from the
+/// query.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CreateAs {
+    pub if_not_exists: bool,
+    pub definition: NewTable,
+    pub query: Box<sqlparser::ast::Query>,
+}
+
+/// A checked `CREATE TABLE`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum CreatePlan {
+    Table(Planned),
+    As(CreateAs),
+}
+
 /// `CREATE SCHEMA`'s properties: `COMMENT` and `RETENTION`.
 pub(crate) fn schema_properties(properties: &[Property]) -> Result<NewSchema> {
     let p = table_properties(properties).map_err(|e| {
@@ -483,7 +519,7 @@ pub(crate) fn column_name(id: &sqlparser::ast::Ident) -> String {
 
 /// The type a column may have in a table: LakeSpace types the table format holds
 /// without losing part of them.
-fn storable(t: &LakeSpaceType) -> Result<()> {
+pub(super) fn storable(t: &LakeSpaceType) -> Result<()> {
     match t {
         LakeSpaceType::Array(i) => storable(i),
         LakeSpaceType::Map(k, v) => storable(k).and_then(|_| storable(v)),
@@ -523,15 +559,16 @@ pub(super) fn partition(p: &PartitionTransform) -> Result<Partition> {
 }
 
 /// Checks `CREATE TABLE`.
-pub(crate) fn plan_create(c: &Create) -> Result<Planned> {
+pub(crate) fn plan_create(c: &Create) -> Result<CreatePlan> {
     let CreateBody::Table(t) = &c.body else {
         return Err(unsupported(&format!(
             "CREATE {}",
             c.kind().keywords().join(" ")
         )));
     };
-    if t.as_query.is_some() {
-        return Err(unsupported("CREATE TABLE ... AS SELECT"));
+    if t.as_query.is_some() && c.or_replace {
+        return Err(unsupported("CREATE OR REPLACE TABLE ... AS SELECT")
+            .with_hint("drop the table first, then CREATE TABLE ... AS SELECT"));
     }
     if t.primary_key.is_some() {
         return Err(unsupported("PRIMARY KEY"));
@@ -540,13 +577,47 @@ pub(crate) fn plan_create(c: &Create) -> Result<Planned> {
         return Err(unsupported("CLUSTER BY"));
     }
     let properties = table_properties(&t.properties)?;
-    if t.columns.is_empty() {
+    if t.columns.is_empty() && t.as_query.is_none() {
         return Err(LakeSpaceError::new(
             ErrorCode::SyntaxError,
             "a table needs at least one column",
         ));
     }
     let columns = t.columns.iter().map(column).collect::<Result<Vec<_>>>()?;
+    distinct_columns(&columns)?;
+    let partition_by = t
+        .partition_by
+        .iter()
+        .map(partition)
+        .collect::<Result<Vec<_>>>()?;
+    let definition = NewTable {
+        columns,
+        partition_by,
+        owner_role: None,
+        comment: properties.comment.flatten(),
+        retention_days: properties.retention_days.flatten(),
+    };
+    if let Some(query) = &t.as_query {
+        // The query's columns are known once it is planned.
+        if !definition.columns.is_empty() {
+            partitioned_columns(&definition)?;
+        }
+        return Ok(CreatePlan::As(CreateAs {
+            if_not_exists: c.if_not_exists,
+            definition,
+            query: query.clone(),
+        }));
+    }
+    partitioned_columns(&definition)?;
+    Ok(CreatePlan::Table(Planned::Create {
+        if_not_exists: c.if_not_exists,
+        or_replace: c.or_replace,
+        definition,
+    }))
+}
+
+/// `LAKESPACE_AMBIGUOUS_NAME` when two columns share a name.
+pub(super) fn distinct_columns(columns: &[NewColumn]) -> Result<()> {
     for (i, c) in columns.iter().enumerate() {
         if columns[..i].iter().any(|d| d.name == c.name) {
             return Err(LakeSpaceError::new(
@@ -555,12 +626,13 @@ pub(crate) fn plan_create(c: &Create) -> Result<Planned> {
             ));
         }
     }
-    let partition_by = t
-        .partition_by
-        .iter()
-        .map(partition)
-        .collect::<Result<Vec<_>>>()?;
-    for p in &partition_by {
+    Ok(())
+}
+
+/// `LAKESPACE_COLUMN_NOT_FOUND` when a partition transform names a column the
+/// table does not have.
+pub(super) fn partitioned_columns(definition: &NewTable) -> Result<()> {
+    for p in &definition.partition_by {
         let (Partition::Identity(c)
         | Partition::Year(c)
         | Partition::Month(c)
@@ -568,24 +640,14 @@ pub(crate) fn plan_create(c: &Create) -> Result<Planned> {
         | Partition::Hour(c)
         | Partition::Bucket(_, c)
         | Partition::Truncate(_, c)) = p;
-        if !columns.iter().any(|d| &d.name == c) {
+        if !definition.columns.iter().any(|d| &d.name == c) {
             return Err(LakeSpaceError::new(
                 ErrorCode::ColumnNotFound,
                 format!("the table has no column {c} to partition by"),
             ));
         }
     }
-    Ok(Planned::Create {
-        if_not_exists: c.if_not_exists,
-        or_replace: c.or_replace,
-        definition: NewTable {
-            columns,
-            partition_by,
-            owner_role: None,
-            comment: properties.comment.flatten(),
-            retention_days: properties.retention_days.flatten(),
-        },
-    })
+    Ok(())
 }
 
 /// Checks `ALTER TABLE`. `current` is the column's type today, for type

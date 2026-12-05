@@ -18,6 +18,7 @@
 mod asof;
 pub mod connections;
 mod context;
+mod ctas;
 mod datetime;
 pub mod ddl;
 pub mod discovery;
@@ -1446,10 +1447,8 @@ impl LakeSpaceSession {
                 Ok(Output::Done)
             }
             Statement::Create(c) => {
-                let planned = ddl::plan_create(c).map_err(|e| e.at(stmt.position))?;
-                self.run_table_ddl(&c.name, planned)
-                    .await
-                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                // Boxed: its future would make every statement's larger.
+                Box::pin(self.run_create(stmt, c, params)).await?;
                 Ok(Output::Done)
             }
             Statement::Alter(a) if maintenance_of(a).is_some() => {

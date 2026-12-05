@@ -13,9 +13,12 @@ use arrow::array::{
     Array, ArrayRef, Int32Array, RecordBatch, StringArray, TimestampMicrosecondArray,
 };
 use arrow::datatypes::{DataType, Field, Schema};
+use arrow::util::pretty::pretty_format_batches;
 use async_trait::async_trait;
 use datafusion::common::TableReference;
 use datafusion::datasource::MemTable;
+use datafusion::execution::SendableRecordBatchStream;
+use futures::TryStreamExt;
 use lakespace_sql::ErrorCode;
 use lakespace_sql::error::{LakeSpaceError, Result};
 use lakespace_sql::plan::ddl::{
@@ -27,7 +30,7 @@ use lakespace_sql::plan::maintenance::{
     TableMaintenance,
 };
 use lakespace_sql::plan::policy::{OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy};
-use lakespace_sql::plan::{LakeSpaceSession, Output};
+use lakespace_sql::plan::{LakeSpaceSession, Output, engine_error};
 use lakespace_sql::types::LakeSpaceType;
 
 /// `builder` may create in `nova.public` and owns `nova.public.t` and
@@ -99,6 +102,26 @@ impl TableDdl for Recorder {
             return Err(LakeSpaceError::new(ErrorCode::ObjectExists, "exists"));
         }
         Ok(pending(table.table()))
+    }
+
+    async fn create_table_as(
+        &self,
+        table: &TableReference,
+        d: &NewTable,
+        rows: SendableRecordBatchStream,
+    ) -> Result<(Created, u64)> {
+        // Like the store, the table is made only from every row.
+        let batches: Vec<RecordBatch> = rows.try_collect().await.map_err(engine_error)?;
+        let text = pretty_format_batches(&batches).unwrap().to_string();
+        let count = batches.iter().map(|b| b.num_rows() as u64).sum();
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("create {table} {d:?} as\n{text}"));
+        if table.table() == "t" {
+            return Err(LakeSpaceError::new(ErrorCode::ObjectExists, "exists"));
+        }
+        Ok((pending(table.table()), count))
     }
 
     async fn replace_table(&self, table: &TableReference, d: &NewTable) -> Result<Created> {
@@ -1300,4 +1323,171 @@ fn nsql_ddl_013_add_column_default_is_one_constant() {
         assert!(err.starts_with(code), "{sql}: {err}");
         assert!(calls.is_empty(), "{sql}: {calls:?}");
     }
+}
+
+/// The table and rows a CTAS hands the hook, in one call.
+fn ctas(sql: &str) -> (Result<()>, Option<String>, Vec<String>) {
+    run("builder", sql)
+}
+
+/// A `VARIANT` column of a CTAS, from the query or declared, takes its
+/// values as variants, as an `INSERT` into it would.
+#[test]
+fn ctas_writes_variant_columns() {
+    for sql in [
+        "create table v as select n, parse_json('{\"a\":1}') as doc from t",
+        "create table v (n INT, doc VARIANT) as select n, 'text' from t",
+    ] {
+        let (out, _, calls) = ctas(sql);
+        out.unwrap_or_else(|e| panic!("{sql}: {e}"));
+        let [call] = calls.as_slice() else {
+            panic!("{sql}: {calls:?}")
+        };
+        assert!(call.contains("data_type: Variant"), "{sql}: {call}");
+    }
+}
+
+/// NSQL-DDL-015 (session half): `CREATE TABLE ... AS query` takes its
+/// columns from the query and hands the hook the table and its rows in
+/// one call, so the store can commit them together.
+#[test]
+fn nsql_ddl_015_ctas_takes_its_columns_from_the_query() {
+    let (out, notice, calls) = ctas(
+        "create table c partition by (n) comment = 'copy' retention = 3 days \
+         as select n, n * 2 as twice, 'x' as label from t",
+    );
+    out.unwrap();
+    assert_eq!(notice, None);
+    let definition = NewTable {
+        columns: vec![
+            NewColumn {
+                name: "n".into(),
+                data_type: LakeSpaceType::Int,
+                nullable: true,
+                comment: None,
+                default: None,
+            },
+            NewColumn {
+                name: "twice".into(),
+                // The literal is a BIGINT: so is the product.
+                data_type: LakeSpaceType::BigInt,
+                nullable: true,
+                comment: None,
+                default: None,
+            },
+            NewColumn {
+                name: "label".into(),
+                data_type: LakeSpaceType::Varchar(None),
+                nullable: false,
+                comment: None,
+                default: None,
+            },
+        ],
+        partition_by: vec![Partition::Identity("n".into())],
+        owner_role: Some("builder".into()),
+        comment: Some("copy".into()),
+        retention_days: Some(3),
+    };
+    let [call] = calls.as_slice() else {
+        panic!("{calls:?}")
+    };
+    let (head, rows) = call.split_once(" as\n").unwrap();
+    assert_eq!(head, format!("create nova.public.c {definition:?}"));
+    assert!(rows.contains("| n | twice | label |"), "{rows}");
+    assert!(rows.contains("| 1 | 2     | x     |"), "{rows}");
+}
+
+/// Declared columns name and type the table; the query's columns are cast
+/// to them by position.
+#[test]
+fn ctas_casts_the_query_to_its_declared_columns() {
+    let (out, _, calls) = ctas(
+        "create table c (id BIGINT NOT NULL COMMENT = 'key', label VARCHAR) \
+         as select n, 'x' from t",
+    );
+    out.unwrap();
+    let [call] = calls.as_slice() else {
+        panic!("{calls:?}")
+    };
+    assert!(
+        call.starts_with(
+            "create nova.public.c NewTable { columns: [NewColumn { name: \"id\", \
+             data_type: BigInt, nullable: false, comment: Some(\"key\")"
+        ),
+        "{call}"
+    );
+    assert!(call.contains("| id | label |"), "{call}");
+    assert!(call.contains("| 1  | x     |"), "{call}");
+}
+
+/// A CTAS that cannot be kept is refused before the hook sees it, and the
+/// query does not run.
+#[test]
+fn ctas_refusals_reach_no_hook() {
+    for (role, sql, expected) in [
+        // No CREATE on the schema.
+        (
+            "reader",
+            "create table c as select n from t",
+            ErrorCode::PermissionDenied,
+        ),
+        // An existing name.
+        (
+            "builder",
+            "create table t as select n from t",
+            ErrorCode::ObjectExists,
+        ),
+        // Declared columns that do not match the query.
+        (
+            "builder",
+            "create table c (a INT, b INT) as select n from t",
+            ErrorCode::TypeMismatch,
+        ),
+        // A column without a type a table can hold.
+        (
+            "builder",
+            "create table c as select null as x from t",
+            ErrorCode::TypeMismatch,
+        ),
+        // A partition on a column the query does not return.
+        (
+            "builder",
+            "create table c partition by (z) as select n from t",
+            ErrorCode::ColumnNotFound,
+        ),
+        // Two columns of one name.
+        (
+            "builder",
+            "create table c as select n as a, n + 1 as a from t",
+            ErrorCode::AmbiguousName,
+        ),
+        // Not served yet.
+        (
+            "builder",
+            "create or replace table c as select n from t",
+            ErrorCode::FeatureUnsupported,
+        ),
+    ] {
+        let (out, _, calls) = run(role, sql);
+        assert_eq!(code(&out), Some(expected), "{sql}: {out:?}");
+        assert!(calls.is_empty(), "{sql}: {calls:?}");
+    }
+    // IF NOT EXISTS on an existing table runs nothing and says so.
+    let (out, notice, calls) = ctas("create table if not exists t as select n from t");
+    out.unwrap();
+    assert_eq!(
+        notice.as_deref(),
+        Some("table nova.public.t already exists; nothing was created")
+    );
+    assert!(calls.is_empty(), "{calls:?}");
+}
+
+/// A row the table cannot take fails the statement: the hook gets the
+/// error from the rows and creates nothing.
+#[test]
+fn ctas_fails_on_a_row_its_table_cannot_take() {
+    let (out, _, calls) =
+        ctas("create table c (id INT NOT NULL) as select cast(null as int) from t");
+    assert_eq!(code(&out), Some(ErrorCode::ConstraintViolation), "{out:?}");
+    assert!(calls.is_empty(), "{calls:?}");
 }

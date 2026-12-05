@@ -165,8 +165,8 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
   and `PARTITION BY` forms of `CREATE TABLE` with the `COMMENT` and
   `RETENTION` properties, the column actions of `ALTER TABLE`,
   `ALTER TABLE ... SET | UNSET` of `COMMENT` and `RETENTION`, and
-  `DROP TABLE`, `UNDROP TABLE [RENAME TO]` in the table's own schema, and
-  `CREATE OR REPLACE TABLE`.
+  `DROP TABLE`, `UNDROP TABLE [RENAME TO]` in the table's own schema,
+  `CREATE OR REPLACE TABLE`, and `CREATE TABLE ... AS query`.
   `RETENTION` takes whole days; another duration is
   `LAKESPACE_INVALID_PROPERTY`. A table without `RETENTION` can be restored for
   1 day after `DROP`. Each table is created at a location of its own, so a
@@ -181,6 +181,27 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
   `DEFAULT` in `CREATE TABLE` remains unsupported. `DATE` to `TIMESTAMP` is `LAKESPACE_FEATURE_UNSUPPORTED` until the
   Iceberg library promotes it. The other forms above are
   `LAKESPACE_FEATURE_UNSUPPORTED`.
+- `CREATE TABLE [IF NOT EXISTS] t [(columns)] [PARTITION BY ...]
+  [properties] AS query` (NSQL-DDL-015) commits the table and its rows
+  together. It needs `CREATE` on the schema; the query reads under the
+  creating role's row filters and masks, and that role owns the table.
+  Without a column list the table takes the query's column names, Nova
+  types and nullability; a column whose type a table cannot hold (an
+  untyped `NULL`, `VARIANT`) is `LAKESPACE_TYPE_MISMATCH`, and two columns of
+  one name are `LAKESPACE_AMBIGUOUS_NAME`. A column list names one column per
+  query column, cast by position (`LAKESPACE_TYPE_MISMATCH` otherwise). The
+  table is made and filled under a staged name in the same schema and
+  takes its name with one catalog rename, then is recorded like a
+  `CREATE TABLE`: under its name there is the whole table or none. A
+  failed write, a failed rename or a lost race for the name drops the
+  staged table; a taken name is `LAKESPACE_OBJECT_EXISTS`, and `IF NOT EXISTS`
+  on it runs nothing and leaves a notice. A query without rows makes a
+  table without a snapshot. `OR REPLACE` with `AS query`, and a query
+  that reads a stream, are `LAKESPACE_FEATURE_UNSUPPORTED`. Known limit: a
+  gateway that stops between the staged create and the rename leaves the
+  staged table (`<name>_nova_creating_<id>`) in the schema, as an
+  interrupted `CREATE OR REPLACE TABLE` leaves `<name>_nova_replacing_<id>`;
+  drop it with `DROP TABLE`.
 - `CREATE OR REPLACE TABLE` on an existing table makes a new, empty table
   from the definition, with a new object ID and a location of its own, and
   drops the old table in the same metadata commit; the old table can be

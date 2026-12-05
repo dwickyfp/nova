@@ -28,7 +28,7 @@ NSQL-DDL-011	v1	pass	gateway:binary.rs	-
 NSQL-DDL-012	v1	pass	gateway:binary.rs	-
 NSQL-DDL-013	v1	pass	gateway:binary.rs	-
 NSQL-DDL-014	v1	pass	gateway:binary.rs	-
-NSQL-DDL-015	v1	pending	-	B-W2
+NSQL-DDL-015	v1	pass	gateway:binary/ctas.rs	-
 NSQL-DDL-016	v1	pass	tests/it/frontend.rs	-
 NSQL-DDL-017	v1	pass	tests/it/frontend.rs	-
 NSQL-DDL-018	v1	pass	tests/it/frontend.rs	-
