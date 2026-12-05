@@ -25,7 +25,7 @@ from app.sql_frontend.engine import gateway, nova
 from app.sql_frontend.engine.assertion import AssertionKey
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.nova import NovaSession, open_nova_session
-from app.sql_frontend.engine.port import EngineSession
+from app.sql_frontend.engine.port import ActingAs, EngineSession, ServicePrincipalRefused
 from tests.unit.test_gateway_client import FakeGateway, _read_field, _unpack
 
 
@@ -473,8 +473,6 @@ def test_engine_surface_outside_user_data(server, client) -> None:
         ("n", 1, "INTEGER"), ("s", 2, "VARCHAR")
     ]
     with pytest.raises(StarRocksError):
-        engine.connect_as_service_principal("svc", "", purpose="stream_writer")
-    with pytest.raises(StarRocksError):
         engine.adopt_authenticated("alice", None, None)  # type: ignore[arg-type]
 
 
@@ -679,3 +677,96 @@ def test_a_gateway_failure_leaves_a_with_block_intact() -> None:
 def test_an_outage_is_unavailable_and_a_refusal_is_not(failure, unavailable) -> None:
     # Callers answer 503 for an unavailable engine and 403 for a refusal.
     assert nova._engine_error(failure).engine_unavailable is unavailable
+
+
+# ── service principals (W5 R7) ─────────────────────────────────────────
+
+
+async def test_the_stream_writer_signs_in_as_itself_under_its_role(
+    server, client, monkeypatch
+) -> None:
+    signer = Signer(server, monkeypatch)
+    engine = StandInEngine(server, client)
+    async with engine.connect_as_service_principal(
+        "lakespace_stream_writer", "never-sent", purpose="stream_writer", role="STREAM_WRITER"
+    ) as session:
+        assert (session.principal, session._role) == ("lakespace_stream_writer", "stream_writer")
+    (claims,) = (_claims(assertion)[1] for assertion in signer.signed)
+    assert (claims["sub"], claims["kind"], claims["role"], claims["purpose"]) == (
+        "lakespace_stream_writer", "service", "stream_writer", "stream_writer")
+    assert "act" not in claims
+    assert "never-sent" not in json.dumps(claims)
+
+
+async def test_the_task_worker_acts_as_the_owner_for_named_task_work(
+    server, client, monkeypatch
+) -> None:
+    signer = Signer(server, monkeypatch)
+    engine = StandInEngine(server, client)
+    async with engine.connect_as_service_principal(
+        "task_worker", "", purpose="task_worker_impersonation", role="TASK_ROLE",
+        acting_as=ActingAs("alice", "ANALYST", "task:42"),
+    ) as session:
+        # The gateway runs the session as the owner under the work's role.
+        assert (session.principal, session._role) == ("alice", "analyst")
+    (claims,) = (_claims(assertion)[1] for assertion in signer.signed)
+    assert (claims["sub"], claims["role"], claims["purpose"]) == (
+        "task_worker", "task_role", "task_worker_impersonation")
+    assert claims["act"] == {"sub": "alice", "role": "analyst", "task": "task:42"}
+
+
+@pytest.mark.parametrize(
+    ("principal", "purpose", "role", "acting_as", "reason"),
+    [
+        ("lakespace_stream_writer", "stream_writer", None, None, "its own role"),
+        ("task_worker", "task_worker_impersonation", "TASK_ROLE", None, "task's owner"),
+        # Callers that record no role or work reference yet (Autopilot,
+        # automations, pipes, delegation) are refused, never defaulted.
+        ("task_worker", "task_worker_impersonation", "TASK_ROLE", ActingAs("alice"),
+         "recorded role"),
+        ("task_worker", "task_worker_impersonation", "TASK_ROLE",
+         ActingAs("alice", "ANALYST"), "recorded role"),
+        ("task_worker", "task_worker_impersonation", "TASK_ROLE",
+         ActingAs("alice", work="task:42"), "recorded role"),
+        ("task_worker", "task_worker_impersonation", "TASK_ROLE",
+         ActingAs("alice", "ANALYST", "automation:9"), "automation work"),
+        # Only the task worker acts as an owner; the signer refuses another.
+        ("other_worker", "task_worker_impersonation", "TASK_ROLE",
+         ActingAs("alice", "ANALYST", "task:42"), "cannot sign in"),
+        ("task_worker", "stream_writer", "TASK_ROLE",
+         ActingAs("alice", "ANALYST", "task:42"), "cannot sign in"),
+    ],
+)
+async def test_a_service_principal_is_refused_before_it_signs_in(
+    server, client, monkeypatch, principal, purpose, role, acting_as, reason
+) -> None:
+    signer = Signer(server, monkeypatch)
+    engine = StandInEngine(server, client)
+    with pytest.raises(ServicePrincipalRefused, match=reason):
+        async with engine.connect_as_service_principal(
+            principal, "", purpose=purpose, role=role, acting_as=acting_as
+        ):
+            pass
+    assert signer.signed == []
+
+
+async def test_a_refused_service_assertion_reads_as_an_engine_refusal(
+    server, client, monkeypatch
+) -> None:
+    Signer(server, monkeypatch).refuse = True
+    with pytest.raises(StarRocksError, match="refused the caller's identity"):
+        async with StandInEngine(server, client).connect_as_service_principal(
+            "task_worker", "", purpose="task_worker_impersonation", role="TASK_ROLE",
+            acting_as=ActingAs("carol", "ANALYST", "task:42"),
+        ):
+            pass
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"owner": ""}, {"owner": "alice", "role": ""}, {"owner": "alice", "work": "task:"},
+     {"owner": "alice", "work": "42"}, {"owner": "alice", "work": "export:1"}],
+)
+def test_acting_as_names_an_owner_and_a_typed_work_reference(fields) -> None:
+    with pytest.raises(ServicePrincipalRefused):
+        ActingAs(**fields)

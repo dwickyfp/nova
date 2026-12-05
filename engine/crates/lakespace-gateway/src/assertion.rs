@@ -56,6 +56,8 @@ pub const CLOCK_SKEW: u64 = 5;
 pub const TASK_WORKER_IMPERSONATION: &str = "task_worker_impersonation";
 /// The only service principal that may act as a task's owner.
 pub const TASK_WORKER: &str = "task_worker";
+/// The prefix of the only work reference `act.task` may name.
+pub const TASK_WORK: &str = "task:";
 
 /// Why an assertion was refused; for the audit record only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -411,10 +413,15 @@ impl Act {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
         };
+        // A typed work reference; only task work acts as an owner today.
+        let task = text("task")?;
+        if task.strip_prefix(TASK_WORK).is_none_or(str::is_empty) {
+            return None;
+        }
         Some(Act {
             sub: text("sub")?,
             role: text("role")?,
-            task: text("task")?,
+            task,
         })
     }
 }

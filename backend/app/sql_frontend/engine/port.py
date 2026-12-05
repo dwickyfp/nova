@@ -24,8 +24,10 @@ implementation and Nova (``app.sql_frontend.engine.nova``) the other;
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager, AbstractContextManager
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -39,6 +41,46 @@ if TYPE_CHECKING:
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters
 
+
+#: The kinds of work a service principal may act as an owner for. Only task
+#: work signs in on Nova today; the others are named so later callers keep
+#: this shape (W5 R7).
+WORK_KINDS = ("task", "automation", "pipe", "delegation")
+_WORK = re.compile(rf"(?:{'|'.join(WORK_KINDS)}):\S+")
+
+
+class ServicePrincipalRefused(PermissionError):
+    """A service-principal session could not be opened as asked.
+
+    The message is safe to show: it never carries a credential or an engine
+    error's text.
+    """
+
+
+@dataclass(frozen=True)
+class ActingAs:
+    """The owner a service principal acts as, and for which work.
+
+    ``role`` is the role the owner's work runs under, as the work records it;
+    there is no fallback to the owner's default role. ``work`` is a typed
+    reference, ``<kind>:<id>`` with a kind from ``WORK_KINDS``. An engine that
+    signs in by identity needs both and refuses without them; StarRocks
+    impersonates the owner and leaves the role to the session.
+    """
+
+    owner: str
+    role: str | None = None
+    work: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.owner or self.role == "":
+            raise ServicePrincipalRefused("acting as an owner names the owner and its role")
+        if self.work is not None and not _WORK.fullmatch(self.work):
+            raise ServicePrincipalRefused("acting as an owner needs a typed work reference")
+
+    @property
+    def work_kind(self) -> str | None:
+        return self.work.split(":", 1)[0] if self.work else None
 
 class AnalysisUnavailable(RuntimeError):
     """This engine's sessions do not analyse statements (``analyze``)."""
@@ -211,8 +253,22 @@ class Engine(Protocol):
         ...
 
     def connect_as_service_principal(
-        self, principal: str, password: str, *, purpose: str
-    ) -> AbstractAsyncContextManager[EngineSession]: ...
+        self,
+        principal: str,
+        password: str,
+        *,
+        purpose: str,
+        role: str | None = None,
+        acting_as: ActingAs | None = None,
+    ) -> AbstractAsyncContextManager[EngineSession]:
+        """A session as one of Nova's own service principals, for ``purpose``.
+
+        ``role`` is the service's own role. With ``acting_as`` (the task
+        worker only) the session runs as that owner for that work. An engine
+        that signs in by identity needs ``role``, and refuses work it cannot
+        act for, raising ``ServicePrincipalRefused``.
+        """
+        ...
 
     def adopt_authenticated(
         self, principal: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
