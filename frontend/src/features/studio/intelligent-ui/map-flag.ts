@@ -1,2 +1,4 @@
+import { runtimeSetting } from "@/lib/runtime-config";
+
 export const MAPCN_ENABLED =
-  import.meta.env.VITE_STUDIO_MAPCN_ENABLED !== "false";
+  runtimeSetting("studioMapcnEnabled", import.meta.env.VITE_STUDIO_MAPCN_ENABLED) !== "false";

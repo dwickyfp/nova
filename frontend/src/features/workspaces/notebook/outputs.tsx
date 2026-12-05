@@ -24,9 +24,9 @@ import type { QueryResponse } from "../types";
 import {
   columnKind,
   formatCell,
-  INTERACTIVE_POLICY,
+  framePage,
   needsScripts,
-  STORAGE_SHIM,
+  OUTPUT_FRAME,
   type ColumnKind,
 } from "./helpers";
 import type { CellOutput, TablePayload } from "./types";
@@ -264,8 +264,10 @@ function ErrorOutput({ output }: { output: Extract<CellOutput, { type: "error" }
  * HTML and SVG produced by notebook code. It never runs in Nova's page: it is
  * shown in a sandboxed frame with an opaque origin, under a policy that loads
  * nothing from the network. Markup without scripts gets no script permission
- * at all; interactive output (PyGWalker, plotly) may run its own inline
- * scripts, still without Nova's origin, cookies or any network access.
+ * at all and is written into the frame directly. Interactive output (PyGWalker,
+ * plotly) may run its own inline scripts, still without Nova's origin, cookies
+ * or any network access: it runs in {@link OUTPUT_FRAME}, which carries its
+ * own policy, and is handed the page once the frame says it is ready.
  */
 function SandboxedMarkup({ markup, title }: { markup: string; title: string }) {
   const foreground = readToken("--foreground", "#1e293b");
@@ -274,36 +276,40 @@ function SandboxedMarkup({ markup, title }: { markup: string; title: string }) {
   const interactive = needsScripts(markup);
   const frame = useRef<HTMLIFrameElement | null>(null);
   const [height, setHeight] = useState<number | null>(null);
+  const page = useMemo(
+    () => framePage(markup, interactive, { foreground, background, border }),
+    [markup, interactive, foreground, background, border],
+  );
 
   useEffect(() => {
     if (!interactive) return;
     const onMessage = (event: MessageEvent) => {
-      if (event.source !== frame.current?.contentWindow) return;
-      const value = (event.data as { novaFrameHeight?: unknown } | null)?.novaFrameHeight;
+      const target = frame.current?.contentWindow;
+      if (!target || event.source !== target) return;
+      const data = event.data as { novaFrameHeight?: unknown; lakespaceFrameReady?: unknown } | null;
+      if (data?.lakespaceFrameReady === true) {
+        // The frame has an opaque origin, so it can only be addressed as "*".
+        target.postMessage({ lakespaceFramePage: page }, "*");
+        return;
+      }
+      const value = data?.novaFrameHeight;
       if (typeof value === "number" && Number.isFinite(value)) {
         setHeight(Math.max(160, Math.min(900, Math.ceil(value))));
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [interactive]);
+  }, [interactive, page]);
 
-  const policy = interactive
-    ? INTERACTIVE_POLICY
-    : "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
-  const sizing = interactive
-    ? "<script>(function(){var send=function(){parent.postMessage({novaFrameHeight:" +
-      "document.documentElement.scrollHeight},'*')};new ResizeObserver(send)" +
-      ".observe(document.documentElement);window.addEventListener('load',send)})()</script>"
-    : "";
-  const shim = interactive ? `<script>${STORAGE_SHIM}</script>` : "";
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}">${shim}<style>body{margin:8px;font:13px/1.45 system-ui,sans-serif;color:${foreground};background:${background}}table{border-collapse:collapse}td,th{border:1px solid ${border};padding:2px 6px}</style></head><body>${markup}${sizing}</body></html>`;
   return (
     <iframe
+      // A new page needs a fresh frame: the frame takes one page.
+      key={interactive ? page : undefined}
       ref={frame}
       title={title}
       sandbox={interactive ? "allow-scripts allow-downloads" : ""}
-      srcDoc={page}
+      src={interactive ? OUTPUT_FRAME : undefined}
+      srcDoc={interactive ? undefined : page}
       referrerPolicy="no-referrer"
       style={interactive ? { height: height ?? 480 } : undefined}
       className={cn(

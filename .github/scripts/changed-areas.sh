@@ -34,6 +34,8 @@ while IFS= read -r f; do
     docs/architecture/native-engine/ADR-002-nova-sql-dialect.md \
       | docs/architecture/native-engine/grammar/*) engine=true ;;
     docker/notebook-runtime/*) notebook=true ;;
+    # The frontend image (built and smoke-tested by the frontend image job).
+    docker/frontend.Dockerfile | docker/frontend/*) frontend=true ;;
     backend/app/modules/viz/dataset_service.py | backend/app/proxy/* \
       | backend/app/sql_frontend/engine/* \
       | backend/tests/integration/test_nova_dataset_inspection.py \
