@@ -363,6 +363,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                     "create task" => Privilege::CreateTask,
                     "select" => Privilege::Select,
                     "create dynamic table" => Privilege::CreateDynamicTable,
+                    "create model" => Privilege::CreateModel,
                     "alter" => Privilege::Alter,
                     "drop" => Privilege::Drop,
                     "operate" => Privilege::Operate,

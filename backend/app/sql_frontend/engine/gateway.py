@@ -483,6 +483,23 @@ class GatewaySession:
         # The gateway checks the session before it reads the statement.
         return _update_count(self._client._call(put, first=True))
 
+    def authorize_create_model(self) -> None:
+        """Ask whether the active role may create an ML model in the current schema.
+
+        The gateway's policy engine decides (``CREATE MODEL`` on the schema,
+        granted or through its ownership) and audits the answer; a refusal is
+        a ``GatewayFailure`` with ``NOVA_PERMISSION_DENIED``.
+        """
+
+        def ask() -> list:
+            return list(
+                self._client._flight.do_action(
+                    flight.Action("AuthorizeCreateModel", b""), self._options()
+                )
+            )
+
+        self._client._call(ask, first=True)
+
     def close(self) -> None:
         """End the session on the gateway; an open transaction rolls back there."""
         if self._closed:

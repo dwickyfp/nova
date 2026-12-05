@@ -1418,3 +1418,82 @@ fn ready_action_answers_readiness_and_the_session_time_zone() {
             .unwrap();
     });
 }
+
+/// Only `analyst` holds `CREATE MODEL`, on the session's current schema.
+#[derive(Debug)]
+struct Models;
+
+impl nova_sql::plan::policy::PolicyProvider for Models {
+    fn table_policy(
+        &self,
+        _: &datafusion::common::TableReference,
+        _: &str,
+    ) -> nova_sql::error::Result<nova_sql::plan::policy::TablePolicy> {
+        Ok(nova_sql::plan::policy::TablePolicy::default())
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> nova_sql::error::Result<bool> {
+        Ok(true)
+    }
+
+    fn revision(&self) -> nova_sql::error::Result<String> {
+        Ok("r".into())
+    }
+
+    fn may(
+        &self,
+        role: &str,
+        privilege: nova_sql::plan::policy::Privilege,
+        object: &nova_sql::plan::policy::Securable,
+    ) -> nova_sql::error::Result<bool> {
+        Ok(role == "analyst"
+            && privilege == nova_sql::plan::policy::Privilege::CreateModel
+            && matches!(object, nova_sql::plan::policy::Securable::Schema { .. }))
+    }
+}
+
+fn modeling(p: &Principal) -> NovaSession {
+    let mut s = factory(p);
+    s.set_policy_provider(Arc::new(Models));
+    s
+}
+
+/// `AuthorizeCreateModel` answers for the caller's own session: an empty
+/// result when its role holds `CREATE MODEL` on its current schema,
+/// `NOVA_PERMISSION_DENIED` otherwise, and nothing without a session.
+#[test]
+fn authorize_create_model_answers_for_the_active_role() {
+    with_gateway_on(
+        Arc::new(Sessions::new(Duration::from_secs(60))),
+        modeling,
+        |channel| async move {
+            let alice = signed_in(&channel, "alice", "alice-pw").await;
+            let allowed = raw_action(
+                &channel,
+                alice.token().unwrap(),
+                "AuthorizeCreateModel",
+                vec![],
+            )
+            .await
+            .unwrap();
+            assert!(allowed.is_empty());
+
+            let bob = signed_in(&channel, "bob", "bob-pw").await;
+            let refused = raw_action(
+                &channel,
+                bob.token().unwrap(),
+                "AuthorizeCreateModel",
+                vec![],
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(refused.code(), Code::PermissionDenied);
+            assert_eq!(nova_code(&refused), "NOVA_PERMISSION_DENIED");
+
+            let nobody = raw_action(&channel, "not-a-token", "AuthorizeCreateModel", vec![])
+                .await
+                .unwrap_err();
+            assert_eq!(nobody.code(), Code::Unauthenticated);
+        },
+    );
+}

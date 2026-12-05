@@ -1699,6 +1699,7 @@ impl NovaSession {
             policy::Privilege::Create
                 | policy::Privilege::CreateTask
                 | policy::Privilege::CreateDynamicTable
+                | policy::Privilege::CreateModel
         );
         if provider.may(role, privilege, object)?
             || (!creating && provider.may(role, policy::Privilege::Ownership, object)?)
@@ -1719,6 +1720,23 @@ impl NovaSession {
             ),
         )
         .with_hint("use a role that is granted the privilege"))
+    }
+
+    /// Whether the active role may create an ML model in the current schema:
+    /// `CREATE MODEL` on it, granted or through its ownership. Models are
+    /// trained and stored by the Nova app, which asks here before training;
+    /// the answer is the schema checked, or `NOVA_PERMISSION_DENIED`.
+    pub async fn authorize_create_model(&self) -> Result<(String, String)> {
+        let (database, schema) = self.current();
+        self.authorize(
+            policy::Privilege::CreateModel,
+            &policy::Securable::Schema {
+                database: database.clone(),
+                schema: schema.clone(),
+            },
+        )
+        .await?;
+        Ok((database, schema))
     }
 
     /// `ALTER TABLE`: authorized first, then checked against the table's

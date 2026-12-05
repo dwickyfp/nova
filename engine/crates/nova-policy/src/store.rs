@@ -423,7 +423,7 @@ impl Governance {
             && self.has_privilege(role, "USAGE", &Object::Schema(d.clone(), s.clone()));
         usage
             && match (privilege, object) {
-                ("CREATE TASK" | "CREATE DYNAMIC TABLE", Object::Schema(..)) => {
+                ("CREATE TASK" | "CREATE DYNAMIC TABLE" | "CREATE MODEL", Object::Schema(..)) => {
                     self.has_privilege(role, privilege, object)
                         || self.has_privilege(role, OWNERSHIP, object)
                 }

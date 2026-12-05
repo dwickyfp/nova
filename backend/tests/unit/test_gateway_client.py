@@ -75,6 +75,10 @@ class _Calls(flight.ServerMiddlewareFactory):
                 raise flight.FlightUnauthenticatedError("sign in first")
         # An action without a session: only Ready answers it (``do_action``).
         call = _Call(headers, self.server, info.method)
+        if info.method == flight.FlightMethod.DO_ACTION:
+            # An action streams its results, so its headers leave before the
+            # handler runs: a refusal's Nova fields are set up front.
+            call.reply.update(self.server.action_reply)
         if info.method == flight.FlightMethod.HANDSHAKE:
             token = f"token-{len(self.server.sessions) + 1}"
             self.server.sessions.add(token)
@@ -105,6 +109,7 @@ class FakeGateway(flight.FlightServerBase):
         # Why the gateway is not ready, or None when it serves (``Ready``).
         self.not_ready: str | None = None
         self.ready_asked: list[str] = []
+        self.action_reply: dict[str, str] = {}
         super().__init__(
             self.uri, auth_handler=_NoAuth(), middleware={"calls": _Calls(self)}
         )
