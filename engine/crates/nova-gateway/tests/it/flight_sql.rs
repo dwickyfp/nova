@@ -457,7 +457,17 @@ fn insert_surfaces_writer_outcome_and_retry_metadata() {
                 "unconfirmed" => OUTCOME_UNKNOWN.to_string(),
                 "replaced_before_send" => CONFLICT.to_string(),
                 "unreachable_before_send" => "catalog connection refused".into(),
-                "refused_value" => format!("{INVALID_VALUE}: column v: a MAP has a duplicate key"),
+                "refused_value" => {
+                    format!("{INVALID_VALUE}[key]: column v: a MAP has a duplicate key")
+                }
+                "out_of_range" => {
+                    format!(
+                        "{INVALID_VALUE}[range]: column v: a value is out of range for SMALLINT"
+                    )
+                }
+                "too_long" => {
+                    format!("{INVALID_VALUE}[length]: column v: a value is longer than VARCHAR(3)")
+                }
                 other => panic!("unexpected test target {other}"),
             };
             Err(write_failed(&iceberg::Error::new(
@@ -481,6 +491,8 @@ fn insert_surfaces_writer_outcome_and_retry_metadata() {
                 ("replaced_before_send", "40001", "none", "yes"),
                 ("unreachable_before_send", "58030", "none", "yes"),
                 ("refused_value", "23502", "none", "no"),
+                ("out_of_range", "22003", "none", "no"),
+                ("too_long", "22001", "none", "no"),
             ] {
                 let sql = format!("insert into {table} values (1)");
                 let status = raw_info(&channel, client.token().map(String::as_str), &sql)

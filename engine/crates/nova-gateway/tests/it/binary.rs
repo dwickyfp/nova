@@ -2573,6 +2573,7 @@ mod iceberg_stack {
                 ty: ::iceberg::spec::PrimitiveType::String,
                 doc: None,
                 default: None,
+                declared: None,
             }],
         )
         .await

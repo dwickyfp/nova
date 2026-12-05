@@ -324,6 +324,27 @@ async fn the_target_must_be_iceberg_v3_with_the_mapped_columns() {
         codes(table(&report, "sales.orders"), "mismatches"),
         ["target_schema"]
     );
+
+    // The same columns without the VARCHAR(n) declarations would accept
+    // longer values than the source's columns.
+    let location = f
+        .warehouse
+        .table_declaring(
+            "undeclared",
+            &cols,
+            FormatVersion::V3,
+            vec![batch(Side::Target, &ids(0..10))],
+            false,
+        )
+        .await;
+    let undeclared = json!({"source": "sales.orders", "table": "sales.undeclared", "metadata_location": location});
+    let (report, _) = verify(&export, &f.targets(json!([undeclared])))
+        .await
+        .unwrap();
+    assert_eq!(
+        codes(table(&report, "sales.orders"), "mismatches"),
+        ["target_schema"]
+    );
 }
 
 #[tokio::test]

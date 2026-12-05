@@ -85,18 +85,25 @@ impl Warehouse {
         Warehouse { root, catalog }
     }
 
-    /// Creates `sales.<name>` with the gateway's schema for `columns`.
+    /// Creates `sales.<name>` with the gateway's schema for `columns`, and
+    /// its declared types when `declare` holds.
     async fn create(
         &self,
         name: &str,
         columns: &[NewColumn],
         version: FormatVersion,
+        declare: bool,
     ) -> iceberg::table::Table {
-        let schema = nova_gateway::iceberg_source::iceberg_schema(columns).unwrap();
+        let (schema, declared) =
+            nova_gateway::iceberg_source::iceberg_schema_declared(columns).unwrap();
+        let properties = nova_iceberg_write::values::declared_property(&declared)
+            .filter(|_| declare)
+            .map(|d| (nova_iceberg_write::values::DECLARED_TYPES.to_string(), d));
         let creation = TableCreation::builder()
             .name(name.into())
             .schema(schema)
             .format_version(version)
+            .properties(properties.into_iter().collect())
             .build();
         self.catalog
             .create_table(&NamespaceIdent::new("sales".into()), creation)
@@ -112,7 +119,7 @@ impl Warehouse {
         columns: &[NewColumn],
         version: FormatVersion,
     ) -> String {
-        let table = self.create(name, columns, version).await;
+        let table = self.create(name, columns, version, true).await;
         table.metadata_location().unwrap().to_owned()
     }
 
@@ -125,7 +132,21 @@ impl Warehouse {
         version: FormatVersion,
         batches: Vec<RecordBatch>,
     ) -> String {
-        let table = self.create(name, columns, version).await;
+        self.table_declaring(name, columns, version, batches, true)
+            .await
+    }
+
+    /// [`Self::table`], declaring `SMALLINT` and `VARCHAR(n)` columns only
+    /// when `declare` holds.
+    pub(crate) async fn table_declaring(
+        &self,
+        name: &str,
+        columns: &[NewColumn],
+        version: FormatVersion,
+        batches: Vec<RecordBatch>,
+        declare: bool,
+    ) -> String {
+        let table = self.create(name, columns, version, declare).await;
         let schema = table.metadata().current_schema().clone();
         let target = files::arrow_schema(&schema).unwrap();
         let batches: Vec<RecordBatch> = batches

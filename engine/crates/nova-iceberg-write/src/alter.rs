@@ -34,6 +34,7 @@ use iceberg::{Error, ErrorKind, Result, TableIdent, TableRequirement, TableUpdat
 use crate::intent::GATE_BUSY;
 use crate::rest::CommitOutcome;
 use crate::txn::{Coordinator, parse_ident};
+use crate::values::{DECLARED_TYPES, Declared, DeclaredTypes, declared_property, declared_types};
 
 /// Marker: the change is not allowed on this table.
 pub const INVALID_ALTER: &str = "NOVA_INVALID_ALTER";
@@ -48,6 +49,8 @@ pub enum SchemaChange {
         ty: PrimitiveType,
         doc: Option<String>,
         default: Option<Literal>,
+        /// A narrower type the writer enforces ([`crate::values`]).
+        declared: Option<Declared>,
     },
     RenameColumn {
         from: String,
@@ -135,6 +138,7 @@ pub fn evolve_schema(table: &Table, changes: &[SchemaChange]) -> Result<Schema> 
                 ty,
                 doc,
                 default,
+                declared: _,
             } => {
                 if fields.iter().any(|f| &f.name == name) {
                     return Err(invalid(format!("column '{name}' already exists")));
@@ -287,6 +291,53 @@ pub fn evolve_spec(table: &Table, changes: &[SpecChange]) -> Result<UnboundParti
         .map(|b| b.build())
 }
 
+/// The declared types after `changes`: an added column keeps the type it
+/// declares; a dropped or retyped column loses its declaration, so a
+/// change to `INT` or `VARCHAR` widens it. Field IDs follow
+/// [`evolve_schema`].
+pub fn evolve_declared(table: &Table, changes: &[SchemaChange]) -> Result<DeclaredTypes> {
+    let md = table.metadata();
+    let mut declared = declared_types(md.properties())?;
+    let mut ids: BTreeMap<String, i32> = md
+        .current_schema()
+        .as_struct()
+        .fields()
+        .iter()
+        .map(|f| (f.name.clone(), f.id))
+        .collect();
+    let mut next_id = md.last_column_id() + 1;
+    for change in changes {
+        match change {
+            SchemaChange::AddColumn {
+                name, declared: d, ..
+            } => {
+                if let Some(d) = d {
+                    declared.insert(next_id, *d);
+                }
+                ids.insert(name.clone(), next_id);
+                next_id += 1;
+            }
+            SchemaChange::RenameColumn { from, to } => {
+                if let Some(id) = ids.remove(from) {
+                    ids.insert(to.clone(), id);
+                }
+            }
+            SchemaChange::WidenColumn { name, .. } => {
+                if let Some(id) = ids.get(name) {
+                    declared.remove(id);
+                }
+            }
+            SchemaChange::DropColumn { name } => {
+                if let Some(id) = ids.remove(name) {
+                    declared.remove(&id);
+                }
+            }
+            SchemaChange::MakeOptional { .. } => {}
+        }
+    }
+    Ok(declared)
+}
+
 fn same_schema(a: &Schema, b: &Schema) -> bool {
     a.as_struct() == b.as_struct()
 }
@@ -301,6 +352,7 @@ pub async fn alter_schema(
     gated(c, table, async |c: &Coordinator| {
         let base = c.load(&ident).await?;
         let target = evolve_schema(&base, changes)?;
+        let declared = declared_property(&evolve_declared(&base, changes)?);
         let md = base.metadata();
         let requirements = vec![
             TableRequirement::UuidMatch { uuid: md.uuid() },
@@ -313,7 +365,7 @@ pub async fn alter_schema(
         ];
         // The catalog reuses an identical earlier schema instead of adding
         // it again (dropping a column just added), so select that one.
-        let updates = match md.schemas_iter().find(|s| same_schema(s, &target)) {
+        let mut updates = match md.schemas_iter().find(|s| same_schema(s, &target)) {
             Some(existing) => vec![TableUpdate::SetCurrentSchema {
                 schema_id: existing.schema_id(),
             }],
@@ -324,9 +376,22 @@ pub async fn alter_schema(
                 TableUpdate::SetCurrentSchema { schema_id: -1 },
             ],
         };
+        // Declared types change in the same commit as the schema.
+        if md.properties().get(DECLARED_TYPES) != declared.as_ref() {
+            updates.push(match &declared {
+                Some(value) => TableUpdate::SetProperties {
+                    updates: [(DECLARED_TYPES.to_string(), value.clone())].into(),
+                },
+                None => TableUpdate::RemoveProperties {
+                    removals: vec![DECLARED_TYPES.to_string()],
+                },
+            });
+        }
         let landed = |t: &Table| {
             let s = t.metadata().current_schema();
-            same_schema(s, &target).then_some(s.schema_id())
+            (same_schema(s, &target)
+                && t.metadata().properties().get(DECLARED_TYPES) == declared.as_ref())
+            .then_some(s.schema_id())
         };
         send(c, &ident, table, requirements, updates, landed).await
     })

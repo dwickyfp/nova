@@ -53,6 +53,9 @@ const DEFAULT_TARGET_FILE_SIZE: usize = 512 * 1024 * 1024;
 pub struct WriteOptions {
     pub compression: Compression,
     pub target_file_size: usize,
+    /// Declared types narrower than their Iceberg type, checked on every
+    /// write ([`crate::values`]).
+    pub declared: crate::values::DeclaredTypes,
 }
 
 impl Default for WriteOptions {
@@ -60,6 +63,7 @@ impl Default for WriteOptions {
         Self {
             compression: Compression::ZSTD(ZstdLevel::default()),
             target_file_size: DEFAULT_TARGET_FILE_SIZE,
+            declared: crate::values::DeclaredTypes::new(),
         }
     }
 }
@@ -85,6 +89,7 @@ impl WriteOptions {
                 .parse()
                 .map_err(|e| err(format!("write.target-file-size-bytes: {e}")))?;
         }
+        o.declared = crate::values::declared_types(props)?;
         Ok(o)
     }
 
@@ -224,6 +229,7 @@ type Inner = iceberg::writer::base_writer::data_file_writer::DataFileWriter<
 pub struct DataWriter {
     inner: Inner,
     target: ArrowSchemaRef,
+    declared: crate::values::DeclaredTypes,
     pub rows: u64,
 }
 
@@ -263,6 +269,7 @@ impl DataWriter {
         Ok(Self {
             inner: DataFileWriterBuilder::new(rolling).build(partition).await?,
             target,
+            declared: opts.declared.clone(),
             rows: 0,
         })
     }
@@ -272,7 +279,7 @@ impl DataWriter {
     pub async fn write(&mut self, batch: &RecordBatch) -> Result<()> {
         if batch.num_rows() > 0 {
             let batch = conform(batch, &self.target)?;
-            crate::values::check(&batch)?;
+            crate::values::check(&batch, &self.declared)?;
             self.rows += batch.num_rows() as u64;
             self.inner.write(batch).await?;
         }

@@ -74,6 +74,7 @@ use nova_iceberg_write::policy::{SafetyFloors, Strategy};
 use nova_iceberg_write::rest::RestCommitPort;
 use nova_iceberg_write::scheduler::MaintenanceScheduler;
 use nova_iceberg_write::txn::Coordinator;
+use nova_iceberg_write::values::{DECLARED_TYPES, Declared, DeclaredTypes, declared_property};
 use nova_policy::ownership::{CreateOwnership, OwnershipStore, PENDING_WARNING, grant_on_create};
 use nova_sql::error::{ErrorCode, NovaError, Result as NovaResult};
 use nova_sql::plan::ddl::{
@@ -1406,24 +1407,40 @@ fn retention(days: Option<u32>) -> Option<i32> {
     days.and_then(|d| i32::try_from(d).ok())
 }
 
-/// The Iceberg type of a Nova type; nested fields get ids from `next`.
-fn iceberg_type(t: &NovaType, next: &mut i32) -> NovaResult<Type> {
+/// Records the declared type of field `id` when Iceberg stores `t` in a
+/// wider type: `SMALLINT` as `int`, `VARCHAR(n)` as `string`. The writer
+/// enforces it on every write ([`nova_iceberg_write::values`]).
+fn declare(t: &NovaType, id: i32, declared: &mut DeclaredTypes) -> NovaResult<()> {
+    match t {
+        NovaType::SmallInt => {
+            declared.insert(id, Declared::SmallInt);
+        }
+        NovaType::Varchar(Some(n)) => {
+            let n = u32::try_from(*n).map_err(|_| {
+                NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    format!("VARCHAR({n}) is longer than a column holds"),
+                )
+                .with_hint("use VARCHAR without a length")
+            })?;
+            declared.insert(id, Declared::Varchar(n));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The Iceberg type of a Nova type; nested fields get ids from `next`, and
+/// their declared types go to `declared`.
+fn iceberg_type(t: &NovaType, next: &mut i32, declared: &mut DeclaredTypes) -> NovaResult<Type> {
     let mut id = || {
         *next += 1;
         *next
     };
     Ok(Type::Primitive(match t {
         NovaType::Boolean => PrimitiveType::Boolean,
-        NovaType::SmallInt | NovaType::Int => {
-            if matches!(t, NovaType::SmallInt) {
-                return Err(NovaError::new(
-                    ErrorCode::FeatureUnsupported,
-                    "a SMALLINT column is not served yet",
-                )
-                .with_hint("use INT; the table format has no 16-bit integer"));
-            }
-            PrimitiveType::Int
-        }
+        // Iceberg has no 16-bit integer; the declared type keeps the range.
+        NovaType::SmallInt | NovaType::Int => PrimitiveType::Int,
         NovaType::BigInt => PrimitiveType::Long,
         NovaType::Decimal { precision, scale } => PrimitiveType::Decimal {
             precision: u32::from(*precision),
@@ -1442,15 +1459,18 @@ fn iceberg_type(t: &NovaType, next: &mut i32) -> NovaResult<Type> {
         NovaType::Uuid => PrimitiveType::Uuid,
         NovaType::Array(item) => {
             let element = id();
-            let ty = iceberg_type(item, next)?;
+            declare(item, element, declared)?;
+            let ty = iceberg_type(item, next, declared)?;
             return Ok(Type::List(ListType::new(
                 NestedField::list_element(element, ty, false).into(),
             )));
         }
         NovaType::Map(k, v) => {
             let (key, value) = (id(), id());
-            let kt = iceberg_type(k, next)?;
-            let vt = iceberg_type(v, next)?;
+            declare(k, key, declared)?;
+            declare(v, value, declared)?;
+            let kt = iceberg_type(k, next, declared)?;
+            let vt = iceberg_type(v, next, declared)?;
             return Ok(Type::Map(MapType::new(
                 NestedField::map_key_element(key, kt).into(),
                 NestedField::map_value_element(value, vt, false).into(),
@@ -1460,7 +1480,8 @@ fn iceberg_type(t: &NovaType, next: &mut i32) -> NovaResult<Type> {
             let ids: Vec<i32> = fields.iter().map(|_| id()).collect();
             let mut out: Vec<NestedFieldRef> = vec![];
             for (f, fid) in fields.iter().zip(ids) {
-                let ty = iceberg_type(&f.data_type, next)?;
+                declare(&f.data_type, fid, declared)?;
+                let ty = iceberg_type(&f.data_type, next, declared)?;
                 out.push(NestedField::optional(fid, f.name.value.clone(), ty).into());
             }
             return Ok(Type::Struct(StructType::new(out)));
@@ -1478,21 +1499,32 @@ fn iceberg_type(t: &NovaType, next: &mut i32) -> NovaResult<Type> {
 /// IDs 1..n in order and nested fields follow. The table migration verifier
 /// (`nova-migrate`) checks a migrated table against it.
 pub fn iceberg_schema(columns: &[NewColumn]) -> NovaResult<Schema> {
+    iceberg_schema_declared(columns).map(|(schema, _)| schema)
+}
+
+/// [`iceberg_schema`] with the declared types of its fields, which
+/// `CREATE TABLE` keeps in the table property
+/// [`nova_iceberg_write::values::DECLARED_TYPES`].
+pub fn iceberg_schema_declared(columns: &[NewColumn]) -> NovaResult<(Schema, DeclaredTypes)> {
     // Top-level fields take ids 1..n; nested fields follow.
     let mut next = columns.len() as i32;
+    let mut declared = DeclaredTypes::new();
     let mut fields: Vec<NestedFieldRef> = vec![];
     for (i, c) in columns.iter().enumerate() {
-        let ty = iceberg_type(&c.data_type, &mut next)?;
-        let mut f = NestedField::new(i as i32 + 1, c.name.clone(), ty, !c.nullable);
+        let id = i as i32 + 1;
+        declare(&c.data_type, id, &mut declared)?;
+        let ty = iceberg_type(&c.data_type, &mut next, &mut declared)?;
+        let mut f = NestedField::new(id, c.name.clone(), ty, !c.nullable);
         if let Some(doc) = &c.comment {
             f = f.with_doc(doc);
         }
         fields.push(f.into());
     }
-    Schema::builder()
+    let schema = Schema::builder()
         .with_fields(fields)
         .build()
-        .map_err(|_| NovaError::new(ErrorCode::SyntaxError, "the table's columns are not valid"))
+        .map_err(|_| NovaError::new(ErrorCode::SyntaxError, "the table's columns are not valid"))?;
+    Ok((schema, declared))
 }
 
 fn partition_spec(schema: &Schema, partition_by: &[Partition]) -> NovaResult<PartitionSpec> {
@@ -1527,7 +1559,7 @@ fn partition_spec(schema: &Schema, partition_by: &[Partition]) -> NovaResult<Par
 
 /// The primitive Iceberg type an added or retyped column takes.
 fn primitive(t: &NovaType) -> NovaResult<PrimitiveType> {
-    match iceberg_type(t, &mut 0)? {
+    match iceberg_type(t, &mut 0, &mut DeclaredTypes::new())? {
         Type::Primitive(p) => Ok(p),
         _ => Err(NovaError::new(
             ErrorCode::FeatureUnsupported,
@@ -1583,9 +1615,12 @@ fn creation(
     name: &str,
     definition: &NewTable,
 ) -> NovaResult<TableCreation> {
-    let schema = iceberg_schema(&definition.columns)?;
+    let (schema, declared) = iceberg_schema_declared(&definition.columns)?;
     let spec = partition_spec(&schema, &definition.partition_by)?;
     let mut properties = vec![("format-version".to_owned(), "3".to_owned())];
+    if let Some(declared) = declared_property(&declared) {
+        properties.push((DECLARED_TYPES.to_owned(), declared));
+    }
     if let Some(owner) = &definition.owner_role {
         properties.push((OWNER_PROPERTY.to_owned(), owner.clone()));
     }
@@ -1930,11 +1965,14 @@ impl TableDdl for IcebergDdl {
                     .as_ref()
                     .map(|v| literal(&c.name, v, &ty))
                     .transpose()?;
+                let mut declared = DeclaredTypes::new();
+                declare(&c.data_type, 0, &mut declared)?;
                 SchemaChange::AddColumn {
                     name: c.name.clone(),
                     ty,
                     doc: c.comment.clone(),
                     default,
+                    declared: declared.remove(&0),
                 }
             }
             TableChange::DropColumn(name) => SchemaChange::DropColumn { name: name.clone() },
@@ -3070,13 +3108,15 @@ const INSERT_BUFFER_BYTES: usize = 64 << 20;
 /// coordinator could not resolve is retryable; anything else is the store
 /// being unavailable. Never quotes paths, store details or values.
 pub fn write_failed(e: &iceberg::Error) -> NovaError {
-    use nova_iceberg_write::values::INVALID_VALUE;
-    if let Some(rule) = e.message().strip_prefix(INVALID_VALUE) {
+    use nova_iceberg_write::values::{INVALID_VALUE, Refusal, refusal};
+    if let Some((why, rule)) = refusal(e.message()) {
         // Names the column and the rule, never the value.
-        return NovaError::new(
-            ErrorCode::ConstraintViolation,
-            rule.trim_start_matches(':').trim(),
-        );
+        let code = match why {
+            Refusal::DuplicateKey => ErrorCode::ConstraintViolation,
+            Refusal::OutOfRange => ErrorCode::NumericOutOfRange,
+            Refusal::TooLong => ErrorCode::ValueTooLong,
+        };
+        return NovaError::new(code, rule);
     }
     let text = e.to_string();
     if text.contains(INVALID_VALUE) {
