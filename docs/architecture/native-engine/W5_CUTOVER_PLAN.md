@@ -119,7 +119,7 @@ a table still has readers.
 
 | Rehearsal | Where | What it proves | State |
 |---|---|---|---|
-| Offline runbook | CI, `engine/crates/nova-migrate/tests/it/rehearsal.rs` | A sample export through `plan`, `CREATE TABLE` from the plan's column list in a Nova session, `load`, rerun, `verify`, on local files | In review (#507). It found that `plan` emitted `VARCHAR(n)`, which `CREATE TABLE` refuses |
+| Offline runbook | CI, `engine/crates/nova-migrate/tests/it/rehearsal.rs` | A sample export through `plan`, `CREATE TABLE` from the plan's column list in a Nova session, `load`, rerun, `verify`, on local files | In review (#507), with a `JSON` table held at every step. Its first run found `VARCHAR(n)` refused by `CREATE TABLE`, which #508 resolved |
 | Runbook on a copy | Scratch catalog stack, export of production | Steps 5–7 at production size, with timings for the window | Not run |
 | Switch and roll back | Staging deployment | Step 8 and its rollback, twice | Not run |
 | Recovery | Catalog stack (`nova-dr`) | Step 3 checkpoints restore and verify | Drills exist. Off-host copy open |
