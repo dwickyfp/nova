@@ -16,7 +16,7 @@ page.on("console", (message) => {
 await page.addInitScript(() => {
   document.addEventListener("securitypolicyviolation", (event) => {
     console.error(
-      `Refused to load: CSP ${event.violatedDirective} ${event.blockedURI} at ${event.sourceFile}:${event.lineNumber}`,
+      `Refused to load: CSP ${event.violatedDirective} ${event.blockedURI} at ${event.sourceFile}:${event.lineNumber}:${event.columnNumber}`,
     );
   });
 });
@@ -81,6 +81,15 @@ if (ran !== "ran") throw new Error(`interactive output did not run (${ran})`);
 await browser.close();
 if (violations.length) {
   console.error(violations.join("\n"));
+  // Minified bundles are one line: show the code around each violation.
+  for (const violation of violations) {
+    const at = /at (http\S+\.js):(\d+):(\d+)$/.exec(violation);
+    if (!at) continue;
+    const lines = (await (await fetch(at[1])).text()).split("\n");
+    const line = lines[Number(at[2]) - 1] ?? "";
+    const column = Number(at[3]);
+    console.error(`  ${at[1]}: …${line.slice(Math.max(0, column - 200), column + 120)}…`);
+  }
   throw new Error(`${violations.length} Content-Security-Policy violation(s)`);
 }
 console.log(`frontend smoke passed (editor worker: ${workers.editor ?? "not found"})`);
