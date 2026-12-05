@@ -4660,6 +4660,175 @@ mod iceberg_stack {
         .expect("task did not reach a terminal state")
     }
 
+    /// A pipe through Flight SQL (NSQL-STG-007, gateway half of its
+    /// definition): `CREATE PIPE` records an object of kind pipe whose
+    /// load is a task run by the gateway's runner as the creating user and
+    /// role; `SHOW PIPES` lists it and `SHOW TASKS` does not; `REFRESH`
+    /// records one run of it, by a role that may operate it; `SUSPEND`
+    /// stops it and only its owner drops it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn pipe_lifecycle_records_a_load_task_for_its_owner() {
+        let stack = CatalogStack::load();
+        let db = format!("pipes_{}", uuid::Uuid::now_v7().simple());
+        let read = stack.catalog_config(PLANNER);
+        let write = stack.catalog_config(WRITER);
+        let writer = catalog::connect(&write).await.unwrap();
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let schema = format!("{db}.{WRITE_NS}");
+        let suffix = uuid::Uuid::now_v7().simple().to_string();
+        let table = format!("{schema}.landed_{suffix}");
+        let stage = format!("{schema}.inbox");
+        let pipe = format!("{schema}.feed");
+        let settings = serde_json::json!({
+            "listen":"127.0.0.1:0",
+            "coordinator":{"name":db,"db":stack.engine_db_config()},
+            "databases":[{"name":db,"iceberg":{"uri":read.uri,"warehouse":read.warehouse,"credential":read.credential,
+                "scope":read.scope,"lake_root":stack.lake_root(),"storage":{"s3.region":"us-east-1","s3.path-style-access":"true"},
+                "ddl_credential":write.credential,"engine_db":stack.engine_db_config()}}],
+            "users":[{"name":"mia","salt":"0a0b","password_sha256":password_hash("0a0b","mia-pw"),"default_role":"loader","roles":["loader"]},
+                {"name":"operator","salt":"0e0f","password_sha256":password_hash("0e0f","operator-pw"),"default_role":"ops","roles":["ops"]}],
+            "roles":[{"name":"loader","grants":[{"table":table}],"privileges":[
+                    {"privilege":"create","on":schema},
+                    {"privilege":"create stage","on":schema},
+                    {"privilege":"create pipe","on":schema},
+                    {"privilege":"ownership","on":table},
+                    {"kind":"stage","privilege":"ownership","on":stage},
+                    {"kind":"pipe","privilege":"ownership","on":pipe}]},
+                {"name":"ops","grants":[],"privileges":[{"kind":"pipe","privilege":"operate","on":pipe}]}]
+        });
+        let dir = dir();
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, settings.to_string()).unwrap();
+        let (child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut mia = FlightSqlServiceClient::new(channel.clone());
+        mia.handshake("mia", "mia-pw").await.unwrap();
+        let mut operator = FlightSqlServiceClient::new(channel);
+        operator.handshake("operator", "operator-pw").await.unwrap();
+        let (pg, connection) =
+            tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+                .await
+                .unwrap();
+        tokio::spawn(connection);
+
+        query(&mut mia, &format!("CREATE TABLE {table} (a INT, b INT)"))
+            .await
+            .unwrap();
+        query(&mut mia, &format!("CREATE STAGE {stage}"))
+            .await
+            .unwrap();
+        let create = format!(
+            "CREATE PIPE {pipe} COMMENT = 'inbox' AS COPY INTO {table} FROM @{stage} \
+             FORMAT = (TYPE = CSV HEADER = TRUE)"
+        );
+        assert_eq!(
+            lakespace_code(&mut operator, &create).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        query(&mut mia, &create).await.unwrap();
+        let recorded = pg
+            .query_one(
+                "SELECT o.object_id::text, t.owner_principal, t.run_role, t.state, \
+                        t.every_seconds, t.body[1] \
+                   FROM nova_engine.engine_objects o \
+                   JOIN nova_engine.engine_tasks t ON t.task_id = o.object_id \
+                  WHERE o.database_name = $1 AND o.object_name = 'feed' AND o.kind = 'pipe' \
+                    AND o.dropped_at IS NULL",
+                &[&db],
+            )
+            .await
+            .unwrap();
+        let id: String = recorded.get(0);
+        assert_eq!(
+            (
+                recorded.get::<_, String>(1),
+                recorded.get::<_, String>(2),
+                recorded.get::<_, String>(3),
+                recorded.get::<_, i64>(4),
+            ),
+            ("mia".into(), "loader".into(), "suspended".into(), 60)
+        );
+        let body: String = recorded.get(5);
+        assert!(
+            body.to_ascii_lowercase().contains("on_error = skip_file"),
+            "{body}"
+        );
+
+        let listed = query(&mut operator, &format!("SHOW PIPES IN SCHEMA {schema}"))
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert!(listed[0].starts_with("feed|"), "{listed:?}");
+        assert!(
+            query(&mut mia, &format!("SHOW TASKS IN SCHEMA {schema}"))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // REFRESH queues one load, run by the runner as mia under loader.
+        query(&mut operator, &format!("ALTER PIPE {pipe} REFRESH"))
+            .await
+            .unwrap();
+        let run: String = pg
+            .query_one(
+                "SELECT run_id::text FROM nova_engine.engine_task_runs \
+                  WHERE task_id = $1::text::uuid AND trigger = 'execute'",
+                &[&id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        let (state, _) = await_run(&pg, &run).await;
+        assert!(state != "interrupted" && state != "cancelled", "{state}");
+        let who = pg
+            .query_one(
+                "SELECT owner_principal, run_role, requested_by FROM nova_engine.engine_task_runs \
+                  WHERE run_id = $1::text::uuid",
+                &[&run],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                who.get::<_, String>(0),
+                who.get::<_, String>(1),
+                who.get::<_, String>(2)
+            ),
+            ("mia".into(), "loader".into(), "operator".into())
+        );
+
+        query(&mut operator, &format!("ALTER PIPE {pipe} RESUME"))
+            .await
+            .unwrap();
+        query(&mut operator, &format!("ALTER PIPE {pipe} SUSPEND"))
+            .await
+            .unwrap();
+        assert_eq!(
+            lakespace_code(&mut operator, &format!("DROP PIPE {pipe}")).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        query(&mut mia, &format!("DROP PIPE {pipe}")).await.unwrap();
+        assert!(
+            query(&mut mia, &format!("SHOW PIPES IN SCHEMA {schema}"))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        drop(child);
+    }
+
     /// All six TASK commands through Flight SQL, including a run submitted by
     /// a different role and a scheduled run on the gateway's clock:
     /// NSQL-TASK-001 (a new task is suspended, `RESUME` schedules it),

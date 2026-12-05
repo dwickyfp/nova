@@ -143,6 +143,32 @@ pipe_action ::= RESUME | SUSPEND | REFRESH
 
 A pipe runs its `COPY INTO` as files arrive. It runs as its owner role.
 
+- Implemented now (NSQL-STG-007, `frontend`): `CREATE [OR REPLACE] PIPE
+  [IF NOT EXISTS]` with `AUTO_INGEST` and `COMMENT`, `ALTER PIPE [IF EXISTS]
+  ... RESUME | SUSPEND | REFRESH`, `DROP PIPE [IF EXISTS]`, `SHOW PIPES` and
+  `DESCRIBE PIPE` (the columns of `SHOW TASKS`). A pipe is an object of its
+  schema (migration `0029_pipes.sql`) that runs on the task schedule (§5):
+  its definition is a task whose body is its one `COPY INTO`, and the
+  gateway's task runner runs each load as the creating user under the role
+  that created it, both checked again before every load.
+- The stage has no event feed, so a running pipe looks for new files every
+  minute; `COPY INTO` loads each file once, so a look that finds nothing new
+  commits nothing. `AUTO_INGEST = TRUE` starts the pipe when it is created;
+  otherwise it waits for `RESUME`. `REFRESH` queues one load now, even while
+  the pipe is suspended, and names the run in the statement's notice.
+- The body is `COPY INTO table FROM @stage[/path]` with the options of §2
+  except `FORCE`. Unloading and loading from a query are
+  `LAKESPACE_FEATURE_UNSUPPORTED`. Without `ON_ERROR`, a pipe uses
+  `SKIP_FILE`, so one bad file does not hold back the others; the run
+  records the failure. The table and the stage must be in the pipe's
+  database and are bound by object ID: a rename keeps the pipe on them, a
+  dropped one fails its loads.
+- Privileges: `CREATE PIPE` on the schema, and for the creating role
+  `INSERT` on the table and `READ` on the stage, checked at `CREATE` and by
+  every load. `OPERATE` on the pipe resumes, suspends and refreshes it;
+  `MONITOR` or `OPERATE` lists it; its ownership replaces and drops it. A
+  task and a pipe of one name are different objects.
+
 ## 4. Stream `[v1]`
 
 ```ebnf

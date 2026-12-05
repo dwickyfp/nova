@@ -148,6 +148,11 @@ fn invalid(message: impl Into<String>) -> LakeSpaceError {
     LakeSpaceError::new(ErrorCode::InvalidProperty, message)
 }
 
+/// Checks the properties of a `COPY INTO` table, as a pipe records them.
+pub(super) fn check_options(properties: &[Property]) -> Result<()> {
+    options(properties).map(|_| ())
+}
+
 fn options(properties: &[Property]) -> Result<Options> {
     let mut o = Options {
         pattern: None,

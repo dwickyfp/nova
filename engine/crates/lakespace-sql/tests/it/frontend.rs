@@ -1009,9 +1009,11 @@ fn release_gate() {
         false,
     )
     .unwrap();
-    // COPY INTO a table is served in v1; a pipe is not yet.
+    // COPY INTO a table and a pipe are served in v1; a database refresh
+    // is not yet.
     run("copy into t from @st", Phase::V1, false).unwrap();
-    let sql = "create pipe p as copy into t from @st";
+    run("create pipe p as copy into t from @st", Phase::V1, false).unwrap();
+    let sql = "alter database d refresh";
     let e = run(sql, Phase::V1, false).expect_err(sql);
     assert_eq!(e.code, ErrorCode::FeatureUnsupported);
     assert!(e.feature_id.is_some());
