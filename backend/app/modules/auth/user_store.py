@@ -191,6 +191,16 @@ class NovaUserRepository:
         row["roles"] = [role["role_name"] for role in await cursor.fetchall()]
         return row
 
+    async def accountadmin_holders(self) -> list[str]:
+        """The unlocked users who hold ``accountadmin``, by name."""
+        await self._bound()
+        cursor = await self.connection.execute(
+            "SELECT u.user_name FROM nova_meta.nova_users u "
+            "JOIN nova_meta.nova_user_roles r ON r.user_name=u.user_name "
+            "WHERE r.role_name='accountadmin' AND NOT u.locked ORDER BY u.user_name",
+        )
+        return [row["user_name"] for row in await cursor.fetchall()]
+
     # ── administration ───────────────────────────────────────────────
 
     async def create_user(

@@ -210,6 +210,34 @@ disabled user, and a notebook token that reads until its runtime stops.
 refusals. `backend/tests/integration/test_metadata_nova_users.py` covers
 0067's grants and its reversal.
 
+## The first administrator
+
+An empty store has no administrator, and the user import must run as one.
+`backend/app/modules/auth/first_admin.py` creates the first (W5 step 4,
+decision T4):
+
+```bash
+cd backend
+python -m app.modules.auth.first_admin --user NAME --password-out FILE
+```
+
+- It refuses while another unlocked user holds `accountadmin`. After that,
+  administrators manage users through the normal flows.
+- The user gets `accountadmin` as its only and default role, and a random
+  temporary password with `must_change_password`. No session opens until
+  the user replaces it.
+- The password is never in the arguments, the output or a log. It is written
+  only to `--password-out`, a new file (never an existing one) that only its
+  owner can read. Hand it over, then delete the file.
+- A rerun for the same user changes nothing and writes no file. It reports
+  `present` and never resets the password.
+- The creation is audited like any user creation, with the new administrator
+  as the actor.
+
+`backend/tests/unit/test_first_admin.py` and
+`backend/tests/integration/test_metadata_first_admin.py` (PG17, CI's
+metadata job) cover it.
+
 ## Importing StarRocks users
 
 `backend/app/modules/auth/starrocks_import.py` moves StarRocks users into
@@ -221,15 +249,20 @@ sets a first password, which they must then replace.
 ```bash
 cd backend
 python -m app.modules.auth.starrocks_import export --out users.json     # reads StarRocks
-python -m app.modules.auth.starrocks_import plan   --export users.json [--default-roles F]
+python -m app.modules.auth.starrocks_import plan   --export users.json [--default-roles F] [--service-principal NAME ...]
 python -m app.modules.auth.starrocks_import apply  --export users.json --actor NAME [...]
 python -m app.modules.auth.starrocks_import verify --export users.json --actor NAME [...]
 ```
 
-**Export.** The users service reads `SHOW USERS`, the role edges and
-`information_schema.applicable_roles`. The file (`lakespace-starrocks-users/1`)
-holds each user's name, host, roles and default roles, and nothing about
-authentication. It is written with owner-only permissions.
+**Export.** The export reads StarRocks only, as root, and no Nova metadata.
+It reads `SHOW USERS` and the role edges (`sys.role_edges`). For each user's
+default roles it opens a root connection, runs `EXECUTE AS` that user and
+reads `CURRENT_ROLE()`. That gives the roles the user signs in with.
+`information_schema.applicable_roles` cannot be used, because it shows only
+the session user's own rows. If any user's roles cannot be read, the export
+fails and writes no file. The file (`lakespace-starrocks-users/1`) holds each
+user's name, host, roles and default roles, and nothing about authentication.
+It is created with owner-only permissions.
 
 **Plan.** The plan reads only the file and writes nothing. Each identity is
 `ready`, `skipped` or `held` with a reason:
@@ -237,6 +270,7 @@ authentication. It is written with owner-only permissions.
 | Code | When | Result |
 |---|---|---|
 | `reserved_user` | The user `root` | Skipped. The store refuses it |
+| `service_principal` | A service account: the configured task worker (`WORKER_IMPERSONATION_USER`) and stream writer (`STREAM_WRITER_USER`), or the names given with `--service-principal` | Skipped. W5 recreates it as a service principal through the run grant mechanism, not as a user (decision T3) |
 | `host_collision` | One name with several hosts | Held. Nova users have no host |
 | `host_dropped` | One host other than `%` | Info. The host is not kept |
 | `system_role_dropped` | A grant of `root`, `db_admin` or `cluster_admin` | Info. These roles administer StarRocks itself. Dropping one only narrows access |
@@ -249,7 +283,7 @@ authentication. It is written with owner-only permissions.
 Role names are folded to lowercase, as the store keeps them.
 
 **Apply.**
-- Apply runs as `--actor`, a stored, unlocked user holding `accountadmin`, with `ACCOUNTADMIN` active. The audit trail names that administrator.
+- Apply runs as `--actor`, a stored, unlocked user holding `accountadmin`, with `ACCOUNTADMIN` active, such as the first administrator above. The audit trail names that administrator.
 - Each ready user gets its own metadata transaction. Apply only creates.
 - A user already in the store is left as it is: `present` when it matches the export, `mismatch` when it does not. So the import never removes, demotes or changes a user, and the `ACCOUNTADMIN` protections are never in play.
 - A rerun creates nothing new.

@@ -88,9 +88,9 @@ must hold before moving on, and how to go back.
 | 1 | **Go.** Confirm R1–R16. Announce the window | Owner | Every readiness gate has evidence | Do not start |
 | 2 | **Freeze writes.** Pause tasks, streams, routine loads and pipes. Refuse writes and DDL in the app. Reads stay open | Operator, Lane C | No write committed on StarRocks after the freeze time (audit log, task and load history) | Lift the freeze |
 | 3 | **Checkpoint.** StarRocks backup by the existing procedure. `lakespace-dr checkpoint` of the engine stack. Backup of `nova_control` | Operator, Lane A | Each backup restores into scratch and verifies (`lakespace-dr restore`) | Nothing changed yet |
-| 4 | **Users and policies.** Import users (R5) and apply the Ranger plan (R3) to the policy store, which stays inactive | Lane C | User and role-assignment counts match. `ACCOUNTADMIN` is intact. The migration report is empty or decided. Equivalence on this snapshot has no mismatch | Remove the imported rows and grants. The store governs nothing yet |
-| 5 | **Export and plan tables.** Runbook steps 2–3: `SHOW CREATE TABLE`, counts and Parquet per table, then `lakespace-migrate plan` | Operator, table owners | Every table is `exact` or has a recorded decision. Tables that stay are listed | Discard the export |
-| 6 | **Create and load.** Runbook steps 4–6: `CREATE TABLE` through the gateway as each owning role, then `lakespace-migrate load` until `LOADED` | Operator, Lane A | Every planned table is `LOADED` | Drop the targets. The source is unchanged |
+| 4 | **Users and policies.** Create the first `accountadmin` (`python -m app.modules.auth.first_admin`, USER_STORE.md), then import users (R5) as that administrator. The import skips the service accounts (task worker, stream writer); they are recreated as service principals through the run grant mechanism (#497), not as users. Apply the Ranger plan (R3) to the policy store, which stays inactive | Lane A, Lane C | User and role-assignment counts match. `ACCOUNTADMIN` is intact. The migration report is empty or decided. Equivalence on this snapshot has no mismatch | Remove the imported rows and grants. The store governs nothing yet |
+| 5 | **Export and plan tables.** Runbook steps 2–3, one export directory per StarRocks database: `SHOW CREATE TABLE`, counts and Parquet per table, then `lakespace-migrate plan`. A primary key and column defaults are dropped and noted, not decisions (Decisions) | Operator, table owners | Every table is `exact` or has a recorded decision. Tables that stay are listed | Discard the export |
+| 6 | **Create and load.** `accountadmin` owns migrated objects. The governance script grants it `USAGE` and `CREATE SCHEMA` on each migrated database. Through the gateway it creates each schema (`CREATE SCHEMA db.public`) and runs runbook step 4 (`CREATE TABLE`). Then the Ranger plan's grants apply. One targets file per database (one Polaris catalog each), then `lakespace-migrate load` until `LOADED` | Operator, Lane A | Every planned table is `LOADED` | Drop the targets. The source is unchanged |
 | 7 | **Verify.** Runbook step 7: `lakespace-migrate verify` pinned to the loaded snapshots | Operator, Lane A | Run result `VERIFIED`. Reports kept as acceptance evidence | As step 6 |
 | 8 | **Switch, read-only.** Set the engine to the gateway (`NOVA_ENGINE=nova`) in the deployment file, with the proxy on the gateway. Restart the app processes. Writes stay frozen | Operator, Lane C | Processes start only after gateway readiness (#499). Smoke checks: sign-in for a migrated user (forced reset), worksheet `SELECT`, Studio, Dataviz, a BI client through 4406, monitoring (#500). The canary queries agreed in R15 return the same rows as on StarRocks | Set the engine back to `starrocks` and restart. No write reached Nova |
 | 9 | **Point of no return.** Lift the freeze on the gateway: tasks, streams and ingestion resume there | Owner | Owner sign-off on step 8's evidence | Not by routing. After this step, writes exist only on Nova. Going back means a reverse migration, which is not built |
@@ -117,7 +117,7 @@ a table still has readers.
 
 ## Decisions
 
-Recorded 2026-12-05 by the coordinator for the owner.
+Recorded 2026-12-05 by the coordinator for the owner. T1–T4 follow the first rehearsal on a copy.
 
 | # | Decision | Consequence |
 |---|---|---|
@@ -126,6 +126,10 @@ Recorded 2026-12-05 by the coordinator for the owner.
 | R8 | **Pipes move to `COPY INTO` with a scheduled task** (Lane B). **Routine load is retired** at W5 | The owner confirmed that no production Kafka feed must keep running. Routine loads are stopped at the freeze (step 2) and not recreated |
 | R11 | **The gateway is the only SQL parser.** Lane A builds a parse, bind and classify API over Flight first. Lane C moves the app's consumers once roles and views/MVs are done | The app's StarRocks grammar (`app/sql_dialect`) and its parser users are removed at W5. Every user below needs the gateway API or is retired |
 | D4 | StarRocks `JSON` maps to Nova `VARIANT` | See R16 |
+| T1 | A **primary key** moves as an informational, unenforced constraint where the grammar allows it in `CREATE TABLE`; until then it is dropped and noted. A **column default** moves as the Iceberg v3 write-default where `CREATE TABLE` takes `DEFAULT`; until then it is dropped and noted. Neither holds a table (rehearsal, 5 December 2026) | `lakespace-migrate plan` applies both as rules, never `decision_needed`, and always gives `columns_sql` |
+| T2 | **`accountadmin` owns migrated objects.** It creates the schemas, then the Ranger plan's grants apply. No rehearsal-only script | Step 6. The policy engine admits `CREATE SCHEMA` granted on a database |
+| T3 | **Service accounts are not users.** The task worker and stream writer are recreated as service principals (#497) | The user import skips them (`service_principal`) |
+| T4 | **The first `accountadmin`** is created by a backend command: idempotent, no password in arguments, a temporary password in an owner-only file that must be changed at first sign-in | Step 4 |
 
 ## App users of the SQL parser
 
@@ -153,15 +157,15 @@ e520ed56. R11 moves each one to the gateway API or retires it.
 | Rehearsal | Where | What it proves | State |
 |---|---|---|---|
 | Offline runbook | CI, `engine/crates/lakespace-migrate/tests/it/rehearsal.rs` | A sample export through `plan`, `CREATE TABLE` from the plan's column list in a Nova session, `load`, rerun, `verify`, on local files | In review (#507), with a `JSON` table held at every step. Its first run found `VARCHAR(n)` refused by `CREATE TABLE`, which #508 resolved |
-| Runbook on a copy | Scratch catalog stack, export of production | Steps 4–7 at production size, with timings for the window | Prepared below. Not started: it needs containers and production data, which need the owner's permission |
+| Runbook on a copy | Scratch catalog stack, export of production | Steps 4–7 at production size, with timings for the window | First run 5 December 2026, results below. Every table `VERIFIED`. It found defects that block an unaided window |
 | Switch and roll back | Staging deployment | Step 8 and its rollback, twice | Not run |
 | Recovery | Catalog stack (`lakespace-dr`) | Step 3 checkpoints restore and verify | Drills exist. Off-host copy open |
 
 ### Runbook on a copy: steps
 
-Prepared, not started. It starts only with the owner's written permission,
-which names the source deployment, the host and how long the copy is kept.
-Nothing in it writes to production.
+It starts only with the owner's written permission, which names the source
+deployment, the host and how long the copy is kept. Nothing in it writes to
+production.
 
 | # | Step | Runs | Evidence kept |
 |---|---|---|---|
@@ -175,6 +179,78 @@ Nothing in it writes to production.
 
 The copy holds production data: it gets the same access restrictions as
 production, and its reports name tables, columns and counts, never values.
+
+### Runbook on a copy: first run (5 December 2026)
+
+Owner permission: 5 December 2026, with a separate stack, read-only source
+volumes, a 10 GiB free-disk floor, deletion of the copy afterwards, and
+verification by `lakespace-migrate verify` and row counts instead of a StarRocks
+comparison (so C6 was not run).
+
+**Source.** The StarRocks FE metadata, BE storage and Ranger database
+volumes, copied through read-only mounts into new volumes (13 s). The copy
+started under its own projects (`w5-rehearsal`, `w5-rehearsal-meta`,
+`w5-rehearsal-catalog`) on loopback ports. Size: FE metadata 104 MB,
+BE storage 53 MB of data (200 MB allocated), Ranger database 117 MB. The
+user data is small: 12 tables in 4 databases, 107 rows; `NOVA_SYSTEM` (157
+tables) belongs to the metadata import, not this runbook. The lake after
+the load held 1.7 MB. Free disk stayed at or above 14 GiB.
+
+| Step | Result | Time |
+|---|---|---|
+| C3 tables | `SHOW CREATE TABLE`, `COUNT(*)` and `INSERT INTO FILES` (Parquet) per table, 12 tables | 11 s |
+| C3 users | 6 users, after the export fix below | 1 s |
+| C3/C4 Ranger | Snapshot and plan: 38 statements, 21 reported policies (13 `external_catalog`), exit 3 | 1 s |
+| C4 users | Plan `READY` (5 ready, `root` skipped); apply created 4 (1 already present); rerun wrote nothing; `VERIFIED` | 1 s each |
+| C2 | Catalog stack, 26 engine migrations, one Polaris catalog per StarRocks database | 50 s |
+| C5 plan | 12 tables `decision_needed`: `primary_key` on all, `column_default` on 4. No `JSON` columns, so nothing held as `variant_write_pending` | 4 s |
+| C5 create | 12 `CREATE TABLE` through the gateway as `accountadmin` | 4 s |
+| C5 load | 12 `loaded`; the rerun wrote nothing (`already_loaded`) | ≤ 1 s per database |
+| C5 verify | 12 `VERIFIED` at the loaded snapshots; row counts through the gateway equal the export's `COUNT(*)` for 12 of 12 | ≤ 1 s per database |
+| C7 | Projects removed with their volumes, copied volumes and export deleted; reports and logs kept | Not timed |
+
+**Found, and what each needs:**
+
+1. The user export could not run. It read last sign-ins from the metadata
+   store, and `information_schema.applicable_roles` shows only the session
+   user's rows, so other users' default roles came back empty. Fixed with
+   this record: the export reads `CURRENT_ROLE()` after `EXECUTE AS` each
+   user (USER_STORE.md).
+2. There is no command for the first stored `accountadmin`. The import's
+   actor must already be in the store, so the rehearsal seeded `nova_admin`
+   as the PG17 tests do. Decided (T4); the command is `first_admin`.
+3. `nova_task_worker` and `nova_stream_writer` are service principals.
+   They were imported as users with a forced password change.
+   `nova_task_worker_role` has no Ranger policy, so the plan creates no role
+   for it. Decided (T3); the import skips them.
+4. In governance mode, no role can run `CREATE SCHEMA`. The policy engine
+   has no rule for `CREATE` on a database, and the Ranger plan grants no
+   `CREATE`. The rehearsal created the `public` namespaces in Polaris as the
+   writer principal and granted `CREATE TABLE` to `accountadmin` in a
+   rehearsal-only script. Decided (T2): `accountadmin` owns migrated
+   objects (step 6), and the policy engine admits `CREATE SCHEMA` granted on
+   a database.
+5. The role that created and owns a table could not read it until granted
+   `SELECT`. Ownership is to imply every privilege on the object (Lane C).
+6. The Ranger plan grants on `information_schema.PUBLIC.applicable_roles`,
+   which is not a migrated database. It also keeps `NOVA_DEMO` in upper
+   case, which the gateway folds to `nova_demo`, as it does `PUBLIC` to
+   `public`. The namespace must be created in lower case. Name folding and
+   `information_schema` are with Lane C.
+7. `plan` omits `columns_sql` for a table with a column decision
+   (`column_default`). `verify` gives it only once the target exists, so
+   step 4 has no column list for those tables. The rehearsal took it from
+   `plan` on a copy of the DDL without the `DEFAULT` clauses. Decided (T1):
+   `plan` always gives `columns_sql`.
+8. A targets file serves one gateway database. With one Polaris catalog per
+   StarRocks database, the export is split per database, which the runbook
+   should say. The catalog-stack bootstrap gives every catalog the same
+   location, so a second catalog is refused until each has its own. Decided:
+   one export and targets file per database (step 5), and a location per
+   catalog in the catalog-stack bootstrap.
+9. The export manifest format is still `nova-starrocks-export/1`, while the
+   views file is `lakespace-starrocks-views/1`. Decided: it becomes
+   `lakespace-starrocks-export/1`, since it is not live.
 
 ## Open decisions
 

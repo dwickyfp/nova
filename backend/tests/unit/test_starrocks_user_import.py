@@ -64,6 +64,35 @@ def test_the_plan_maps_roles_and_one_default_role_or_holds_the_user():
     assert [i.code for i in by["far@10.0.0.2"].info] == ["host_dropped", "default_role_inferred"]
 
 
+def test_service_principals_are_skipped_not_imported():
+    users = [user("nova_task_worker", ["nova_task_worker_role"]),
+             user("Nova_Stream_Writer", ["nova_stream_writer_role"]), user("ana", ["analyst"])]
+    planned = imp.plan(users, {}, ["nova_task_worker", "nova_stream_writer", ""])
+    assert statuses(planned) == {
+        "nova_task_worker@%": ("skipped", []),
+        "Nova_Stream_Writer@%": ("skipped", []),
+        "ana@%": ("ready", []),
+    }
+    assert [i.code for i in planned[0].info] == ["service_principal"]
+    # Without the names they are ordinary users.
+    assert statuses(imp.plan(users, {}))["nova_task_worker@%"] == ("ready", [])
+
+
+def test_the_command_skips_the_configured_service_accounts(tmp_path, capsys, monkeypatch):
+    from app.core.config import settings
+
+    path = tmp_path / "users.json"
+    path.write_text(json.dumps({"format": imp.EXPORT_FORMAT, "users": [
+        user("svc_task", ["r"]), user("svc_stream", ["r"]), user("ana", ["r"])]}))
+    monkeypatch.setattr(settings, "WORKER_IMPERSONATION_USER", "svc_task")
+    monkeypatch.setattr(settings, "STREAM_WRITER_USER", "svc_stream")
+    assert imp.main(["plan", "--export", str(path)]) == 0
+    assert json.loads(capsys.readouterr().out)["counts"] == {"ready": 1, "skipped": 2}
+    # Named on the command line, only those are skipped.
+    assert imp.main(["plan", "--export", str(path), "--service-principal", "svc_task"]) == 0
+    assert json.loads(capsys.readouterr().out)["counts"] == {"ready": 2, "skipped": 1}
+
+
 def test_an_owner_choice_settles_an_ambiguous_default_and_must_be_granted():
     users = [user("multi", ["a", "b"], ["a", "b"]), user("other", ["a", "b"])]
     planned = imp.plan(users, {"multi": "B", "other": "c"})
@@ -250,3 +279,106 @@ def test_plan_prints_a_report_and_exits_by_its_result(tmp_path, capsys):
     defaults.write_text(json.dumps({"multi": "a"}))
     assert imp.main(["plan", "--export", str(path), "--default-roles", str(defaults)]) == 0
     assert json.loads(capsys.readouterr().out)["result"] == "READY"
+
+
+class FakeStarRocks:
+    """Root connections: one for the user and role listing, then one per user."""
+
+    def __init__(self, users, edges, activated):
+        self.users, self.edges, self.activated = users, edges, activated
+        self.statements = []
+        self.closed = 0
+
+    async def connect(self):
+        fake = self
+
+        class Cursor:
+            def __init__(self):
+                self.rows = []
+                self.user = None
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def execute(self, sql):
+                fake.statements.append(sql)
+                if sql == "SHOW USERS":
+                    self.rows = [{"User": u} for u in fake.users]
+                elif sql.startswith("SELECT FROM_ROLE"):
+                    self.rows = [{"FROM_ROLE": r, "TO_USER": u} for r, u in fake.edges]
+                elif sql.startswith("EXECUTE AS "):
+                    self.user = sql.removeprefix("EXECUTE AS ").removesuffix(" WITH NO REVERT")
+                elif sql == "SELECT CURRENT_ROLE()":
+                    self.rows = [(fake.activated[self.user],)]
+
+            async def fetchall(self):
+                return self.rows
+
+            async def fetchone(self):
+                return self.rows[0]
+
+        class Connection:
+            def cursor(self, *args):
+                return Cursor()
+
+            def close(self):
+                fake.closed += 1
+
+        return Connection()
+
+
+async def test_the_export_reads_default_roles_from_starrocks_without_metadata(monkeypatch):
+    from app.modules.users import service as users
+
+    def no_metadata(*args, **kwargs):
+        raise AssertionError("the export must not read Nova metadata")
+
+    starrocks = FakeStarRocks(
+        users=["'root'@'%'", "'alice'@'%'", "'bob'@'%'", "'svc'@'10.0.0.1'"],
+        edges=[("root", "'root'@'%'"), ("finance", "'alice'@'%'"),
+               ("marketing", "'alice'@'%'"), ("analyst", "'bob'@'%'"),
+               ("reader", "'svc'@'10.0.0.1'")],
+        activated={"'root'@'%'": "root", "'alice'@'%'": "marketing, finance",
+                   "'bob'@'%'": "NONE", "'svc'@'10.0.0.1'": "reader"},
+    )
+    monkeypatch.setattr(users, "scoped_transaction", no_metadata)
+    monkeypatch.setattr(users.UserService, "_root_connect", staticmethod(starrocks.connect))
+
+    data = await imp.export_users(users.UserService().list_identities)
+    assert data["users"] == [
+        {"user": "root", "host": "%", "roles": ["root"], "default_roles": ["root"]},
+        {"user": "alice", "host": "%", "roles": ["finance", "marketing"],
+         "default_roles": ["finance", "marketing"]},
+        {"user": "bob", "host": "%", "roles": ["analyst"], "default_roles": []},
+        {"user": "svc", "host": "10.0.0.1", "roles": ["reader"], "default_roles": ["reader"]},
+    ]
+    # One connection lists, then one per user becomes that user and is closed.
+    assert starrocks.closed == 5
+    assert "EXECUTE AS 'svc'@'10.0.0.1' WITH NO REVERT" in starrocks.statements
+
+
+async def test_the_export_fails_when_a_users_roles_cannot_be_read(monkeypatch):
+    from app.modules.users import service as users
+
+    starrocks = FakeStarRocks(users=["'ana'@'%'"], edges=[], activated={})
+    monkeypatch.setattr(users.UserService, "_root_connect", staticmethod(starrocks.connect))
+    with pytest.raises(KeyError):
+        await imp.export_users(users.UserService().list_identities)
+    assert starrocks.closed == 2
+
+
+def test_the_export_file_is_owner_only_from_creation(tmp_path, monkeypatch, capsys):
+    from app.modules.users import service as users
+
+    async def identities(self):
+        return [{"username": "ana", "host": "%", "roles": ["a"], "default_roles": ["a"]}]
+
+    monkeypatch.setattr(users.UserService, "list_identities", identities)
+    out = tmp_path / "users.json"
+    assert imp.main(["export", "--out", str(out)]) == 0
+    assert out.stat().st_mode & 0o777 == 0o600
+    assert json.loads(out.read_text())["users"][0]["user"] == "ana"
+    assert json.loads(capsys.readouterr().out)["result"] == "EXPORTED"
