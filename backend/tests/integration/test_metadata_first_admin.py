@@ -1,0 +1,74 @@
+"""The first accountadmin on PG17 (W5 step 4): created in an empty store with
+a forced password change, able to sign in only with the temporary password
+from its file and to run the user import; a rerun and a second administrator
+are refused or change nothing; the creation is audited without a hash."""
+
+from __future__ import annotations
+
+import json
+from contextlib import asynccontextmanager
+
+import pytest
+
+from app.modules.auth import first_admin as fa
+from app.modules.auth import starrocks_import as imp
+from app.modules.auth.user_store import (
+    NovaSignIn,
+    NovaUserRepository,
+    PasswordChangeRequired,
+    open_user_session,
+)
+from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
+from tests.integration.test_metadata_nova_users import store  # noqa: F401
+
+pytestmark = pytest.mark.metadata_pg
+
+
+def transactions(fixture):
+    @asynccontextmanager
+    async def transaction(actor):
+        async with fixture.web.transaction(actor) as connection:
+            yield NovaUserRepository(connection, actor)
+
+    return transaction
+
+
+async def test_the_first_admin_is_created_once_and_can_run_the_import(store, tmp_path):  # noqa: F811
+    secret = tmp_path / "first-admin.secret"
+    row = await fa.create_first_admin("nova_admin", secret, transactions(store))
+    assert row["status"] == "created"
+    password = secret.read_text().strip()
+    assert secret.stat().st_mode & 0o777 == 0o600
+
+    stored = await store.inspect(
+        "SELECT u.must_change_password, u.default_role, r.role_name "
+        "FROM nova_meta.nova_users u JOIN nova_meta.nova_user_roles r USING (user_name) "
+        "WHERE u.user_name='nova_admin'"
+    )
+    assert stored == [{"must_change_password": True, "default_role": "accountadmin",
+                       "role_name": "accountadmin"}]
+    # The temporary password signs in only to be changed: no session opens.
+    signed_in = await NovaSignIn(store.web).authenticate("nova_admin", password)
+    assert signed_in.must_change_password
+    with pytest.raises(PasswordChangeRequired):
+        open_user_session(None, None, signed_in, signed_in.identity(session_id="s"))
+
+    # A rerun changes nothing; a second first administrator is refused.
+    assert (await fa.create_first_admin("nova_admin", tmp_path / "again",
+                                        transactions(store)))["status"] == "present"
+    assert not (tmp_path / "again").exists()
+    with pytest.raises(fa.FirstAdminRefused, match="already held"):
+        await fa.create_first_admin("other", tmp_path / "other", transactions(store))
+    count = await store.inspect("SELECT count(*) AS n FROM nova_meta.nova_users")
+    assert count == [{"n": 1}]
+
+    # The new administrator is the actor the import needs.
+    await imp.check_actor(transactions(store), fa._actor("nova_admin"))
+
+    audited = await store.inspect(
+        "SELECT user_name, active_role FROM nova_meta.audit_log "
+        "WHERE object_type='nova_user' AND action='CREATE_USER' AND object_name='nova_admin'"
+    )
+    assert audited == [{"user_name": "nova_admin", "active_role": "ACCOUNTADMIN"}]
+    text = json.dumps(await store.inspect("SELECT * FROM nova_meta.audit_log"), default=str)
+    assert "$argon2" not in text and password not in text

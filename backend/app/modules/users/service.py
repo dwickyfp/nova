@@ -121,6 +121,66 @@ class UserService:
             "is_mutable": not is_builtin and not is_protected,
         }
 
+    async def list_identities(self) -> list[dict]:
+        """Every StarRocks user with its granted and default roles, from StarRocks only.
+
+        Unlike ``list_users`` it reads no Nova metadata (no last sign-in) and
+        raises when a user's roles cannot be read, so the user import's export
+        never records a user without them. ``information_schema.applicable_roles``
+        shows only the session user's own rows, so the default roles are what
+        sign-in activates: ``CURRENT_ROLE()`` on a root connection that runs
+        ``EXECUTE AS`` the user, one connection per user.
+        """
+        conn = await self._root_connect()
+        try:
+            async with conn.cursor(asyncmy.cursors.DictCursor) as cur:
+                await cur.execute("SHOW USERS")
+                user_rows = await cur.fetchall()
+                await cur.execute(
+                    "SELECT FROM_ROLE, TO_USER FROM sys.role_edges WHERE TO_USER IS NOT NULL"
+                )
+                role_edges = await cur.fetchall()
+        finally:
+            conn.close()
+        roles_by_identity = self._roles_by_identity(role_edges)
+        identities: list[dict] = []
+        for row in user_rows:
+            parsed = self._parse_identity(
+                str(row.get("User") or row.get("user") or list(row.values())[0])
+            )
+            identities.append({
+                **parsed,
+                "roles": sorted(set(roles_by_identity.get(parsed["identity"], []))),
+                "default_roles": await self._activated_roles(parsed["identity"]),
+            })
+        return identities
+
+    async def _activated_roles(self, identity: str) -> list[str]:
+        """The roles ``identity`` signs in with: its default roles."""
+        conn = await self._root_connect()
+        try:
+            async with conn.cursor() as cur:
+                # The session becomes the user's; the connection is closed after.
+                await cur.execute(f"EXECUTE AS {identity} WITH NO REVERT")
+                await cur.execute("SELECT CURRENT_ROLE()")
+                row = await cur.fetchone()
+        finally:
+            conn.close()
+        text = str(row[0] if row else "").strip()
+        if not text or text.upper() == "NONE":
+            return []
+        return sorted({self._normalize_role_name(r.strip()) for r in text.split(",") if r.strip()})
+
+    def _roles_by_identity(self, role_edges: list[dict]) -> dict[str, list[str]]:
+        roles_by_identity: dict[str, list[str]] = defaultdict(list)
+        for row in role_edges:
+            identity_raw = str(row.get("TO_USER") or "")
+            role_raw = row.get("FROM_ROLE")
+            if not identity_raw or not role_raw:
+                continue
+            roles_by_identity[identity_raw].append(self._normalize_role_name(str(role_raw)))
+        return roles_by_identity
+
     async def list_users(self) -> list[dict]:
         conn = await self._root_connect()
         try:
@@ -155,13 +215,7 @@ class UserService:
                 else str(row.get("UserForAuthPlugin")),
             }
 
-        roles_by_identity: dict[str, list[str]] = defaultdict(list)
-        for row in role_edges:
-            identity_raw = str(row.get("TO_USER") or "")
-            role_raw = row.get("FROM_ROLE")
-            if not identity_raw or not role_raw:
-                continue
-            roles_by_identity[identity_raw].append(self._normalize_role_name(str(role_raw)))
+        roles_by_identity = self._roles_by_identity(role_edges)
 
         async with scoped_transaction(read_only=True) as scope:
             last_logins = await AuditReader(scope.connection).latest_by_user(

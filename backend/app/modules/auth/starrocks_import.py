@@ -8,11 +8,12 @@ one default role move; nothing else does.
 
     python -m app.modules.auth.starrocks_import export --out FILE
     python -m app.modules.auth.starrocks_import plan   --export FILE [--default-roles F]
+                                                       [--service-principal NAME ...]
     python -m app.modules.auth.starrocks_import apply  --export FILE --actor NAME [...]
     python -m app.modules.auth.starrocks_import verify --export FILE --actor NAME [...]
 
-``export`` reads StarRocks through the users service (``SHOW USERS``, the role
-edges and ``information_schema.applicable_roles``) and writes the users file;
+``export`` reads StarRocks as root (``SHOW USERS``, the role edges and each
+user's ``CURRENT_ROLE()`` under ``EXECUTE AS``) and writes the users file;
 it holds names and roles, never a password or authentication detail. The
 other commands read only that file, so they run again with the same result.
 
@@ -35,10 +36,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import uuid
 from collections import Counter
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Collection
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -156,9 +158,20 @@ def _strings(value: object) -> bool:
 # ── plan ─────────────────────────────────────────────────────────────
 
 
-def plan(users: list[dict[str, Any]], default_roles: dict[str, str]) -> list[PlannedUser]:
-    """Map each StarRocks identity to a store user, or hold it with a reason."""
+def plan(
+    users: list[dict[str, Any]],
+    default_roles: dict[str, str],
+    service_principals: Collection[str] = (),
+) -> list[PlannedUser]:
+    """Map each StarRocks identity to a store user, or hold it with a reason.
+
+    ``service_principals`` are accounts Nova's own services sign in with (the
+    task worker, the stream writer). They are not users: W5 recreates them
+    through the service principal and run grant mechanism, so they are
+    skipped here.
+    """
     hosts = Counter(entry["user"] for entry in users)
+    services = {s.casefold() for s in service_principals if s}
     planned: list[PlannedUser] = []
     for entry in users:
         name, host = entry["user"], entry.get("host", "%")
@@ -167,6 +180,13 @@ def plan(users: list[dict[str, Any]], default_roles: dict[str, str]) -> list[Pla
         if name.lower() == "root":
             p.status = "skipped"
             p.info.append(Finding("reserved_user", "root is StarRocks' own; Nova has none"))
+            continue
+        if name.casefold() in services:
+            p.status = "skipped"
+            p.info.append(Finding(
+                "service_principal",
+                "a Nova service account, recreated as a service principal, not a user",
+            ))
             continue
         if name != name.strip() or not name or "," in name:
             p.hold("invalid_name", "the user store refuses this name")
@@ -199,6 +219,13 @@ def plan(users: list[dict[str, Any]], default_roles: dict[str, str]) -> list[Pla
         p.roles = sorted(roles)
         p.default_role = _default_role(p, entry, default_roles.get(name))
     return planned
+
+
+def configured_service_principals() -> list[str]:
+    """The accounts this deployment's services sign in with."""
+    from app.core.config import settings
+
+    return [n for n in (settings.WORKER_IMPERSONATION_USER, settings.STREAM_WRITER_USER) if n]
 
 
 def _default_role(p: PlannedUser, entry: dict[str, Any], chosen: str | None) -> str | None:
@@ -347,7 +374,7 @@ def report(kind: str, rows: list[dict[str, Any]]) -> tuple[dict[str, Any], bool]
 
 
 async def export_users(list_users: Callable[[], Any]) -> dict[str, Any]:
-    """The users file from the users service's listing: names and roles only."""
+    """The users file from StarRocks' own users and roles: names and roles only."""
     users = await list_users()
     return {
         "format": EXPORT_FORMAT,
@@ -401,6 +428,11 @@ async def _main(argv: list[str]) -> tuple[dict[str, Any], bool]:
         p = sub.add_parser(command)
         p.add_argument("--export", type=Path, required=True)
         p.add_argument("--default-roles", type=Path)
+        p.add_argument(
+            "--service-principal", action="append", default=[], metavar="NAME",
+            help="a service account to skip (default: the configured task worker "
+                 "and stream writer accounts)",
+        )
         if command != "plan":
             p.add_argument("--actor", required=True)
     args = parser.parse_args(argv)
@@ -408,13 +440,19 @@ async def _main(argv: list[str]) -> tuple[dict[str, Any], bool]:
     if args.command == "export":
         from app.modules.users.service import UserService
 
-        data = await export_users(UserService().list_users)
-        args.out.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        args.out.chmod(0o600)
+        data = await export_users(UserService().list_identities)
+        # Owner-only from creation: the file names every user and role.
+        fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            os.fchmod(out.fileno(), 0o600)
+            out.write(json.dumps(data, indent=2) + "\n")
         return {"format": REPORT_FORMAT, "kind": "export", "result": "EXPORTED",
                 "users": len(data["users"])}, True
 
-    planned = plan(read_export(args.export), read_default_roles(args.default_roles))
+    planned = plan(
+        read_export(args.export), read_default_roles(args.default_roles),
+        args.service_principal or configured_service_principals(),
+    )
     if args.command == "plan":
         return report("plan", [p.as_dict() for p in planned])
     actor = _actor(args.actor)
