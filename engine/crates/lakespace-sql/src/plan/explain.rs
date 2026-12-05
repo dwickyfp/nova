@@ -60,7 +60,7 @@ impl LakeSpaceSession {
         let plan = self.plan_ungoverned(&inner, parameters).await?;
         // Authorizes the query as running it would; the governed plan is
         // not shown.
-        let (_, governed) = self.govern(plan.clone())?;
+        let (_, governed) = self.govern(plan.clone()).await?;
         let plan = self.in_session_zone(plan)?;
         let plan = params::bind_values(plan, parameters)?;
         let plan = self.ctx.state().optimize(&plan).map_err(engine_error)?;

@@ -473,6 +473,30 @@ impl PolicyProvider for LakeSpacePolicy {
         self.effective_policy(name, role)
     }
 
+    /// The owner reads with `USAGE` on the table's database and schema; the
+    /// table's row access and masking policies apply to it.
+    fn owner_table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        let denied = || {
+            LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                format!("role {role} cannot read table {table}"),
+            )
+            .with_hint("use a role that is granted USAGE on its database and schema")
+        };
+        let name = full_name(table).ok_or_else(denied)?;
+        let (d, s, _) = &name;
+        if !(self
+            .governance
+            .has_privilege(role, "USAGE", &Object::Database(d.clone()))
+            && self
+                .governance
+                .has_privilege(role, "USAGE", &Object::Schema(d.clone(), s.clone())))
+        {
+            return Err(denied());
+        }
+        self.effective_policy(name, role)
+    }
+
     fn dynamic_table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
         let name = full_name(table).ok_or_else(|| {
             LakeSpaceError::new(

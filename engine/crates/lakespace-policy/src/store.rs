@@ -393,7 +393,10 @@ impl Governance {
     }
 
     /// Whether `role`, through itself or what it inherits, holds `privilege`
-    /// (upper case) or `ALL` on `object`.
+    /// (upper case), `ALL` or `OWNERSHIP` on `object`: an object's owner
+    /// holds every privilege on it, as in Snowflake (grammar/governance.md).
+    /// `ALL` and `OWNERSHIP` are on the object itself; ownership of a schema
+    /// gives nothing on its tables.
     pub fn has_privilege(&self, role: &str, privilege: &str, object: &Object) -> bool {
         if !self.role_exists(role) {
             return false;
@@ -402,6 +405,7 @@ impl Governance {
             self.privileges.get(r).is_some_and(|held| {
                 held.contains(&(privilege.to_owned(), object.clone()))
                     || held.contains(&("ALL".to_owned(), object.clone()))
+                    || held.contains(&(OWNERSHIP.to_owned(), object.clone()))
             })
         })
     }

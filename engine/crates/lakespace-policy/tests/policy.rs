@@ -243,6 +243,57 @@ fn select_needs_usage_on_the_database_and_schema() {
     assert!(g.has_privilege("r", "USAGE", &Object::Database("sales".into())));
 }
 
+/// An object's owner holds every privilege on it (grammar/governance.md
+/// section 2): the role that owns a table reads it and changes its rows
+/// without a grant, and so does a role that inherits the owner. Ownership
+/// covers the object only: it still needs `USAGE` on the database and
+/// schema, and owning the schema gives nothing on its tables.
+#[test]
+fn the_owner_of_a_table_holds_every_privilege_on_it() {
+    let script = "
+        CREATE ROLE builder;
+        CREATE ROLE heir;
+        CREATE ROLE keeper;
+        GRANT ROLE builder TO ROLE heir;
+        GRANT USAGE ON DATABASE sales TO ROLE builder;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE builder;
+        GRANT USAGE ON DATABASE sales TO ROLE keeper;
+        GRANT OWNERSHIP ON TABLE sales.public.orders TO ROLE builder;
+        GRANT OWNERSHIP ON SCHEMA sales.public TO ROLE keeper;";
+    let g = Governance::load(script).unwrap();
+    let orders = ("sales".to_owned(), "public".to_owned(), "orders".to_owned());
+    let customers = (
+        "sales".to_owned(),
+        "public".to_owned(),
+        "customers".to_owned(),
+    );
+    for role in ["builder", "heir"] {
+        assert!(g.may_read(role, &orders), "{role}");
+        assert!(!g.may_read(role, &customers), "{role}");
+        for change in ["INSERT", "UPDATE", "DELETE"] {
+            assert!(
+                g.may_ddl(role, change, &Object::Table(orders.clone())),
+                "{role} {change}"
+            );
+        }
+    }
+    // The schema's owner has USAGE on it through ownership, but no table.
+    assert!(g.has_privilege(
+        "keeper",
+        "USAGE",
+        &Object::Schema("sales".into(), "public".into())
+    ));
+    assert!(!g.may_read("keeper", &orders));
+    // Without USAGE on the schema the owner reads nothing.
+    let g = Governance::load(
+        "CREATE ROLE builder;
+         GRANT USAGE ON DATABASE sales TO ROLE builder;
+         GRANT OWNERSHIP ON TABLE sales.public.orders TO ROLE builder;",
+    )
+    .unwrap();
+    assert!(!g.may_read("builder", &orders));
+}
+
 #[test]
 fn a_user_activates_granted_roles_and_the_roles_they_inherit() {
     let policy = block_on(async { compiled(SCRIPT).await.unwrap() });

@@ -125,6 +125,15 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   store that cannot be answered fails the statement
   (`LAKESPACE_STORAGE_UNAVAILABLE`); it never grants. Owners are matched to the
   active role only: the role hierarchy arrives with the rest of D1.1.
+- **Reading as the owner.** The owner holds every privilege on its object
+  (grammar/governance.md section 2), so a role reads a table it owns here
+  without a `SELECT` grant (W5 rehearsal finding 5). Before a statement's
+  policies apply, the planner asks this store for the owner of each table
+  the statement scans that the role is refused. The owner then reads under
+  the table's row access and masking policies, with `USAGE` on its database
+  and schema still required. A granted table is not looked up, and a store
+  that cannot be answered fails the statement. In a governance script,
+  `GRANT OWNERSHIP` gives the same.
 - The gateway runs the reconciler when `policy_store` is configured
   (engine README), at start and on an interval. Each repair is an
   `ownership_repair` audit record and a
