@@ -770,6 +770,36 @@ jobs:
             tests/integration/test_nova_app_without_starrocks.py \
             -m "gateway and metadata_pg" -v -rs
 
+      # Connector/J, keyed on its pinned version and hash, so the proxy test
+      # does not depend on Maven Central answering (it rate-limits: 429).
+      - name: Restore Connector/J
+        id: connector-j
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/mysql-connector-j
+          key: mysql-connector-j-8.4.0-d77962877d01
+
+      - name: Download Connector/J
+        if: steps.connector-j.outputs.cache-hit != 'true'
+        run: |
+          jar=~/.cache/mysql-connector-j/mysql-connector-j-8.4.0.jar
+          path=com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar
+          mkdir -p "$(dirname "$jar")"
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o "$jar" \
+              "https://maven-central.storage-download.googleapis.com/maven2/$path" \
+            || curl -fsSL --retry 5 --retry-delay 20 --retry-all-errors -o "$jar" \
+              "https://repo1.maven.org/maven2/$path"
+          echo "d77962877d010777cff997015da90ee689f0f4bb76848340e1488f2b83332af5  $jar" \
+            | sha256sum -c -
+
+      # Saved right after the download, so a later failing step still keeps it.
+      - name: Save Connector/J
+        if: steps.connector-j.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/mysql-connector-j
+          key: mysql-connector-j-8.4.0-d77962877d01
+
       # The runner's mysql 8 client and a pinned Connector/J sign in to the
       # proxy over TLS against the same user store and gateway.
       - name: MySQL clients through the proxy (mysql 8 CLI and Connector/J)
@@ -781,8 +811,7 @@ jobs:
           MYSQL_CONNECTOR_J_JAR: ${{ runner.temp }}/mysql-connector-j-8.4.0.jar
         run: |
           mysql --version
-          curl -fsSL --retry 3 -o "$MYSQL_CONNECTOR_J_JAR" \
-            https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar
+          cp ~/.cache/mysql-connector-j/mysql-connector-j-8.4.0.jar "$MYSQL_CONNECTOR_J_JAR"
           echo "d77962877d010777cff997015da90ee689f0f4bb76848340e1488f2b83332af5  $MYSQL_CONNECTOR_J_JAR" \
             | sha256sum -c -
           NOVA_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
