@@ -21,7 +21,15 @@
 //!    [`Refusal::UnknownPrincipal`], and a service names one of its purposes
 //!    [`Refusal::BadPurpose`];
 //! 7. `PolicyProvider::may_activate(sub, role)` allows exactly that role
-//!    [`Refusal::RoleNotGranted`].
+//!    [`Refusal::RoleNotGranted`];
+//! 8. a `task_worker_impersonation` assertion, which only [`TASK_WORKER`]
+//!    may sign in with ([`Refusal::BadPurpose`]), acts as the task owner its
+//!    `act` claim names: the owner exists, is enabled and is a user
+//!    [`Refusal::OwnerUnavailable`]; the service's role holds `IMPERSONATE`
+//!    on that user [`Refusal::ImpersonationNotGranted`]; and the owner holds
+//!    the claimed role now [`Refusal::RoleNotGranted`]. The session runs as
+//!    the owner under that role, and its audit records name the service, its
+//!    role and the task.
 //!
 //! Every refusal reaches the client as the same `Unauthenticated` "invalid
 //! identity assertion"; the reason goes only to the audit record. Used IDs
@@ -35,7 +43,7 @@ use std::sync::{Arc, Mutex};
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use lakespace_sql::plan::policy::PolicyProvider;
+use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable};
 use serde_json::Value;
 
 use crate::auth::Principal;
@@ -44,6 +52,10 @@ use crate::auth::Principal;
 pub const MAX_LIFETIME: u64 = 60;
 /// How far `iat` may be ahead of the gateway's clock, in seconds.
 pub const CLOCK_SKEW: u64 = 5;
+/// The purpose under which a service acts as a task's owner.
+pub const TASK_WORKER_IMPERSONATION: &str = "task_worker_impersonation";
+/// The only service principal that may act as a task's owner.
+pub const TASK_WORKER: &str = "task_worker";
 
 /// Why an assertion was refused; for the audit record only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +72,8 @@ pub enum Refusal {
     UnknownPrincipal,
     BadPurpose,
     RoleNotGranted,
+    OwnerUnavailable,
+    ImpersonationNotGranted,
 }
 
 impl Refusal {
@@ -78,6 +92,8 @@ impl Refusal {
             Refusal::UnknownPrincipal => "unknown_principal",
             Refusal::BadPurpose => "bad_purpose",
             Refusal::RoleNotGranted => "role_not_granted",
+            Refusal::OwnerUnavailable => "owner_unavailable",
+            Refusal::ImpersonationNotGranted => "impersonation_not_granted",
         }
     }
 }
@@ -121,7 +137,18 @@ pub trait PrincipalStore: Send + Sync {
     fn principal(&self, name: &str) -> Option<PrincipalRecord>;
 }
 
-/// A verified assertion: the identity a session opens with.
+/// The service that acts as a task's owner, and for which task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delegation {
+    pub service: String,
+    /// The service's own role, which holds `IMPERSONATE` on the owner.
+    pub service_role: String,
+    pub task: String,
+}
+
+/// A verified assertion: the identity a session opens with. For a task
+/// worker's assertion, `principal` is the task owner under the claimed role
+/// and `delegation` names the service.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssertedIdentity {
     pub principal: Principal,
@@ -129,6 +156,7 @@ pub struct AssertedIdentity {
     pub scv: u64,
     pub sid: String,
     pub purpose: Option<String>,
+    pub delegation: Option<Delegation>,
 }
 
 /// What an audit record of a refusal names; never the token.
@@ -138,6 +166,9 @@ pub struct RefusalContext {
     pub sub: Option<String>,
     pub jti: Option<String>,
     pub sid: Option<String>,
+    /// The owner and task a task worker's assertion acts for.
+    pub owner: Option<String>,
+    pub task: Option<String>,
 }
 
 /// Checks identity assertions against the configured public keys.
@@ -228,6 +259,11 @@ impl AssertionVerifier {
         context.sub = text("sub").map(str::to_owned);
         context.jti = text("jti").map(str::to_owned);
         context.sid = text("sid").map(str::to_owned);
+        if let Some(Value::Object(act)) = claims.get("act") {
+            let field = |k: &str| act.get(k).and_then(Value::as_str).map(str::to_owned);
+            context.owner = field("sub");
+            context.task = field("task");
+        }
         let Some(c) = Claims::read(&claims) else {
             return refuse(Refusal::BadClaims, &context);
         };
@@ -265,6 +301,9 @@ impl AssertionVerifier {
                 {
                     return refuse(Refusal::BadPurpose, &context);
                 }
+                if c.act.is_some() && c.sub != TASK_WORKER {
+                    return refuse(Refusal::BadPurpose, &context);
+                }
             }
             _ => return refuse(Refusal::UnknownPrincipal, &context),
         }
@@ -274,15 +313,53 @@ impl AssertionVerifier {
             return refuse(Refusal::RoleNotGranted, &context);
         }
 
+        // 8. Acting as a task's owner.
+        let Some(act) = c.act else {
+            return Ok(AssertedIdentity {
+                principal: Principal {
+                    user: c.sub,
+                    role: c.role,
+                },
+                kind: c.kind,
+                scv: c.scv,
+                sid: c.sid,
+                purpose: c.purpose,
+                delegation: None,
+            });
+        };
+        match self.principals.principal(&act.sub) {
+            Some(p) if p.enabled && p.kind == Kind::User => {}
+            _ => return refuse(Refusal::OwnerUnavailable, &context),
+        }
+        let owner = Securable::User(act.sub.clone());
+        if !self
+            .policy
+            .may(&c.role, Privilege::Impersonate, &owner)
+            .unwrap_or(false)
+        {
+            return refuse(Refusal::ImpersonationNotGranted, &context);
+        }
+        if !self
+            .policy
+            .may_activate(&act.sub, &act.role)
+            .unwrap_or(false)
+        {
+            return refuse(Refusal::RoleNotGranted, &context);
+        }
         Ok(AssertedIdentity {
             principal: Principal {
-                user: c.sub,
-                role: c.role,
+                user: act.sub,
+                role: act.role,
             },
             kind: c.kind,
             scv: c.scv,
             sid: c.sid,
             purpose: c.purpose,
+            delegation: Some(Delegation {
+                service: c.sub,
+                service_role: c.role,
+                task: act.task,
+            }),
         })
     }
 }
@@ -303,20 +380,50 @@ struct Claims {
     scv: u64,
     sid: String,
     purpose: Option<String>,
+    act: Option<Act>,
     iat: u64,
     exp: u64,
     jti: String,
 }
 
+/// The owner a task worker acts as: `{"sub", "role", "task"}`, each a
+/// non-empty string.
+struct Act {
+    sub: String,
+    role: String,
+    task: String,
+}
+
+impl Act {
+    fn read(v: &Value) -> Option<Act> {
+        let m = v.as_object()?;
+        if m.len() != 3 {
+            return None;
+        }
+        let text = |k: &str| {
+            m.get(k)?
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        Some(Act {
+            sub: text("sub")?,
+            role: text("role")?,
+            task: text("task")?,
+        })
+    }
+}
+
 impl Claims {
     /// The contract's claims, exactly: no unknown claim, every value of its
-    /// type, `purpose` on service assertions only.
+    /// type, `purpose` on service assertions only, and `act` exactly on a
+    /// `task_worker_impersonation` assertion.
     fn read(m: &serde_json::Map<String, Value>) -> Option<Claims> {
         const REQUIRED: [&str; 10] = [
             "iss", "aud", "sub", "kind", "role", "scv", "sid", "iat", "exp", "jti",
         ];
         if m.keys()
-            .any(|k| !REQUIRED.contains(&k.as_str()) && k != "purpose")
+            .any(|k| !REQUIRED.contains(&k.as_str()) && k != "purpose" && k != "act")
         {
             return None;
         }
@@ -330,6 +437,11 @@ impl Claims {
             (Kind::User, None) => None,
             (Kind::Service, Some(v)) => Some(v.as_str()?.to_owned()),
             (Kind::Service, None) => None,
+        };
+        let act = match (purpose.as_deref(), m.get("act")) {
+            (Some(TASK_WORKER_IMPERSONATION), Some(v)) => Some(Act::read(v)?),
+            (Some(TASK_WORKER_IMPERSONATION), None) | (_, Some(_)) => return None,
+            (_, None) => None,
         };
         let role = text("role")?;
         let sub = text("sub")?;
@@ -345,6 +457,7 @@ impl Claims {
             scv,
             sid: text("sid")?,
             purpose,
+            act,
             iat: m.get("iat")?.as_u64()?,
             exp: m.get("exp")?.as_u64()?,
             jti,

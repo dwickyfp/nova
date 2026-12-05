@@ -1499,7 +1499,9 @@ fn privileges_for(kind: Option<ObjectKind>) -> &'static [&'static str] {
         Some(ObjectKind::Task | ObjectKind::Pipe) => &["OPERATE", "MONITOR"],
         Some(ObjectKind::Connection | ObjectKind::Model) => &["USAGE"],
         Some(ObjectKind::RowAccessPolicy | ObjectKind::MaskingPolicy) => &["APPLY"],
-        Some(ObjectKind::Role | ObjectKind::User | ObjectKind::Tag) => &[],
+        // A service principal's role acts as the user (IDENTITY_ASSERTION.md).
+        Some(ObjectKind::User) => &["IMPERSONATE"],
+        Some(ObjectKind::Role | ObjectKind::Tag) => &[],
     }
 }
 
@@ -1529,7 +1531,17 @@ fn create_privileges_for(kind: Option<ObjectKind>) -> &'static [ObjectKind] {
 }
 
 const PRIVILEGE_WORDS: &[&str] = &[
-    "SELECT", "INSERT", "UPDATE", "DELETE", "USAGE", "MONITOR", "OPERATE", "APPLY", "READ", "WRITE",
+    "SELECT",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "USAGE",
+    "MONITOR",
+    "OPERATE",
+    "APPLY",
+    "READ",
+    "WRITE",
+    "IMPERSONATE",
 ];
 
 fn parse_privileges(p: &mut Parser) -> Result<(Option<Vec<Privilege>>, Vec<TokenWithSpan>)> {
