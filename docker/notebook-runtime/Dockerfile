@@ -2,7 +2,7 @@
 #
 # A lean Python kernel for one notebook runtime: Jupyter server + ipykernel,
 # DuckDB with its preinstalled extensions, the dataframe stack and the trusted
-# nova_runtime bootstrap. OpenSandbox injects execd at start; execd drives the
+# lakespace_runtime bootstrap. OpenSandbox injects execd at start; execd drives the
 # kernel through the loopback Jupyter server. See docs/arch-20-nova-notebook.md.
 FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
 
@@ -38,8 +38,10 @@ for ext in ("mysql", "parquet", "json"):
 print(con.sql("select extension_name, installed, extension_version from duckdb_extensions() where installed").fetchall())
 PY
 
-COPY nova_runtime /opt/nova/lib/nova_runtime
-COPY novaduck /opt/nova/lib/novaduck
+COPY lakespace_runtime /opt/nova/lib/lakespace_runtime
+COPY lakespace /opt/nova/lib/lakespace
+# Old package names kept for one release so saved notebooks still run.
+COPY compat/ /opt/nova/lib/
 COPY tests /opt/nova/tests
 COPY entrypoint.sh /opt/nova/entrypoint.sh
 

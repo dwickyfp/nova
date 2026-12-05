@@ -90,6 +90,11 @@ reason = "Generated coverage report; follows the module renames of R3."
 removed_in = "R3"
 
 [[paths]]
+glob = "docker/notebook-runtime/compat/**"
+reason = "The one-release novaduck shim, so saved notebooks with import novaduck keep running."
+removed_in = "R3e"
+
+[[paths]]
 glob = ".github/rebrand-guard/**"
 reason = "The guard's own allowlist and baseline name the old names."
 removed_in = "never"

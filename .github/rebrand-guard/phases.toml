@@ -52,6 +52,24 @@ names = [
 ]
 
 [[phases]]
+id = "R3c"
+done = true
+scope = "The notebook runtime and its package (scripts/rebrand/r3c-notebook-runtime.sh): nova_runtime becomes lakespace_runtime, novaduck becomes lakespace (lakespace.connect()), NovaConnection and NovaError become LakeSpaceConnection and LakeSpaceError. The one-release novaduck shim stays until R3e."
+names = [
+  '\bnova_runtime\b',
+  '(?<![A-Za-z0-9])novaduck(?![A-Za-z0-9])',
+  '\bNova(?:Connection|Error)\b',
+]
+
+[[phases]]
+id = "R3e"
+done = false
+scope = "Remove the one-release novaduck shim (docker/notebook-runtime/compat/novaduck.py) and the lines marked rebrand-r3c: keep that serve it."
+names = [
+  '(?<![A-Za-z0-9])novaduck(?![A-Za-z0-9])',
+]
+
+[[phases]]
 id = "R3d"
 done = true
 scope = "Settings that only tests, benchmarks, live checks and helper scripts read (scripts/rebrand/r3d-test-env.sh); the backend test session refuses the old names. The R2 engine test settings (NOVA_TEST_S3_ENDPOINT and the like) keep their R2 refusal lines. Runtime settings wait for R5, StarRocks database and user names for W5."

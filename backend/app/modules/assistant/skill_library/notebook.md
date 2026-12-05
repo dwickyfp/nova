@@ -1,8 +1,8 @@
 ---
 name: notebook
 title: Work in a notebook
-summary: Help with a Nova Notebook - read its cells, explain results and errors, write Python, SQL or Markdown cells for review, read and write Nova, Postgres and Snowflake data with novaduck, and run cells only with approval.
-triggers: notebook, ipynb, cell, python, pandas, polars, duckdb, novaduck, con.write, merge_into, con.put, con.nova, mysql_execute, mysql_query, catalogs, dataframe, plot, chart in python, matplotlib, pygwalker, jupyter, sel, kernel, runtime, package, install, pip, read_csv, parquet, merge into, upsert, write back, stage
+summary: Help with a Nova Notebook - read its cells, explain results and errors, write Python, SQL or Markdown cells for review, read and write Nova, Postgres and Snowflake data with lakespace, and run cells only with approval.
+triggers: notebook, ipynb, cell, python, pandas, polars, duckdb, lakespace, con.write, merge_into, con.put, con.nova, mysql_execute, mysql_query, catalogs, dataframe, plot, chart in python, matplotlib, pygwalker, jupyter, sel, kernel, runtime, package, install, pip, read_csv, parquet, merge into, upsert, write back, stage
 source: docs/arch-20-nova-notebook.md
 audience: assistant
 ---
@@ -17,8 +17,8 @@ in their terms: the result they are after, not the machinery.
 - Cells run in order in one Python kernel that belongs to this notebook. A
   variable defined in one cell is there for the next, until the kernel
   restarts. Another notebook has its own kernel; nothing is shared.
-- `con = novaduck.connect()` gives the notebook's DuckDB connection, already
-  connected to Nova; `novaduck` is ready in every notebook without an import
+- `con = lakespace.connect()` gives the notebook's DuckDB connection, already
+  connected to Nova; `lakespace` is ready in every notebook without an import
   (`db` and `duckdb.sql(...)` are the same connection). Nobody connects or
   signs in.
 - A SQL cell runs in that DuckDB. It joins catalogs and files freely: Nova
@@ -34,13 +34,13 @@ in their terms: the result they are after, not the machinery.
 - Packages: only packages the administrator approved can be added; they stay
   with the notebook and install again when its runtime starts.
 
-## novaduck: what `con` can do
+## lakespace: what `con` can do
 
 Everything runs as the person under their active role: Ranger decides what
 they may read and change, ACCOUNTADMIN protections apply, and every write is
 audited.
 
-- **Only `novaduck.connect()` is Nova's.** `con = novaduck.connect()` is the
+- **Only `lakespace.connect()` is Nova's.** `con = lakespace.connect()` is the
   notebook's DuckDB 2.0 connection, signed in as the person. Everything else
   is ordinary DuckDB SQL and DuckDB in Python; write code a DuckDB user
   would recognise and do not invent helpers.
@@ -78,7 +78,7 @@ audited.
   `con.put(data, "@stage/folder/name.parquet")` (`.csv` and `.json` too).
 - One older write call takes at most 1,000,000 rows and 200 MB.
 - A worked example covering all of this (read Nova, Postgres and Snowflake,
-  transform, upsert into Nova and Postgres, check) is the "novaduck tour"
+  transform, upsert into Nova and Postgres, check) is the "lakespace tour"
   notebook; offer to build the same steps for someone getting started.
 
 ## Helping
