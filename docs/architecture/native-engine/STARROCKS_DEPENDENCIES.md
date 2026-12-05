@@ -102,8 +102,17 @@ on the gateway (`NOVA_ENGINE=nova`) and the default path is left as it is:
    `NOVA_ENGINE=nova` a process still waits for the FE and checks its time
    zone. It could check gateway readiness instead.
 3. **FE monitoring** (cutover audit, "Other callers"): under
-   `NOVA_ENGINE=nova`, monitoring could read gateway metrics and
-   `SHOW QUERIES` instead of FE settings.
+   `NOVA_ENGINE=nova`, **Running now** lists the caller's `SHOW QUERIES`
+   (running statements only, never their text), **Kill** runs
+   `CANCEL QUERY '<query id>'`, and the frontend health summary reads the
+   gateway's `Metrics` Flight action, all in the caller's own gateway
+   session (`modules/monitoring/gateway.py`). Only `ACCOUNTADMIN` reads the
+   metrics; other roles get an empty summary. Task runs, loads, alerts,
+   readiness and the node lists stay on StarRocks. The user guide
+   (`/docs` monitoring pages) changes at the W5 cutover, when the Nova
+   engine becomes what users run. Per-query statistics for Workspaces SQL
+   (rows scanned, data read, peak memory, progress) are a separate
+   Lane A change to the gateway's query records.
 
 Everything else (Compose services, images and patches, Ranger, the CI real
 engine job, observability, DR, docs) is needed by the default engine and is

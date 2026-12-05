@@ -930,6 +930,47 @@ async fn raw_action(
         .await
 }
 
+/// `Metrics` answers the Prometheus exposition to `accountadmin` only, and
+/// needs a session.
+#[test]
+fn metrics_action_is_for_accountadmin_only() {
+    with_gateway(|channel| async move {
+        let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+        assert_eq!(query(&mut alice, "select v from t").await, ["1", "2", "3"]);
+        let alice = alice.token().unwrap().clone();
+        let root = signed_in(&channel, "root", "root-pw").await;
+        let root = root.token().unwrap().clone();
+
+        let e = raw_action(&channel, &alice, nova_gateway::flight::METRICS, vec![])
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), Code::PermissionDenied);
+        let e = raw_action(
+            &channel,
+            "not-a-session",
+            nova_gateway::flight::METRICS,
+            vec![],
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(e.code(), Code::Unauthenticated);
+
+        let results = raw_action(&channel, &root, nova_gateway::flight::METRICS, vec![])
+            .await
+            .unwrap();
+        let text = String::from_utf8(results[0].body.to_vec()).unwrap();
+        assert!(
+            text.contains("nova_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 1"),
+            "{text}"
+        );
+        assert!(text.contains("nova_gateway_sessions_active 2"), "{text}");
+        assert!(
+            text.contains("nova_gateway_result_cache_hits_total"),
+            "{text}"
+        );
+    });
+}
+
 /// `CancelFlightInfo` for `info`, as the holder of `token`.
 async fn cancel_info(
     channel: &Channel,

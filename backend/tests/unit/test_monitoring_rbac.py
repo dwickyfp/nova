@@ -68,11 +68,11 @@ class _SpyService:
         self.kill_calls: list[int] = []
         self.read_calls: list[str] = []
 
-    async def kill_query(self, connection_id: int) -> bool:
+    async def kill_query(self, connection_id: int | str, *, actor: Any) -> bool:
         self.kill_calls.append(connection_id)
         return True
 
-    async def get_active_queries(self) -> list[dict[str, Any]]:
+    async def get_active_queries(self, *, actor: Any) -> list[dict[str, Any]]:
         self.read_calls.append("active")
         return []
 
@@ -110,7 +110,7 @@ class _SpyService:
         self.read_calls.append("cost_agg")
         return []
 
-    async def get_fe_metrics_summary(self) -> dict[str, Any]:
+    async def get_fe_metrics_summary(self, *, actor: Any) -> dict[str, Any]:
         self.read_calls.append("fe")
         return {}
 
