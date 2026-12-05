@@ -35,14 +35,16 @@ def _caller(user: dict) -> dict:
 
 
 @router.get("", response_model=PipeListResponse)
-async def list_pipes(user: CurrentUser, database: str | None = Query(None)):
-    rows = await pipe_service.list_pipes(database=database, **_caller(user))
+async def list_pipes(user: CurrentUser, database: str | None = Query(None),
+    schema: str | None = Query(None)):
+    rows = await pipe_service.list_pipes(database=database, schema=schema, **_caller(user))
     return PipeListResponse(pipes=[PipeResponse(**row) for row in rows], count=len(rows))
 
 
 @router.get("/{name}", response_model=PipeResponse)
-async def get_pipe(name: str, user: CurrentUser, database: str | None = Query(None)):
-    pipe = await pipe_service.get_pipe(name, database=database, **_caller(user))
+async def get_pipe(name: str, user: CurrentUser, database: str | None = Query(None),
+    schema: str | None = Query(None)):
+    pipe = await pipe_service.get_pipe(name, database=database, schema=schema, **_caller(user))
     if not pipe:
         raise HTTPException(status_code=404, detail="Pipe does not exist or is not accessible")
     return PipeResponse(**pipe)
@@ -54,21 +56,27 @@ async def create_pipe(body: PipeCreate, user: CurrentUser):
 
 
 @router.patch("/{name}/suspend")
-async def suspend_pipe(name: str, user: CurrentUser, database: str | None = Query(None)):
-    return await pipe_service.suspend_pipe(name, database=database, **_caller(user))
+async def suspend_pipe(name: str, user: CurrentUser, database: str | None = Query(None),
+    schema: str | None = Query(None)):
+    return await pipe_service.suspend_pipe(name, database=database, schema=schema, **_caller(user))
 
 
 @router.patch("/{name}/resume")
-async def resume_pipe(name: str, user: CurrentUser, database: str | None = Query(None)):
-    return await pipe_service.resume_pipe(name, database=database, **_caller(user))
+async def resume_pipe(name: str, user: CurrentUser, database: str | None = Query(None),
+    schema: str | None = Query(None)):
+    return await pipe_service.resume_pipe(name, database=database, schema=schema, **_caller(user))
 
 
 @router.delete("/{name}")
-async def drop_pipe(name: str, user: CurrentUser, database: str | None = Query(None)):
-    return await pipe_service.drop_pipe(name, database=database, **_caller(user))
+async def drop_pipe(name: str, user: CurrentUser, database: str | None = Query(None),
+    schema: str | None = Query(None)):
+    return await pipe_service.drop_pipe(name, database=database, schema=schema, **_caller(user))
 
 
 @router.get("/{name}/files", response_model=PipeFileListResponse)
-async def list_pipe_files(name: str, user: CurrentUser, database: str | None = Query(None)):
-    rows = await pipe_service.list_pipe_files(name, database=database, **_caller(user))
+async def list_pipe_files(name: str, user: CurrentUser, database: str | None = Query(None),
+    schema: str | None = Query(None)):
+    rows = await pipe_service.list_pipe_files(
+        name, database=database, schema=schema, **_caller(user)
+    )
     return PipeFileListResponse(files=[PipeFileResponse(**row) for row in rows], count=len(rows))
