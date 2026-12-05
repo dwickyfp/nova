@@ -1,5 +1,5 @@
-//! Discovery: the `information_schema` views, `SHOW <kinds>` and `DESCRIBE
-//! TABLE | VIEW` (grammar/ddl.md §7, NSQL-SHOW-001..005).
+//! Discovery: the `information_schema` views, `SHOW <kinds>` and `DESCRIBE`
+//! (grammar/ddl.md §7, NSQL-SHOW-001..005).
 //!
 //! Every row comes from [`NovaSession::readable_tables`], so discovery shows
 //! what the active role may read and nothing more: a table the role has no
@@ -19,6 +19,11 @@
 //! - `DESCRIBE TABLE | VIEW t` returns one row per column, as the `columns`
 //!   view does for `t`; a table the role may not read is
 //!   `NOVA_PERMISSION_DENIED`, as a `SELECT` of it is.
+//! - `information_schema.streams`, `.tasks` and `.dynamic_tables` hold the
+//!   rows `SHOW STREAMS | TASKS | DYNAMIC TABLES IN DATABASE <db>` returns
+//!   ([`ObjectView`]); the session lists them before planning.
+//! - `DESCRIBE <kind>` of any other kind returns one row per property of the
+//!   object's `SHOW` row ([`properties`]).
 //!
 //! `owner_role`, `created_at` and `comment` of a table come from the Nova
 //! object catalog ([`ListedTable`]); they are `NULL` for a table it has no
@@ -285,6 +290,57 @@ fn batch(view: View, rows: &[Row]) -> Result<RecordBatch> {
     RecordBatch::try_new(schema, columns).map_err(|e| super::engine_error(e.into()))
 }
 
+/// The `information_schema` views of objects the session lists through its
+/// hook, with the rows of `SHOW <kind> IN DATABASE <db>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ObjectView {
+    Streams,
+    Tasks,
+    DynamicTables,
+}
+
+impl ObjectView {
+    const ALL: [ObjectView; 3] = [
+        ObjectView::Streams,
+        ObjectView::Tasks,
+        ObjectView::DynamicTables,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            ObjectView::Streams => "streams",
+            ObjectView::Tasks => "tasks",
+            ObjectView::DynamicTables => "dynamic_tables",
+        }
+    }
+
+    /// The `SHOW` whose rows the view holds for `database`: no `LIKE`, no
+    /// `LIMIT`.
+    pub(crate) fn show(self, database: &str) -> Show {
+        Show {
+            kind: match self {
+                ObjectView::Streams => vec!["STREAMS"],
+                ObjectView::Tasks => vec!["TASKS"],
+                ObjectView::DynamicTables => vec!["DYNAMIC", "TABLES"],
+            },
+            like: None,
+            scope: Some(Scope::Database(ObjectName(vec![
+                ObjectNamePart::Identifier(Ident::with_quote('"', database)),
+            ]))),
+            limit: None,
+        }
+    }
+}
+
+/// What an `information_schema` view holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InfoView {
+    /// Rows built from the role's readable tables.
+    Tables(View),
+    /// Rows the session lists through its hook.
+    Objects(ObjectView),
+}
+
 /// The rows of a view inside one scope, as `SHOW ... IN` cuts them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Within {
@@ -344,8 +400,8 @@ impl TableProvider for Information {
 pub(crate) struct InfoRef {
     /// The name the query wrote, resolved: `<db>.information_schema.<view>`.
     pub name: TableReference,
-    database: String,
-    view: View,
+    pub database: String,
+    pub view: InfoView,
 }
 
 struct Lower<'a> {
@@ -385,15 +441,24 @@ impl VisitorMut for Lower<'_> {
             Some([d, s, v]) if s == INFORMATION_SCHEMA => (d.clone(), v.clone()),
             _ => return ControlFlow::Continue(()),
         };
-        let Some(known) = View::named(&view) else {
-            self.error = Some(
-                NovaError::new(
-                    ErrorCode::ObjectNotFound,
-                    format!("information_schema has no view {view}"),
-                )
-                .with_hint("its views are databases, schemata, tables, views and columns"),
-            );
-            return ControlFlow::Break(());
+        let known = match View::named(&view) {
+            Some(v) => InfoView::Tables(v),
+            None => match ObjectView::ALL.into_iter().find(|v| v.name() == view) {
+                Some(v) => InfoView::Objects(v),
+                None => {
+                    self.error = Some(
+                        NovaError::new(
+                            ErrorCode::ObjectNotFound,
+                            format!("information_schema has no view {view}"),
+                        )
+                        .with_hint(
+                            "its views are databases, schemata, tables, views, columns, \
+                             streams, tasks and dynamic_tables",
+                        ),
+                    );
+                    return ControlFlow::Break(());
+                }
+            },
         };
         if alias.is_none() {
             *alias = Some(TableAlias {
@@ -435,19 +500,33 @@ pub(crate) fn lower(query: &mut Query, database: &str) -> Result<Vec<InfoRef>> {
 }
 
 /// Registers the statement's views as `i<N>` of the per-statement schema.
+/// `listed` holds, per view of `found`, the rows the session listed for an
+/// [`InfoView::Objects`] view.
 pub(crate) fn register(
     ctx: &datafusion::prelude::SessionContext,
     found: &[InfoRef],
     tables: &[ListedTable],
+    listed: Vec<Option<RecordBatch>>,
 ) -> Result<()> {
     let schema = super::travel::scratch_schema(ctx, CATALOG, SCHEMA);
-    for (n, info) in found.iter().enumerate() {
-        let within = Within::Database(info.database.clone());
-        let rows: Vec<Row> = rows(info.view, tables)
-            .into_iter()
-            .filter(|r| info.view == View::Databases || within.holds(r))
-            .collect();
-        let batch = batch(info.view, &rows)?;
+    for (n, (info, listed)) in found.iter().zip(listed).enumerate() {
+        let batch = match (info.view, listed) {
+            (InfoView::Tables(view), _) => {
+                let within = Within::Database(info.database.clone());
+                let rows: Vec<Row> = rows(view, tables)
+                    .into_iter()
+                    .filter(|r| view == View::Databases || within.holds(r))
+                    .collect();
+                batch(view, &rows)?
+            }
+            (InfoView::Objects(_), Some(listed)) => listed,
+            (InfoView::Objects(view), None) => {
+                return Err(NovaError::new(
+                    ErrorCode::Internal,
+                    format!("information_schema.{} was not listed", view.name()),
+                ));
+            }
+        };
         let table =
             MemTable::try_new(batch.schema(), vec![vec![batch]]).map_err(super::engine_error)?;
         schema
@@ -662,4 +741,105 @@ pub(crate) fn describe(columns: &Schema) -> Result<RecordBatch> {
         ],
     )
     .map_err(|e| super::engine_error(e.into()))
+}
+
+/// A property of an object kind its creator gives, and its default (`None`
+/// when the default is NULL). Every other column of the kind's `SHOW` row is
+/// reported with source `SYSTEM`.
+pub(crate) type Given = (&'static str, Option<&'static str>);
+
+/// The rows of `DESCRIBE <kind>` for an object other than a table or view:
+/// one row per column of its `SHOW` row `object`, with columns `property`,
+/// `value` (as text, NULL for NULL), `default` and `source`. `source` is
+/// `DEFAULT` for a given property that holds its default, `USER` for one
+/// that does not, and `SYSTEM` for a value Nova keeps (state, offsets,
+/// owner, times).
+pub(crate) fn properties(object: &RecordBatch, given: &[Given]) -> Result<RecordBatch> {
+    if object.num_rows() != 1 {
+        return Err(NovaError::new(
+            ErrorCode::Internal,
+            format!("DESCRIBE expected one object, found {}", object.num_rows()),
+        ));
+    }
+    let options = arrow::util::display::FormatOptions::default();
+    let mut names = vec![];
+    let mut values: Vec<Option<String>> = vec![];
+    let mut defaults: Vec<Option<&str>> = vec![];
+    let mut sources = vec![];
+    let fields = object.schema();
+    for (field, column) in fields.fields().iter().zip(object.columns()) {
+        let value = if column.is_null(0) {
+            None
+        } else {
+            let formatter = arrow::util::display::ArrayFormatter::try_new(column, &options)
+                .map_err(|e| super::engine_error(e.into()))?;
+            Some(formatter.value(0).to_string())
+        };
+        let (default, source) = match given.iter().find(|(n, _)| *n == field.name()) {
+            Some((_, default)) => (
+                *default,
+                if value.as_deref() == *default {
+                    "DEFAULT"
+                } else {
+                    "USER"
+                },
+            ),
+            None => (None, "SYSTEM"),
+        };
+        names.push(field.name().as_str());
+        values.push(value);
+        defaults.push(default);
+        sources.push(source);
+    }
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("property", DataType::Utf8, false),
+        Field::new("value", DataType::Utf8, true),
+        Field::new("default", DataType::Utf8, true),
+        Field::new("source", DataType::Utf8, false),
+    ]));
+    RecordBatch::try_new(
+        schema,
+        vec![
+            Arc::new(StringArray::from(names)),
+            Arc::new(StringArray::from(values)),
+            Arc::new(StringArray::from(defaults)),
+            Arc::new(StringArray::from(sources)),
+        ],
+    )
+    .map_err(|e| super::engine_error(e.into()))
+}
+
+/// The properties a database or schema is given: its comment.
+const CONTAINER_GIVEN: &[Given] = &[("comment", None)];
+
+/// `DESCRIBE DATABASE d` or `DESCRIBE SCHEMA [d.]s`: the properties of its
+/// `SHOW` row. A database or schema the role reads no table of is
+/// `NOVA_OBJECT_NOT_FOUND`, as it is absent from `SHOW`.
+pub(crate) fn describe_container(
+    database: &str,
+    schema: Option<&str>,
+    tables: &[ListedTable],
+) -> Result<RecordBatch> {
+    let view = if schema.is_some() {
+        View::Schemata
+    } else {
+        View::Databases
+    };
+    let found: Vec<Row> = rows(view, tables)
+        .into_iter()
+        .filter(|r| match schema {
+            Some(s) => r.database == database && r.name == s,
+            None => r.name == database,
+        })
+        .collect();
+    if found.is_empty() {
+        return Err(NovaError::new(
+            ErrorCode::ObjectNotFound,
+            match schema {
+                Some(s) => format!("schema {database}.{s} does not exist"),
+                None => format!("database {database} does not exist"),
+            },
+        ));
+    }
+    properties(&batch(view, &found)?, CONTAINER_GIVEN)
 }

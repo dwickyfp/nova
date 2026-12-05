@@ -35,11 +35,11 @@ NSQL-DDL-018	v1	pass	tests/it/frontend.rs	-
 NSQL-DDL-019	v1	pass	gateway:binary.rs	-
 NSQL-DDL-020	v1.x	pending	-	A-W3
 NSQL-DDL-021	v1.x	pending	-	A-W3
-NSQL-SHOW-001	v1	frontend	tests/it/discovery.rs	A-W3
+NSQL-SHOW-001	v1	pass	gateway:binary.rs	-
 NSQL-SHOW-002	v1	pass	tests/it/discovery.rs	-
 NSQL-SHOW-003	v1	pass	tests/it/discovery.rs	-
 NSQL-SHOW-004	v1	pending	-	C-W2
-NSQL-SHOW-005	v1	frontend	tests/it/discovery.rs	A-W3
+NSQL-SHOW-005	v1	pass	gateway:binary.rs	-
 NSQL-SHOW-006	v1	pass	tests/it/frontend.rs	-
 NSQL-SHOW-007	v1	pass	tests/it/policy.rs	-
 NSQL-SESS-001	v1	pass	tests/it/policy.rs	-

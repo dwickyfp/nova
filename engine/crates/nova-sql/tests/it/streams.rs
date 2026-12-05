@@ -865,7 +865,45 @@ fn show_and_describe_report_state_offset_and_lag() {
         ok(&store, "owner", "show streams in database nova").len(),
         2
     );
-    assert_eq!(ok(&store, "owner", "describe stream hires").len(), 1);
+    // NSQL-SHOW-001: information_schema.streams holds the SHOW rows.
+    assert_eq!(
+        ok(&store, "owner", "select * from information_schema.streams"),
+        ok(&store, "owner", "show streams in database nova")
+    );
+    assert!(
+        ok(
+            &store,
+            "nostream",
+            "select * from information_schema.streams"
+        )
+        .is_empty()
+    );
+    // NSQL-SHOW-005: DESCRIBE STREAM is one row per property: property,
+    // value, default, source.
+    assert_eq!(
+        ok(&store, "owner", "describe stream hires"),
+        [
+            "name|hires|NULL|SYSTEM",
+            "database_name|nova|NULL|SYSTEM",
+            "schema_name|public|NULL|SYSTEM",
+            "table_name|nova.public.emp|NULL|USER",
+            "mode|APPEND_ONLY|ALL|USER",
+            "initial_rows|false|false|DEFAULT",
+            "state|ACTIVE|NULL|SYSTEM",
+            "stale|false|NULL|SYSTEM",
+            "reason|NULL|NULL|SYSTEM",
+            "offset_snapshot_id|3|NULL|SYSTEM",
+            "current_snapshot_id|3|NULL|SYSTEM",
+            "pending_commits|0|NULL|SYSTEM",
+            "owner_role|owner|NULL|SYSTEM",
+            "created_at|NULL|NULL|SYSTEM",
+            "comment|NULL|NULL|DEFAULT",
+        ]
+    );
+    assert!(
+        ok(&store, "owner", "describe stream s")
+            .contains(&"comment|all changes|NULL|USER".to_owned())
+    );
     // A role without a grant on a stream does not see it.
     assert!(ok(&store, "nostream", "show streams").is_empty());
     assert_eq!(

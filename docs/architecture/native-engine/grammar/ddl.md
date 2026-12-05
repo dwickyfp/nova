@@ -302,6 +302,22 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   grammar is in [governance.md](governance.md).
 - `DESCRIBE <kind>` returns one row per property (`property`, `value`,
   `default`, `source`); for tables and views, one row per column.
+  The properties are the columns of the object's `SHOW` row, in order;
+  `value` is their text (NULL for NULL). `source` is `DEFAULT` for a
+  property the creator gives that holds its default, `USER` for one that
+  does not, and `SYSTEM` for a value Nova keeps (state, offsets, owner,
+  times); `default` is set for the given properties only. Implemented now
+  (NSQL-SHOW-005): `DATABASE`, `SCHEMA`, `STREAM`, `TASK` and
+  `DYNAMIC TABLE`. A database or schema is described while the role reads
+  a table in it, as `SHOW` lists it. Kinds without objects yet are
+  `NOVA_FEATURE_UNSUPPORTED`.
+- Implemented now (NSQL-SHOW-001): `SHOW DATABASES | SCHEMAS | TABLES |
+  VIEWS | COLUMNS | STREAMS | TASKS | DYNAMIC TABLES` and the
+  `information_schema` views `databases`, `schemata`, `tables`, `views`,
+  `columns`, `streams`, `tasks` and `dynamic_tables`, with the same rows
+  and columns. `SHOW QUERIES` and `SHOW TABLE HEALTH` are inspectors
+  without a view. The other kinds are `NOVA_FEATURE_UNSUPPORTED` until
+  their objects exist.
 - `DESCRIBE SESSION` returns the principal, the single active role, the
   current database and schema, the session parameters and the policy revision.
 - `DESC` is not an abbreviation of `DESCRIBE` (`NOVA_SYNONYM_NOT_ALLOWED`).

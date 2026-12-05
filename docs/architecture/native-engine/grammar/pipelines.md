@@ -146,8 +146,9 @@ Semantics:
 - Not supported: reading a stream `AT` or `BEFORE` a point, a view that reads
   a stream, a stream on a table of another database. Each is
   `NOVA_FEATURE_UNSUPPORTED`.
-- `SHOW STREAMS` and `DESCRIBE STREAM` return one row per stream the role
-  holds a grant on: `name`, `database_name`, `schema_name`, `table_name` (the
+- `SHOW STREAMS` (and `information_schema.streams`) returns one row per
+  stream the role holds a grant on; `DESCRIBE STREAM` returns that row as
+  one row per property ([ddl.md §7](ddl.md)). The columns are `name`, `database_name`, `schema_name`, `table_name` (the
   source's full name, NULL once it is dropped), `mode`, `initial_rows`,
   `state` (`ACTIVE`, `STALE` or `BROKEN_SOURCE`), `stale`, `reason`,
   `offset_snapshot_id`, `current_snapshot_id`, `pending_commits` (source

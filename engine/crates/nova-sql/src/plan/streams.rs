@@ -164,6 +164,14 @@ fn status_schema() -> Arc<Schema> {
     ]))
 }
 
+/// The properties `CREATE STREAM` gives and their defaults.
+const GIVEN: &[super::discovery::Given] = &[
+    ("table_name", None),
+    ("mode", Some("ALL")),
+    ("initial_rows", Some("false")),
+    ("comment", None),
+];
+
 fn status_batch(rows: &[StreamStatus]) -> Result<RecordBatch> {
     let text = |f: &dyn Fn(&StreamStatus) -> Option<String>| -> ArrayRef {
         Arc::new(StringArray::from(rows.iter().map(f).collect::<Vec<_>>()))
@@ -639,6 +647,13 @@ impl NovaSession {
 
     /// `SHOW STREAMS [LIKE '...'] [IN ACCOUNT | DATABASE d | SCHEMA s]`.
     pub(crate) async fn show_streams(&self, show: &Show) -> Result<RecordBatch> {
+        let listed = self.list_streams(show).await?;
+        super::discovery::limited(listed, show.limit, self.show_limit)
+    }
+
+    /// The rows of `SHOW STREAMS`, before `LIMIT` and the server limit; also
+    /// `information_schema.streams`.
+    pub(crate) async fn list_streams(&self, show: &Show) -> Result<RecordBatch> {
         let (database, schema) = self.current();
         let within = super::discovery::object_scope(show, (&database, &schema))?;
         let mut rows = self.visible_streams(&within).await?;
@@ -660,10 +675,10 @@ impl NovaSession {
                 keep
             });
         }
-        super::discovery::limited(status_batch(&rows)?, show.limit, self.show_limit)
+        status_batch(&rows)
     }
 
-    /// `DESCRIBE STREAM s`: the stream's state, as one `SHOW STREAMS` row.
+    /// `DESCRIBE STREAM s`: the properties of its `SHOW STREAMS` row.
     pub(crate) async fn describe_stream(&self, name: &ObjectName) -> Result<RecordBatch> {
         let reference = self.full_name(name)?;
         let not_found = || {
@@ -680,6 +695,6 @@ impl NovaSession {
         if rows.is_empty() {
             return Err(not_found());
         }
-        status_batch(&rows)
+        super::discovery::properties(&status_batch(&rows)?, GIVEN)
     }
 }

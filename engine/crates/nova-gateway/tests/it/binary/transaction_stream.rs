@@ -1,7 +1,7 @@
 use super::merge_recovery::Relay;
 use super::transactions::{client, sql_status};
 use super::*;
-use arrow::array::{Array, Int64Array};
+use arrow::array::Array;
 use iceberg::{Catalog, NamespaceIdent, TableIdent};
 use nova_iceberg::catalog;
 use nova_testkit::catalog_stack::{CatalogStack, MAINTENANCE, PLANNER, WRITER};
@@ -23,19 +23,26 @@ async fn cursor(
         .try_collect()
         .await
         .unwrap();
-    let [batch] = batches.as_slice() else {
-        panic!("expected one stream description")
-    };
-    assert_eq!(batch.num_rows(), 1);
-    let field = |name| {
-        let values = batch
-            .column_by_name(name)
-            .unwrap()
-            .as_any()
-            .downcast_ref::<Int64Array>()
-            .unwrap();
-        (!values.is_null(0)).then(|| values.value(0))
-    };
+    // DESCRIBE STREAM is one row per property: property, value, ...
+    let mut values = std::collections::HashMap::new();
+    for batch in &batches {
+        let text = |i: usize| {
+            batch
+                .column(i)
+                .as_any()
+                .downcast_ref::<arrow::array::StringArray>()
+                .unwrap()
+                .clone()
+        };
+        let (properties, value) = (text(0), text(1));
+        for row in 0..batch.num_rows() {
+            values.insert(
+                properties.value(row).to_owned(),
+                (!value.is_null(row)).then(|| value.value(row).to_owned()),
+            );
+        }
+    }
+    let field = |name: &str| values[name].as_deref().map(|v| v.parse::<i64>().unwrap());
     (field("offset_snapshot_id"), field("current_snapshot_id"))
 }
 
