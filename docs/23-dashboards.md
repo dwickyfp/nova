@@ -3,7 +3,7 @@
 > Save answers as charts, lay them out on dashboards, and keep both live under
 > each viewer's own access.
 
-Saved charts, dashboards and their datasets are native Nova documents, built
+Saved charts, dashboards and their datasets are native LakeSpace documents, built
 in Studio's **Dataviz** tab. The engine is described in
 [Architecture 19](arch-19-studio-dataviz.md) and the
 [native visualization guide](../backend/app/modules/viz/AGENTS.md). Apache
@@ -27,7 +27,7 @@ dataset.
 ## Who sees what
 
 Every chart query runs with the viewer's sign-in and active role, through
-Nova's SQL path, so Ranger row filters and masks apply exactly as in a SQL
+LakeSpace's SQL path, so Ranger row filters and masks apply exactly as in a SQL
 worksheet. Two people opening the same dashboard can see different rows.
 
 Each saved change is a new revision of the draft. Viewers see only the

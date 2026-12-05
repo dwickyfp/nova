@@ -79,7 +79,7 @@ PROPERTIES(
 Until 2026-11-16 a `NOVA_SYSTEM` snapshot also carried a dump of Apache
 Superset's metadata database. Superset has been removed
 ([Architecture 17](arch-17-superset.md)); snapshots no longer include a BI
-dump. Native Dataviz charts, dashboards and datasets are Nova control
+dump. Native Dataviz charts, dashboards and datasets are LakeSpace control
 metadata and are recovered with it.
 
 ---
@@ -99,20 +99,20 @@ RECOVER DATABASE DATALAKE;
 ```
 
 `RECOVER ... AS <new_name>` and `SHOW CATALOG RECYCLE BIN` are another engine's
-syntax; the pinned grammar and engine reject both. The Nova API refuses a
+syntax; the pinned grammar and engine reject both. The LakeSpace API refuses a
 rename-on-recover request with 400; recover first, then rename.
 
 ### Listing dropped objects
 
 StarRocks 4.1.4 exposes the recycle bin as
 `information_schema.recyclebin_catalogs`, but the engine answers it only for
-its `root` account ("operation can be executed only by root user"). Nova never
+its `root` account ("operation can be executed only by root user"). LakeSpace never
 runs a caller's request as root, so `GET /backup/recycle-bin` returns 501 with
 an explanation and no engine call. Users recover by exact name.
 
 ---
 
-## Nova UI
+## LakeSpace UI
 
 ### Backup Manager
 

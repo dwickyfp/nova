@@ -75,8 +75,8 @@ audits, task metadata, streaming, engine 4.1.4 regressions and stage
 browse/load/export. New objects use unique names and `finally` cleanup.
 
 The one live skip is the separate Ranger regression. It requires an isolated
-patched StarRocks/Ranger backend at `NOVA_FRONTEND_RANGER_URL` and a security-admin
-session in `NOVA_FRONTEND_RANGER_TOKEN`. The ordinary isolated Compose stack does
+patched StarRocks/Ranger backend at `LAKESPACE_FRONTEND_RANGER_URL` and a security-admin
+session in `LAKESPACE_FRONTEND_RANGER_TOKEN`. The ordinary isolated Compose stack does
 not provide that patched fixture. Managed decoding, native-mode parity, strict
 unsupported-operation rejection and guard ordering are covered by offline tests;
 this does not substitute for the skipped Ranger end-to-end check.

@@ -37,7 +37,7 @@ stack and does not establish Ranger acceptance.
 
 The pinned Ranger image initializes its administrator with the database password.
 `docker/ranger/admin-start.sh` changes that one initialization setting to use the
-separate administrator secret and leaves service provisioning to Nova's existing
+separate administrator secret and leaves service provisioning to LakeSpace's existing
 `ranger-bootstrap`. The adapter rejects an unexpected upstream script layout.
 Existing accounts are not rotated merely by editing an environment file.
 

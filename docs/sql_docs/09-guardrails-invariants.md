@@ -1,6 +1,6 @@
 # 09 — Guardrails & Invariants
 
-> The rules that constrain every statement, query, and document in Nova: what the SQL guard blocks, what redaction removes, and the invariants enforced by tests.
+> The rules that constrain every statement, query, and document in LakeSpace: what the SQL guard blocks, what redaction removes, and the invariants enforced by tests.
 
 Sources: `backend/app/common/sql_guard.py`, `backend/app/common/responses.py`, `backend/app/modules/query/sql_pipeline.py`, `backend/app/core/exceptions.py`.
 
@@ -14,7 +14,7 @@ Sources: `backend/app/common/sql_guard.py`, `backend/app/common/responses.py`, `
 |------------------|------|
 | `ACCOUNTADMIN` role | Cannot be dropped, revoked from, altered, or renamed *to*. |
 | `root` user | Cannot be dropped. |
-| Nova built-in UDFs | `DROP GLOBAL FUNCTION` of `AI_COMPLETE`, `AI_SENTIMENT`, `AI_CLASSIFY`, `AI_SUMMARIZE`, `AI_EXTRACT`, `AI_TRANSLATE`, `AI_FILTER`, `ML_PREDICT` is blocked. |
+| LakeSpace built-in UDFs | `DROP GLOBAL FUNCTION` of `AI_COMPLETE`, `AI_SENTIMENT`, `AI_CLASSIFY`, `AI_SUMMARIZE`, `AI_EXTRACT`, `AI_TRANSLATE`, `AI_FILTER`, `ML_PREDICT` is blocked. |
 
 `ACCOUNTADMIN` is a protected administrative role provisioned by bootstrap.
 Its guard is an architectural contract, not an assumption that no other role
@@ -126,7 +126,7 @@ checks; response and audit SQL use the redacted form.
 
 ### 3.2 No credential-injection mechanism that can extract a secret
 
-The pipeline uses provider-agnostic FILES() parameters supplied by the storage provider. Nova's own FILES() parameter *suffixes* match whatever the configured provider needs; it does not key on "is this Azure vs AWS" in a way that writes `azure.account_key` to a non-Azure store. `_storage_access_key()` / `_storage_secret_key()` return the configured values and never mutate them per request.
+The pipeline uses provider-agnostic FILES() parameters supplied by the storage provider. LakeSpace's own FILES() parameter *suffixes* match whatever the configured provider needs; it does not key on "is this Azure vs AWS" in a way that writes `azure.account_key` to a non-Azure store. `_storage_access_key()` / `_storage_secret_key()` return the configured values and never mutate them per request.
 
 **Enforcement:** `tests/unit/test_defense_in_depth_hardening.py`, `tests/unit/test_credential_leaks.py`.
 
@@ -179,7 +179,7 @@ Every document in `docs/sql_docs/` obeys the same rules:
 - No real access key, secret key, token, or password appears in any example, response, or UI state.
 - No mechanism that could extract a secret is shown.
 - `@stage` is presented as the first-class form; raw storage URIs are not the user-facing form.
-- Nova SQL is described only via the Workspace / `POST /api/v1/query/execute` or the 4406 proxy, never port 9030.
+- LakeSpace SQL is described only via the Workspace / `POST /api/v1/query/execute` or the 4406 proxy, never port 9030.
 
 This is checked by the QA workstream against the source.
 

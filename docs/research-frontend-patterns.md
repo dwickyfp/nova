@@ -1,4 +1,4 @@
-# Nova Frontend Patterns — Deep Research Report
+# LakeSpace Frontend Patterns — Deep Research Report
 
 > Complete analysis of the workspaces page architecture, API client, React Query patterns, TypeScript types, and real StarRocks data fetching.
 
@@ -493,9 +493,9 @@ The Monaco editor fetches completions contextually:
 - In expression context → columns from in-scope tables + SQL keywords
 
 ### F. Database vs Schema Distinction
-In Nova's StarRocks model:
+In LakeSpace's StarRocks model:
 - **Database** = StarRocks database (real, `SHOW DATABASES`)
-- **Schema** = Nova concept stored in `NOVA_SYSTEM.CONFIG_STAGES` (not StarRocks native schemas)
+- **Schema** = LakeSpace concept stored in `NOVA_SYSTEM.CONFIG_STAGES` (not StarRocks native schemas)
 - Tables/views are **database-scoped** (only shown under "default" schema)
 - Stages are **schema-scoped** (from CONFIG_STAGES)
 
@@ -586,4 +586,4 @@ WorkspacesPage
 
 5. **`api.get` uses plain `fetch`, not axios** — Despite axios being listed as a dependency (and used in the QueryClient error handler for `AxiosError`), the actual API client uses native `fetch`. The AxiosError handling in `main.tsx` is likely a legacy pattern.
 
-6. **Schemas are a Nova concept** — StarRocks doesn't have schemas in the traditional sense. Nova stores "schemas" in `NOVA_SYSTEM.CONFIG_STAGES` as a namespace for stages. Tables/views are always shown under the "default" schema.
+6. **Schemas are a LakeSpace concept** — StarRocks doesn't have schemas in the traditional sense. LakeSpace stores "schemas" in `NOVA_SYSTEM.CONFIG_STAGES` as a namespace for stages. Tables/views are always shown under the "default" schema.

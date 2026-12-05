@@ -1,14 +1,14 @@
-# Nova — Enterprise Intelligence OS
+# LakeSpace — Enterprise Intelligence OS
 
 ## Vision
 
-Nova is an Enterprise Intelligence Operating System that turns governed
+LakeSpace is an Enterprise Intelligence Operating System that turns governed
 enterprise data into understanding, decisions, actions, outcomes, and learning.
 It unifies a governed analytical data foundation, business semantics,
 organizational context, AI agents, decision intelligence, and operational
 execution.
 
-People use Nova to understand what is happening, investigate evidence, compare
+People use LakeSpace to understand what is happening, investigate evidence, compare
 options, review an action, and measure its outcome. The product lifecycle is:
 
 ```text
@@ -18,7 +18,7 @@ Data → Meaning → Context → Understand → Investigate → Decide → Act �
 ```
 
 StarRocks provides the analytical query and storage foundation and authenticates
-Nova users. Nova owns SQL semantics, execution routing, and the intelligence
+LakeSpace users. LakeSpace owns SQL semantics, execution routing, and the intelligence
 workflow; StarRocks owns physical planning and distributed execution. The
 patched StarRocks FE always enforces Ranger access policies,
 row filters, and masks using the caller's single active role.
@@ -47,12 +47,12 @@ row filters, and masks using the caller's single active role.
 
 | Surface | Role |
 | --- | --- |
-| Nova Console | Data and control foundation: SQL Workspace, Database Explorer, catalog, stages, ingestion/export, ML, tasks, monitoring, security, and Intelligence objects. |
-| Nova Studio | Intelligence workspace: agents, Missions, investigations, evidence, scenarios, Decisions, governed Actions, Outcomes, artifacts, dashboards, skills, and connectors. |
+| LakeSpace Console | Data and control foundation: SQL Workspace, Database Explorer, catalog, stages, ingestion/export, ML, tasks, monitoring, security, and Intelligence objects. |
+| LakeStudio | Intelligence workspace: agents, Missions, investigations, evidence, scenarios, Decisions, governed Actions, Outcomes, artifacts, dashboards, skills, and connectors. |
 
 Both surfaces share authentication, governed data access, SQL execution,
 storage, and the bounded assistant engine. The MySQL proxy exposes the same
-Nova-aware SQL path to existing clients.
+LakeSpace-aware SQL path to existing clients.
 
 ## Conceptual platform stack
 
@@ -72,14 +72,14 @@ StarRocks, Ranger, Redis, and storage relationships.
 
 ## Engineering foundations
 
-- Nova SQL uses the central frontend for syntax, semantic analysis, policy, and
+- LakeSpace SQL uses the central frontend for syntax, semantic analysis, policy, and
   execution routing. Supported `@stage` references lower to StarRocks
   `FILES(...)` after authorization. Engine compatibility follows the pinned
   version and tests.
 - User-facing file access uses stages and configured connection names. Stored
   credentials stay out of responses, logs, provider context, and frontend state;
   deliberate credential-entry flows are separate from stored-secret readback.
-- Durable relational Nova metadata belongs in flat `NOVA_SYSTEM` tables in
+- Durable relational LakeSpace metadata belongs in flat `NOVA_SYSTEM` tables in
   StarRocks. Redis owns sessions, caches, locks, leases, and wakeups. File/object
   payloads use managed storage. Ranger's own policy database is separate.
 - Console and Studio use React, Vite, and TanStack Router. Backend domains share
@@ -114,9 +114,9 @@ live-provider improvement, or complete production readiness.
 
 | Term | Meaning |
 | --- | --- |
-| Enterprise Intelligence OS | Nova's product category: governed data, meaning, agents, decisions, actions, outcomes, and learning in one platform. |
-| Nova Console | The data and control foundation. |
-| Nova Studio | The intelligence workspace. |
+| Enterprise Intelligence OS | LakeSpace's product category: governed data, meaning, agents, decisions, actions, outcomes, and learning in one platform. |
+| LakeSpace Console | The data and control foundation. |
+| LakeStudio | The intelligence workspace. |
 | Semantic Views | Versioned, governed business meaning. |
 | Context Graph | Governed business context linking semantic, knowledge, and decision revisions. |
 | Mission | Durable business work with run, evidence, and object references. |

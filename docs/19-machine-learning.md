@@ -6,12 +6,12 @@
 
 ## Overview
 
-Nova provides two separate intelligence layers:
+LakeSpace provides two separate intelligence layers:
 
 | Layer | Purpose | Runtime |
 |---|---|---|
-| Native ML | Classification, regression, forecasting, anomaly detection, clustering | Nova's deterministic ML workers |
-| AI SQL functions | Completion, summarization, sentiment, translation, extraction | Configured LLM providers through StarRocks `ai_query()`, which calls Nova's internal LLM gateway; the provider key stays in Nova |
+| Native ML | Classification, regression, forecasting, anomaly detection, clustering | LakeSpace's deterministic ML workers |
+| AI SQL functions | Completion, summarization, sentiment, translation, extraction | Configured LLM providers through StarRocks `ai_query()`, which calls LakeSpace's internal LLM gateway; the provider key stays in LakeSpace |
 
 The assistant orchestrates these systems. It does not train models or calculate
 predictions itself. See [Module 28](28-native-ml-runtime.md) for the native ML
@@ -21,7 +21,7 @@ architecture, budgets, artifact lifecycle, caching, and operations.
 
 ### Train a persistent model
 
-`CREATE ML_MODEL` is Nova SQL and must be submitted through the SQL Workspace,
+`CREATE ML_MODEL` is LakeSpace SQL and must be submitted through the SQL Workspace,
 Query API, or LakeSpace MySQL proxy rather than directly to StarRocks port `9030`.
 
 ```sql
@@ -102,7 +102,7 @@ SELECT customer_id, ML_PREDICT('production_churn', age, plan, active)
 FROM analytics.active_customers;
 ```
 
-Nova reads feature rows in bounded batches and invokes the model vectorially.
+LakeSpace reads feature rows in bounded batches and invokes the model vectorially.
 The SQL Workspace, Query API, and LakeSpace MySQL proxy do not use the legacy scalar
 HTTP UDF.
 
@@ -136,7 +136,7 @@ FROM emails;
 SELECT AI_COMPLETE('OpenAI/gpt-4o', 'Summarize: ' || text) FROM docs;
 ```
 
-## Nova UI
+## LakeSpace UI
 
 ```text
 Machine Learning
@@ -164,12 +164,12 @@ shows provider-specific storage URLs or credential values.
   published.
 - CPU-heavy fitting runs outside the async request loop in bounded, terminable
   worker processes.
-- New model versions live in configured Nova object storage and are verified by
+- New model versions live in configured LakeSpace object storage and are verified by
   SHA-256. Registry rows contain opaque artifact URIs, not credentials or new
   base64 blobs. Legacy `model_binary` rows remain readable.
 - Logical model IDs remain stable across retraining. Versions increase, and
   aliases are deterministic owner/database-scoped Primary Key rows.
-- SQL-facing ML actions continue to use Nova audit logging. ML-specific run
+- SQL-facing ML actions continue to use LakeSpace audit logging. ML-specific run
   telemetry is stored in `NOVA_SYSTEM.ML_RUNS` for every execution attempt.
 
 ## Limitations
@@ -179,5 +179,5 @@ shows provider-specific storage URLs or credential values.
   Parquet worker mode is not implemented yet.
 - Ephemeral descriptors and sanitized specifications persist in StarRocks.
   Promotion works across replicas within TTL and requires the same security scope.
-- Direct connections that bypass Nova cannot use Nova-only DDL or the
+- Direct connections that bypass LakeSpace cannot use LakeSpace-only DDL or the
   vectorized SQL prediction interceptor.

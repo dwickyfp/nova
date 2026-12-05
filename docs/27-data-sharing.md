@@ -64,7 +64,7 @@ SELECT * FROM shared_data_from_nova.analytics.order_summary;
 
 ---
 
-## Nova UI
+## LakeSpace UI
 
 ```
 ┌─ Data Sharing ──────────────────────────────────────────┐

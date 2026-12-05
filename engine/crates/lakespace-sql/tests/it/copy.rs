@@ -606,8 +606,9 @@ async fn copy_refuses_before_it_reads() {
         ),
         (
             "loader",
+            // Unloading needs WRITE on the stage; READ is not enough.
             "copy into @sales.public.landing from sales.public.t".to_owned(),
-            ErrorCode::FeatureUnsupported,
+            ErrorCode::PermissionDenied,
         ),
         (
             "loader",

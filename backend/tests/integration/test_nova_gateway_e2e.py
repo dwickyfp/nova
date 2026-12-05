@@ -114,7 +114,14 @@ def gateway(
         "assertion_keys": {KEY.kid: base64.b64encode(
             KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         ).decode()},
-        "users": [{"name": "alice", "roles": ["analyst"]}, {"name": "bob", "roles": ["reader"]}],
+        "users": [
+            {"name": "alice", "roles": ["analyst"]}, {"name": "bob", "roles": ["reader"]},
+            # Service principals (W5 R7). No role holds IMPERSONATE here.
+            {"name": "lakespace_stream_writer", "kind": "service",
+             "purposes": ["stream_writer"], "roles": ["reader"]},
+            {"name": "task_worker", "kind": "service",
+             "purposes": ["task_worker_impersonation"], "roles": ["reader"]},
+        ],
         "roles": [
             {"name": "analyst", "grants": [{"table": "nova.public.emp",
              "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}],
@@ -555,6 +562,45 @@ async def test_a_refused_role_trains_nothing(nova, monkeypatch) -> None:
         )
     columns.assert_not_awaited()
     local.assert_not_awaited()
+
+
+async def test_the_stream_writer_signs_in_as_itself_under_its_role(nova, gateway_audit) -> None:
+    async with nova.connect_as_service_principal(
+        "lakespace_stream_writer", "never-sent", purpose="stream_writer", role="reader"
+    ) as session:
+        assert (session.principal, session._role) == ("lakespace_stream_writer", "reader")
+        assert (await session.execute("SELECT 1 AS one", role="reader")).row_count == 1
+    logged = gateway_audit.read_text()
+    assert "lakespace_stream_writer" in logged
+    assert "never-sent" not in logged and "eyJ" not in logged
+
+
+async def test_the_task_worker_without_impersonate_never_acts_as_the_owner(
+    nova, gateway_audit
+) -> None:
+    from app.sql_frontend.engine.port import ActingAs
+
+    with pytest.raises(StarRocksError, match="refused the caller's identity"):
+        async with nova.connect_as_service_principal(
+            "task_worker", "", purpose="task_worker_impersonation", role="reader",
+            acting_as=ActingAs("alice", "analyst", "task:7"),
+        ):
+            pass
+    logged = gateway_audit.read_text()
+    assert "impersonation_not_granted" in logged and "task:7" in logged
+    assert "eyJ" not in logged and "Bearer" not in logged
+
+
+async def test_owner_work_without_a_recorded_role_and_reference_is_refused_on_nova(nova) -> None:
+    from app.sql_frontend.engine.port import ActingAs, ServicePrincipalRefused
+
+    # Autopilot, automations and delegation record neither yet (W5 R7).
+    with pytest.raises(ServicePrincipalRefused, match="recorded role"):
+        async with nova.connect_as_service_principal(
+            "task_worker", "", purpose="task_worker_impersonation", role="reader",
+            acting_as=ActingAs("alice"),
+        ):
+            pass
 
 
 async def _validate(user: dict, sql: str):

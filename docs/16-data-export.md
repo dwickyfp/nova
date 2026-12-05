@@ -74,10 +74,10 @@ SELECT * FROM orders;
 | `csv.escape` | Escape character | — |
 | `parquet.version` | Parquet version | 1.0/2.0 |
 
-### Export to @stage (Nova)
+### Export to @stage (LakeSpace)
 
 ```sql
--- Export to stage (Nova translates to INSERT INTO FILES)
+-- Export to stage (LakeSpace translates to INSERT INTO FILES)
 INSERT INTO @stage1.exports.backup.parquet
 SELECT * FROM orders WHERE dt >= '2026-01-01';
 ```

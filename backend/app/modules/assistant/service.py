@@ -2470,9 +2470,9 @@ class AssistantLoop:
 
             preview = "" if invocation.tool_name == "load_skill" else tool.preview(invocation)
             preview = await _consent_preview(tool, invocation, context, preview)
-            from app.modules.assistant.tools import invocation_classification
+            from app.modules.assistant.tools import classify_invocation
 
-            classification = invocation_classification(tool, invocation)
+            classification = await classify_invocation(tool, invocation, context)
             view = ToolCallView(
                 tool_call_id=invocation.tool_call_id,
                 tool_name=invocation.tool_name,

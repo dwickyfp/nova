@@ -40,6 +40,11 @@ reason = "Historical specs (context only, per AGENTS.md)."
 removed_in = "never"
 
 [[paths]]
+glob = "docs/*-20??-??-??*.md"
+reason = "Dated reviews and audits are history."
+removed_in = "never"
+
+[[paths]]
 glob = "docs/architecture/*/source/**"
 reason = "Imported source specs kept verbatim."
 removed_in = "never"

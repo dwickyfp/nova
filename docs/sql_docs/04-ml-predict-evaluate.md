@@ -10,15 +10,15 @@ Sources: `backend/app/modules/ml_engine/service.py`, `internal_router.py`, `rout
 
 | Surface | How it runs | Where |
 |---------|-------------|-------|
-| `ML_PREDICT(alias, expressions...)` through Nova SQL | Balanced parsing, one feature query, one vectorized model call, projection-preserving result | `common/ml_intercept.py`, `query/service.py` |
-| `ML_FORECAST(...)` through Nova SQL | Persisted horizon forecast returning future rows | `common/ml_intercept.py`, `query/service.py` |
+| `ML_PREDICT(alias, expressions...)` through LakeSpace SQL | Balanced parsing, one feature query, one vectorized model call, projection-preserving result | `common/ml_intercept.py`, `query/service.py` |
+| `ML_FORECAST(...)` through LakeSpace SQL | Persisted horizon forecast returning future rows | `common/ml_intercept.py`, `query/service.py` |
 | HTTP API | Single/batch prediction and alias/version forecast endpoints | `ml_engine/router.py` |
 
 ---
 
 ## `ML_PREDICT` — the SQL function
 
-Nova's Query API, worksheet, and MySQL proxy intercept this syntax before it
+LakeSpace's Query API, worksheet, and MySQL proxy intercept this syntax before it
 reaches StarRocks:
 
 ```sql
@@ -32,19 +32,19 @@ SELECT
 FROM analytics.customers;
 ```
 
-The scanner is quote/comment aware and balances nested expressions. Nova keeps
+The scanner is quote/comment aware and balances nested expressions. LakeSpace keeps
 the non-ML projection (`customer_id` above), adds hidden feature expressions to
 one engine query, predicts the Arrow batch once, removes the hidden columns,
 and inserts the named prediction at its requested position. The result is
 bounded by `ML_SQL_RESULT_MAX_ROWS`; there is no per-row HTTP inference.
 
-Direct connections to StarRocks do not traverse Nova's interception pipeline.
+Direct connections to StarRocks do not traverse LakeSpace's interception pipeline.
 The compatibility global UDF remains an instructional fallback for those
 connections.
 
 ### Internal predict endpoint
 
-StarRocks BEs can call Nova over the authenticated internal channel:
+StarRocks BEs can call LakeSpace over the authenticated internal channel:
 
 ```
 POST /api/v1/internal/ml/predict     (ml_engine/internal_router.py)
@@ -52,7 +52,7 @@ POST /api/v1/internal/ml/predict     (ml_engine/internal_router.py)
 
 It accepts a `PredictRequest` (`model_alias`, `features`) and delegates to
 `MLEngineService.predict`. It is a machine-to-machine surface for callers with
-no Nova session, so it is gated by two independent checks
+no LakeSpace session, so it is gated by two independent checks
 (`ml_engine/internal_auth.py`):
 
 1. The TCP peer must be loopback (`127.0.0.0/8`, `::1`) or a proxy named in
@@ -189,7 +189,7 @@ For reproducibility, `POST /api/v1/ml/forecast/version` accepts `model_id` and
 `version`. Both paths checksum and reload the persisted artifact, including
 after an API process restart.
 
-Nova SQL exposes the same task-specific semantics without overloading
+LakeSpace SQL exposes the same task-specific semantics without overloading
 `ML_PREDICT`:
 
 ```sql
@@ -229,7 +229,7 @@ for the model.
 
 ## Limitations
 
-- SQL interception requires a Nova connection; a direct StarRocks connection
+- SQL interception requires a LakeSpace connection; a direct StarRocks connection
   sees only the compatibility UDF.
 - SQL prediction results are deliberately capped rather than materializing
   unbounded Python row arrays.

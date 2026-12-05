@@ -41,6 +41,9 @@ remove_stmt  ::= REMOVE stage_ref [ LIKE string_literal ]
   `PATH` names folders below the stage; `.`, `..`, empty folders and storage
   addresses are `LAKESPACE_INVALID_PROPERTY`, and so is a format option of
   another `TYPE`. `SHOW` and `DESCRIBE` never return a storage location.
+  Both return the stage's `object_id`, which `OR REPLACE` changes: a
+  `COPY INTO` names the files it loaded by it, with their path, size and
+  ETag, so the W5 pipe migration records loaded files by it.
 - Stage files (gateway): `LIST @stage[/path] [LIKE ...]` needs `READ` (or
   ownership) and returns each file's path below the stage, size, last
   modification and ETag, never a storage location. `REMOVE @stage[/path]
@@ -56,7 +59,7 @@ remove_stmt  ::= REMOVE stage_ref [ LIKE string_literal ]
   is read from an environment variable or a file, never from the
   configuration. A database without `stage_vendor` answers
   `LAKESPACE_FEATURE_UNSUPPORTED` after the privilege check.
-- Not served yet: `SELECT` from `@stage` (NSQL-STG-001). A stage on a
+- Not served yet: a stage on a
   `CONNECTION` is `LAKESPACE_FEATURE_UNSUPPORTED` until the engine resolves a
   connection's secret reference. The destructive-action confirmation
   `REMOVE` requires is the client's, as for `DELETE` (NSQL-STG-003).
@@ -68,6 +71,24 @@ SELECT $1, $2 FROM @landing/orders.csv (FORMAT => (TYPE = CSV HEADER = TRUE));
 ```
 
 `$n` addresses columns by position for formats without a schema.
+
+- Implemented (NSQL-STG-001): `@stage[/path] [(FORMAT => (...))] [alias]`
+  after `FROM` or `JOIN` in a query, and in the statements that run one
+  (DML, `CREATE TABLE ... AS`, `COPY INTO @stage FROM (query)`, `EXPLAIN`).
+  It needs `READ` on the stage (or its ownership), checked when the
+  statement is planned; the files are the stage's, so no table grant, row
+  filter or mask applies to them. The path names one file or a folder (every
+  file below it); without one, the stage's `PATH` or the whole stage. At
+  most 1000 files are read (`LAKESPACE_RESOURCE_EXHAUSTED` otherwise), and a
+  path without files is `LAKESPACE_OBJECT_NOT_FOUND`. The read's `FORMAT`
+  applies, else the stage's (`LAKESPACE_INVALID_PROPERTY` without either),
+  with the options `COPY INTO` reads (§2). CSV columns are text named `$1`,
+  `$2`, ... by position (the header line is skipped with `HEADER = TRUE`);
+  Parquet and JSON columns keep their names. In a statement that reads a
+  stage, `$n` is a column, never a parameter, and the statement analysis
+  reports the stage as read. A view, task or dynamic table that reads a
+  stage is `LAKESPACE_FEATURE_UNSUPPORTED`. On the gateway the files are
+  read with a `READ` key issued for that one stage.
 
 ## 2. COPY INTO `[v1.x]`
 
@@ -128,9 +149,29 @@ copy_property ::= PATTERN '=' string_literal          -- regular expression on f
 - On the gateway, `COPY INTO` reads the files with a `READ` key issued for
   that one stage after the privilege checks (§1); a database without
   `stage_vendor` answers `LAKESPACE_FEATURE_UNSUPPORTED` there.
+- Unloading (NSQL-STG-006): `COPY INTO @stage[/path] FROM (table |
+  (query))` with `FORMAT` and `MAX_FILE_SIZE`. It needs `WRITE` on the stage
+  (or its ownership), checked before the query runs; the query reads as the
+  role's `SELECT` would, with its row filters and masks, and a query that
+  reads a stream is `LAKESPACE_FEATURE_UNSUPPORTED`. The statement's
+  `FORMAT` applies, else the stage's. CSV (`HEADER`, `DELIMITER`, `QUOTE`;
+  `NULL` is written as the first `NULL_IF` value, else empty), JSON (one
+  object per line) and Parquet are written. Files are new objects below the
+  path, `data_<statement>_<n>.<csv|json|parquet>` with an ID new for each
+  statement; an unload never replaces a file. A file closes once it holds
+  `MAX_FILE_SIZE` bytes (default 16 MiB, at most 256 MiB, as a file is held
+  in memory until it closes) and can pass it by part of a batch of rows. A
+  query without rows writes no file. When the query or a write fails, or
+  the stage changed while the files were written
+  (`LAKESPACE_CATALOG_CONFLICT`), the files the statement wrote are removed.
+  The result has one row per file: `file` (its path below the stage),
+  `rows_unloaded` and `bytes`. `PATTERN`, `ON_ERROR`, `MATCH_BY_NAME`,
+  `FORCE`, `SKIP_ROWS` and `STRIP_OUTER_ARRAY` apply to loading only
+  (`LAKESPACE_INVALID_PROPERTY`). On the gateway it writes with a `WRITE`
+  key issued for that one stage (§1).
 - Not served yet (`LAKESPACE_FEATURE_UNSUPPORTED`): loading from a query
-  over a stage, unloading (NSQL-STG-006), `AVRO` and `ORC`, and
-  `SKIP_ROWS`, a non-UTF8 `ENCODING` and `STRIP_OUTER_ARRAY = TRUE`.
+  over a stage, `AVRO` and `ORC`, and `SKIP_ROWS`, a non-UTF8 `ENCODING`
+  and `STRIP_OUTER_ARRAY = TRUE` when loading.
 
 ## 3. Pipe `[v1.x]`
 

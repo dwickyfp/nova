@@ -1818,7 +1818,7 @@ fn parse_revoke(p: &mut Parser) -> Result<Statement> {
 // ---------------------------------------------------------------------------
 // Stages and COPY
 
-fn parse_stage_ref(p: &mut Parser) -> Result<StageRef> {
+pub(crate) fn parse_stage_ref(p: &mut Parser) -> Result<StageRef> {
     let tok = p.next_token();
     if tok.token != Token::AtSign {
         return Err(syntax_at(

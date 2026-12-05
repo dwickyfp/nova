@@ -482,6 +482,7 @@ class TestDelegateFirst:
                     database=None,
                     active_role="analyst",
                     native_name=native_attempt_name("tr_gr1_id_A"),
+                    work="task:id_A",
                 ),
                 "alice",
             )

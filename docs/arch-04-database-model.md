@@ -11,7 +11,7 @@
 > [migration state](architecture/production-refactor/TRACEABILITY.md) for progress.
 
 > All persistent state lives in StarRocks `NOVA_SYSTEM` database.
-> No SQLite, no PostgreSQL. Nova is a pure StarRocks application.
+> No SQLite, no PostgreSQL. LakeSpace is a pure StarRocks application.
 
 ---
 

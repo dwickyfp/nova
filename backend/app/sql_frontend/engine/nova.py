@@ -49,7 +49,14 @@ from app.common.identifiers import check_identifier
 from app.common.sql_guard import strip_sql_comments
 from app.core.exceptions import StarRocksError
 from app.sql_frontend.engine.analysis import AnalysisFormatError
-from app.sql_frontend.engine.assertion import AssertionKey, Kind, fold_role, sign_assertion
+from app.sql_frontend.engine.assertion import (
+    TASK_WORKER_IMPERSONATION,
+    AssertionKey,
+    AssertionRefused,
+    Kind,
+    fold_role,
+    sign_assertion,
+)
 from app.sql_frontend.engine.gateway import (
     GatewayClient,
     GatewayFailure,
@@ -59,6 +66,7 @@ from app.sql_frontend.engine.gateway import (
     GatewaySignInRefused,
     GatewayTable,
 )
+from app.sql_frontend.engine.port import ActingAs, ServicePrincipalRefused
 
 if TYPE_CHECKING:
     import asyncio as _asyncio
@@ -454,6 +462,7 @@ def open_nova_session(
     session: str,
     kind: Kind = "user",
     purpose: str | None = None,
+    act: dict[str, str] | None = None,
     time_zone: str | None = None,
 ) -> NovaSession:
     """Sign an assertion for this identity and open its gateway session.
@@ -465,6 +474,9 @@ def open_nova_session(
 
     The session renews itself the same way when the gateway expires it: each
     renewal signs a new assertion (a new ``jti``) for the same identity.
+    With ``act`` (the task worker's) the session is the owner's, under
+    ``act["role"]``, which the caller folds.
+
     Blocking (a Flight handshake); async callers use ``asyncio.to_thread``.
     """
 
@@ -479,6 +491,7 @@ def open_nova_session(
             session=session,
             kind=kind,
             purpose=purpose,
+            act=act,
         )
         opened = client.open_session(assertion)
         if time_zone is not None:
@@ -489,6 +502,9 @@ def open_nova_session(
                 raise
         return opened
 
+    if act is not None:
+        # The gateway runs the session as the owner, under the owner's role.
+        return NovaSession(act["sub"], act["role"], sign_in(), reopen=sign_in)
     return NovaSession(principal, role, sign_in(), reopen=sign_in)
 
 
@@ -785,10 +801,79 @@ class NovaEngine:
         del password  # Nova signs in by identity assertion, never with the login
         return self._caller(username, identity, database)
 
+    def _open_service(
+        self, principal: str, role: str, purpose: str, act: dict[str, str] | None
+    ) -> NovaSession:
+        from app.core.database import configured_timezone
+
+        return open_nova_session(
+            self._client,
+            self._key,
+            principal=principal,
+            role=role,
+            security_context_version=1,
+            session=uuid.uuid4().hex,
+            kind="service",
+            purpose=purpose,
+            act=act,
+            time_zone=configured_timezone(),
+        )
+
+    @asynccontextmanager
+    async def _service(
+        self, principal: str, purpose: str, role: str | None, acting_as: ActingAs | None
+    ) -> AsyncIterator[NovaSession]:
+        if not role:
+            # Fail closed: a service signs in under its own named role only.
+            raise ServicePrincipalRefused("A service principal names its own role on Nova")
+        act = None
+        if acting_as is not None:
+            if acting_as.role is None or acting_as.work is None:
+                raise ServicePrincipalRefused(
+                    "On Nova, acting as an owner needs the work's recorded role and a typed "
+                    "work reference"
+                )
+            if acting_as.work_kind != "task":
+                raise ServicePrincipalRefused(
+                    f"{acting_as.work_kind} work cannot act as its owner on Nova yet"
+                )
+            act = {"sub": acting_as.owner, "role": fold_role(acting_as.role),
+                   "task": acting_as.work}
+        elif purpose == TASK_WORKER_IMPERSONATION:
+            raise ServicePrincipalRefused("The task worker acts only as a task's owner")
+        try:
+            session = await asyncio.to_thread(self._open_service, principal, role, purpose, act)
+        except AssertionRefused:
+            refused = "This service principal cannot sign in as asked"
+            raise ServicePrincipalRefused(refused) from None
+        except GatewaySignInRefused:
+            raise EngineIdentityRefused() from None
+        except GatewayFailure as failure:
+            raise _engine_error(failure) from None
+        try:
+            yield session
+        finally:
+            await asyncio.to_thread(session.discard)
+
     def connect_as_service_principal(
-        self, principal: str, password: str, *, purpose: str
+        self,
+        principal: str,
+        password: str,
+        *,
+        purpose: str,
+        role: str | None = None,
+        acting_as: ActingAs | None = None,
     ) -> AbstractAsyncContextManager[NovaSession]:
-        raise StarRocksError("Service principals run on Nova from the W5 cutover")
+        """A gateway session for one of Nova's service principals.
+
+        Signed in by a service assertion for ``purpose`` under the service's
+        own ``role``; never with a password. With ``acting_as`` (task work
+        only) the assertion's ``act`` names the owner, the owner's role and
+        the work, and the gateway opens the session as that owner after
+        checking its ``IMPERSONATE`` grant (IDENTITY_ASSERTION.md).
+        """
+        del password  # Nova signs in by identity assertion, never with the login
+        return self._service(principal, purpose, role, acting_as)
 
     def adopt_authenticated(
         self, principal: str, reader: _asyncio.StreamReader, writer: _asyncio.StreamWriter

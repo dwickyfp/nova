@@ -1,6 +1,6 @@
 # Supernova Business Ontology
 
-The Supernova Business Ontology (SBO) is Nova's shared, governed business
+The Supernova Business Ontology (SBO) is LakeSpace's shared, governed business
 meaning: which business concepts exist, what they mean, how they relate, and
 which published Semantic View metric computes each one. It never runs SQL and
 never grants data access. Semantic Views, StarRocks and Ranger stay the only
@@ -39,7 +39,7 @@ Saving content that is already current is a no-op. The runtime creates the
 tables at startup. `docker/init-nova.sql` and
 `backend/migrations/20261106_business_ontology.sql` hold the same DDL.
 
-Nova is single-tenant per deployment, so records carry no tenant id.
+LakeSpace is single-tenant per deployment, so records carry no tenant id.
 
 ## Access
 
@@ -49,7 +49,7 @@ Nova is single-tenant per deployment, so records carry no tenant id.
   before search, counting and traversal. Asking for it by id returns the same
   404 as a missing concept.
 - **Stewardship.** A steward is a caller whose single active role is one of
-  the domain's `steward_roles`. Role assignment comes from StarRocks. Nova
+  the domain's `steward_roles`. Role assignment comes from StarRocks. LakeSpace
   keeps no second role store.
 - **Data.** Seeing a concept never grants data access. Bindings are listed only
   for Semantic Views the caller can already see.
@@ -126,7 +126,7 @@ run.
 Code: `backend/app/modules/ontology/derived.py`. API: `GET /ontology/derived`,
 `POST /ontology/derived/compile`. Console: the **Derived** tab.
 
-Nova compiles what each published Semantic View already proves into a shared,
+LakeSpace compiles what each published Semantic View already proves into a shared,
 deterministic graph. It never needs a person to type it:
 
 | Item | Rule | Base confidence |
@@ -172,7 +172,7 @@ Code: `backend/app/modules/ontology/promotion.py`. API:
 `POST /ontology/derived/propose {operation_id, shared_domain_id?}`. Console:
 **Propose to stewards** on the Derived tab.
 
-Nova turns what it derived into ordinary proposals with `source=ENGINE`, one
+LakeSpace turns what it derived into ordinary proposals with `source=ENGINE`, one
 per domain, submitted by the caller. Stewards review them like any proposal,
 and the caller can never review their own.
 
@@ -215,14 +215,14 @@ outermost aggregate. Release preparation adds every finding as a warning
 ("Meaning check (rule) concept: …"). Findings never block a release or change
 meaning: a steward decides whether the words or the formula are wrong.
 
-## Names from Nova
+## Names from LakeSpace
 
 Code: `backend/app/modules/ontology/enrichment.py`. API:
 `POST /ontology/enrich {operation_id, domain_id?}`. Console: **Suggest names**
 on the Checks tab.
 
 The resolver only matches names a concept carries, so every everyday word a
-concept lacks is a question Studio cannot ground. Nova proposes them:
+concept lacks is a question Studio cannot ground. LakeSpace proposes them:
 
 - Relation roles from the derived layer (`driver`, `salesman`) become aliases of
   the entity, with no model involved.
@@ -322,7 +322,7 @@ counts, each a proportion with its Wilson interval:
   (McNemar);
 - reliability, wrong answers and refusals;
 - claim accuracy by kind, and calibration;
-- coverage by domain, stale bindings, meaning checks, the acceptance of Nova's
+- coverage by domain, stale bindings, meaning checks, the acceptance of LakeSpace's
   proposals, the gold set, and judge agreement.
 
 Anything not yet measured is listed as such, never shown as a default.
@@ -615,12 +615,12 @@ Console → AI & ML → **Business Ontology** (`/business-ontology`,
   published metric), a revision, a link or a deprecation. A deprecation also
   retires the concept's links and revokes its bindings. **Draft from a
   Semantic View** runs the bootstrap.
-- **Derived.** The entities Nova derived, with their roles, dimensions,
+- **Derived.** The entities LakeSpace derived, with their roles, dimensions,
   metrics, related entities and evidence. **Compile now** recompiles the
   visible views; **Propose to stewards** drafts the per-domain proposals
   described under [Promotion](#promotion) and lists what it left out and why.
 - **Checks.** The [meaning checks](#meaning-checks) with their evidence, and
-  **Suggest names**, which runs [Names from Nova](#names-from-nova) and lists
+  **Suggest names**, which runs [Names from LakeSpace](#names-from-lakespace) and lists
   the proposals sent and the words the validator dropped.
 - **Proposals.** Grouped as in review, approved, applied and closed. Each
   proposal shows who or what drafted it, its changes in words (with each

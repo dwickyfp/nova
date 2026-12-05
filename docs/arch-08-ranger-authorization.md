@@ -27,7 +27,7 @@ HTTP / MySQL / Studio / ML / task
 Trust boundaries:
 
 1. StarRocks authenticates users and owns marker assignment/default state.
-2. Nova validates exactly one role and reasserts it on every delegated query.
+2. LakeSpace validates exactly one role and reasserts it on every delegated query.
 3. Ranger owns policy decisions and role-scoped user attributes.
 4. Root and system pools are limited to `NOVA_SYSTEM`, health, and bootstrap.
 5. StarRocks port 9030 stays on the compose network; clients enter through 4406.
@@ -50,7 +50,7 @@ credential-safe. See [SQL frontend architecture](arch-13-sql-frontend.md).
 
 The FE patch adds `RangerAccessRequest.setUserRoles()` for access, row-filter,
 and mask requests. `active_role` mode rejects zero or multiple active role IDs.
-The upstream-compatible default remains `assigned_roles`; Nova's XML opts in.
+The upstream-compatible default remains `assigned_roles`; LakeSpace's XML opts in.
 
 Under Ranger, `information_schema` itself is governed. The managed policy
 `nova-managed/bi/metadata/default_catalog` (provisioned by
@@ -72,8 +72,8 @@ hides a table's data but not its name from anyone with a wildcard grant
 (verified on the pinned FE and Ranger 2.8, 2026-11-23). The Streams journal
 guard `nova-managed/stream-journals` therefore denies every access type, read
 from the service definition, on `__nova_stream_*`; see
-[Nova Streams](sql_docs/13-nova-streams.md#journal-tables). This works the same
-for Nova SQL and a direct engine login, with no FE patch.
+[LakeSpace Streams](sql_docs/13-nova-streams.md#journal-tables). This works the same
+for LakeSpace SQL and a direct engine login, with no FE patch.
 
 ## Integration Points
 
@@ -84,7 +84,7 @@ for Nova SQL and a direct engine login, with no FE patch.
 - Tasks: owner principal and execution role are persisted and revalidated.
 - Caches: principal, role, and context version partition data-derived entries.
 - Governance: row filters and masks compile to Ranger policies only.
-- Audit: Nova records queries, role switches, and security administration in
+- Audit: LakeSpace records queries, role switches, and security administration in
   `NOVA_SYSTEM`; see the deployment limitation for FE Ranger audit destinations.
 
 ## Configuration

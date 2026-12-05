@@ -139,6 +139,7 @@ pub fn relation(rel: &Relation, limits: Limits) -> Result<Translated, LakeSpaceE
             position: Position::new(1, 1),
             features: Vec::new(),
             type_refs: Vec::new(),
+            stage_reads: Vec::new(),
         },
         parameters: Parameters::values(t.values),
     })

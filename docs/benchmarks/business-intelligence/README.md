@@ -1,6 +1,6 @@
 # Business Intelligence benchmark
 
-This benchmark tests Nova's governed lifecycle through the production Studio,
+This benchmark tests LakeSpace's governed lifecycle through the production Studio,
 Semantic View, Intelligence, memory-review, and task-handler contracts. It is
 independent of the existing Studio L0/L2/L3 benchmark families. Those families
 remain regression gates.
@@ -52,7 +52,7 @@ must not mutate the paired evaluation observations.
 
 The real-engine development test `tests/integration/test_intelligence_studio_live.py`
 exercises both business stories in a separate future-training warehouse. Set
-`NOVA_INTELLIGENCE_STORY_REPORT` to an unused output directory to export their
+`LAKESPACE_INTELLIGENCE_STORY_REPORT` to an unused output directory to export their
 public evidence as `stories.json` and `stories.md`. Export happens only after
 the test verifies that the original observation rows and semantic version are
 unchanged. Provide explicit throwaway signing and encryption keys, plus all
@@ -60,7 +60,7 @@ test-stack endpoint overrides, as required by the integration CI job. The test
 does not load a developer's deployment secrets into its report.
 
 The patched-FE lifecycle test can pause for actual browser checks with
-`NOVA_INTELLIGENCE_BROWSER_ACCEPTANCE=1`. Its populated checkpoint retains
+`LAKESPACE_INTELLIGENCE_BROWSER_ACCEPTANCE=1`. Its populated checkpoint retains
 the same restricted identity and real API. The browser runner verifies the
 News investigation and evidence in desktop/light and narrow/dark layouts
 before acknowledging the checkpoint.
@@ -69,9 +69,9 @@ before acknowledging the checkpoint.
 
 Use an isolated test installation with the repository's bootstrap and runtime
 migrations applied. Configure its FE and Redis endpoints using the existing
-Nova settings. Provision a non-root business identity with read-only access to
-`NOVA_INTELLIGENCE_BENCH`; do not use `ACCOUNTADMIN` for Studio turns. Set
-`NOVA_BENCH_USER`, `NOVA_BENCH_PASSWORD` and `NOVA_BENCH_ROLE` through the
+LakeSpace settings. Provision a non-root business identity with read-only access to
+`LAKESPACE_INTELLIGENCE_BENCH`; do not use `ACCOUNTADMIN` for Studio turns. Set
+`LAKESPACE_BENCH_USER`, `LAKESPACE_BENCH_PASSWORD` and `LAKESPACE_BENCH_ROLE` through the
 execution environment, never a committed file or command argument.
 
 From `backend/`, generate and explicitly seed a disposable database:

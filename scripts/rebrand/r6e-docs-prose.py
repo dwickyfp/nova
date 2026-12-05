@@ -68,8 +68,31 @@ def rename_line(line: str) -> str:
     return "".join(p if i % 2 else rename_prose(p) for i, p in enumerate(pieces))
 
 
-def rename_file(path: Path) -> dict[str, str]:
-    """Rename one file in place; return its changed heading anchors."""
+BORDER = "│┃|┐┘┤╮╯→"
+
+
+def keep_width(old: str, new: str) -> str:
+    """Give back the width a rename added to a diagram line, from the padding
+    (spaces or ─) before its last border, so right edges stay aligned."""
+    grown = len(new) - len(old)
+    last = max(new.rfind(c) for c in BORDER)
+    if grown <= 0 or last < 0:
+        return new
+    start = new.find("LakeS")  # the first rename; only padding after it moves
+    runs = [m for m in re.finditer(r" {2,}|─{2,}", new[:last]) if m.start() > start]
+    runs = [m for m in runs if len(m.group()) > grown]
+    if not runs:
+        return new
+    run = max(runs, key=lambda m: len(m.group()))
+    return new[:run.start()] + run.group()[grown:] + new[run.end():]
+
+
+def rename_file(path: Path, fences: bool = False) -> dict[str, str]:
+    """Rename one file in place; return its changed heading anchors.
+
+    With fences, the word also renames inside code blocks (diagrams, mockups
+    and comments); compound code names still stay.
+    """
     old_lines = path.read_text().splitlines(keepends=True)
     new_lines, anchors, fenced, prose = [], {}, False, False
     for line in old_lines:
@@ -78,7 +101,9 @@ def rename_file(path: Path) -> dict[str, str]:
             fenced = not fenced
             new_lines.append(line)
             continue
-        new = line if fenced and not prose else rename_line(line)
+        new = line if fenced and not (prose or fences) else rename_line(line)
+        if fenced and fences and new != line:
+            new = keep_width(line, new)
         new_lines.append(new)
         heading = HEADING.match(line.rstrip("\n"))
         if not fenced and heading and new != line:
@@ -97,13 +122,11 @@ def tracked(*pathspec: str) -> list[Path]:
     return [Path(p) for p in out.split("\0") if p]
 
 
-def main() -> int:
-    if not Path(".git").exists():
-        print("run from the repository root", file=sys.stderr)
-        return 1
+def rename_docs(*pathspec: str, fences: bool = False) -> None:
+    """Rename the Markdown files in pathspec and fix links to changed anchors."""
     changed: dict[Path, dict[str, str]] = {}
-    for path in tracked(f"{SCOPE}/*.md", f":!{SCOPE}/*/source/*"):
-        anchors = rename_file(path)
+    for path in tracked(*pathspec):
+        anchors = rename_file(path, fences)
         if anchors:
             changed[path.resolve()] = anchors
     # Fix links to the renamed anchors from every tracked Markdown file.
@@ -121,6 +144,13 @@ def main() -> int:
             new = link.sub(fix, text)
             if new != text:
                 path.write_text(new)
+
+
+def main() -> int:
+    if not Path(".git").exists():
+        print("run from the repository root", file=sys.stderr)
+        return 1
+    rename_docs(f"{SCOPE}/*.md", f":!{SCOPE}/*/source/*")
     print("R6e renames applied; review with: git diff --word-diff")
     return 0
 
