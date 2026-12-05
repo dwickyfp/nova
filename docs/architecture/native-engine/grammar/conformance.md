@@ -146,10 +146,9 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 NSQL-TYPE-009, and with it NSQL-TYPE-001, stay pending because iceberg-rust
 (the pinned revision and upstream main) cannot write variant columns to
 Parquet. Nova will write them through its own variant data-file path in
-`nova-iceberg-write`, checked against the Java oracle. Table migration does
-not map StarRocks `JSON` to `VARIANT` yet (`no_exact_type`, an owner
-decision); if that decision maps it, this path must land before the W5
-cutover.
+`nova-iceberg-write`, checked against the Java oracle. StarRocks `JSON`
+migrates to `VARIANT` (owner decision), so NSQL-TYPE-009 blocks the W5
+cutover: migrated `JSON` columns need this write path.
 
 ## FN: functions (LANG-002, LANG-005)
 
