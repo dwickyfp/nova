@@ -68,7 +68,7 @@ of W5.
 | R8 | Ingestion: pipes on the gateway, routine load retired | Lane B (pipes on `COPY INTO` with a scheduled task, STG-001..007) | No routine load is active. Every pipe runs on the gateway, with tests | Decided 2026-12-05. `COPY INTO` pending (Lane B) |
 | R9 | AI functions without StarRocks UDFs | Lane A (M6-001) | The seven AI functions answered by the app's internal API under the caller, with batch, timeout, concurrency, row and token limits per statement, counted in `function_calls`, with tests. SQL UDFs (`CREATE FUNCTION`) on the gateway. Python UDFs are deferred (K1–K5) | AI functions on the gateway ([AI functions](grammar/ai_functions.md)); SQL UDFs in review (#539). Production `ai_functions` setting comes with R12 |
 | R10 | `NOVA_SYSTEM` metadata off StarRocks | Metadata owners | Every row of `METADATA_OWNERSHIP.csv` is PG authority or retired | 17 rows retained, reserved or absent |
-| R11 | The gateway is the only SQL parser | Lane A (parse, bind and classify API over Flight), then Lane C (app consumers, after roles and views/MVs) | The app parses no SQL. Each consumer in [App users of the SQL parser](#app-users-of-the-sql-parser) calls the gateway API, with tests, or is retired | Decided 2026-12-05. Stage 1 of the API built: [`AnalyzeStatements`](STATEMENT_ANALYSIS.md) and `GatewaySession.analyze`. No consumer moved yet; Autopilot rewrites come later |
+| R11 | The gateway is the only SQL parser | Lane A (parse, bind and classify API over Flight), then Lane C (app consumers, after roles and views/MVs) | The app parses no SQL. Each consumer in [App users of the SQL parser](#app-users-of-the-sql-parser) calls the gateway API, with tests, or is retired | Decided 2026-12-05. Stage 1 of the API built: [`AnalyzeStatements`](STATEMENT_ANALYSIS.md), `GatewaySession.analyze`, and in the Engine Port `EngineSession.analyze` with the engine capability `analyzes_statements` (StarRocks refuses `analyze` explicitly, with no fallback). A consumer uses `analyze` where the engine analyses statements and keeps its current path elsewhere until step 11. Moved: the Studio assistant's `validate_sql`. No other consumer has moved yet. The checklist for step 11 is the Status column of [App users of the SQL parser](#app-users-of-the-sql-parser). Autopilot rewrites come later |
 | R12 | Production Compose with the gateway, Polaris, object storage and the engine database | Lane A with the deployment owner | `docker compose config` on the credential-free template. Startup is fail-closed when the gateway is not ready (#499). FE served by its own nginx image: a frontend service separate from the API gateway nginx, which routes `/` to it and `/api` to the backend on one origin | Development topology only. The FE image was added to the scope on 2026-12-05 (owner) |
 | R13 | Recovery on the new engine | Lane A (`lakespace-dr`), Owner (RPO/RTO) | Checkpoint, scratch restore and verify drills pass. Off-host copy tested. RPO/RTO recorded | Drills on the catalog stack. Off-host retention open |
 | R14 | Signed benchmark (M6-006) | Owner and Lane A | Signed Tracks A–D report | Needs an approved window |
@@ -138,20 +138,21 @@ What parses SQL in the app today (`app/sql_dialect`, the StarRocks ANTLR
 grammar, and `app/sql_frontend` on top of it), by consumer, at `main`
 e520ed56. R11 moves each one to the gateway API or retires it.
 
-| Consumer | Where | Uses the parse for |
-|---|---|---|
-| Worksheet and query service | `modules/query/service.py`, `query/sql_pipeline.py`, `query/repository.py`, `query/dialect/parser.py`, `query/dialect/translator.py` | Splitting scripts into statements, the AST, binding, analysis and validation, planning, StarRocks-only statements (broker load, unload, backup) |
-| Guard and routing | `sql_frontend/read_only.py`, `security.py`, `planning/`, `execution/`, `capabilities/` | Read-only and effect classification, confirmation of destructive statements, engine routing and capability checks |
-| Studio assistant | `modules/assistant/tools/validate_sql.py`, `assistant/tools/policy.py` | Validating generated SQL; read-only and effect checks before a tool runs |
-| Query Autopilot | `modules/query_autopilot/actions.py`, `service.py`, `telemetry.py`, `payloads.py`, `engine_state.py`, `evidence.py`, `acceptance.py` | Rewrites, query fingerprints and shapes, materialized view shapes |
-| MySQL proxy | `proxy/session.py`, `proxy/executor.py` | Parsing each client statement, stage views, correlation |
-| Dataviz | `modules/viz/dataset_service.py`, `viz/studio_publish.py`, `viz/aggregate.py`, `viz/parameters.py`, `viz/contracts/parameters.py` | Source lineage of a dataset query, binding, bound parameters, identifier quoting |
-| Catalog lineage | `modules/catalog/lineage.py` | Statement lineage |
-| Tasks | `modules/task_orchestration/ddl.py`, `lowering.py`, `stream_when.py` | Task DDL, lowering of a task's statement, stream conditions |
-| Streams | `modules/streams/sql.py`, `streams/namespace.py` | Stream DDL and names, literal rewrites |
-| Pipes | `modules/pipes/definition.py`, `pipes/sql.py`, `pipes/views.py`, `pipes/storage.py` | Pipe definitions and their `INSERT`, stage references (moves with R8) |
-| Ontology and semantic agents | `modules/ontology/derived.py`, `ontology/lint.py`, `ontology/evidence/discovery.py`, `modules/agents/semantic/expressions.py`, `agents/semantic/verification.py` | Parsing metric and concept expressions, join discovery |
-| Other | `integrations/ranger/migration.py` (tokenizer), `modules/monitoring/ai_usage.py` (lexer), `modules/llm_functions/service.py` (R9), `core/config.py` (capability overrides) | Tokenizing policy expressions, counting tokens, AI function DDL, configuration |
+| Consumer | Where | Uses the parse for | Status |
+|---|---|---|---|
+| Worksheet and query service | `modules/query/service.py`, `query/sql_pipeline.py`, `query/repository.py`, `query/dialect/parser.py`, `query/dialect/translator.py` | Splitting scripts into statements, the AST, binding, analysis and validation, planning, StarRocks-only statements (broker load, unload, backup) | Not moved |
+| Guard and routing | `sql_frontend/read_only.py`, `security.py`, `planning/`, `execution/`, `capabilities/` | Read-only and effect classification, confirmation of destructive statements, engine routing and capability checks | Not moved |
+| Studio assistant: SQL check | `modules/assistant/tools/validate_sql.py` | Validating generated SQL | Moved: `analyze` with binding on the LakeSpace engine |
+| Studio assistant: tool policy | `assistant/tools/policy.py` | Read-only and effect checks before a tool runs | Not moved |
+| Query Autopilot | `modules/query_autopilot/actions.py`, `service.py`, `telemetry.py`, `payloads.py`, `engine_state.py`, `evidence.py`, `acceptance.py` | Rewrites, query fingerprints and shapes, materialized view shapes | Not moved |
+| MySQL proxy | `proxy/session.py`, `proxy/executor.py` | Parsing each client statement, stage views, correlation | Not moved |
+| Dataviz | `modules/viz/dataset_service.py`, `viz/studio_publish.py`, `viz/aggregate.py`, `viz/parameters.py`, `viz/contracts/parameters.py` | Source lineage of a dataset query, binding, bound parameters, identifier quoting | Not moved |
+| Catalog lineage | `modules/catalog/lineage.py` | Statement lineage | Not moved |
+| Tasks | `modules/task_orchestration/ddl.py`, `lowering.py`, `stream_when.py` | Task DDL, lowering of a task's statement, stream conditions | Not moved |
+| Streams | `modules/streams/sql.py`, `streams/namespace.py` | Stream DDL and names, literal rewrites | Not moved |
+| Pipes | `modules/pipes/definition.py`, `pipes/sql.py`, `pipes/views.py`, `pipes/storage.py` | Pipe definitions and their `INSERT`, stage references (moves with R8) | Not moved |
+| Ontology and semantic agents | `modules/ontology/derived.py`, `ontology/lint.py`, `ontology/evidence/discovery.py`, `modules/agents/semantic/expressions.py`, `agents/semantic/verification.py` | Parsing metric and concept expressions, join discovery | Not moved |
+| Other | `integrations/ranger/migration.py` (tokenizer), `modules/monitoring/ai_usage.py` (lexer), `modules/llm_functions/service.py` (R9), `core/config.py` (capability overrides) | Tokenizing policy expressions, counting tokens, AI function DDL, configuration | Not moved |
 
 ## Rehearsals
 
