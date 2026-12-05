@@ -264,7 +264,7 @@ impl PolicyProvider for StaticPolicy {
             | Securable::DynamicTable(t)
             | Securable::Stage(t) => t.to_string(),
             Securable::Account => "account".to_owned(),
-            Securable::Connection(c) | Securable::User(c) => c.clone(),
+            Securable::Connection(c) => c.clone(),
         };
         let kind = match object {
             Securable::Task(_) => Some(PrivilegeKind::Task),
@@ -272,7 +272,6 @@ impl PolicyProvider for StaticPolicy {
             Securable::DynamicTable(_) => Some(PrivilegeKind::DynamicTable),
             Securable::Connection(_) => Some(PrivilegeKind::Connection),
             Securable::Stage(_) => Some(PrivilegeKind::Stage),
-            Securable::User(_) => Some(PrivilegeKind::User),
             _ => None,
         };
         Ok(self
@@ -391,7 +390,6 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                     "create pipe" => Privilege::CreatePipe,
                     "read" => Privilege::Read,
                     "write" => Privilege::Write,
-                    "impersonate" => Privilege::Impersonate,
                     _ => Privilege::Ownership,
                 };
                 (p.kind, privilege, p.on.clone())

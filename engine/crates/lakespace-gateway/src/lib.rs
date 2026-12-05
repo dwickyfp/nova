@@ -35,6 +35,7 @@ pub mod coordinator;
 pub mod dynamic_refresh;
 pub mod flight;
 pub mod iceberg_source;
+pub mod impersonation;
 pub mod inspector;
 mod merge_receipt;
 pub mod metrics;
