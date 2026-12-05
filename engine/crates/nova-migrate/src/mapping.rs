@@ -155,6 +155,20 @@ pub fn map_table(table: &SourceTable) -> Mapping {
             comment: None,
             default: None,
         };
+        // A VARIANT column waits for the VARIANT write path (NSQL-TYPE-009,
+        // Lane B): neither the gateway nor `load` writes one yet. The table
+        // is held, never loaded or verified without it.
+        if holds_variant(&column.data_type) {
+            m.decisions.push(Finding::column(
+                &c.name,
+                VARIANT_WRITE_PENDING,
+                format!(
+                    "JSON maps to {}; the table waits for the VARIANT write path (NSQL-TYPE-009)",
+                    column.data_type
+                ),
+            ));
+            continue;
+        }
         // The gateway decides what it creates.
         if let Err(e) = nova_gateway::iceberg_source::iceberg_schema(std::slice::from_ref(&column))
         {
@@ -217,6 +231,20 @@ fn at(path: &[String]) -> String {
         String::new()
     } else {
         format!(" (in {})", path.join("."))
+    }
+}
+
+/// The code of a column whose mapping holds a VARIANT, until the VARIANT
+/// write path exists. Not acceptable: the table stays until then.
+pub const VARIANT_WRITE_PENDING: &str = "variant_write_pending";
+
+fn holds_variant(t: &NovaType) -> bool {
+    match t {
+        NovaType::Variant => true,
+        NovaType::Array(e) => holds_variant(e),
+        NovaType::Map(k, v) => holds_variant(k) || holds_variant(v),
+        NovaType::Struct(fields) => fields.iter().any(|f| holds_variant(&f.data_type)),
+        _ => false,
     }
 }
 
@@ -322,16 +350,8 @@ fn nova_type(
         }
         SourceType::Date => NovaType::Date,
         SourceType::Datetime => NovaType::Timestamp { nanos: false },
-        SourceType::Json => {
-            return decide(
-                m,
-                column,
-                path,
-                "no_exact_type",
-                "JSON as VARIANT changes how numbers and duplicate keys read; it needs a decision"
-                    .into(),
-            );
-        }
+        // Owner decision (2026-12-05): JSON moves to VARIANT.
+        SourceType::Json => NovaType::Variant,
         SourceType::Hll | SourceType::Bitmap | SourceType::Percentile => {
             return decide(
                 m,
