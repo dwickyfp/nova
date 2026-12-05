@@ -221,8 +221,8 @@ BEGIN
     IF granted='accountadmin' AND NOT nova_meta.user_store_accountadmin() THEN
         RAISE EXCEPTION 'protected role' USING ERRCODE='42501';
     END IF;
-    IF (SELECT count(*) FROM nova_meta.nova_roles WHERE role_name IN (granted,grantee))
-       <>CASE WHEN granted=grantee THEN 1 ELSE 2 END THEN
+    IF NOT EXISTS(SELECT 1 FROM nova_meta.nova_roles WHERE role_name=granted)
+       OR NOT EXISTS(SELECT 1 FROM nova_meta.nova_roles WHERE role_name=grantee) THEN
         RAISE EXCEPTION 'Role does not exist' USING ERRCODE='42704';
     END IF;
     -- A cycle: the grantee is already inherited by the granted role.
