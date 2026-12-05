@@ -54,8 +54,8 @@ not a task body; use INSERT SELECT, CTAS, or the supported CACHE SELECT form.
   rollback). Blocks may read stages and use MERGE INTO. They may not create,
   drop or run tasks, switch roles, or control transactions. A block that
   updates, deletes or drops asks for confirmation once, when the task is created.
-- A Python task runs in its own runtime with novaduck, like a notebook:
-  `con = novaduck.connect()` reads every catalog the role sees, and
+- A Python task runs in its own runtime with lakespace, like a notebook:
+  `con = lakespace.connect()` reads every catalog the role sees, and
   `con.write`, `con.merge_into`, `con.put` write back. Packages must be on the
   approved package list; pandas, numpy, pyarrow, polars and DuckDB are already
   installed. What it prints is kept with the run.
@@ -104,8 +104,8 @@ CREATE TASK sales.etl.score_customers
   LANGUAGE PYTHON
   PACKAGES = ('scikit-learn')
 AS $$
-import novaduck
-con = novaduck.connect()
+import lakespace
+con = lakespace.connect()
 df = con.sql("SELECT * FROM nova.sales.customers").df()
 df["score"] = df["orders"] / df["orders"].max()
 con.write(df, "nova.sales.customer_scores", mode="overwrite")

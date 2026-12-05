@@ -1,7 +1,7 @@
 """Trusted Nova bootstrap that runs inside a notebook kernel.
 
 The runtime worker imports this module in the kernel and calls its functions;
-see :mod:`nova_runtime.kernel`.
+see :mod:`lakespace_runtime.kernel`.
 """
 
 from .kernel import (

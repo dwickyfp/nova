@@ -7,7 +7,7 @@ outside the sandbox: the network policy lets the kernel reach only Nova's
 MySQL proxy, and the proxy runs every statement as the signed-in user under
 their active role. Writes that need Nova itself (stage files, Postgres or
 Snowflake tables) are requests the worker carries out as that user
-(:mod:`nova_runtime.novaduck`).
+(:mod:`lakespace_runtime.lakespace`).
 
 Each call returns a :class:`Payload`, whose display bundle carries JSON under
 ``application/vnd.nova.payload+json``. execd forwards ``execute_result``
@@ -90,7 +90,7 @@ def _ipython():
 
     shell = get_ipython()
     if shell is None:  # pragma: no cover - always inside a kernel
-        raise RuntimeError("nova_runtime runs inside an IPython kernel")
+        raise RuntimeError("lakespace_runtime runs inside an IPython kernel")
     return shell
 
 
@@ -422,18 +422,20 @@ def bootstrap(config_json: str) -> Payload:
 
     # Load the dataframe stack now, before the runtime reports Ready, so the
     # first cell that shows a table or a chart does not pay for it.
+    import lakespace as public_lakespace
     import matplotlib  # noqa: F401
-    import novaduck as public_novaduck
+    import novaduck  # rebrand-r3c: keep (the one-release shim; it warns on first use)
     import numpy  # noqa: F401
     import pandas  # noqa: F401
     import pyarrow  # noqa: F401
 
-    from . import novaduck
+    from . import lakespace
 
     shell = _ipython()
-    shell.user_ns["db"] = novaduck.connect()
-    # `con = novaduck.connect()` works in the first cell without an import.
-    shell.user_ns["novaduck"] = public_novaduck
+    shell.user_ns["db"] = lakespace.connect()
+    # `con = lakespace.connect()` works in the first cell without an import.
+    shell.user_ns["lakespace"] = public_lakespace
+    shell.user_ns["novaduck"] = novaduck  # rebrand-r3c: keep (saved notebooks)
     shell.user_ns["duckdb"] = duckdb
     _install_display_hooks()
     _install_render_hook()

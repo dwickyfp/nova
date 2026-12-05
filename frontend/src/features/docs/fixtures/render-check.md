@@ -32,6 +32,6 @@ GROUP BY region;
 ## Second section
 
 ```python
-import novaduck
-con = novaduck.connect()
+import lakespace
+con = lakespace.connect()
 ```
