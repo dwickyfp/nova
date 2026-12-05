@@ -19,6 +19,7 @@ import pytest
 from app.core.config import settings
 from app.core.redis import session_store
 from app.core.security import encrypt_password
+from app.modules.access_control import data_tokens
 from app.modules.notebooks import packages as packages_module
 from app.modules.notebooks.document import NotebookDocument, make_cell
 from app.modules.notebooks.runtime import events, state
@@ -649,3 +650,55 @@ async def test_deleting_a_notebook_stops_its_runtime(env):
     await asyncio.wait_for(drain(env["worker"]), timeout=10)
     assert await state.active_runtime(CH) is None
     assert runtime.sandbox_id in env["provider"].killed
+
+
+class _Gateway:
+    name = "nova"
+
+
+async def test_on_the_gateway_engine_the_sandbox_gets_the_proxys_ca(env, monkeypatch, tmp_path):
+    from tests.unit.test_proxy_engine_login import _certificate
+
+    cert, _key = _certificate(tmp_path)
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Gateway())
+    monkeypatch.setattr(settings, "PROXY_TLS_CERT_FILE", cert)
+    await started(env)
+    credential = next(
+        v for k, v in env["provider"].files.items() if k.startswith("/tmp/nova/.cred-")
+    )
+    with open(cert, encoding="ascii") as handle:
+        assert json.loads(credential)["tls_ca"] == handle.read()
+
+
+async def test_a_ca_file_names_the_certificate_sandboxes_trust(env, monkeypatch, tmp_path):
+    from tests.unit.test_proxy_engine_login import _certificate
+
+    cert, _key = _certificate(tmp_path)
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Gateway())
+    monkeypatch.setattr(settings, "PROXY_TLS_CERT_FILE", str(tmp_path / "missing.crt"))
+    monkeypatch.setattr(settings, "PROXY_TLS_CA_FILE", cert)
+    await started(env)
+    credential = next(
+        v for k, v in env["provider"].files.items() if k.startswith("/tmp/nova/.cred-")
+    )
+    assert json.loads(credential)["tls_ca"].startswith("-----BEGIN CERTIFICATE-----")
+
+
+async def test_on_starrocks_the_sandbox_gets_no_ca(env):
+    await started(env)
+    credential = next(
+        v for k, v in env["provider"].files.items() if k.startswith("/tmp/nova/.cred-")
+    )
+    assert json.loads(credential)["tls_ca"] is None
+
+
+async def test_without_a_readable_ca_no_token_is_minted(env, monkeypatch, tmp_path):
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Gateway())
+    monkeypatch.setattr(settings, "PROXY_TLS_CERT_FILE", str(tmp_path / "missing.crt"))
+    await env["service"].start(env["user"], "nb-1")
+    await drain(env["worker"])
+    runtime = await state.active_runtime(CH)
+    assert runtime is not None and not runtime.nova_attached
+    assert runtime.nova_error == "Data cannot be reached from notebooks on this deployment"
+    assert not any(k.startswith("/tmp/nova/.cred-") for k in env["provider"].files)
+    assert await env["redis"].keys(f"{data_tokens.NOTEBOOK.token_prefix}*") == []

@@ -132,6 +132,11 @@ class Settings(BaseSettings):
     #: without them. Unused on StarRocks.
     PROXY_TLS_CERT_FILE: str = ""
     PROXY_TLS_KEY_FILE: str = ""
+    #: The CA certificate (PEM file) notebook and task sandboxes verify the
+    #: proxy against on the gateway engine. Empty: the proxy's own certificate,
+    #: which is then self-signed and must be marked as a CA (basicConstraints
+    #: CA:TRUE). The process that starts sandboxes reads it.
+    PROXY_TLS_CA_FILE: str = ""
 
     # --- SQL execution load ---
     #: Statements at least this long are parsed on a worker thread so one large

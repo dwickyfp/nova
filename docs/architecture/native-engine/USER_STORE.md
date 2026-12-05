@@ -160,6 +160,24 @@ nothing to relay to; the proxy verifies the password with the same
   of only `@@` variables (what drivers read while connecting) from fixed
   values in `backend/app/proxy/system_variables.py`, and accepts a `SET` of
   one of them to its current value.
+- A notebook or task sandbox signs in with its data token over the same TLS
+  login. From a sandbox network, the password is compared in constant time
+  with the user's live tokens (`data_tokens.match_password`) before the user
+  store is asked, so a token never counts towards a lockout; a user's own
+  password still signs in from there. The connection runs as the web session
+  the token was minted for: that principal, role and security context
+  version go to the gateway in the assertion, the role is pinned, and every
+  command re-checks the binding, so a role switch, sign-out or stopped
+  runtime ends it. A refusal is 1045 and is audited
+  (`NOTEBOOK_PROXY_LOGIN`). A scheduled run's delegated token is refused:
+  it reaches the owner through StarRocks impersonation, which the gateway
+  does not offer.
+- The sandbox verifies the proxy: on the gateway engine the worker puts the
+  certificate to trust in the sandbox's one-time credential file
+  (`PROXY_TLS_CA_FILE`, or the proxy's own self-signed `PROXY_TLS_CERT_FILE`),
+  and the kernel attaches with `SSL_MODE 'verify_ca'`. Without a readable
+  certificate no token is minted: the notebook reports that data cannot be
+  reached and a Python task fails before it starts.
 - Migration 0067 lets the proxy's metadata login, `nova_meta_proxy`, run the
   two sign-in functions as the sign-in service actor. It reads no user rows,
   has no self path and administers nothing. `rollback/0067_proxy_sign_in.sql`
@@ -169,8 +187,10 @@ nothing to relay to; the proxy verifies the password with the same
 protocol exchanges. `backend/tests/integration/test_proxy_gateway_e2e.py`
 runs the mysql 8 CLI and MySQL Connector/J over TLS against the store on PG17
 through `nova_meta_proxy` and the `nova-gateway` binary in CI's "Nova gateway
-end to end" job, with a refused plaintext client, a wrong password and a
-disabled user. `backend/tests/integration/test_metadata_nova_users.py` covers
+end to end" job, with a refused plaintext client, a wrong password, a
+disabled user, and a notebook token that reads until its runtime stops.
+`backend/tests/unit/test_proxy_token_tls_login.py` covers the token login's
+refusals. `backend/tests/integration/test_metadata_nova_users.py` covers
 0067's grants and its reversal.
 
 ## Audit
@@ -210,9 +230,8 @@ stays.
 
 - StarRocks stays the default engine until W5, and on it sign-in still goes to
   StarRocks, as does the MySQL proxy.
-- Notebook and task sandboxes log in to the proxy with data tokens over
-  plaintext; on the Nova engine they are refused until the sandbox client
-  uses TLS and the token check moves to this login.
+- Scheduled Python task runs, whose tokens are delegated, cannot read data
+  on the Nova engine until the gateway accepts a delegated identity.
 - Caller paths open the caller's engine session through the Engine Port,
   which on the gateway engine signs an assertion and ignores the password. The
   role list (`AuthService.get_user_roles`) read StarRocks directly with the

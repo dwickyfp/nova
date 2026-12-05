@@ -33,6 +33,7 @@ from tests.integration.test_nova_gateway_e2e import (  # noqa: F401
     gateway_audit,
     gateway_ttl,
     nova,
+    session_key,  # autouse: a test-only FERNET_KEY, which minting a data token needs
 )
 from tests.unit.test_proxy_engine_login import _certificate
 
@@ -178,3 +179,39 @@ async def test_a_disabled_user_is_refused(proxy, store, nova) -> None:  # noqa: 
     code, output = await proxy.jdbc("alice", PASSWORD, QUERY)
     assert code == 2 and output.startswith("ERROR 1045"), output
     assert nova.opened == []
+
+
+async def test_a_notebook_token_reads_through_the_gateway_over_tls(
+    proxy, store, nova, monkeypatch  # noqa: F811
+) -> None:
+    """A sandbox's data token signs in over TLS as the web session it was minted for."""
+    import fakeredis.aioredis
+
+    from app.core.config import settings
+    from app.core.redis import session_store
+    from app.modules.access_control import data_tokens
+
+    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr(session_store, "_redis", redis)
+    monkeypatch.setattr(settings, "NOTEBOOK_SANDBOX_NETWORKS", "127.0.0.0/8")
+    try:
+        session_id = await session_store.create(
+            # On the gateway engine the web session holds no password (D3.3).
+            "alice", "", ["analyst"],
+            default_role="analyst", active_role="analyst",
+        )
+        await redis.set(f"{data_tokens.NOTEBOOK.subject_key_prefix}rt-1", "live")
+        issued = await data_tokens.mint(
+            await data_tokens.resolve_session(session_id), purpose=data_tokens.NOTEBOOK,
+            ttl=300, max_per_principal=4, subject="rt-1",
+        )
+        code, output = await proxy.mysql("alice", issued.token, QUERY)
+        assert code == 0, output
+        assert output.splitlines() == EXPECTED
+        assert [opened[:2] for opened in nova.opened] == [("alice", "analyst")]
+
+        await redis.delete(f"{data_tokens.NOTEBOOK.subject_key_prefix}rt-1")
+        code, output = await proxy.mysql("alice", issued.token, QUERY)
+        assert code != 0 and "1045" in output, output  # the runtime stopped
+    finally:
+        await redis.aclose()

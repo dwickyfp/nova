@@ -50,7 +50,10 @@ Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis 
   active role. The worker mints a *notebook data token* bound to the Nova
   session (principal, role, security-context version) **and** to the runtime:
   it stops working when the runtime stops, the role changes, or the session
-  ends. The proxy re-checks the binding before every command.
+  ends. The proxy re-checks the binding before every command. On the gateway
+  engine the proxy takes TLS logins only: the credential file also carries
+  the certificate to trust, and DuckDB attaches with `SSL_MODE 'verify_ca'`
+  (see [the user store](architecture/native-engine/USER_STORE.md#mysql-proxy-sign-in)).
 - **Writes run as written.** A notebook token only logs in from
   `NOTEBOOK_SANDBOX_NETWORKS`. Running a cell is the request, as with any SQL
   client: what the role may change is Ranger's decision, the SQL guard and

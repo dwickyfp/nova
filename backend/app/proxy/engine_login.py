@@ -29,13 +29,14 @@ from app.core.exceptions import StarRocksError
 from app.core.metadata_db import MetadataOutcomeUnknown, MetadataUnavailable
 from app.core.metadata_runtime import metadata_db
 from app.modules.access_control.role_activation import RoleActivationError
+from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.auth.user_store import NovaSignIn, RoleNotAssigned, SignInRefused, StoredUser
 from app.proxy.protocol import CLIENT_SSL, SERVER_CAPABILITIES
 from app.sql_frontend.engine import current_engine
 from app.sql_frontend.engine.nova import EngineIdentityRefused
 
 if TYPE_CHECKING:
-    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.access_control.data_tokens import TokenBinding
     from app.sql_frontend.engine.port import EngineSession
 
 logger = logging.getLogger(__name__)
@@ -172,6 +173,42 @@ async def open_engine_session(
     return session, identity
 
 
+async def open_token_session(
+    sessions: contextlib.AsyncExitStack, binding: TokenBinding
+) -> EngineSession:
+    """Open the gateway session a sandbox's data token stands for.
+
+    The identity is the token's own: its principal, the active role and the
+    security context version of the web session it was minted for. The
+    gateway checks the assertion and the role grant as for any other login.
+    """
+    try:
+        identity = SecurityContext(
+            principal=binding.username,
+            active_role=binding.active_role,
+            session_id=binding.session_id,
+            security_context_version=binding.security_context_version,
+        )
+    except SecurityContextError:
+        raise LoginRefused(
+            ER_ACCESS_DENIED_ERROR, f"Access denied for user '{binding.username}'"
+        ) from None
+    try:
+        session = await sessions.enter_async_context(
+            current_engine().connect_as_caller(binding.username, "", identity=identity)
+        )
+        await session.activate_role(identity.active_role)
+    except (EngineIdentityRefused, RoleActivationError):
+        raise LoginRefused(
+            ER_ACCESS_DENIED_ERROR, "The data engine did not accept this role for this user"
+        ) from None
+    except StarRocksError:
+        logger.warning("Proxy token login failed: engine unavailable")
+        raise LoginRefused(ER_ACCESS_DENIED_ERROR, UNAVAILABLE) from None
+    session.pin_to_client()
+    return session
+
+
 __all__ = [
     "CACHING_SHA2_PASSWORD",
     "TLS_CAPABILITIES",
@@ -180,6 +217,7 @@ __all__ = [
     "ProxyTLSError",
     "is_ssl_request",
     "open_engine_session",
+    "open_token_session",
     "password_from_full_authentication",
     "sign_in",
     "tls_context",
