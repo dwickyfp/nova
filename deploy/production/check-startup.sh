@@ -64,6 +64,8 @@ for secret in $(docker compose -f "$work/compose.yaml" config --format json \
   echo __REQUIRED__ >"$work/secrets/$secret"
   chmod 0644 "$work/secrets/$secret"
 done
+# `run --no-deps` skips the one-shot that writes the configuration volume.
+compose up --no-deps lakespace-config >/dev/null 2>&1 || fail "lakespace-config did not write the configuration"
 expect_refusal lakespace-redis "secret redis_password still holds __REQUIRED__"
 expect_refusal lakespace-metadata-db "still holds __REQUIRED__"
 expect_refusal lakespace-catalog-db "still holds __REQUIRED__"

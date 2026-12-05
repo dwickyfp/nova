@@ -43,10 +43,14 @@ x-unprivileged: &unprivileged
   tmpfs:
     - /tmp:size=256m,mode=1777
 
-x-secret-env: &secret-env
-  source: lakespace-secret-env
-  target: /lakespace/secret-env.sh
-  mode: 0444
+# The inline configuration files at the end of this file, as written by
+# lakespace-config into the `config` volume: Compose can place an inline
+# config only in a container whose root file system is writable.
+x-config: &config
+  type: volume
+  source: config
+  target: /lakespace
+  read_only: true
 
 # The LakeSpace application image (docker/backend.Dockerfile). Every role
 # below runs the same image with its own process role, metadata login and
@@ -58,7 +62,6 @@ x-app: &app
   init: true
   restart: unless-stopped
   entrypoint: ["sh", "/lakespace/secret-env.sh"]
-  configs: [*secret-env]
   stop_grace_period: 60s
   pids_limit: 512
   depends_on: &app-depends
@@ -70,6 +73,7 @@ x-app: &app
       condition: service_healthy
   networks: [app, egress]
   volumes:
+    - *config
     # The engine's CA (to verify lakespace-gateway) and the MySQL proxy's
     # certificate and key, from the engine bootstrap.
     - type: volume
@@ -137,6 +141,40 @@ x-worker: &worker
 
 services:
 
+  # ── configuration ─────────────────────────────────────────────────
+
+  # One-shot, on every start: writes the inline configuration files below
+  # into the `config` volume, which the other services mount read-only. It
+  # holds no secret and reaches no network.
+  lakespace-config:
+    logging: *logging
+    image: redis:7.4.7-alpine@sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
+    restart: "no"
+    entrypoint:
+      - sh
+      - -c
+      - set -eu; umask 022; rm -rf /out/* /out/.[!.]*;
+        mkdir /out/catalog-initdb;
+        cp /in/secret-env.sh /in/pg_hba.conf /in/lake-init.sh /in/engine-policy.json
+        /in/edge-nginx.conf /in/opensandbox.toml /out/;
+        cp /in/10-polaris.sh /out/catalog-initdb/;
+        chmod -R a+rX,go-w /out
+    configs:
+      - { source: lakespace-secret-env, target: /in/secret-env.sh }
+      - { source: lakespace-pg-hba, target: /in/pg_hba.conf }
+      - { source: lakespace-lake-init, target: /in/lake-init.sh }
+      - { source: lakespace-engine-policy, target: /in/engine-policy.json }
+      - { source: lakespace-edge-nginx, target: /in/edge-nginx.conf }
+      - { source: lakespace-opensandbox, target: /in/opensandbox.toml }
+      - { source: lakespace-catalog-db-init, target: /in/10-polaris.sh }
+    volumes:
+      - config:/out
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    network_mode: none
+
   # ── edge ──────────────────────────────────────────────────────────
 
   # The only published ports. `/` goes to the frontend image, `/api` to the
@@ -147,19 +185,16 @@ services:
     user: "101:101"
     restart: unless-stopped
     entrypoint: ["sh", "/lakespace/secret-env.sh"]
-    command: ["nginx", "-g", "daemon off;"]
+    command: ["nginx", "-c", "/lakespace/edge-nginx.conf", "-g", "daemon off;"]
     environment:
       LAKESPACE_SECRET_FILES: edge_tls_cert edge_tls_key
-    configs:
-      - *secret-env
-      - source: lakespace-edge-nginx
-        target: /etc/nginx/nginx.conf
-        mode: 0444
+    volumes: [*config]
     secrets: [edge_tls_cert, edge_tls_key]
     ports:
       - "443:8443"
       - "4406:4406"
     depends_on:
+      lakespace-config: { condition: service_completed_successfully }
       lakespace-frontend: { condition: service_healthy }
       lakespace-web: { condition: service_healthy }
       lakespace-query: { condition: service_healthy }
@@ -409,7 +444,7 @@ services:
       LAKESPACE_SECRETS: REDIS_URL=app_redis_url
       LAKESPACE_SECRET_FILES: metadata_login_outbox metadata_tls_ca
     secrets: [metadata_login_outbox, app_redis_url, metadata_tls_ca]
-    volumes: []
+    volumes: [*config]
     depends_on:
       lakespace-metadata-migrate: { condition: service_completed_successfully }
       lakespace-redis: { condition: service_healthy }
@@ -452,7 +487,7 @@ services:
       - -c
       - ssl_min_protocol_version=TLSv1.2
       - -c
-      - hba_file=/etc/lakespace/pg_hba.conf
+      - hba_file=/lakespace/pg_hba.conf
       - -c
       - password_encryption=scram-sha-256
     environment:
@@ -463,17 +498,15 @@ services:
       # switches to the postgres user, which cannot read root's files.
       LAKESPACE_SECRETS: POSTGRES_PASSWORD=metadata_admin_password
       LAKESPACE_SECRET_FILES: metadata_tls_cert metadata_tls_key
-    configs:
-      - *secret-env
-      - source: lakespace-pg-hba
-        target: /etc/lakespace/pg_hba.conf
-        mode: 0444
     secrets: [metadata_admin_password, metadata_tls_cert, metadata_tls_key]
     volumes:
+      - *config
       - metadata_db:/var/lib/postgresql/data
     tmpfs:
       - /run/lakespace-tls:size=1m
     security_opt: ["no-new-privileges:true"]
+    depends_on:
+      lakespace-config: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U nova_control_admin -d nova_control"]
       interval: 5s
@@ -496,7 +529,7 @@ services:
     restart: "no"
     entrypoint: ["sh", "/lakespace/secret-env.sh"]
     command: ["python", "-m", "app.core.metadata_bootstrap"]
-    configs: [*secret-env]
+    volumes: [*config]
     environment:
       HOME: /tmp
       NOVA_METADATA_BOOTSTRAP_DEPLOYMENT_ID: __REQUIRED__
@@ -520,7 +553,7 @@ services:
     restart: "no"
     entrypoint: ["sh", "/lakespace/secret-env.sh"]
     command: ["sh", "-c", "exec python -m app.core.metadata_migrations --app-version \"$$LAKESPACE_RELEASE\""]
-    configs: [*secret-env]
+    volumes: [*config]
     environment:
       HOME: /tmp
       # The release (commit) this deployment runs; recorded with the schema.
@@ -556,12 +589,14 @@ services:
         && exec docker-entrypoint.sh redis-server /tmp/redis.conf --appendonly yes --maxmemory 768mb --maxmemory-policy noeviction
     environment:
       LAKESPACE_SECRETS: REDIS_PASSWORD=redis_password
-    configs: [*secret-env]
     secrets: [redis_password]
     volumes:
+      - *config
       - redis_data:/data
     tmpfs:
       - /tmp:size=16m,mode=1777
+    depends_on:
+      lakespace-config: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli ping | grep -q PONG"]
       interval: 5s
@@ -602,11 +637,12 @@ services:
       MINIO_ROOT_USER: lakespace-lake-root
       MINIO_BROWSER: "off"
       LAKESPACE_SECRETS: MINIO_ROOT_PASSWORD=lake_root_password
-    configs: [*secret-env]
     secrets: [lake_root_password]
     volumes:
+      - *config
       - lake_data:/data
     depends_on:
+      lakespace-config: { condition: service_completed_successfully }
       lakespace-volume-init: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
@@ -640,11 +676,7 @@ services:
         POLARIS_S3_SECRET_KEY=polaris_s3_secret_key
         STAGE_VENDOR_SECRET_KEY=stage_vendor_secret_key
         APP_SECRET_KEY=app_s3_secret_key
-    configs:
-      - *secret-env
-      - source: lakespace-lake-init
-        target: /lakespace/lake-init.sh
-        mode: 0444
+    volumes: [*config]
     secrets: [lake_root_password, polaris_s3_secret_key, stage_vendor_secret_key, app_s3_secret_key]
     read_only: true
     tmpfs:
@@ -674,15 +706,19 @@ services:
         POSTGRES_PASSWORD=catalog_db_admin_password
         POLARIS_OWNER_PASSWORD=polaris_owner_password
         POLARIS_APP_PASSWORD=polaris_app_password
-    configs:
-      - *secret-env
-      - source: lakespace-catalog-db-init
-        target: /docker-entrypoint-initdb.d/10-polaris.sh
-        mode: 0444
     secrets: [catalog_db_admin_password, polaris_owner_password, polaris_app_password]
     volumes:
+      - *config
+      - type: volume
+        source: config
+        target: /docker-entrypoint-initdb.d
+        read_only: true
+        volume:
+          subpath: catalog-initdb
       - catalog_db:/var/lib/postgresql/data
     security_opt: ["no-new-privileges:true"]
+    depends_on:
+      lakespace-config: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U catalog_admin -d polaris"]
       interval: 5s
@@ -713,7 +749,7 @@ services:
       LAKESPACE_SECRETS: >-
         QUARKUS_DATASOURCE_PASSWORD=polaris_owner_password
         POLARIS_ROOT_SECRET=polaris_root_secret
-    configs: [*secret-env]
+    volumes: [*config]
     secrets: [polaris_owner_password, polaris_root_secret]
     depends_on:
       lakespace-catalog-db: { condition: service_healthy }
@@ -743,7 +779,7 @@ services:
         QUARKUS_DATASOURCE_PASSWORD=polaris_app_password
         POLARIS_AUTHENTICATION_TOKEN_BROKER_SYMMETRIC_KEY_SECRET=polaris_token_key
         POLARIS_STORAGE_AWS_SECRET_KEY=polaris_s3_secret_key
-    configs: [*secret-env]
+    volumes: [*config]
     secrets: [polaris_app_password, polaris_token_key, polaris_s3_secret_key]
     depends_on:
       lakespace-polaris-bootstrap: { condition: service_completed_successfully }
@@ -794,13 +830,9 @@ services:
         POLARIS_ROOT_SECRET=polaris_root_secret
         NOVA_ASSERTION_SIGNING_KEY=assertion_signing_key
       LAKESPACE_SECRET_FILES: stage_vendor_secret_key
-    configs:
-      - *secret-env
-      - source: lakespace-engine-policy
-        target: /lakespace/engine-policy.json
-        mode: 0444
     secrets: [catalog_db_admin_password, engine_db_owner_password, engine_db_app_password, polaris_root_secret, assertion_signing_key, stage_vendor_secret_key]
     volumes:
+      - *config
       - engine_state:/lakespace-engine
     read_only: true
     tmpfs:
@@ -825,9 +857,9 @@ services:
     command: ["--config", "/lakespace-engine/gateway.json"]
     environment:
       LAKESPACE_SECRET_FILES: stage_vendor_secret_key
-    configs: [*secret-env]
     secrets: [stage_vendor_secret_key]
     volumes:
+      - *config
       - engine_state:/lakespace-engine:ro
     depends_on:
       lakespace-engine-bootstrap: { condition: service_completed_successfully }
@@ -855,22 +887,20 @@ services:
     image: opensandbox/server:release-1.2.0@sha256:25bebdcf1cf7724eb923faecbdbbf82d4038c6ab35c736151574726d14006f30
     restart: unless-stopped
     entrypoint: ["sh", "/lakespace/secret-env.sh", "opensandbox-server"]
-    command: ["--config", "/etc/opensandbox/config.toml"]
+    command: ["--config", "/lakespace/opensandbox.toml"]
     environment:
-      SANDBOX_CONFIG_PATH: /etc/opensandbox/config.toml
+      SANDBOX_CONFIG_PATH: /lakespace/opensandbox.toml
       LAKESPACE_SECRETS: OPENSANDBOX_SERVER_API_KEY=opensandbox_api_key
-    configs:
-      - *secret-env
-      - source: lakespace-opensandbox
-        target: /etc/opensandbox/config.toml
-        mode: 0444
     secrets: [opensandbox_api_key]
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
+      - *config
       - /var/run/docker.sock:/var/run/docker.sock
       - opensandbox_data:/var/lib/opensandbox
     security_opt: ["no-new-privileges:true"]
+    depends_on:
+      lakespace-config: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8090), timeout=3).close()"]
       interval: 10s
@@ -897,6 +927,7 @@ networks:
     internal: true
 
 volumes:
+  config: {}
   metadata_db: {}
   redis_data: {}
   lake_data: {}

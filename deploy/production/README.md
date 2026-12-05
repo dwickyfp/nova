@@ -26,6 +26,7 @@ on a production host: see [Open items](#open-items).
 
 | Service | Role | Network |
 |---|---|---|
+| `lakespace-config` | One-shot on every start: writes the inline configuration files at the end of `compose.yaml` into the `config` volume, which other services mount read-only. Compose cannot place an inline config in a read-only container | none |
 | `lakespace-edge` | nginx: HTTPS on 443 (`/` to the frontend, `/api` to the app) and the MySQL protocol on 4406. The only published ports | front |
 | `lakespace-frontend` | The single-page app ([`docker/frontend.Dockerfile`](../../docker/frontend.Dockerfile)) | front |
 | `lakespace-web`, `lakespace-query`, `lakespace-proxy` | The API's web and query roles and the MySQL proxy | front, app, egress |
@@ -50,8 +51,8 @@ read-only root file system, except these:
 
 - The two PostgreSQL services and Redis start as root and switch to their
   image's user.
-- The volume, lake and engine one-shots run as root, with few capabilities,
-  to hand files to their readers.
+- The configuration, volume, lake and engine one-shots run as root, with
+  few capabilities, to write files and hand them to their readers.
 - OpenSandbox holds the Docker socket.
 
 ## Settings the owner fills in

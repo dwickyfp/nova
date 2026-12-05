@@ -21,6 +21,9 @@ ROOT_START = {
     "lakespace-metadata-db", "lakespace-catalog-db", "lakespace-redis",
     "lakespace-volume-init", "lakespace-lake-init", "lakespace-engine-bootstrap",
     "lakespace-opensandbox",
+    # Writes the inline configuration into the `config` volume; Compose
+    # cannot place inline configs in a read-only container.
+    "lakespace-config",
 }
 STATE = {"lakespace-metadata-db", "lakespace-redis", "lakespace-polaris",
          "lakespace-lake", "lakespace-catalog-db"}
@@ -103,9 +106,13 @@ def check(config: dict) -> list[str]:
             wanted.add(secret)
         for secret in sorted(wanted - mounted):
             fail(f"reads secret {secret} but does not mount it")
-        if wanted and not any(c.get("target") == "/lakespace/secret-env.sh"
-                              for c in spec.get("configs", [])):
-            fail("loads secrets without secret-env.sh")
+        if spec.get("configs") and spec.get("read_only"):
+            fail("inline configs cannot be placed in a read-only container; mount `config`")
+        if wanted and not any(
+            v.get("source") == "config" and v.get("target") == "/lakespace" and v.get("read_only")
+            for v in spec.get("volumes", [])
+        ):
+            fail("loads secrets without the read-only `config` volume at /lakespace")
         entrypoint = spec.get("entrypoint") or []
         if wanted and entrypoint[:2] != ["sh", "/lakespace/secret-env.sh"]:
             fail("does not start through secret-env.sh")
