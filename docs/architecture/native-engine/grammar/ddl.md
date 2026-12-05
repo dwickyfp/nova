@@ -253,6 +253,35 @@ create_connection ::= CREATE [ OR REPLACE ] CONNECTION [ IF NOT EXISTS ] object_
 `SECRET` holds a reference to a secret stored by Nova's secret service, never
 the credential itself. `DESCRIBE CONNECTION` shows the reference name only.
 
+Implemented now (NSQL-DDL-021):
+
+- A connection is an account-level object with a one-part name. `CREATE
+  [OR REPLACE] CONNECTION [IF NOT EXISTS] c TYPE = ... ENDPOINT = '...'
+  SECRET = '...' [COMMENT = '...']` needs `CREATE CONNECTION` on the
+  account, and the creating role owns the connection. `SHOW CONNECTIONS
+  [LIKE '...'] [IN ACCOUNT]` and `DESCRIBE CONNECTION c` list the
+  connections the role holds `USAGE` on or owns; to any other role a
+  connection does not exist. `ALTER CONNECTION [IF EXISTS] c SET ENDPOINT |
+  SECRET | COMMENT`, `UNSET COMMENT` and `DROP CONNECTION [IF EXISTS] c`
+  need its ownership. `TYPE` is fixed when the connection is created.
+- `SECRET` is a reference in the form the control plane resolves storage
+  and catalog connections with: `aws://<name>` (or `aws-sm://`,
+  `secretsmanager://`, `aws_secrets_manager://`), an AWS Secrets Manager
+  ARN, or `nova://<connection>` for a credential entered through Nova.
+  Anything else is `NOVA_INVALID_PROPERTY`, and so is an `ENDPOINT` with user
+  information or a query string; neither error repeats the value written.
+  The engine stores and returns only the reference and never resolves it.
+- `DESCRIBE CONNECTION` returns one row per property (`name`, `type`,
+  `endpoint`, `secret`, `owner_role`, `created_at`, `comment`); `secret` is
+  the reference.
+- The gateway keeps connections in its coordinator's engine database
+  (`nova_engine.engine_connections`, migration `0025_connections.sql`),
+  whose `CHECK` refuses a non-reference `secret_ref` even when written
+  directly. A gateway without a coordinator database does not serve
+  connections (`NOVA_FEATURE_UNSUPPORTED`).
+- Not served yet: a linked database `FROM CONNECTION` (NSQL-DDL-020), and
+  ownership transfer of a connection with `GRANT OWNERSHIP`.
+
 ## 6. Model `[v1.x]` and semantic view `[P2]`
 
 ```ebnf

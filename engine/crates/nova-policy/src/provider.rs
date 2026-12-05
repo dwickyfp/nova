@@ -531,6 +531,8 @@ impl PolicyProvider for NovaPolicy {
                 Some(name) => Object::Table(name),
                 None => return Ok(false),
             },
+            Securable::Account => Object::Account,
+            Securable::Connection(c) => Object::Connection(c.clone()),
         };
         Ok(self.governance.may_ddl(role, privilege.as_str(), &object))
     }

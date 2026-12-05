@@ -5,6 +5,7 @@
 
 mod asof;
 mod conformance_registry;
+mod connections;
 mod corpus;
 mod ddl;
 mod discovery;

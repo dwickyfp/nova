@@ -2013,6 +2013,205 @@ mod iceberg_stack {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// Connections through the gateway (NSQL-DDL-021): the engine database
+    /// keeps a connection's secret reference, never a credential;
+    /// `DESCRIBE CONNECTION` and `SHOW CONNECTIONS` return that reference to
+    /// a role that may use the connection and nothing to one that may not; a
+    /// credential written as `SECRET` or inside `ENDPOINT` is refused without
+    /// being repeated, and the table refuses it even when written directly.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn connections_keep_a_secret_reference_and_never_a_credential() {
+        let stack = CatalogStack::load();
+        let read = stack.catalog_config(PLANNER);
+        let name = format!("src_{}", uuid::Uuid::now_v7().simple());
+        let dir = dir();
+        let text = serde_json::json!({
+            "listen": "127.0.0.1:0",
+            "coordinator": {"name": name.replace('_', "-"), "db": stack.engine_db_config()},
+            "databases": [{"name": "lake", "iceberg": {
+                "uri": read.uri, "warehouse": read.warehouse,
+                "credential": read.credential, "scope": read.scope,
+                "lake_root": stack.lake_root(),
+                "storage": {"s3.region": "us-east-1", "s3.path-style-access": "true"}}}],
+            "users": [
+                {"name": "ada", "salt": "0a0b", "password_sha256": password_hash("0a0b", "ada-pw"),
+                 "default_role": "admin", "roles": ["admin"]},
+                {"name": "una", "salt": "0c0d", "password_sha256": password_hash("0c0d", "una-pw"),
+                 "default_role": "user_role", "roles": ["user_role"]},
+                {"name": "sid", "salt": "0e0f", "password_sha256": password_hash("0e0f", "sid-pw"),
+                 "default_role": "stranger", "roles": ["stranger"]}
+            ],
+            "roles": [
+                {"name": "admin", "grants": [],
+                 "privileges": [{"privilege": "create connection", "on": "account"}]},
+                {"name": "user_role", "grants": [],
+                 "privileges": [{"kind": "connection", "privilege": "usage", "on": name}]},
+                {"name": "stranger", "grants": []}
+            ]
+        });
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, text.to_string()).unwrap();
+        let (mut child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut ada = FlightSqlServiceClient::new(channel.clone());
+        ada.handshake("ada", "ada-pw").await.unwrap();
+        let mut una = FlightSqlServiceClient::new(channel.clone());
+        una.handshake("una", "una-pw").await.unwrap();
+        let mut sid = FlightSqlServiceClient::new(channel);
+        sid.handshake("sid", "sid-pw").await.unwrap();
+        let (pg, connection) =
+            tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+                .await
+                .unwrap();
+        tokio::spawn(connection);
+        async fn stored(pg: &tokio_postgres::Client, name: &str) -> Vec<String> {
+            pg.query(
+                "SELECT connector_type, endpoint, secret_ref, owner_role \
+                 FROM nova_engine.engine_connections WHERE connection_name = $1",
+                &[&name],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (0..4)
+                    .map(|i| r.get::<_, Option<String>>(i).unwrap_or_default())
+                    .collect::<Vec<_>>()
+                    .join("|")
+            })
+            .collect()
+        }
+
+        // A credential is refused before anything is stored, and the
+        // error never repeats it.
+        for (endpoint, secret) in [
+            ("pg.internal:5432/sales", "hunter2-canary"),
+            ("pg.internal:5432/sales", "sales:hunter2-canary"),
+            (
+                "sales:hunter2-canary@pg.internal:5432/sales",
+                "aws://nova/sales",
+            ),
+            (
+                "pg.internal:5432/sales?password=hunter2-canary",
+                "aws://nova/sales",
+            ),
+        ] {
+            let sql = format!(
+                "create connection {name} type = postgres endpoint = '{endpoint}' secret = '{secret}'"
+            );
+            match ada.execute(sql.clone(), None).await {
+                Err(arrow_flight::error::FlightError::Tonic(s)) => {
+                    let code = s.metadata().get("nova-code").unwrap().to_str().unwrap();
+                    assert_eq!(code, "NOVA_INVALID_PROPERTY", "{sql}");
+                    assert!(!s.message().contains("hunter2"), "{}", s.message());
+                    let hint = s
+                        .metadata()
+                        .get("nova-hint")
+                        .map(|h| h.to_str().unwrap().to_owned())
+                        .unwrap_or_default();
+                    assert!(!hint.contains("hunter2"), "{hint}");
+                }
+                other => panic!("{sql}: expected a refusal, got {other:?}"),
+            }
+        }
+        assert!(stored(&pg, &name).await.is_empty());
+
+        // Creating needs CREATE CONNECTION on the account.
+        let create = format!(
+            "create connection {name} type = postgres endpoint = 'pg.internal:5432/sales' \
+             secret = 'aws://nova/sales-reader' comment = 'sales replica'"
+        );
+        assert_eq!(nova_code(&mut una, &create).await, "NOVA_PERMISSION_DENIED");
+        query(&mut ada, &create).await.unwrap();
+        assert_eq!(
+            stored(&pg, &name).await,
+            ["POSTGRES|pg.internal:5432/sales|aws://nova/sales-reader|admin"]
+        );
+        assert_eq!(nova_code(&mut ada, &create).await, "NOVA_OBJECT_EXISTS");
+
+        // The reference, and only to a role that may use the connection.
+        let describe = format!("describe connection {name}");
+        let described = query(&mut ada, &describe).await.unwrap();
+        assert!(
+            described.contains(&"secret|aws://nova/sales-reader|NULL|USER".to_owned()),
+            "{described:?}"
+        );
+        assert!(
+            described.contains(&"type|POSTGRES|NULL|USER".to_owned()),
+            "{described:?}"
+        );
+        assert_eq!(query(&mut una, &describe).await.unwrap(), described);
+        let like = format!("show connections like '{name}'");
+        let shown = query(&mut una, &like).await.unwrap();
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert!(
+            shown[0].starts_with(&format!(
+                "{name}|POSTGRES|pg.internal:5432/sales|aws://nova/sales-reader|admin|"
+            )),
+            "{shown:?}"
+        );
+        assert_eq!(
+            nova_code(&mut sid, &describe).await,
+            "NOVA_OBJECT_NOT_FOUND"
+        );
+        assert!(query(&mut sid, &like).await.unwrap().is_empty());
+
+        // Only the owner changes it; a rotated reference is stored as written.
+        let rotate = format!("alter connection {name} set secret = 'nova://{name}'");
+        assert_eq!(nova_code(&mut una, &rotate).await, "NOVA_PERMISSION_DENIED");
+        query(&mut ada, &rotate).await.unwrap();
+        assert_eq!(
+            stored(&pg, &name).await,
+            [format!(
+                "POSTGRES|pg.internal:5432/sales|nova://{name}|admin"
+            )]
+        );
+
+        // The table refuses a credential even when written directly.
+        let direct = pg
+            .execute(
+                "UPDATE nova_engine.engine_connections SET secret_ref = 'hunter2-canary' \
+                 WHERE connection_name = $1",
+                &[&name],
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            direct.code(),
+            Some(&tokio_postgres::error::SqlState::CHECK_VIOLATION)
+        );
+
+        assert_eq!(
+            nova_code(&mut una, &format!("drop connection {name}")).await,
+            "NOVA_PERMISSION_DENIED"
+        );
+        query(&mut ada, &format!("drop connection {name}"))
+            .await
+            .unwrap();
+        assert!(stored(&pg, &name).await.is_empty());
+        assert_eq!(
+            nova_code(&mut ada, &describe).await,
+            "NOVA_OBJECT_NOT_FOUND"
+        );
+
+        child.kill().ok();
+        child.wait().ok();
+        let logs = child.take_stderr();
+        assert!(
+            !logs.contains("hunter2"),
+            "the gateway's output carries a refused credential"
+        );
+        for (key, value) in stack.secrets() {
+            assert!(!logs.contains(&value), "the gateway's output carries {key}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// Schemas through the gateway as `cy` (role builder, with `CREATE` on
     /// database `lake` and `OWNERSHIP` of `lake.{sch}`): CREATE SCHEMA makes
     /// the namespace and records owner, comment and retention; DROP SCHEMA
