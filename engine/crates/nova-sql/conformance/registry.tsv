@@ -72,8 +72,8 @@ NSQL-TT-002	v1	pass	tests/it/travel.rs	-
 NSQL-TT-003	v1	pass	tests/it/travel.rs	-
 NSQL-TT-004	v1	pass	tests/it/travel.rs	-
 NSQL-TT-005	v1	pass	tests/it/travel.rs	-
-NSQL-TT-006	v1.x	pending	-	A-W4
-NSQL-TT-007	v1.x	pending	-	A-W4
+NSQL-TT-006	v1	pass	gateway:binary/changes.rs	-
+NSQL-TT-007	v1	pass	gateway:binary/changes.rs	-
 NSQL-TT-008	v1	pass	../nova-gateway/tests/it/binary.rs	-
 NSQL-EXPR-001	v1	pass	tests/it/planner.rs	-
 NSQL-EXPR-002	v1	pass	tests/it/planner.rs	-
@@ -198,7 +198,7 @@ NSQL-VAL-003	v1	pass	tests/it/frontend.rs	-
 NSQL-VAL-004	v1	pass	tests/it/frontend.rs	-
 NSQL-VAL-005	v1	pass	tests/it/frontend.rs	-
 NSQL-VAL-006	v1	pass	tests/it/frontend.rs	-
-NSQL-VAL-007	v1	frontend	tests/it/plan_shape.rs	A-W4
+NSQL-VAL-007	v1	pass	tests/it/plan_shape.rs	-
 NSQL-VAL-008	v1	pass	tests/it/frontend.rs	-
 NSQL-VAL-009	v1	pass	tests/it/distributed.rs	-
 NSQL-PARSE-001	v1	pass	tests/it/corpus.rs	-

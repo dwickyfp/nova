@@ -173,7 +173,7 @@ rejected, never ignored.
 | Database, schema, table, view | [ddl.md](grammar/ddl.md) §2–4 | All except below | Linked database | `CLONE`, `SWAP WITH`, `SECURE VIEW` |
 | Connection, model, semantic view | [ddl.md](grammar/ddl.md) §5–6 | — | Connection, model | Semantic view |
 | `SHOW`, `DESCRIBE`, `USE`, session, `EXPLAIN` | [ddl.md](grammar/ddl.md) §7–9 | All | — | — |
-| Query: `QUALIFY`, `GROUP BY ALL`, `* EXCLUDE/REPLACE/RENAME/ILIKE`, `UNION BY NAME`, `::`, `TRY_CAST`, variant paths, `LATERAL FLATTEN`, `SAMPLE`, `AT/BEFORE`, `PIVOT/UNPIVOT`, single-node `ASOF JOIN` | [query.md](grammar/query.md) | All | `CHANGES` | `SEMANTIC_VIEW`; `MATCH_RECOGNIZE` (P3) |
+| Query: `QUALIFY`, `GROUP BY ALL`, `* EXCLUDE/REPLACE/RENAME/ILIKE`, `UNION BY NAME`, `::`, `TRY_CAST`, variant paths, `LATERAL FLATTEN`, `SAMPLE`, `AT/BEFORE`, `CHANGES`, `PIVOT/UNPIVOT`, single-node `ASOF JOIN` | [query.md](grammar/query.md) | All | — | `SEMANTIC_VIEW`; `MATCH_RECOGNIZE` (P3) |
 | DML: `INSERT [OVERWRITE]`, `UPDATE ... FROM`, `DELETE ... USING`, `MERGE` | [dml.md](grammar/dml.md) §1–4 | All | — | `INSERT ALL/FIRST`, `NOT MATCHED BY SOURCE` |
 | Transactions | [dml.md](grammar/dml.md) §5 | All | Stream offsets in a transaction | Multi-table |
 | Stage, `COPY INTO`, pipe | [pipelines.md](grammar/pipelines.md) §1–3 | Stage, file reads | `COPY INTO`, pipe | Named file format |

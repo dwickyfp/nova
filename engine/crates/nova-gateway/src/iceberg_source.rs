@@ -737,6 +737,24 @@ impl TimeTravel for IcebergHistory {
         };
         iceberg.at(point, before, None).await
     }
+
+    async fn changes(
+        &self,
+        table: &TableReference,
+        provider: Arc<dyn TableProvider>,
+        start: TravelPoint,
+        end: Option<TravelPoint>,
+        append_only: bool,
+    ) -> NovaResult<Arc<dyn TableProvider>> {
+        let any: &dyn Any = provider.as_ref();
+        let Some(iceberg) = any.downcast_ref::<IcebergTable>() else {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("table {table} has no changes to read"),
+            ));
+        };
+        iceberg.changes(start, end, append_only).await
+    }
 }
 
 pub(crate) fn recorded_table(provider: &dyn TableProvider) -> NovaResult<&IcebergTable> {
@@ -806,6 +824,61 @@ impl IcebergTable {
             Some((self.table_uuid(), snapshot.transaction.as_deref())),
         )
         .await
+    }
+
+    /// The changes after the snapshot current at `start` through the one
+    /// current at `end` (default: the current snapshot), read from the
+    /// table's change records as a stream reads them (grammar/query.md
+    /// §2.1). Commits before change tracking began have no records, so a
+    /// range over them fails rather than miss a change.
+    async fn changes(
+        &self,
+        start: TravelPoint,
+        end: Option<TravelPoint>,
+        append_only: bool,
+    ) -> NovaResult<Arc<dyn TableProvider>> {
+        let ident = TableIdent::from_strs(self.ident.split('.'))
+            .map_err(|_| NovaError::new(ErrorCode::ObjectNotFound, "no such table"))?;
+        let table = self.source.load_for_read(&ident).await?;
+        let md = table.metadata();
+        if md
+            .properties()
+            .contains_key(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+        {
+            return Err(crate::dynamic_refresh::unverifiable());
+        }
+        if !changes::tracked(md) {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("table {} does not track its changes", self.full),
+            )
+            .with_hint("create a stream on the table; CHANGES reads the changes made after that"));
+        }
+        let from = snapshot_at(md, start, false)?;
+        let to = match end {
+            Some(point) => snapshot_at(md, point, false)?,
+            None => md.current_snapshot_id().ok_or_else(expired)?,
+        };
+        let sequence = |id: i64| md.snapshot_by_id(id).map(|s| s.sequence_number());
+        if sequence(to) < sequence(from) {
+            return Err(NovaError::new(
+                ErrorCode::SyntaxError,
+                "the END point of CHANGES is before its AT point",
+            )
+            .with_hint("give END a point at or after AT"));
+        }
+        let mode = if append_only {
+            changes::ChangeMode::AppendOnly
+        } else {
+            changes::ChangeMode::All
+        };
+        let events = changes::read_changes(&table, Some(from), Some(to), mode)
+            .await
+            .map_err(|e| changes_failed(&self.full, &e))?;
+        let schema = events.schema();
+        let rows = datafusion::datasource::MemTable::try_new(schema, vec![vec![events]])
+            .map_err(engine_error)?;
+        Ok(Arc::new(rows))
     }
 
     /// The table as of `point`, pinned to that snapshot.
@@ -2954,6 +3027,34 @@ fn change_error(stream: &TableReference, e: &iceberg::Error) -> NovaError {
         )
     } else {
         unavailable("read the stream's changes")
+    }
+}
+
+/// A change range the table's history cannot serve: expired history is
+/// `LAKESPACE_SNAPSHOT_EXPIRED`; changes it cannot verify (commits before change
+/// tracking, or another engine's rewrite) are refused, never skipped.
+fn changes_failed(table: &str, e: &iceberg::Error) -> NovaError {
+    let text = e.to_string();
+    if text.contains(changes::STREAM_STALE) {
+        NovaError::new(
+            ErrorCode::SnapshotExpired,
+            format!(
+                "the history of table {table} in that range expired ({})",
+                event_reason(&text)
+            ),
+        )
+        .with_hint("read changes from a later point, within the table's retention")
+    } else if text.contains(changes::BROKEN_SOURCE) {
+        NovaError::new(
+            ErrorCode::FeatureUnsupported,
+            format!(
+                "the changes of table {table} in that range cannot be verified ({})",
+                event_reason(&text)
+            ),
+        )
+        .with_hint("read changes from a point after change tracking began")
+    } else {
+        unavailable("read the table's changes")
     }
 }
 

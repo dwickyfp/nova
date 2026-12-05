@@ -121,7 +121,7 @@ point          ::= SNAPSHOT '=>' integer_literal
                  | QUERY '=>' string_literal                       -- a Nova query ID
 
 changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
-                   AT '(' point ')' [ END '(' point ')' ]          -- [v1.x]
+                   AT '(' point ')' [ END '(' point ')' ]          -- [v1]
 ```
 
 - `AT` reads the table as of the snapshot current at that point. `BEFORE`
@@ -134,6 +134,19 @@ changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
 - `CHANGES` returns the row-level changes between two snapshots, with the
   same metadata columns as a stream ([pipelines.md](pipelines.md)). `END`
   defaults to the current snapshot.
+- What the engine serves today: the changes of the commits after the
+  snapshot current at `AT` through the one current at `END`, read from the
+  table's change records as a stream reads them. An update is a `DELETE`
+  and an `INSERT` with `nova$is_update`; `APPEND_ONLY` returns plain
+  inserts alone. The role's row filter and masks apply to every event, and
+  a role that cannot read the table is refused before its history is
+  read. The table must track its changes (a stream on it turns tracking
+  on): an untracked table, or a range over commits made before tracking
+  began, is `LAKESPACE_FEATURE_UNSUPPORTED` rather than a partial answer. A
+  point the table no longer holds is `LAKESPACE_SNAPSHOT_EXPIRED`, an `END`
+  before `AT` is `LAKESPACE_SYNTAX_ERROR`, and `AT (QUERY => ...)` is
+  `LAKESPACE_FEATURE_UNSUPPORTED`. Published dynamic tables have no change
+  history to read. The events are held in memory like a stream's.
 - The admission validator admits only these points
   ([ADR-002 §6](../ADR-002-nova-sql-dialect.md#6-implementation-design)).
   The planner reads each `AT`/`BEFORE` table from the table format's history
@@ -154,7 +167,7 @@ changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
   A visible query without a retained snapshot for that table returns
   `LAKESPACE_SNAPSHOT_EXPIRED`. Multiple read snapshots for the same table
   return `LAKESPACE_AMBIGUOUS_NAME`. Query records predating migration 0023
-  contain no snapshots. SQL `CHANGES` remains held at admission.
+  contain no snapshots.
 
 ### 2.2 Sampling `[v1]`
 

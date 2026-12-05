@@ -1,10 +1,10 @@
 //! NSQL-VAL-007: each clause the lowering rewrites is in the plan as the
 //! node it was rewritten to. `AT`/`BEFORE` scan the provider the session's
 //! time travel returned for that point, under the table's own name, so the
-//! role's policy still applies; `SAMPLE` puts its operator (a key-ordered
-//! limit for `ROWS`, a key filter for `PERCENT`) over the sampled table.
-//! `CHANGES` is held until streams exist (NSQL-VAL-004), so its half of
-//! this case is not claimed.
+//! role's policy still applies; `CHANGES` scans the change provider the
+//! session's time travel returned for its range, under the table's own
+//! name too; `SAMPLE` puts its operator (a key-ordered limit for `ROWS`, a
+//! key filter for `PERCENT`) over the sampled table.
 
 use std::sync::{Arc, Mutex};
 
@@ -32,11 +32,21 @@ fn table(x: i32) -> Arc<MemTable> {
 /// A point asked for, `BEFORE` or not, and the provider served for it.
 type Served = (TravelPoint, bool, Arc<dyn TableProvider>);
 
+/// A change range asked for (start, end, append-only) and the provider
+/// served for it.
+type ServedChanges = (
+    TravelPoint,
+    Option<TravelPoint>,
+    bool,
+    Arc<dyn TableProvider>,
+);
+
 /// Returns a fresh provider per point and keeps each one, so the plan's
 /// scan can be matched to the exact provider of its point.
 #[derive(Debug, Default)]
 struct History {
     served: Mutex<Vec<Served>>,
+    changes: Mutex<Vec<ServedChanges>>,
 }
 
 #[async_trait]
@@ -50,6 +60,22 @@ impl TimeTravel for History {
     ) -> nova_sql::error::Result<Arc<dyn TableProvider>> {
         let p: Arc<dyn TableProvider> = table(7);
         self.served.lock().unwrap().push((point, before, p.clone()));
+        Ok(p)
+    }
+
+    async fn changes(
+        &self,
+        _: &TableReference,
+        _: Arc<dyn TableProvider>,
+        start: TravelPoint,
+        end: Option<TravelPoint>,
+        append_only: bool,
+    ) -> nova_sql::error::Result<Arc<dyn TableProvider>> {
+        let p: Arc<dyn TableProvider> = table(9);
+        self.changes
+            .lock()
+            .unwrap()
+            .push((start, end, append_only, p.clone()));
         Ok(p)
     }
 }
@@ -182,6 +208,41 @@ fn nsql_val_007_time_travel_scans_the_snapshot_of_its_point() {
         1,
         "{plan}"
     );
+}
+
+#[test]
+fn nsql_val_007_changes_scan_the_changes_of_its_range() {
+    for (sql, start, end, append_only) in [
+        (
+            "select x from t changes (mode => all) at (snapshot => 5) end (snapshot => 8)",
+            TravelPoint::Snapshot(5),
+            Some(TravelPoint::Snapshot(8)),
+            false,
+        ),
+        (
+            "select x from t changes (mode => append_only) \
+             at (timestamp => timestamptz '2026-01-01 00:00:00+00') c where c.x > 0",
+            TravelPoint::Instant(1_767_225_600_000),
+            None,
+            true,
+        ),
+    ] {
+        let history = Arc::new(History::default());
+        let plan = plan(sql, history.clone());
+        assert!(history.served.lock().unwrap().is_empty(), "{sql}");
+        let served = history.changes.lock().unwrap();
+        assert_eq!(served.len(), 1, "{sql}");
+        assert_eq!(
+            (served[0].0, served[0].1, served[0].2),
+            (start, end, append_only),
+            "{sql}"
+        );
+        let scans = scans(&plan);
+        assert_eq!(scans.len(), 1, "{sql}: {plan}");
+        // The scan reads the range's changes, under the table's own name.
+        assert_eq!(scans[0].0, "nova.public.t", "{sql}");
+        assert!(Arc::ptr_eq(&scans[0].1, &served[0].3), "{sql}: {plan}");
+    }
 }
 
 #[test]
