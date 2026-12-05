@@ -30,9 +30,9 @@
 //! - The result has one row per file: `file`, `status` (`LOADED`,
 //!   `PARTIALLY_LOADED`, `LOAD_FAILED`, `SKIPPED`), `rows_loaded`,
 //!   `rows_skipped` and `note`.
-//! - Not served yet: loading from a query over a stage, unloading
-//!   (`COPY INTO @stage`), and the `SKIP_ROWS`, `ENCODING` and
-//!   `STRIP_OUTER_ARRAY` format options.
+//! - Not served yet: loading from a query over a stage, and the
+//!   `SKIP_ROWS`, `ENCODING` and `STRIP_OUTER_ARRAY` format options.
+//!   Unloading (`COPY INTO @stage`) is [`super::unload`].
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -316,7 +316,10 @@ impl LakeSpaceSession {
             properties,
         } = copy
         else {
-            return Err(unsupported("COPY INTO a stage (unloading)"));
+            return Err(LakeSpaceError::new(
+                ErrorCode::Internal,
+                "a COPY INTO stage reached the load",
+            ));
         };
         let CopySource::Stage(stage_ref) = from else {
             return Err(unsupported("COPY INTO from a query over a stage"));

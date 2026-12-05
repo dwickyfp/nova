@@ -57,6 +57,7 @@ pub mod transactions;
 pub mod travel;
 pub mod txn_changes;
 pub mod types;
+mod unload;
 mod variant;
 pub mod views;
 
@@ -1479,10 +1480,12 @@ impl LakeSpaceSession {
                 Ok(Output::Done)
             }
             Statement::Copy(c) => {
-                // Boxed: its future would make every statement's larger.
-                let batch = Box::pin(self.run_copy(c))
-                    .await
-                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                // Boxed: their futures would make every statement's larger.
+                let batch = match c.as_ref() {
+                    crate::ast::Copy::Unload { .. } => Box::pin(self.unload(stmt, c, params)).await,
+                    crate::ast::Copy::Load { .. } => Box::pin(self.run_copy(c)).await,
+                }
+                .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
             }
             Statement::ExecuteTask(name) => {
