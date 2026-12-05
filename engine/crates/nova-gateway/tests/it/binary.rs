@@ -692,7 +692,8 @@ mod asserted {
 
     /// A compact EdDSA JWS over `claims` with the contract's header.
     pub(super) fn sign(key: &Ed25519KeyPair, kid: &str, claims: &serde_json::Value) -> String {
-        let header = serde_json::json!({"alg": "EdDSA", "typ": "nova-assertion+jwt", "kid": kid});
+        let header =
+            serde_json::json!({"alg": "EdDSA", "typ": "lakespace-assertion+jwt", "kid": kid});
         let input = format!(
             "{}.{}",
             URL_SAFE_NO_PAD.encode(header.to_string()),
@@ -705,7 +706,7 @@ mod asserted {
     pub(super) fn claims(sub: &str, kind: &str, role: &str, jti: &str) -> serde_json::Value {
         let iat = now();
         let mut c = serde_json::json!({
-            "iss": "nova-app", "aud": "nova-gateway", "sub": sub, "kind": kind,
+            "iss": "lakespace-app", "aud": "lakespace-gateway", "sub": sub, "kind": kind,
             "role": role, "scv": 7, "sid": "s-1", "iat": iat, "exp": iat + 30, "jti": jti,
         });
         if kind == "service" {
@@ -917,12 +918,12 @@ mod iceberg_stack {
         r.snapshot_id.unwrap()
     }
 
-    /// The `nova-code` of a failed query.
+    /// The `lakespace-code` of a failed query.
     async fn nova_code(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> String {
         match c.execute(sql.into(), None).await {
             Err(arrow_flight::error::FlightError::Tonic(s)) => s
                 .metadata()
-                .get("nova-code")
+                .get("lakespace-code")
                 .map(|v| v.to_str().unwrap().to_owned())
                 .unwrap_or_default(),
             other => panic!("{sql}: expected a Nova error, got {other:?}"),
@@ -972,7 +973,7 @@ mod iceberg_stack {
         match c.execute(sql.into(), None).await {
             Err(arrow_flight::error::FlightError::Tonic(s)) => s
                 .metadata()
-                .get("nova-hint")
+                .get("lakespace-hint")
                 .map(|v| v.to_str().unwrap().to_owned())
                 .unwrap_or_default(),
             other => panic!("{sql}: expected an engine error, got {other:?}"),
@@ -1060,7 +1061,7 @@ mod iceberg_stack {
             ObjectName::new(d, s, n)
         };
         // A role without CREATE learns nothing and changes nothing.
-        assert_eq!(nova_code(bob, &create).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(nova_code(bob, &create).await, "LAKESPACE_PERMISSION_DENIED");
         assert!(!writer.table_exists(&ident(m)).await.unwrap());
         assert_eq!(warning(cy, &create).await, None);
 
@@ -1115,7 +1116,7 @@ mod iceberg_stack {
         // DDL-005: SET then UNSET returns a property to its default; a role
         // without ALTER changes nothing.
         let set = format!("alter table {m} set comment = 'all orders'");
-        assert_eq!(nova_code(bob, &set).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(nova_code(bob, &set).await, "LAKESPACE_PERMISSION_DENIED");
         query(cy, &set).await.unwrap();
         assert_eq!(shown(cy, m).await, ["builder|all orders|true"]);
         query(cy, &format!("alter table {m} unset comment, retention"))
@@ -1151,7 +1152,7 @@ mod iceberg_stack {
                 .unwrap()
                 .contains("already exists")
         );
-        assert_eq!(nova_code(cy, &create).await, "NOVA_OBJECT_EXISTS");
+        assert_eq!(nova_code(cy, &create).await, "LAKESPACE_OBJECT_EXISTS");
 
         // Rows written by the engine read back through the new table.
         let batch = RecordBatch::try_new(
@@ -1186,7 +1187,7 @@ mod iceberg_stack {
 
         // DDL-014: a renamed column keeps its field id and its data.
         let rename = format!("alter table {m} rename column qty to units");
-        assert_eq!(nova_code(bob, &rename).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(nova_code(bob, &rename).await, "LAKESPACE_PERMISSION_DENIED");
         query(cy, &rename).await.unwrap();
         let renamed = writer.load_table(&ident(m)).await.unwrap();
         assert_eq!(
@@ -1225,7 +1226,7 @@ mod iceberg_stack {
             Ok(vec!["12".into()])
         );
         let narrowing = format!("alter table {m} alter column note set data type INT");
-        assert_eq!(nova_code(cy, &narrowing).await, "NOVA_TYPE_MISMATCH");
+        assert_eq!(nova_code(cy, &narrowing).await, "LAKESPACE_TYPE_MISMATCH");
         assert!(
             error_hint(cy, &narrowing)
                 .await
@@ -1290,7 +1291,7 @@ mod iceberg_stack {
                 &format!("alter table {m} add column r DOUBLE DEFAULT random()")
             )
             .await,
-            "NOVA_FEATURE_UNSUPPORTED"
+            "LAKESPACE_FEATURE_UNSUPPORTED"
         );
         for column in ["region", "since"] {
             query(cy, &format!("alter table {m} drop column {column}"))
@@ -1302,11 +1303,11 @@ mod iceberg_stack {
             .unwrap();
         assert_eq!(
             nova_code(cy, &format!("select note from {m}")).await,
-            "NOVA_COLUMN_NOT_FOUND"
+            "LAKESPACE_COLUMN_NOT_FOUND"
         );
         assert_eq!(
             nova_code(cy, &format!("alter table {m} drop column nothing")).await,
-            "NOVA_COLUMN_NOT_FOUND"
+            "LAKESPACE_COLUMN_NOT_FOUND"
         );
         // NSQL-SHOW-001: each SHOW of tables and their containers is its
         // information_schema view. NSQL-SHOW-005: DESCRIBE TABLE is one row
@@ -1368,7 +1369,10 @@ mod iceberg_stack {
         let create_v = format!(
             "create view {v} comment = 'big orders' as select id, units from {m} where id > 0"
         );
-        assert_eq!(nova_code(bob, &create_v).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(
+            nova_code(bob, &create_v).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
         query(cy, &create_v).await.unwrap();
         assert!(!writer.table_exists(&ident(&v)).await.unwrap());
         let rec = objects.get(&name(&v)).await.unwrap().unwrap();
@@ -1378,7 +1382,7 @@ mod iceberg_stack {
         assert!(!stored.contains(&short(m)), "{stored}");
         assert_eq!(
             nova_code(cy, &format!("create view {q} as select 1 as a")).await,
-            "NOVA_OBJECT_EXISTS"
+            "LAKESPACE_OBJECT_EXISTS"
         );
         let shown_views = query(cy, &format!("show views in schema lake.{WRITE_NS}"))
             .await
@@ -1407,7 +1411,7 @@ mod iceberg_stack {
             query(cy, &read_v).await,
             Ok(vec!["1|5".into(), "2|7".into()])
         );
-        assert_eq!(nova_code(bob, &read_v).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(nova_code(bob, &read_v).await, "LAKESPACE_PERMISSION_DENIED");
         let (vt, r) = (format!("{m}_vt"), format!("{m}_r"));
         query(cy, &format!("create table {r} (region VARCHAR, qty INT)"))
             .await
@@ -1458,7 +1462,7 @@ mod iceberg_stack {
         gus.handshake("gus", "gus-pw").await.unwrap();
         assert_eq!(
             nova_code(&mut gus, &totals(&vt)).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         query(cy, &format!("drop table {r} cascade")).await.unwrap();
         // A view of the view.
@@ -1472,11 +1476,11 @@ mod iceberg_stack {
         // DDL-007: DROP is RESTRICT by default while a view reads the object.
         assert_eq!(
             nova_code(cy, &format!("drop view {v}")).await,
-            "NOVA_DEPENDENT_OBJECTS"
+            "LAKESPACE_DEPENDENT_OBJECTS"
         );
         assert_eq!(
             nova_code(cy, &format!("drop table {m}")).await,
-            "NOVA_DEPENDENT_OBJECTS"
+            "LAKESPACE_DEPENDENT_OBJECTS"
         );
         assert!(writer.table_exists(&ident(m)).await.unwrap());
         assert!(objects.get(&name(m)).await.unwrap().is_some());
@@ -1493,7 +1497,7 @@ mod iceberg_stack {
             .unwrap();
         assert_eq!(
             nova_code(cy, &format!("select * from {w}")).await,
-            "NOVA_TYPE_MISMATCH"
+            "LAKESPACE_TYPE_MISMATCH"
         );
         let invalid = objects.get(&name(&w)).await.unwrap().unwrap();
         assert!(invalid.invalid_reason.is_some());
@@ -1557,7 +1561,7 @@ mod iceberg_stack {
         for t in [m, p, q] {
             assert_eq!(
                 nova_code(bob, &format!("drop table {t}")).await,
-                "NOVA_PERMISSION_DENIED"
+                "LAKESPACE_PERMISSION_DENIED"
             );
             let cascade = if t == m { " cascade" } else { "" };
             assert_eq!(warning(cy, &format!("drop table {t}{cascade}")).await, None);
@@ -1571,7 +1575,7 @@ mod iceberg_stack {
         }
         assert_eq!(
             nova_code(cy, &format!("select * from {m}")).await,
-            "NOVA_OBJECT_NOT_FOUND"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
         for t in [m, p, q] {
             assert!(objects.get(&name(t)).await.unwrap().is_none(), "{t}");
@@ -1587,7 +1591,7 @@ mod iceberg_stack {
         }
         assert_eq!(
             nova_code(cy, &format!("select * from {v}")).await,
-            "NOVA_OBJECT_NOT_FOUND"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
 
         // DDL-002: CREATE OR REPLACE VIEW swaps in one metadata commit; a
@@ -1637,14 +1641,14 @@ mod iceberg_stack {
                 &format!("create or replace view {rv} as select 3 as a")
             )
             .await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         query(cy, &format!("drop view {rv}")).await.unwrap();
 
         // DDL-009: UNDROP restores the table, its data and its grants within
         // its retention; a role without CREATE on the schema changes nothing.
         let undrop = format!("undrop table {m}");
-        assert_eq!(nova_code(bob, &undrop).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(nova_code(bob, &undrop).await, "LAKESPACE_PERMISSION_DENIED");
         assert!(!writer.table_exists(&ident(m)).await.unwrap());
         assert_eq!(warning(cy, &undrop).await, None);
         assert_eq!(
@@ -1658,15 +1662,15 @@ mod iceberg_stack {
         assert_eq!(back.owner_role.as_deref(), Some("builder"));
         assert_eq!(
             nova_code(bob, &format!("select count(*) from {m}")).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         query(cy, &format!("alter table {m} set comment = 'restored'"))
             .await
             .unwrap();
-        assert_eq!(nova_code(cy, &undrop).await, "NOVA_OBJECT_NOT_FOUND");
+        assert_eq!(nova_code(cy, &undrop).await, "LAKESPACE_OBJECT_NOT_FOUND");
         assert_eq!(
             nova_code(cy, &format!("undrop table {p}")).await,
-            "NOVA_OBJECT_NOT_FOUND"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
         assert!(!writer.table_exists(&ident(p)).await.unwrap());
 
@@ -1676,7 +1680,7 @@ mod iceberg_stack {
         query(cy, &format!("create table {m} (id BIGINT)"))
             .await
             .unwrap();
-        assert_eq!(nova_code(cy, &undrop).await, "NOVA_OBJECT_EXISTS");
+        assert_eq!(nova_code(cy, &undrop).await, "LAKESPACE_OBJECT_EXISTS");
         // The new table does not share the dropped one's files.
         let new_location = writer
             .load_table(&ident(m))
@@ -1707,7 +1711,10 @@ mod iceberg_stack {
         // never a missing one.
         let replaced = objects.get(&name(m)).await.unwrap().unwrap();
         let replace = format!("create or replace table {m} (id BIGINT)");
-        assert_eq!(nova_code(bob, &replace).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(
+            nova_code(bob, &replace).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
         let reader = {
             let channel = channel.clone();
             let m = m.to_owned();
@@ -1754,7 +1761,7 @@ mod iceberg_stack {
         query(cy, &format!("create view {v} as select id from {m}"))
             .await
             .unwrap();
-        assert_eq!(nova_code(cy, &replace).await, "NOVA_DEPENDENT_OBJECTS");
+        assert_eq!(nova_code(cy, &replace).await, "LAKESPACE_DEPENDENT_OBJECTS");
         assert_eq!(objects.get(&name(m)).await.unwrap().unwrap().id, now.id);
         query(cy, &format!("drop view {v}")).await.unwrap();
         query(cy, &format!("drop table {m}")).await.unwrap();
@@ -1909,10 +1916,14 @@ mod iceberg_stack {
         // MNT-003: OPTIMIZE WHERE limits the rewrite to partitions; a
         // predicate on any other column is refused before any job.
         for (target, filter, code) in [
-            (&t, "id > 0", "NOVA_INVALID_PROPERTY"),
-            (&p, "id > 0", "NOVA_INVALID_PROPERTY"),
-            (&p, "region = 'north' and qty > 1", "NOVA_INVALID_PROPERTY"),
-            (&p, "region = 'north'", "NOVA_FEATURE_UNSUPPORTED"),
+            (&t, "id > 0", "LAKESPACE_INVALID_PROPERTY"),
+            (&p, "id > 0", "LAKESPACE_INVALID_PROPERTY"),
+            (
+                &p,
+                "region = 'north' and qty > 1",
+                "LAKESPACE_INVALID_PROPERTY",
+            ),
+            (&p, "region = 'north'", "LAKESPACE_FEATURE_UNSUPPORTED"),
         ] {
             assert_eq!(
                 nova_code(
@@ -2021,7 +2032,7 @@ mod iceberg_stack {
         let a = format!("lake.{sch}.a");
         let create = format!("create schema lake.{sch} comment = 'scratch' retention = 2 days");
         // A role without CREATE on the database changes nothing.
-        assert_eq!(nova_code(bob, &create).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(nova_code(bob, &create).await, "LAKESPACE_PERMISSION_DENIED");
         assert!(!writer.namespace_exists(&ns).await.unwrap());
         assert_eq!(warning(cy, &create).await, None);
         let props = writer.get_namespace(&ns).await.unwrap();
@@ -2044,7 +2055,7 @@ mod iceberg_stack {
                 .unwrap()
                 .contains("already exists")
         );
-        assert_eq!(nova_code(cy, &create).await, "NOVA_OBJECT_EXISTS");
+        assert_eq!(nova_code(cy, &create).await, "LAKESPACE_OBJECT_EXISTS");
         // A table in it, and a view elsewhere that reads the table.
         query(cy, &format!("create table {a} (id BIGINT)"))
             .await
@@ -2078,8 +2089,8 @@ mod iceberg_stack {
 
         // RESTRICT names what the schema holds and what reads it.
         let drop = format!("drop schema lake.{sch}");
-        assert_eq!(nova_code(bob, &drop).await, "NOVA_PERMISSION_DENIED");
-        assert_eq!(nova_code(cy, &drop).await, "NOVA_DEPENDENT_OBJECTS");
+        assert_eq!(nova_code(bob, &drop).await, "LAKESPACE_PERMISSION_DENIED");
+        assert_eq!(nova_code(cy, &drop).await, "LAKESPACE_DEPENDENT_OBJECTS");
         assert!(writer.namespace_exists(&ns).await.unwrap());
 
         // CASCADE: the table, the view and the schema, in one commit.
@@ -2106,7 +2117,7 @@ mod iceberg_stack {
         assert_eq!(view[0].dropped_at, table[0].dropped_at);
         assert_eq!(
             nova_code(cy, &format!("select * from {sv}")).await,
-            "NOVA_OBJECT_NOT_FOUND"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
 
         // UNDROP SCHEMA is not served: make the schema again, then restore
@@ -2145,10 +2156,13 @@ mod iceberg_stack {
                 &format!("alter table {t} rename column region to area")
             )
             .await,
-            "NOVA_DEPENDENT_OBJECTS"
+            "LAKESPACE_DEPENDENT_OBJECTS"
         );
         let rewrite = format!("alter table {t} rewrite manifests");
-        assert_eq!(nova_code(bob, &rewrite).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(
+            nova_code(bob, &rewrite).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
         // A role that reads nothing sees no health rows.
         assert_eq!(query(bob, "show table health").await, Ok(vec![]));
         assert!(jobs.jobs(table).await.unwrap().is_empty());
@@ -2160,7 +2174,7 @@ mod iceberg_stack {
                 &format!("alter table {t} expire snapshots retain last 1")
             )
             .await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         // A dry run reports and queues nothing.
         let dry = query(
@@ -2242,7 +2256,7 @@ mod iceberg_stack {
         // refused before any job.
         assert_eq!(
             nova_code(dee, &format!("alter table {t} optimize where id > 0")).await,
-            "NOVA_INVALID_PROPERTY"
+            "LAKESPACE_INVALID_PROPERTY"
         );
     }
 
@@ -2377,7 +2391,7 @@ mod iceberg_stack {
             http_get(metrics, "/metrics")
                 .1
                 .lines()
-                .find_map(|line| line.strip_prefix("nova_gateway_result_cache_hits_total "))
+                .find_map(|line| line.strip_prefix("lakespace_gateway_result_cache_hits_total "))
                 .unwrap()
                 .parse::<u64>()
                 .unwrap()
@@ -2478,13 +2492,13 @@ mod iceberg_stack {
         );
         assert_eq!(
             nova_code(&mut bob, &at(format!("query => '{read_at_two}'"))).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         let mut operator = FlightSqlServiceClient::new(channel.clone());
         operator.handshake("dee", "dee-pw").await.unwrap();
         assert_eq!(
             nova_code(&mut operator, &at(format!("query => '{read_at_two}'"))).await,
-            "NOVA_OBJECT_NOT_FOUND"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
         assert_eq!(
             nova_code(
@@ -2492,7 +2506,7 @@ mod iceberg_stack {
                 &at(format!("query => '{}'", uuid::Uuid::now_v7()))
             )
             .await,
-            "NOVA_OBJECT_NOT_FOUND"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
         let foreign_read = format!("select count(*) from {t} at (query => '{cached_read}')");
         query(&mut operator, r#"use role "ACCOUNTADMIN""#)
@@ -2500,14 +2514,14 @@ mod iceberg_stack {
             .unwrap();
         assert_eq!(
             nova_code(&mut operator, &foreign_read).await,
-            "NOVA_OBJECT_NOT_FOUND"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
         query(&mut operator, "use role accountadmin").await.unwrap();
         assert_eq!(query(&mut operator, &foreign_read).await.unwrap(), ["100"]);
         let (two_points, _) = recorded(&mut alice, &format!("select count(*) from {t} at (snapshot => {s1}) a cross join {t} at (snapshot => {s2}) b")).await;
         assert_eq!(
             nova_code(&mut alice, &at(format!("query => '{two_points}'"))).await,
-            "NOVA_AMBIGUOUS_NAME"
+            "LAKESPACE_AMBIGUOUS_NAME"
         );
         let history = writer
             .load_table(&::iceberg::TableIdent::from_strs(table.split('.')).unwrap())
@@ -2543,7 +2557,7 @@ mod iceberg_stack {
         ] {
             assert_eq!(
                 nova_code(&mut alice, &at(expired.clone())).await,
-                "NOVA_SNAPSHOT_EXPIRED",
+                "LAKESPACE_SNAPSHOT_EXPIRED",
                 "{expired}"
             );
         }
@@ -2553,12 +2567,12 @@ mod iceberg_stack {
                 &at("timestamp => timestamp '2026-01-01 00:00:00'".into())
             )
             .await,
-            "NOVA_TYPE_MISMATCH"
+            "LAKESPACE_TYPE_MISMATCH"
         );
         // A role without a grant learns nothing of the history.
         assert_eq!(
             nova_code(&mut bob, &at("snapshot => 12345".into())).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
 
         // A column the policy does not read changes nothing for it: the
@@ -2615,9 +2629,12 @@ mod iceberg_stack {
         let count = format!("select count(*) from {t}");
         assert_eq!(
             nova_code(&mut alice, &count).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
-        assert_eq!(nova_code(&mut alice, totals).await, "NOVA_COLUMN_NOT_FOUND");
+        assert_eq!(
+            nova_code(&mut alice, totals).await,
+            "LAKESPACE_COLUMN_NOT_FOUND"
+        );
         // A snapshot written under the new schema keeps it refused.
         let renamed = Arc::new(Schema::new(vec![
             Field::new("id", DataType::Int64, false),
@@ -2646,7 +2663,7 @@ mod iceberg_stack {
         .unwrap();
         assert_eq!(
             nova_code(&mut alice, &count).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         // Snapshots from before the rename keep the columns the grants know.
         assert_eq!(
@@ -2837,7 +2854,10 @@ mod iceberg_stack {
         // CREATE STREAM needs CREATE on the schema, and turns on change
         // tracking on the source.
         let create = format!("create stream {sa} on table {src} comment = 'feed'");
-        assert_eq!(nova_code(&mut bob, &create).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(
+            nova_code(&mut bob, &create).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
         query(&mut cy, &create).await.unwrap();
         let tracked = writer.load_table(&ident).await.unwrap();
         assert_eq!(
@@ -2944,11 +2964,11 @@ mod iceberg_stack {
         );
         assert_eq!(
             nova_code(&mut bob, &events(&sa)).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         assert_eq!(
             nova_code(&mut bob, &events(&sp)).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         assert_eq!(
             nova_code(
@@ -2956,7 +2976,7 @@ mod iceberg_stack {
                 &format!("select * from {sa} at (snapshot => {s0})")
             )
             .await,
-            "NOVA_FEATURE_UNSUPPORTED"
+            "LAKESPACE_FEATURE_UNSUPPORTED"
         );
 
         // SHOW STREAMS and DESCRIBE STREAM: state, offset and lag.
@@ -3014,7 +3034,7 @@ mod iceberg_stack {
         // ALTER STREAM sets the comment only; MODE is fixed.
         assert_eq!(
             nova_code(&mut bob, &format!("alter stream {sa} set comment = 'x'")).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         query(
             &mut cy,
@@ -3038,12 +3058,12 @@ mod iceberg_stack {
                 &format!("alter stream {sa} set mode = append_only")
             )
             .await,
-            "NOVA_INVALID_PROPERTY"
+            "LAKESPACE_INVALID_PROPERTY"
         );
 
         // STRM-006: history after the offset expires (here without the
         // streams' protection, as a maintenance run outside Nova would):
-        // reading is NOVA_STREAM_STALE and the offset is never reset.
+        // reading is LAKESPACE_STREAM_STALE and the offset is never reset.
         let pins = store.snapshot_pins().unwrap();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -3061,7 +3081,10 @@ mod iceberg_stack {
         )
         .await
         .unwrap();
-        assert_eq!(nova_code(&mut cy, &events(&sa)).await, "NOVA_STREAM_STALE");
+        assert_eq!(
+            nova_code(&mut cy, &events(&sa)).await,
+            "LAKESPACE_STREAM_STALE"
+        );
         assert_eq!(
             objects
                 .stream(&rec.id)
@@ -3095,7 +3118,10 @@ mod iceberg_stack {
         // same name is never read in its place; UNDROP of the same table
         // binds it again.
         query(&mut cy, &format!("drop table {src}")).await.unwrap();
-        assert_eq!(nova_code(&mut cy, &events(&sp)).await, "NOVA_STREAM_STALE");
+        assert_eq!(
+            nova_code(&mut cy, &events(&sp)).await,
+            "LAKESPACE_STREAM_STALE"
+        );
         let broken = query(&mut cy, &format!("describe stream {sp}"))
             .await
             .unwrap();
@@ -3109,7 +3135,10 @@ mod iceberg_stack {
         )
         .await
         .unwrap();
-        assert_eq!(nova_code(&mut cy, &events(&sp)).await, "NOVA_STREAM_STALE");
+        assert_eq!(
+            nova_code(&mut cy, &events(&sp)).await,
+            "LAKESPACE_STREAM_STALE"
+        );
         query(&mut cy, &format!("undrop table {src} rename to {back}"))
             .await
             .unwrap();
@@ -3132,14 +3161,14 @@ mod iceberg_stack {
         // DROP STREAM.
         assert_eq!(
             nova_code(&mut bob, &format!("drop stream {sa}")).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         for s in [&sa, &sp, &si] {
             query(&mut cy, &format!("drop stream {s}")).await.unwrap();
         }
         assert_eq!(
             nova_code(&mut cy, &events(&sa)).await,
-            "NOVA_OBJECT_NOT_FOUND"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
         assert_eq!(query(&mut cy, &like).await, Ok(vec![]));
 
@@ -3307,7 +3336,7 @@ mod iceberg_stack {
                 &format!("select id from {src} at (query => '{first_write}')")
             )
             .await,
-            "NOVA_SNAPSHOT_EXPIRED"
+            "LAKESPACE_SNAPSHOT_EXPIRED"
         );
         assert_eq!(
             nova_code(
@@ -3315,7 +3344,7 @@ mod iceberg_stack {
                 &format!("select id from {dst} before (query => '{first_write}')")
             )
             .await,
-            "NOVA_SNAPSHOT_EXPIRED"
+            "LAKESPACE_SNAPSHOT_EXPIRED"
         );
         assert_eq!(
             query(
@@ -3352,7 +3381,10 @@ mod iceberg_stack {
 
         // Without INSERT nothing is written.
         let denied = format!("insert into {dst} values (9, 'west', 9)");
-        assert_eq!(nova_code(&mut bob, &denied).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(
+            nova_code(&mut bob, &denied).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
         // DML-004: a NOT NULL column without a value fails before any data
         // is written.
         for bad in [
@@ -3364,7 +3396,7 @@ mod iceberg_stack {
         ] {
             assert_eq!(
                 nova_code(&mut cy, &bad).await,
-                "NOVA_CONSTRAINT_VIOLATION",
+                "LAKESPACE_CONSTRAINT_VIOLATION",
                 "{bad}"
             );
         }
@@ -3376,7 +3408,7 @@ mod iceberg_stack {
                 &format!("insert into {dst}_nope values (1, 'a', 1)")
             )
             .await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         assert_eq!(snapshots().await, 4);
 
@@ -3406,7 +3438,7 @@ mod iceberg_stack {
         let overwrite = format!("insert overwrite into {dst} values (9, 'west', 9)");
         assert_eq!(
             nova_code(&mut alice, &overwrite).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         assert_eq!(query(&mut cy, &overwrite).await, Ok(vec!["1".into()]));
         let t = writer.load_table(&dst_ident).await.unwrap();
@@ -3496,7 +3528,7 @@ mod iceberg_stack {
         );
         assert_eq!(
             nova_code(&mut cy, &null_key).await,
-            "NOVA_CONSTRAINT_VIOLATION"
+            "LAKESPACE_CONSTRAINT_VIOLATION"
         );
         // NSQL-DML-009: many-to-one matching fails without a new snapshot.
         let duplicate = format!(
@@ -3508,13 +3540,16 @@ mod iceberg_stack {
             panic!("expected a cardinality refusal");
         };
         assert_eq!(
-            status.metadata().get("nova-code").unwrap(),
-            "NOVA_DML_NONDETERMINISTIC"
+            status.metadata().get("lakespace-code").unwrap(),
+            "LAKESPACE_DML_NONDETERMINISTIC"
         );
-        assert_eq!(status.metadata().get("nova-sqlstate").unwrap(), "21000");
+        assert_eq!(
+            status.metadata().get("lakespace-sqlstate").unwrap(),
+            "21000"
+        );
         assert_eq!(
             nova_code(&mut alice, &duplicate).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         assert_eq!(snapshots().await, 8);
         assert_eq!(query(&mut cy, &all).await.unwrap(), rows_before);
@@ -3556,7 +3591,7 @@ mod iceberg_stack {
         );
         assert_eq!(
             nova_code(&mut alice, &masked_source).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         assert_eq!(snapshots().await, 11);
         let from_published = format!(
@@ -3590,7 +3625,7 @@ mod iceberg_stack {
         );
         assert_eq!(
             nova_code(&mut cy, &dynamic_target).await,
-            "NOVA_FEATURE_UNSUPPORTED"
+            "LAKESPACE_FEATURE_UNSUPPORTED"
         );
         assert_eq!(
             query(&mut cy, &format!("select count(*) from {published}"))
@@ -3663,7 +3698,7 @@ mod iceberg_stack {
         for id in [&pivot_id, &write_id] {
             assert_eq!(
                 nova_code(client, &read(history, id)).await,
-                "NOVA_SNAPSHOT_EXPIRED"
+                "LAKESPACE_SNAPSHOT_EXPIRED"
             );
             assert_eq!(query(client, &read(restored, id)).await.unwrap(), ["north"]);
         }
@@ -3701,7 +3736,7 @@ mod iceberg_stack {
         for id in [&pivot_id, &write_id] {
             assert_eq!(
                 nova_code(client, &read(restored, id)).await,
-                "NOVA_SNAPSHOT_EXPIRED"
+                "LAKESPACE_SNAPSHOT_EXPIRED"
             );
         }
     }
@@ -3837,7 +3872,7 @@ mod iceberg_stack {
         assert_eq!(runs, 1);
         assert_eq!(
             nova_code(&mut operator, &format!("ALTER TASK {name} SET RETRIES = 2")).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         query(
             &mut owner,
@@ -3883,7 +3918,7 @@ mod iceberg_stack {
                 &format!("CREATE OR REPLACE TASK {name} SCHEDULE = EVERY 1 DAY AS BEGIN BEGIN; SELECT 1; COMMIT; END")
             )
             .await,
-            "NOVA_SYNTAX_ERROR"
+            "LAKESPACE_SYNTAX_ERROR"
         );
         query(&mut owner, &format!("CREATE OR REPLACE TASK {name} SCHEDULE = EVERY 1 DAY AS BEGIN SELECT 1; SELECT CAST('bad value' AS INT); SELECT 3; END")).await.unwrap();
         let run = query(&mut operator, &format!("EXECUTE TASK {name}"))
@@ -3914,7 +3949,7 @@ mod iceberg_stack {
             .unwrap();
         assert_eq!(
             await_run(&pg, run[0].split('|').next_back().unwrap()).await,
-            ("failed".into(), Some("NOVA_PERMISSION_DENIED".into()))
+            ("failed".into(), Some("LAKESPACE_PERMISSION_DENIED".into()))
         );
         drop(child);
 
@@ -4007,13 +4042,16 @@ mod iceberg_stack {
         let (foreign, _) = recorded(other, "select 1").await;
         assert_eq!(
             nova_code(owner, &format!("{read} at (snapshot => 1)")).await,
-            "NOVA_FEATURE_UNSUPPORTED"
+            "LAKESPACE_FEATURE_UNSUPPORTED"
         );
         for id in [owned, foreign, uuid::Uuid::new_v4().to_string()] {
             for position in ["at", "before"] {
                 let sql = format!("{read} {position} (query => '{id}')");
-                assert_eq!(nova_code(owner, &sql).await, "NOVA_FEATURE_UNSUPPORTED");
-                assert_eq!(nova_code(other, &sql).await, "NOVA_PERMISSION_DENIED");
+                assert_eq!(
+                    nova_code(owner, &sql).await,
+                    "LAKESPACE_FEATURE_UNSUPPORTED"
+                );
+                assert_eq!(nova_code(other, &sql).await, "LAKESPACE_PERMISSION_DENIED");
             }
         }
         assert_eq!(query(other, &read).await, Err(Code::PermissionDenied));
@@ -4241,7 +4279,10 @@ mod iceberg_stack {
         let invalid = format!(
             "CREATE DYNAMIC TABLE {target} TARGET_LAG = DOWNSTREAM REFRESH_MODE = INCREMENTAL AS SELECT SUM(amount) AS value FROM {source}"
         );
-        assert_eq!(nova_code(owner, &invalid).await, "NOVA_FEATURE_UNSUPPORTED");
+        assert_eq!(
+            nova_code(owner, &invalid).await,
+            "LAKESPACE_FEATURE_UNSUPPORTED"
+        );
         let query_body = format!("SELECT amount * 2 AS value FROM {source} WHERE amount > 10");
         let make = |mode: &str| {
             format!(
@@ -4328,7 +4369,7 @@ mod iceberg_stack {
             let changed = finished(pg, receipt, target, delta.get(0)).await;
             if mode == "INCREMENTAL" {
                 assert_eq!(changed.get::<_, &str>(1), "failed");
-                assert_eq!(changed.get::<_, &str>(5), "NOVA_FEATURE_UNSUPPORTED");
+                assert_eq!(changed.get::<_, &str>(5), "LAKESPACE_FEATURE_UNSUPPORTED");
                 assert_eq!(changed.get::<_, Option<i64>>(3), None);
                 assert_eq!(changed.get::<_, i64>(6), delta.get::<_, i64>(3));
                 assert_eq!(query(owner, &read).await.unwrap(), expected);
@@ -4381,7 +4422,7 @@ mod iceberg_stack {
             format!("EXECUTE TASK {left}"),
             format!("DROP TASK {root}"),
         ] {
-            assert_eq!(nova_code(owner, &sql).await, "NOVA_INVALID_PROPERTY");
+            assert_eq!(nova_code(owner, &sql).await, "LAKESPACE_INVALID_PROPERTY");
         }
         for fail in [false, true] {
             if fail {
@@ -4591,11 +4632,14 @@ mod iceberg_stack {
         let bad = format!(
             "insert into {dst} select case when id = 5 then null else id end, region, qty from {feed}"
         );
-        assert_eq!(nova_code(&mut cy, &bad).await, "NOVA_CONSTRAINT_VIOLATION");
+        assert_eq!(
+            nova_code(&mut cy, &bad).await,
+            "LAKESPACE_CONSTRAINT_VIOLATION"
+        );
         let overwrite = format!("insert overwrite into {dst} select id, region, qty from {feed}");
         assert_eq!(
             nova_code(&mut cy, &overwrite).await,
-            "NOVA_FEATURE_UNSUPPORTED"
+            "LAKESPACE_FEATURE_UNSUPPORTED"
         );
         assert_eq!(offset().await, moved_to);
         assert_eq!(dst_snapshots().await, 1);
@@ -4754,20 +4798,20 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
     let (status, body) = http_get(&metrics, "/metrics");
     assert_eq!(status, "HTTP/1.1 200 OK");
     for line in [
-        "nova_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 3",
-        "nova_gateway_statements_total{role=\"analyst\",outcome=\"error\"} 1",
-        "nova_gateway_statements_total{role=\"reader\",outcome=\"error\"} 1",
-        "nova_gateway_statement_errors_total{role=\"reader\",code=\"NOVA_PERMISSION_DENIED\"} 1",
-        "nova_gateway_statement_seconds_count{role=\"analyst\"} 4",
-        "nova_gateway_statement_seconds_bucket{role=\"analyst\",le=\"+Inf\"} 4",
-        "nova_gateway_statements_cancelled_total{reason=\"client\"} 1",
-        "nova_gateway_sign_ins_total{method=\"basic\",outcome=\"ok\"} 2",
-        "nova_gateway_sign_ins_total{method=\"basic\",outcome=\"refused\"} 1",
-        "nova_gateway_sessions_active 2",
-        "nova_gateway_pool_running{pool=\"default\"} 0",
-        "nova_gateway_pool_running{pool=\"small\"} 0",
-        "nova_gateway_pool_rejected_total{pool=\"small\",reason=\"queue_full\"} 0",
-        "nova_gateway_pool_timeouts_total{pool=\"default\"} 0",
+        "lakespace_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 3",
+        "lakespace_gateway_statements_total{role=\"analyst\",outcome=\"error\"} 1",
+        "lakespace_gateway_statements_total{role=\"reader\",outcome=\"error\"} 1",
+        "lakespace_gateway_statement_errors_total{role=\"reader\",code=\"LAKESPACE_PERMISSION_DENIED\"} 1",
+        "lakespace_gateway_statement_seconds_count{role=\"analyst\"} 4",
+        "lakespace_gateway_statement_seconds_bucket{role=\"analyst\",le=\"+Inf\"} 4",
+        "lakespace_gateway_statements_cancelled_total{reason=\"client\"} 1",
+        "lakespace_gateway_sign_ins_total{method=\"basic\",outcome=\"ok\"} 2",
+        "lakespace_gateway_sign_ins_total{method=\"basic\",outcome=\"refused\"} 1",
+        "lakespace_gateway_sessions_active 2",
+        "lakespace_gateway_pool_running{pool=\"default\"} 0",
+        "lakespace_gateway_pool_running{pool=\"small\"} 0",
+        "lakespace_gateway_pool_rejected_total{pool=\"small\",reason=\"queue_full\"} 0",
+        "lakespace_gateway_pool_timeouts_total{pool=\"default\"} 0",
     ] {
         assert!(body.lines().any(|l| l == line), "{line} not in:\n{body}");
     }
@@ -4809,7 +4853,7 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
         .unwrap();
     assert_eq!(denied["role"], "reader");
     assert_eq!(denied["pool"], "small");
-    assert_eq!(denied["code"], "NOVA_PERMISSION_DENIED");
+    assert_eq!(denied["code"], "LAKESPACE_PERMISSION_DENIED");
     let alices = records
         .iter()
         .find(|r| r["event"] == "statement" && r["principal"] == "alice")
@@ -5175,7 +5219,7 @@ fn accountadmin_cancel_query_is_audited() {
     let (_, body) = http_get(&metrics, "/metrics");
     assert!(
         body.lines()
-            .any(|l| l == "nova_gateway_statements_cancelled_total{reason=\"accountadmin\"} 1"),
+            .any(|l| l == "lakespace_gateway_statements_cancelled_total{reason=\"accountadmin\"} 1"),
         "{body}"
     );
     drop(rt);

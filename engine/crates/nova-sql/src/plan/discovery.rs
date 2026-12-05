@@ -18,7 +18,7 @@
 //!   metadata.
 //! - `DESCRIBE TABLE | VIEW t` returns one row per column, as the `columns`
 //!   view does for `t`; a table the role may not read is
-//!   `NOVA_PERMISSION_DENIED`, as a `SELECT` of it is.
+//!   `LAKESPACE_PERMISSION_DENIED`, as a `SELECT` of it is.
 //! - `information_schema.streams`, `.tasks` and `.dynamic_tables` hold the
 //!   rows `SHOW STREAMS | TASKS | DYNAMIC TABLES IN DATABASE <db>` returns
 //!   ([`ObjectView`]); the session lists them before planning.
@@ -814,7 +814,7 @@ const CONTAINER_GIVEN: &[Given] = &[("comment", None)];
 
 /// `DESCRIBE DATABASE d` or `DESCRIBE SCHEMA [d.]s`: the properties of its
 /// `SHOW` row. A database or schema the role reads no table of is
-/// `NOVA_OBJECT_NOT_FOUND`, as it is absent from `SHOW`.
+/// `LAKESPACE_OBJECT_NOT_FOUND`, as it is absent from `SHOW`.
 pub(crate) fn describe_container(
     database: &str,
     schema: Option<&str>,

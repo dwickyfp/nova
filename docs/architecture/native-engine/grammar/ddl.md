@@ -317,13 +317,13 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   (NSQL-SHOW-005): `DATABASE`, `SCHEMA`, `STREAM`, `TASK` and
   `DYNAMIC TABLE`. A database or schema is described while the role reads
   a table in it, as `SHOW` lists it. Kinds without objects yet are
-  `NOVA_FEATURE_UNSUPPORTED`.
+  `LAKESPACE_FEATURE_UNSUPPORTED`.
 - Implemented now (NSQL-SHOW-001): `SHOW DATABASES | SCHEMAS | TABLES |
   VIEWS | COLUMNS | STREAMS | TASKS | DYNAMIC TABLES` and the
   `information_schema` views `databases`, `schemata`, `tables`, `views`,
   `columns`, `streams`, `tasks` and `dynamic_tables`, with the same rows
   and columns. `SHOW QUERIES` and `SHOW TABLE HEALTH` are inspectors
-  without a view. The other kinds are `NOVA_FEATURE_UNSUPPORTED` until
+  without a view. The other kinds are `LAKESPACE_FEATURE_UNSUPPORTED` until
   their objects exist.
 - `DESCRIBE SESSION` returns the principal, the single active role, the
   current database and schema, the session parameters and the policy revision.

@@ -16,8 +16,8 @@ ADR approves a cutover.
 | `nova-sql` | The Nova SQL frontend: error catalog, `NovaDialect`, `NovaParser` and the Nova AST, the admission validator, the feature registry, the canonical function registry and `NovaSession`, which plans validated queries with DataFusion through the Nova planner hooks |
 | `nova-iceberg` | Iceberg scan: pins a snapshot, plans row-group-aligned ranges with filter pruning, the distributed scan exec (deletion vectors, position/equality deletes, row lineage), Ballista codecs, per-process storage profiles (plans carry profile names, never credentials) and REST catalog resolution |
 | `nova-iceberg-write` | Nova-internal Iceberg writes on iceberg-rust core types: snapshot producer, REST commit with outcome classification, durable intents, transaction coordinator (UNKNOWN_COMMIT reconciliation, recovery, orphan cleanup), distributed INSERT through Ballista, INSERT OVERWRITE, copy-on-write and merge-on-read DELETE/UPDATE (v3 deletion vectors, v2 position deletes), row lineage, binpack and sort (clustering) compaction (in process or on Ballista executors), manifest rewrite, delete-file compaction, row TTL, NDV statistics refresh (theta sketches in Puffin), table health (file sizes, deletes, manifests, planning time, snapshots, stream lag, recommended maintenance), the effective maintenance policy (Polaris policies within Nova safety floors), a durable maintenance scheduler (fenced leases, deduplication, compute-pool quotas, bounded lock waits so a stalled process blocks no other), the maintenance service behind the maintenance statements (actions as jobs, dry runs, a policy-bound job runner, health rows, history), change publication for change-tracked tables (event files and appended-file records behind a digest in the snapshot summary, refused commits without a record, a fail-closed change reader with stale and broken-source detection; M5-001/002; snapshot expiry keeps every stream's offset and later history), with a chaos gate that runs all of it at once beside Nova and external writers and pinned long queries, under lost responses, dropped requests, races and hung committers (M4-010). Partitioned tables with any single-column transform (identity, bucket, truncate, year, month, day, hour), written into the default spec |
-| `nova-gateway` | Client protocols over `NovaSession` (ADR-003 D2): the Flight SQL endpoint and the `nova-gateway` process. Sign-in through an `Authenticator`, opaque expiring bearer tokens, one session per sign-in with one active role, prepared statements, streamed results read once by their own session, catalog listings scoped to the active role, Iceberg catalogs as databases with table DDL behind a privilege check, each table recorded in the engine object catalog (owner, comment, retention, dropped tables' metadata files) that `SHOW` reads, views with invoker rights recorded there and bound to their sources by object ID, `CREATE SCHEMA` and `DROP SCHEMA [RESTRICT | CASCADE]` with the schema's owner, comment and retention recorded, streams on change-tracked tables (bound to the source by object ID and table UUID, read under the source's policy without moving the offset, kept from snapshot expiry, `SHOW STREAMS` with state and lag; migration 0016; an `INSERT` that reads a stream consumes it, moving the offset once after a verified commit through fenced batches that a later statement resolves after a crash or an unknown outcome; migration 0017), `INSERT [OVERWRITE] INTO` with `VALUES` or a query through the transaction coordinator, under the `insert` and `delete` privileges and the inserting role's read policy (one snapshot, a `rows_inserted` count), and Nova errors as gRPC statuses with `nova-*` metadata. Spark Connect for internal notebooks (M7-S0, see below) is served on the same address. MySQL wire stays in the 4406 proxy, which reaches the gateway over Flight SQL (ADR-003 addendum). See "Run the gateway" below. Autocommit `UPDATE` and `DELETE` on one table, without subqueries or with `UPDATE ... FROM` / `DELETE ... USING` joins read once and applied by whole-row value, under the `update`/`delete` privilege and unfiltered, unmasked read access, pinned to the bound table version and verified by query ID like `MERGE`. Explicit Flight SQL transactions support `INSERT` with `VALUES` or a query, `UPDATE`, `DELETE` and equality-key `MERGE` on one managed target (each statement sees the earlier ones; `COMMIT` publishes one snapshot of the pinned version), or one direct stream-consuming INSERT. Not yet: `INSERT OVERWRITE` that reads a stream, conditional `MERGE` actions, the PostgreSQL policy and user stores |
-| `nova-spark-connect` | Spark Connect for Nova (M7-S0): the Spark 4.3.0 protocol, vendored and pinned (`proto/PINNED.tsv`, generated at build time without `protoc`), and what needs no session: a plan as a typed Nova statement with bound values (`spark.table`, `select`, `filter`, `limit`, comparisons, `and`/`or`/`not`, null tests, `isin`, aliases, typed literals), Spark multipart names as Nova names, Nova result types as Spark types and Arrow batches, the settings the client reads, and Nova errors as the client's exceptions. Everything else is `NOVA_FEATURE_UNSUPPORTED`. `nova-gateway` serves it. Not yet: `spark.sql()` in the Nova dialect, joins, aggregates, sorts, the Catalog API, writes, reattach (M7a/M7b) |
+| `nova-gateway` | Client protocols over `NovaSession` (ADR-003 D2): the Flight SQL endpoint and the `nova-gateway` process. Sign-in through an `Authenticator`, opaque expiring bearer tokens, one session per sign-in with one active role, prepared statements, streamed results read once by their own session, catalog listings scoped to the active role, Iceberg catalogs as databases with table DDL behind a privilege check, each table recorded in the engine object catalog (owner, comment, retention, dropped tables' metadata files) that `SHOW` reads, views with invoker rights recorded there and bound to their sources by object ID, `CREATE SCHEMA` and `DROP SCHEMA [RESTRICT | CASCADE]` with the schema's owner, comment and retention recorded, streams on change-tracked tables (bound to the source by object ID and table UUID, read under the source's policy without moving the offset, kept from snapshot expiry, `SHOW STREAMS` with state and lag; migration 0016; an `INSERT` that reads a stream consumes it, moving the offset once after a verified commit through fenced batches that a later statement resolves after a crash or an unknown outcome; migration 0017), `INSERT [OVERWRITE] INTO` with `VALUES` or a query through the transaction coordinator, under the `insert` and `delete` privileges and the inserting role's read policy (one snapshot, a `rows_inserted` count), and Nova errors as gRPC statuses with `lakespace-*` metadata. Spark Connect for internal notebooks (M7-S0, see below) is served on the same address. MySQL wire stays in the 4406 proxy, which reaches the gateway over Flight SQL (ADR-003 addendum). See "Run the gateway" below. Autocommit `UPDATE` and `DELETE` on one table, without subqueries or with `UPDATE ... FROM` / `DELETE ... USING` joins read once and applied by whole-row value, under the `update`/`delete` privilege and unfiltered, unmasked read access, pinned to the bound table version and verified by query ID like `MERGE`. Explicit Flight SQL transactions support `INSERT` with `VALUES` or a query, `UPDATE`, `DELETE` and equality-key `MERGE` on one managed target (each statement sees the earlier ones; `COMMIT` publishes one snapshot of the pinned version), or one direct stream-consuming INSERT. Not yet: `INSERT OVERWRITE` that reads a stream, conditional `MERGE` actions, the PostgreSQL policy and user stores |
+| `nova-spark-connect` | Spark Connect for Nova (M7-S0): the Spark 4.3.0 protocol, vendored and pinned (`proto/PINNED.tsv`, generated at build time without `protoc`), and what needs no session: a plan as a typed Nova statement with bound values (`spark.table`, `select`, `filter`, `limit`, comparisons, `and`/`or`/`not`, null tests, `isin`, aliases, typed literals), Spark multipart names as Nova names, Nova result types as Spark types and Arrow batches, the settings the client reads, and Nova errors as the client's exceptions. Everything else is `LAKESPACE_FEATURE_UNSUPPORTED`. `nova-gateway` serves it. Not yet: `spark.sql()` in the Nova dialect, joins, aggregates, sorts, the Catalog API, writes, reattach (M7a/M7b) |
 | `nova-policy` | The Nova policy engine (ADR-003 D1) as the planner's `PolicyProvider`: loads roles, role grants, privileges, and row access and masking policies from Nova governance statements (such as the Ranger migration plan), compiles each policy branch through the Nova planner, and answers table policies, role activation and the store revision. It also answers DDL privileges (`may`) from grants and object ownership, and serves `nova-gateway` when its configuration names a `governance` script. Not yet: the PostgreSQL policy store |
 | `nova-dr` | Recovery drills on the single-host catalog stack (M6-005): the `nova-dr` operator tool takes a quiesced, snapshot-consistent checkpoint (engine and catalog database dumps, table file inventory checked against storage, unfinished writes and stream offsets), restores it into scratch databases only and verifies it, or holds it in `SAFE_HOLD` with reasons. See "Run a recovery drill" below |
 | `nova-migrate` | Table migration from StarRocks to Nova Iceberg v3 tables (ADR-003 D4), without running StarRocks: the `nova-migrate` operator tool reads an export (each table's `SHOW CREATE TABLE` text and its rows as Parquet), maps every column to a Nova type exactly or reports a decision, loads each table into its empty Iceberg v3 target once and repeatably, and verifies each migrated table: Iceberg format 3, the mapped columns, the export's row count and an order-independent content digest equal to the target's, read with Nova's scan. See "Migrate a table" below |
@@ -70,7 +70,7 @@ in one JSON file, kept outside Git with the deployment's other files:
 
 - `tls` is required unless `listen` is a loopback address.
 - A table is read only through a grant. A role with no grant on a table is
-  refused (`NOVA_PERMISSION_DENIED`), and a table name is resolved to
+  refused (`LAKESPACE_PERMISSION_DENIED`), and a table name is resolved to
   `database.schema.table` before its policy is looked up. Row filters and
   masks are SQL over the table's columns. One that does not compile stops
   the process before it listens, as does any unknown setting: there is no
@@ -115,17 +115,17 @@ in one JSON file, kept outside Git with the deployment's other files:
   the plan as sent). A record never holds a password, a token, an
   assertion, a statement's text or a value it reads.
 - `metrics_listen` serves Prometheus metrics at `GET /metrics` (text format
-  0.0.4): `nova_gateway_statements_total{role,outcome}`,
-  `nova_gateway_statement_errors_total{role,code}`, the latency histogram
-  `nova_gateway_statement_seconds{role}` (until the result is ready to
-  read), `nova_gateway_sign_ins_total{method,outcome}` and
-  `nova_gateway_sessions_active`,
-  `nova_gateway_statements_cancelled_total{reason}`, and per workload pool
-  `nova_gateway_pool_running{pool}`, `nova_gateway_pool_queued{pool}`,
-  `nova_gateway_pool_rejected_total{pool,reason}` (`queue_full`,
-  `queue_timeout`), `nova_gateway_pool_timeouts_total{pool}`,
-  `nova_gateway_pool_memory_bytes{pool}` and
-  `nova_gateway_pool_spill_bytes{pool}`. Labels are roles, error codes,
+  0.0.4): `lakespace_gateway_statements_total{role,outcome}`,
+  `lakespace_gateway_statement_errors_total{role,code}`, the latency histogram
+  `lakespace_gateway_statement_seconds{role}` (until the result is ready to
+  read), `lakespace_gateway_sign_ins_total{method,outcome}` and
+  `lakespace_gateway_sessions_active`,
+  `lakespace_gateway_statements_cancelled_total{reason}`, and per workload pool
+  `lakespace_gateway_pool_running{pool}`, `lakespace_gateway_pool_queued{pool}`,
+  `lakespace_gateway_pool_rejected_total{pool,reason}` (`queue_full`,
+  `queue_timeout`), `lakespace_gateway_pool_timeouts_total{pool}`,
+  `lakespace_gateway_pool_memory_bytes{pool}` and
+  `lakespace_gateway_pool_spill_bytes{pool}`. Labels are roles, error codes,
   methods, outcomes and pools only. The endpoint has no authentication, so only a loopback
   address is accepted; scrape it through the host. Without the setting, no
   metrics endpoint listens.
@@ -147,11 +147,11 @@ in one JSON file, kept outside Git with the deployment's other files:
   or when first used, and bound to the columns it reads by name and
   Iceberg field ID. Other column changes do not affect it. A scan where a
   bound column was renamed, dropped or re-added is refused
-  (`NOVA_PERMISSION_DENIED`), so a policy never moves onto another column,
+  (`LAKESPACE_PERMISSION_DENIED`), so a policy never moves onto another column,
   and Nova's `ALTER TABLE` refuses to rename, drop or retype a bound
-  column (`NOVA_DEPENDENT_OBJECTS`). `AT` and `BEFORE` read earlier
+  column (`LAKESPACE_DEPENDENT_OBJECTS`). `AT` and `BEFORE` read earlier
   snapshots under the same policy; a point the table no longer holds is
-  `NOVA_SNAPSHOT_EXPIRED`. With gateway query records, `QUERY => 'id'`
+  `LAKESPACE_SNAPSHOT_EXPIRED`. With gateway query records, `QUERY => 'id'`
   selects the snapshot of that table in a completed query. A query can
   see its caller's own records, or all records under `accountadmin`.
   [Native query grammar](../docs/architecture/native-engine/grammar/query.md).
@@ -169,7 +169,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   `alter`, `insert`, `update` or `delete` on a table; the schema or table may not
   exist yet. `INSERT` needs `insert` on the table (or `ownership`), and
   `INSERT OVERWRITE` also needs `delete`. Everything else is
-  refused (`NOVA_PERMISSION_DENIED`) before the catalog is contacted. A
+  refused (`LAKESPACE_PERMISSION_DENIED`) before the catalog is contacted. A
   database without `ddl_credential` takes no DDL.
 - Native `MERGE INTO` supports equality keys joined by `AND`, one unconditional
   matched update or delete, and one unconditional unmatched insert. The caller
@@ -180,7 +180,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   A target column must map to the same source column across the statement.
   The writer matches against the bound snapshot and commits the actions together.
   The Flight update count includes updated, deleted and inserted rows. A
-  duplicate match fails with `NOVA_DML_NONDETERMINISTIC`. A projected source
+  duplicate match fails with `LAKESPACE_DML_NONDETERMINISTIC`. A projected source
   larger than 64 MiB fails before the write. A writable Flight MERGE requires
   gateway query records. A stale target returns SQLSTATE `40001`. A deadline
   before dispatch returns `57014`; an uncertain commit returns `08007` with
@@ -227,7 +227,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   86400). Every database's `engine_db` must then be the same object
   catalog. The owner the store records for a table or schema then holds
   `ownership` on it (`alter`, `drop` and maintenance) alongside the
-  configured `privileges`; DDL fails with `NOVA_STORAGE_UNAVAILABLE` when
+  configured `privileges`; DDL fails with `LAKESPACE_STORAGE_UNAVAILABLE` when
   the store cannot answer.
 - A signed-in session can reuse a small, fully read SELECT for 60 seconds.
   Every lookup binds the query and applies its current row filters and masks.
@@ -241,7 +241,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   A gateway retains at most 32 completed results, with up to eight captures in
   progress. Each capture stops at 1 MiB or 64 batches. Results stay in memory
   and each request still takes a workload-pool place. The metrics endpoint reports
-  completed results selected for reuse in `nova_gateway_result_cache_hits_total`.
+  completed results selected for reuse in `lakespace_gateway_result_cache_hits_total`.
 - `pools` (optional) are workload pools; a user's `pool` names one, and a
   user without one, or a principal signed in by assertion and not listed,
   is in `default`. Without `pools`, everyone shares a built-in `default`
@@ -253,17 +253,17 @@ in one JSON file, kept outside Git with the deployment's other files:
   results and drops the oldest first. Beyond that, a statement waits in a
   queue of `queue_len` (default 0) for up to `queue_timeout_ms` (default
   30000, at most an hour); a full queue or a wait that runs out is refused
-  with `NOVA_RESOURCE_EXHAUSTED`, which is retryable (gRPC `UNAVAILABLE`).
+  with `LAKESPACE_RESOURCE_EXHAUSTED`, which is retryable (gRPC `UNAVAILABLE`).
   The pool's statements share `memory_bytes` (at least 16 MiB) and spill to
   temporary files up to `spill_bytes` in total (0: no spilling); a
-  statement past either fails with `NOVA_RESOURCE_EXHAUSTED` and the
+  statement past either fails with `LAKESPACE_RESOURCE_EXHAUSTED` and the
   process keeps serving. A sort keeps a quarter of the pool's memory,
   split over its partitions, to merge what it spilled. DataFusion's final
   merge of a sort's partitions does not spill, so a pool needs headroom
   for it: in tests a 16 MiB pool sorted 25 MiB by spilling with two
   partitions, while with eight partitions 64 MiB was not enough. With
   `statement_timeout_ms`, a statement still planning or with rows unread
-  that long after admission is stopped with `NOVA_QUERY_CANCELLED`. A
+  that long after admission is stopped with `LAKESPACE_QUERY_CANCELLED`. A
   statement of one session waits for that session's previous one, so a
   session whose unread result holds the pool's only place cannot run
   another until it reads or drops it.
@@ -271,7 +271,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   action) with a statement's `FlightInfo` cancels it from any session of
   the same principal while its rows are kept or being read. Kept rows are
   dropped at once; rows being read end at the next read with
-  `NOVA_QUERY_CANCELLED`; either way the statement's pool place is freed.
+  `LAKESPACE_QUERY_CANCELLED`; either way the statement's pool place is freed.
   A statement of another principal, or one whose rows are all read, is
   `NOT_FOUND`, so a handle reveals nothing. Closing a session or drain
   cancels its statements wherever they are, including one still waiting
@@ -288,7 +288,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   how it ended: `succeeded`, `failed` with its code, `cancelled` with its
   reason, or `interrupted`. A statement is recorded `running` once its pool
   admits it; a statement that cannot be recorded is refused with
-  `NOVA_STORAGE_UNAVAILABLE`. `name` is this gateway's instance slot
+  `LAKESPACE_STORAGE_UNAVAILABLE`. `name` is this gateway's instance slot
   (lowercase letters, digits, `_`, `-`). A start fences every live
   instance of that name and gives this one the next epoch; what they left
   open is closed and audited with reason `gateway_restarted`: reads as
@@ -308,7 +308,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   bytes read, the scans' row estimate and peak memory; migration
   `0026_query_statistics.sql`), live while the query runs here.
   `CANCEL QUERY` stops a statement wherever it is: still waiting for its pool, planning, running without rows (DML, DDL), or with
-  rows kept or being read. It ends with `NOVA_QUERY_CANCELLED` and frees its
+  rows kept or being read. It ends with `LAKESPACE_QUERY_CANCELLED` and frees its
   place; rows go through the same path as `CancelFlightInfo`. A user's own
   from any of their sessions (reason `client`), any statement under the
   active role `accountadmin` (reason `accountadmin`). `SHOW QUERIES` lists a
@@ -341,7 +341,7 @@ in one JSON file, kept outside Git with the deployment's other files:
 - The process prints `nova-gateway listening on <address>` once it accepts
   connections and stops on SIGINT or SIGTERM. Stopping first drains:
   `/ready` turns `503`, new statements are refused with the retryable
-  `NOVA_RESOURCE_EXHAUSTED`, and running statements (kept results
+  `LAKESPACE_RESOURCE_EXHAUSTED`, and running statements (kept results
   included) get up to `drain_secs` (default 30, at most 3600) to finish.
   The rest are then cancelled with reason `shutdown`; calls still open get
   10 more seconds, and records still open are closed with reason
@@ -382,8 +382,8 @@ nova-dr discard --stack-dir catalog-stack --name d1
   scope) or `BROKEN` (a missing or wrong-size file, or a stream offset that
   is absent from its source’s retained main branch, or a stream range and
   its sink commit disagree).
-- `restore` loads into new databases `nova_dr_<name>_engine` and
-  `nova_dr_<name>_polaris` (names are 1 to 32 of `a-z0-9_`). It refuses a
+- `restore` loads into new databases `lakespace_dr_<name>_engine` and
+  `lakespace_dr_<name>_polaris` (names are 1 to 32 of `a-z0-9_`). It refuses a
   live database name or an existing target and checks every digest first. It
   reports `VERIFIED` or `SAFE_HOLD` with the failed checks, the tables an
   unfinished write blocks and the elapsed restore time (`rto_ms`), and writes `restore-<name>.json` next
@@ -524,7 +524,7 @@ cd .. && cargo test --workspace --locked -- --ignored --test-threads=1 --skip po
 docker compose -f test-stack/compose.yaml down -v   # by project, never the Nova stack
 ```
 
-Tests read the env file named by `NOVA_ENGINE_TEST_STACK_ENV` (default
+Tests read the env file named by `LAKESPACE_ENGINE_TEST_STACK_ENV` (default
 `engine/test-stack/.env`). It holds secrets: keep it out of Git and never
 print it. CI runs these gates in the `engine-stack` job. The stack is
 test-only: Polaris keeps metadata in memory and runs as its bootstrap
@@ -536,9 +536,9 @@ credential vending through MinIO STS, with its own acceptance script. See
 its [README](catalog-stack/README.md). Engine processes use it through
 vended storage profiles and hold no storage key; its gate is
 `cargo test -p nova-iceberg-write --test it -- --ignored vended::` (directory
-`NOVA_ENGINE_CATALOG_STACK_DIR`, default `engine/catalog-stack/`).
-`NOVA_ENGINE_FIXTURES` and
-`NOVA_ENGINE_POLARIS_FIXTURES` point at fixtures in another directory.
+`LAKESPACE_ENGINE_CATALOG_STACK_DIR`, default `engine/catalog-stack/`).
+`LAKESPACE_ENGINE_FIXTURES` and
+`LAKESPACE_ENGINE_POLARIS_FIXTURES` point at fixtures in another directory.
 
 CI runs the same commands in the `engine` job of `.github/workflows/ci.yml`
 and uploads a CycloneDX SBOM per crate.

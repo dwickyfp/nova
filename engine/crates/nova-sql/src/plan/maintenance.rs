@@ -13,9 +13,9 @@
 //! - **Checked before the hook.** Options are read into
 //!   [`MaintenanceAction`]; a value the hook could not honor is refused, not
 //!   dropped. `OPTIMIZE WHERE` with a column that is not a partition source
-//!   column of the table (or none) is `NOVA_INVALID_PROPERTY`
+//!   column of the table (or none) is `LAKESPACE_INVALID_PROPERTY`
 //!   (NSQL-MNT-003); one on partition columns only is
-//!   `NOVA_FEATURE_UNSUPPORTED` until partition filters reach the rewrite.
+//!   `LAKESPACE_FEATURE_UNSUPPORTED` until partition filters reach the rewrite.
 //! - **A job, or a dry run.** Without `DRY RUN` the hook queues a
 //!   maintenance job and the statement returns its ID; with it, the hook
 //!   reports what the action would do and changes nothing. Each returns one
@@ -44,7 +44,7 @@ use crate::plan::policy::Privilege;
 pub trait TableMaintenance: Debug + Send + Sync {
     /// Queues `action` on `table` as a maintenance job, or, for a dry run,
     /// reports what it would do and changes nothing.
-    /// `NOVA_OBJECT_NOT_FOUND` if the table does not exist.
+    /// `LAKESPACE_OBJECT_NOT_FOUND` if the table does not exist.
     async fn maintain(
         &self,
         table: &TableReference,
@@ -57,7 +57,7 @@ pub trait TableMaintenance: Debug + Send + Sync {
     async fn table_health(&self, tables: &[TableReference]) -> Result<Vec<HealthRow>>;
 
     /// The names of the columns `table`'s current partition spec is built
-    /// on. `NOVA_OBJECT_NOT_FOUND` if the table does not exist.
+    /// on. `LAKESPACE_OBJECT_NOT_FOUND` if the table does not exist.
     async fn partition_columns(&self, table: &TableReference) -> Result<Vec<String>>;
 }
 
