@@ -227,6 +227,15 @@ pub trait StageCatalog: Send + Sync {
     -> Result<Vec<StageInfo>>;
 }
 
+/// Where a stage's files are read: an object store holding credentials
+/// scoped to the stage, and the stage's prefix in it. A file's
+/// [`StagedFile::path`] is below `root`.
+#[derive(Debug, Clone)]
+pub struct StageStore {
+    pub store: Arc<dyn datafusion::object_store::ObjectStore>,
+    pub root: datafusion::object_store::path::Path,
+}
+
 /// Reads and removes a stage's files, with credentials scoped to it.
 #[async_trait]
 pub trait StageStorage: Send + Sync {
@@ -234,6 +243,12 @@ pub trait StageStorage: Send + Sync {
     async fn list(&self, stage: &ResolvedStage) -> Result<Vec<StagedFile>>;
     /// Removes `files` (paths relative to the stage); returns how many.
     async fn remove(&self, stage: &ResolvedStage, files: &[String]) -> Result<u64>;
+    /// The store `stage`'s files are read from (`COPY INTO` a table), with
+    /// credentials issued for `stage` only.
+    async fn store(&self, stage: &ResolvedStage) -> Result<StageStore> {
+        let _ = stage;
+        Err(unsupported("reading the files of a stage"))
+    }
 }
 
 /// What a statement may do with a stage's files.
@@ -273,6 +288,25 @@ fn not_found(name: &TableReference) -> LakeSpaceError {
         ErrorCode::ObjectNotFound,
         format!("stage {name} does not exist"),
     )
+}
+
+/// `Ok` when `stage` is still the live stage of its name in `catalog` at
+/// the revision it was resolved at; `LAKESPACE_CATALOG_CONFLICT` otherwise.
+pub(crate) async fn still_current(catalog: &dyn StageCatalog, stage: &ResolvedStage) -> Result<()> {
+    let database = stage.name.catalog().unwrap_or_default();
+    let live = catalog
+        .stages(database, Some(&stage.name))
+        .await?
+        .into_iter()
+        .find(|s| s.name == stage.name);
+    match live {
+        Some(s) if s.id == stage.id && s.revision == stage.revision => Ok(()),
+        _ => Err(LakeSpaceError::new(
+            ErrorCode::CatalogConflict,
+            format!("stage {} changed while the statement ran", stage.name),
+        )
+        .with_hint("run the statement again")),
+    }
 }
 
 /// A folder path as written in `PATH` or after `@stage/`: segments without
@@ -484,7 +518,7 @@ fn like<T>(rows: &mut Vec<T>, pattern: &str, key: impl Fn(&T) -> String) -> Resu
 }
 
 impl LakeSpaceSession {
-    fn stage_catalog(&self) -> Result<Arc<dyn StageCatalog>> {
+    pub(super) fn stage_catalog(&self) -> Result<Arc<dyn StageCatalog>> {
         self.stages
             .clone()
             .ok_or_else(|| unsupported("STAGE on this gateway"))
@@ -583,14 +617,7 @@ impl LakeSpaceSession {
     /// revision it was resolved at; `LAKESPACE_CATALOG_CONFLICT` when it was
     /// altered, replaced or dropped since (run the statement again).
     pub async fn check_stage(&self, stage: &ResolvedStage) -> Result<()> {
-        match self.find_stage(&stage.name).await? {
-            Some(s) if s.id == stage.id && s.revision == stage.revision => Ok(()),
-            _ => Err(LakeSpaceError::new(
-                ErrorCode::CatalogConflict,
-                format!("stage {} changed while the statement ran", stage.name),
-            )
-            .with_hint("run the statement again")),
-        }
+        still_current(self.stage_catalog()?.as_ref(), stage).await
     }
 
     /// The files of `stage`, through the session's stage storage.
@@ -600,6 +627,16 @@ impl LakeSpaceSession {
             .clone()
             .ok_or_else(|| unsupported("reading the files of a stage"))?;
         storage.list(stage).await
+    }
+
+    /// The store `stage`'s files are read from, through the session's stage
+    /// storage.
+    pub async fn stage_store(&self, stage: &ResolvedStage) -> Result<StageStore> {
+        let storage = self
+            .stage_storage
+            .clone()
+            .ok_or_else(|| unsupported("reading the files of a stage"))?;
+        storage.store(stage).await
     }
 
     fn stage_properties(

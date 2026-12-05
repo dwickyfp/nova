@@ -210,7 +210,7 @@ credentials is tested already; the linked-database half lands with DDL-020.
 | NSQL-STG-001 | v1 | `SELECT` from `@stage/path` with each format |
 | NSQL-STG-002 | v1 | `LIST @stage` shows only paths the role may read |
 | NSQL-STG-003 | v1 | `REMOVE` requires confirmation |
-| NSQL-STG-004 | v1.x | `COPY INTO` table loads each file once; `FORCE = TRUE` reloads |
+| NSQL-STG-004 | v1 | `COPY INTO` table loads each file once; `FORCE = TRUE` reloads |
 | NSQL-STG-005 | v1.x | `ON_ERROR = CONTINUE` reports skipped rows |
 | NSQL-STG-006 | v1.x | `COPY INTO @stage` unloads a query result |
 | NSQL-STG-007 | v1.x | A pipe loads new files as its owner role |

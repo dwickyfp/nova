@@ -18,6 +18,7 @@
 mod asof;
 pub mod connections;
 mod context;
+pub mod copy;
 mod datetime;
 pub mod ddl;
 pub mod discovery;
@@ -1431,6 +1432,13 @@ impl LakeSpaceSession {
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)
+            }
+            Statement::Copy(c) => {
+                // Boxed: its future would make every statement's larger.
+                let batch = Box::pin(self.run_copy(c))
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
             }
             Statement::ExecuteTask(name) => {
                 let batch = self
