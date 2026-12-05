@@ -12,8 +12,8 @@ workload observations.
 
 ## Execution identity and telemetry
 
-A Nova execution UUID links one bounded workload observation to its existing
-Nova audit UUIDs and optional StarRocks query UUIDs. QueryRepository consumes or
+A LakeSpace execution UUID links one bounded workload observation to its existing
+LakeSpace audit UUIDs and optional StarRocks query UUIDs. QueryRepository consumes or
 drains the result before reading LAST_QUERY_ID on the same connection. It makes
 that extra round trip only when something reads the id: a diagnostic, experiment
 or maintenance run, a captured profile, or a workload observation this process
@@ -26,7 +26,7 @@ engine catalog context cannot reuse a default-catalog enrollment. The proxy pres
 semantics across instrumentation. Cancellation closes an interrupted connection;
 collection never resubmits a user statement.
 
-Total Nova latency, engine round-trip latency, fetch time, returned rows, and
+Total LakeSpace latency, engine round-trip latency, fetch time, returned rows, and
 truncation are separate fields. Physical engine time requires a profile. A
 bounded 2,048-item queue writes batches of at most 128 observations. Queue and
 persistence failures increment process-local monitoring counters. They can lose

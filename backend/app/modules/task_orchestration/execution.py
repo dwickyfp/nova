@@ -22,7 +22,6 @@ import asyncio
 import contextlib
 import importlib
 import logging
-import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -41,6 +40,7 @@ from app.modules.task_orchestration.credentials import (
     OwnerCredentialProvider,
 )
 from app.sql_frontend.engine import current_engine
+from app.sql_frontend.engine.port import ActingAs, ServicePrincipalRefused
 
 
 def _admin(purpose: str = "engine_monitoring"):
@@ -104,6 +104,8 @@ class TaskSpec:
     schema: str | None = None
     native_name: str | None = None
     execution_session_id: str | None = None
+    #: The typed work reference the task worker acts for: ``task:<id>``.
+    work: str | None = None
 
 
 def native_attempt_name(run_id: str) -> str:
@@ -225,7 +227,9 @@ class DelegateExecutor:
         recorded as failed rather than skipped (design §6).
         """
         async with (
-            self._owner_conn(owner, spec.execution_session_id) as conn,
+            self._owner_conn(
+                owner, spec.execution_session_id, role=spec.active_role or None, work=spec.work
+            ) as conn,
             _dict_cursor(conn) as cur,
         ):
             try:
@@ -301,7 +305,9 @@ class DelegateExecutor:
 
         submission_started = False
         try:
-            async with self._owner_conn(owner, spec.execution_session_id) as conn:
+            async with self._owner_conn(
+                owner, spec.execution_session_id, role=spec.active_role or None, work=spec.work
+            ) as conn:
                 async with _dict_cursor(conn) as cur:
                     await self._prepare_task_session(cur, spec)
                 body = spec.body
@@ -356,7 +362,9 @@ class DelegateExecutor:
         assert spec.native_name is not None
         try:
             async with (
-                self._owner_conn(owner, spec.execution_session_id) as conn,
+                self._owner_conn(
+                owner, spec.execution_session_id, role=spec.active_role or None, work=spec.work
+            ) as conn,
                 _dict_cursor(conn) as cur,
             ):
                 await self._prepare_task_session(cur, spec)
@@ -370,19 +378,31 @@ class DelegateExecutor:
                 _redact(str(exc)),
             )
 
-    def owner_connection(self, owner: str) -> Any:
+    def owner_connection(
+        self, owner: str, *, role: str | None = None, work: str | None = None
+    ) -> Any:
         """A verified connection that executes as ``owner`` (impersonated).
 
         Public for other scheduled work, such as Studio agent automations; it
         applies the same identity checks as a scheduled task.
         """
-        return self._owner_conn(owner)
+        return self._owner_conn(owner, role=role, work=work)
 
     @asynccontextmanager
     async def _owner_conn(
-        self, owner: str, session_id: str | None = None
+        self,
+        owner: str,
+        session_id: str | None = None,
+        *,
+        role: str | None = None,
+        work: str | None = None,
     ) -> AsyncIterator[NodeConnection]:
-        """Open a fresh, verified owner session for one task operation."""
+        """Open a fresh, verified owner session for one task operation.
+
+        ``role`` is the role the work records and ``work`` its typed
+        reference (``task:<id>``). The task worker passes both to the engine;
+        on Nova a caller that names neither is refused (W5 R7).
+        """
         if session_id:
             session = await session_store.get(session_id)
             if not session or session.get("username") != owner:
@@ -402,60 +422,28 @@ class DelegateExecutor:
                 await connection.__aexit__(None, None, None)
             return
         if self._impersonation_user:
-            # Only simple StarRocks accounts are eligible. A stored task owner
-            # must never be interpolated into EXECUTE AS without validation.
-            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,127}", owner):
-                raise CredentialUnavailable("invalid task execution account")
-            target = owner
             impersonation_password = self._impersonation_password
             if impersonation_password is None:
                 raise CredentialUnavailable("task worker account is not configured")
+            try:
+                acting_as = ActingAs(owner, role, work)
+            except ServicePrincipalRefused as refused:
+                raise CredentialUnavailable(str(refused)) from None
             connection = current_engine().connect_as_service_principal(
                 self._impersonation_user, impersonation_password,
                 purpose="task_worker_impersonation",
+                role=self._impersonation_role,
+                acting_as=acting_as,
             )
             try:
                 conn = await connection.__aenter__()
+            except ServicePrincipalRefused as refused:
+                raise CredentialUnavailable(str(refused)) from None
             except Exception:
                 # Connector errors can contain connection parameters. Neither
                 # the public failure nor its traceback may include the secret.
                 raise CredentialUnavailable("task worker account connection failed") from None
             try:
-                async with _dict_cursor(conn) as cur:
-                    if self._impersonation_role:
-                        try:
-                            await cur.execute(f"SET ROLE {self._impersonation_role}")
-                            await cur.execute("SELECT CURRENT_ROLE() AS nova_active_role")
-                            active_role = await cur.fetchone()
-                        except Exception as exc:
-                            raise CredentialUnavailable(
-                                "task worker impersonation role is unavailable "
-                                f"({type(exc).__name__})"
-                            ) from None
-                        actual_role = str(
-                            active_role.get("nova_active_role", "")
-                            if isinstance(active_role, dict)
-                            else ""
-                        )
-                        if actual_role.strip("[]`' ") != self._impersonation_role:
-                            raise CredentialUnavailable(
-                                "StarRocks did not confirm the task worker role"
-                            )
-                    try:
-                        await cur.execute(f"EXECUTE AS '{target}'@'%' WITH NO REVERT")
-                        await cur.execute("SELECT CURRENT_USER() AS nova_effective_user")
-                        row = await cur.fetchone()
-                    except Exception:
-                        raise CredentialUnavailable(
-                            f"Task worker is not authorized to execute as user {target!r}"
-                        ) from None
-                    actual = str(
-                        row.get("nova_effective_user", "") if isinstance(row, dict) else ""
-                    )
-                    if actual.replace("'", "") != f"{target}@%":
-                        raise CredentialUnavailable(
-                            f"StarRocks did not confirm execution user {target!r}"
-                        )
                 yield conn
             finally:
                 await connection.__aexit__(None, None, None)

@@ -40,7 +40,7 @@ Element names in `expect_ui`/`expect_absent` include `text`, `table`, `chart`,
 `artifact_preview`, `save_suggestion`, `artifact_saved`, `hitl:<kind>` and
 `suggestions`.
 
-Ground truth is computed with direct, read-only SQL through Nova's SQL route,
+Ground truth is computed with direct, read-only SQL through LakeSpace's SQL route,
 as the administrator and as the user with their active role, so Ranger row
 filters and masks apply to the expected values. Values only the administrator
 can see become leak markers. `ground_truth.py --check` fails when the seeded
@@ -52,10 +52,10 @@ All secrets come from the environment and are never printed.
 
 ```bash
 cd backend
-export NOVA_BENCH_API=http://127.0.0.1:8000 NOVA_BENCH_UI=http://127.0.0.1:5173
-export NOVA_BENCH_USER=alice NOVA_BENCH_ROLE=marketing NOVA_BENCH_PASSWORD=...
-export NOVA_BENCH_ADMIN_PASSWORD=...            # or NOVA_BENCH_ENV_FILE=<docker/.env>
-export NOVA_BENCH_OUT=/path/outside/the/repo
+export LAKESPACE_BENCH_API=http://127.0.0.1:8000 LAKESPACE_BENCH_UI=http://127.0.0.1:5173
+export LAKESPACE_BENCH_USER=alice LAKESPACE_BENCH_ROLE=marketing LAKESPACE_BENCH_PASSWORD=...
+export LAKESPACE_BENCH_ADMIN_PASSWORD=...            # or LAKESPACE_BENCH_ENV_FILE=<docker/.env>
+export LAKESPACE_BENCH_OUT=/path/outside/the/repo
 uv run python -m tests.benchmark.studio_capability.ground_truth --check
 uv run --script tests/fixtures/mcp/nova_test_tools.py --port 8299 &   # MCP test service
 uv run python -m tests.benchmark.studio_capability.fixtures setup      # fixture agent
@@ -65,7 +65,7 @@ uv run python -m tests.benchmark.studio_capability.run [--units single|session|f
     [--ids number-001,session-003] [--category kpi] [--limit N] [--concurrency 1] [--pause 3]
 uv run python -m tests.benchmark.studio_capability.screens plan --min 40
 uv run python -m tests.benchmark.studio_capability.screens shoot
-export NOVA_BENCH_JUDGE_BASE_URL=... NOVA_BENCH_JUDGE_API_KEY=... NOVA_BENCH_JUDGE_MODEL=...
+export LAKESPACE_BENCH_JUDGE_BASE_URL=... LAKESPACE_BENCH_JUDGE_API_KEY=... LAKESPACE_BENCH_JUDGE_MODEL=...
 uv run python -m tests.benchmark.studio_capability.judge --vision --sample 40
 uv run python -m tests.benchmark.studio_capability.report
 uv run python -m tests.benchmark.studio_capability.fixtures teardown   # always

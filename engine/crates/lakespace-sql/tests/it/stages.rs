@@ -297,6 +297,9 @@ async fn a_stage_is_defined_and_seen_by_its_privileges() {
     );
     assert_eq!(value("owner_role"), "maker");
     assert_eq!(value("comment"), "partner drops");
+    // The object ID a COPY INTO names its loaded files by.
+    let id = value("object_id");
+    assert_eq!(id, "stage-1", "DESCRIBE STAGE shows the stage's object ID");
     assert!(
         described.iter().all(|r| !r[1].contains("s3://")),
         "a stage's location is never shown: {described:?}"
@@ -406,6 +409,10 @@ async fn a_stage_is_defined_and_seen_by_its_privileges() {
         .id
         .clone();
     assert_eq!(id, "stage-2", "a replaced stage is a new object");
+    let shown = rows(&mut maker, "show stages in schema sales.public")
+        .await
+        .unwrap();
+    assert_eq!(shown[0][11], "stage-2", "SHOW STAGES shows the new ID");
     rows(&mut maker, "drop stage sales.public.landing")
         .await
         .unwrap();

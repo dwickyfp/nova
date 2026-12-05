@@ -70,7 +70,7 @@ USERS = {
 }
 #: Role -> the users it may act as (``GRANT IMPERSONATE ON USER u TO ROLE r``).
 IMPERSONATION_GRANTS = {"TASK_ROLE": ["alice", "bob", "nova_stream_writer"]}
-ACT = {"sub": "alice", "role": "ANALYST", "task": "task-7"}
+ACT = {"sub": "alice", "role": "ANALYST", "task": "task:7"}
 
 
 def _key(seed: bytes = TEST_SEED, kid: str = "test-2026-11") -> AssertionKey:
@@ -184,6 +184,11 @@ def build_vectors() -> dict:
          "refused", "role_not_granted"),
         ("impersonation_with_a_role_the_service_lacks",
          acting(32, role="ANALYST"), "refused", "role_not_granted"),
+        # The work reference is typed; the gateway accepts task work only.
+        ("act_work_not_a_task", acting(33, act={**ACT, "task": "automation:9"}),
+         "refused", "bad_claims"),
+        ("act_work_without_an_id", acting(34, act={**ACT, "task": "task:"}),
+         "refused", "bad_claims"),
     ]
     public = key.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     return {
@@ -242,6 +247,7 @@ def reference_verify(token: str, vectors: dict, used: set[str]) -> str | None:
     if act is not None and (
         not isinstance(act, dict) or set(act) != {"sub", "role", "task"}
         or not all(isinstance(value, str) and value for value in act.values())
+        or not act["task"].startswith("task:") or act["task"] == "task:"
     ):
         return "bad_claims"
     now, skew = vectors["verify_at"], 5
@@ -324,9 +330,13 @@ def test_a_signed_assertion_carries_exactly_the_contract_claims() -> None:
         # Acting as a task's owner: only the task worker, always with act.
         {"kind": "service", "principal": "task_worker", "purpose": "task_worker_impersonation"},
         {"kind": "service", "principal": "other_worker", "purpose": "task_worker_impersonation",
-         "act": {"sub": "alice", "role": "ANALYST", "task": "t"}},
+         "act": {"sub": "alice", "role": "ANALYST", "task": "task:t"}},
         {"kind": "service", "principal": "task_worker", "purpose": "task_worker_impersonation",
          "act": {"sub": "alice", "role": "ANALYST"}},
+        {"kind": "service", "principal": "task_worker", "purpose": "task_worker_impersonation",
+         "act": {"sub": "alice", "role": "ANALYST", "task": "pipe:t"}},
+        {"kind": "service", "principal": "task_worker", "purpose": "task_worker_impersonation",
+         "act": {"sub": "alice", "role": "ANALYST", "task": "task:"}},
         {"kind": "service", "principal": "task_worker", "purpose": "task_worker_impersonation",
          "act": {"sub": "alice", "role": "", "task": "t"}},
         {"kind": "service", "principal": "task_worker", "purpose": "stream_writer",

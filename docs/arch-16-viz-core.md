@@ -165,7 +165,7 @@ legacy artifacts into Superset objects was removed with Superset on
 
 ## Frontend
 
-- `features/viz/viz-view.tsx` renders a presentation model on Nova tokens: the
+- `features/viz/viz-view.tsx` renders a presentation model on LakeSpace tokens: the
   inline chat chart, sheet previews in Explore, and read-only legacy views.
   Pills use `--pill-discrete`/`--pill-continuous`. Several dimensions on an
   axis read as combined headers; several measures on an axis mark get one pane
@@ -191,5 +191,5 @@ controls were removed with the authoring path.
 ## Out of scope
 
 Image-tile rendering, a desktop host bridge, a second execution engine, native
-connectors, and cloud-hosted AI dependencies. StarRocks and Nova's assistant
+connectors, and cloud-hosted AI dependencies. StarRocks and LakeSpace's assistant
 loop own those responsibilities.

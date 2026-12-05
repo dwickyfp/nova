@@ -109,7 +109,7 @@ Ranger as a user and a role. It had three Ranger policies on `sf_phase4.SALES.OR
 
 All StarRocks and Ranger acceptance objects were removed afterwards. The Snowflake fixture
 (`NOVA_CATALOG_TEST`, `NOVA_TEST_WH`, `NOVA_READER`, `NOVA_SVC`) was left in the account for the
-Nova connector work.
+LakeSpace connector work.
 
 ### Programmatic Access Token
 
@@ -127,8 +127,8 @@ The PAT, the network policy and the catalog were removed after the test.
 
 ## Not covered here
 
-- The Nova `snowflake` connector: creating the catalog from a `CATALOG_CONNECTIONS` row,
+- The LakeSpace `snowflake` connector: creating the catalog from a `CATALOG_CONNECTIONS` row,
   delivering key material to FE/BE, and harvesting `ACCOUNT_USAGE` comments and tags. It
   depends on phase 2.
 - A semantic view over a Snowflake table and an agent answer through it. This needs the
-  connector, because the catalog must be registered in Nova Catalog first.
+  connector, because the catalog must be registered in LakeSpace Catalog first.

@@ -36,6 +36,10 @@ pub const TYPE_REF_PREFIX: &str = "lakespace$type$";
 /// `lakespace$duration$-1$HOUR` (query.md §2.1); users cannot write it.
 pub const DURATION_PREFIX: &str = "lakespace$duration$";
 
+/// A stage read as a table (`FROM @stage/path`) reaches the upstream AST as
+/// the table `lakespace$stage$<n>`, the statement's `stage_reads[n]`.
+pub const STAGE_PREFIX: &str = "lakespace$stage$";
+
 /// The prefix of names the planner reserves for internal functions and
 /// types; user SQL cannot call or write them.
 pub const INTERNAL_PREFIX: &str = "lakespace$";
@@ -98,6 +102,7 @@ impl LakeSpaceParser {
         let tokens = normalize_names(tokens);
         let (tokens, type_refs) = rewrite_complex_types(&self.dialect, tokens)?;
         let tokens = rewrite_offset_durations(tokens);
+        let (tokens, stage_reads) = rewrite_stage_reads(&self.dialect, tokens)?;
         let mut parser = Parser::new(&self.dialect).with_tokens_with_locations(tokens);
         let mut out = Vec::new();
         loop {
@@ -127,6 +132,7 @@ impl LakeSpaceParser {
                     position: start,
                     features: ctx.features,
                     type_refs: type_refs.clone(),
+                    stage_reads: stage_reads.clone(),
                 },
                 bytes,
             });
@@ -210,6 +216,9 @@ impl ParsedStatement {
         let mut sql = self.statement.to_string();
         for (i, t) in self.type_refs.iter().enumerate().rev() {
             sql = sql.replace(&format!("{TYPE_REF_PREFIX}{i}"), &t.to_string());
+        }
+        for (i, r) in self.stage_reads.iter().enumerate().rev() {
+            sql = sql.replace(&format!("{STAGE_PREFIX}{i}"), &r.to_string());
         }
         sql
     }
@@ -374,6 +383,101 @@ fn rewrite_offset_durations(mut tokens: Vec<TokenWithSpan>) -> Vec<TokenWithSpan
         i += 1;
     }
     tokens
+}
+
+/// Replaces each stage read as a table, `@stage[/path] [(FORMAT => (...))]`
+/// after `FROM` or `JOIN`, by the table `lakespace$stage$<n>`, and returns
+/// the reads. The stage a `COPY INTO` loads from or unloads to, outside
+/// parentheses, stays the statement's own.
+fn rewrite_stage_reads(
+    dialect: &LakeSpaceDialect,
+    mut tokens: Vec<TokenWithSpan>,
+) -> Result<(Vec<TokenWithSpan>, Vec<crate::ast::StageRead>)> {
+    let mut reads = Vec::new();
+    let mut depth = 0usize;
+    let mut copy = false;
+    let mut i = 0;
+    while i < tokens.len() {
+        match &tokens[i].token {
+            Token::LParen => depth += 1,
+            Token::RParen => depth = depth.saturating_sub(1),
+            Token::SemiColon if depth == 0 => copy = false,
+            Token::Word(w) if depth == 0 && w.quote_style.is_none() => {
+                copy |= w.value.eq_ignore_ascii_case("COPY");
+            }
+            Token::AtSign if !(copy && depth == 0) => {
+                let after_from = (0..i)
+                    .rev()
+                    .find(|&p| !is_ws(&tokens[p]))
+                    .is_some_and(|p| is_word(&tokens[p], "FROM") || is_word(&tokens[p], "JOIN"));
+                if after_from {
+                    let (read, end) = stage_read(dialect, &tokens, i)?;
+                    let word = TokenWithSpan {
+                        token: Token::Word(Word {
+                            value: format!("{STAGE_PREFIX}{}", reads.len()),
+                            quote_style: None,
+                            keyword: sqlparser::keywords::Keyword::NoKeyword,
+                        }),
+                        span: Span::new(tokens[i].span.start, tokens[end - 1].span.end),
+                    };
+                    tokens.splice(i..end, [word]);
+                    reads.push(read);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    Ok((tokens, reads))
+}
+
+/// The stage read starting at the `@` at `at`, and the index after it.
+fn stage_read(
+    dialect: &LakeSpaceDialect,
+    tokens: &[TokenWithSpan],
+    at: usize,
+) -> Result<(crate::ast::StageRead, usize)> {
+    let mut p = Parser::new(dialect).with_tokens_with_locations(tokens[at..].to_vec());
+    let stage = statements::parse_stage_ref(&mut p)?;
+    let mut end = at + p.index();
+    // `(FORMAT => (...))`
+    let format = match next_non_ws(tokens, end) {
+        Some(open)
+            if tokens[open].token == Token::LParen
+                && let Some(key) = next_non_ws(tokens, open + 1)
+                && is_word(&tokens[key], "FORMAT")
+                && let Some(arrow) = next_non_ws(tokens, key + 1)
+                && tokens[arrow].token == Token::RArrow =>
+        {
+            let close = matching_paren(tokens, open).ok_or_else(|| {
+                syntax_at(&tokens[open], "the FORMAT of a stage read has no closing )")
+            })?;
+            // `FORMAT = (...)` as a COPY INTO property.
+            let mut written = tokens[key..close].to_vec();
+            written[arrow - key].token = Token::Eq;
+            let mut f = Parser::new(dialect).with_tokens_with_locations(written);
+            let mut props = properties::parse_properties(&mut f, properties::COPY_PROPERTIES)?;
+            let rest = f.peek_token();
+            if rest.token != Token::EOF || props.len() != 1 {
+                return Err(syntax_at(
+                    &rest,
+                    "a stage read takes (FORMAT => (TYPE = ...)) only",
+                ));
+            }
+            end = close + 1;
+            match props.remove(0).value {
+                crate::ast::PropertyValue::Nested(f) => Some(f),
+                _ => {
+                    return Err(syntax_at(
+                        &tokens[key],
+                        "FORMAT is properties in parentheses",
+                    ));
+                }
+            }
+        }
+        _ => None,
+    };
+    Ok((crate::ast::StageRead { stage, format }, end))
 }
 
 fn rewrite_complex_types(

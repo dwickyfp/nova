@@ -55,12 +55,12 @@ SET SESSION query_timeout = DEFAULT;
 
 Not available. The pinned StarRocks engine has no password expiry, history,
 lockout or complexity variables (`SHOW GLOBAL VARIABLES` reports none of them,
-and no Nova patch adds them), so Nova offers no password policy page or API.
+and no LakeSpace patch adds them), so LakeSpace offers no password policy page or API.
 Revisit if the engine gains these settings.
 
 ---
 
-## Nova UI
+## LakeSpace UI
 
 ### Variables Browser
 
@@ -90,7 +90,7 @@ Revisit if the engine gains these settings.
 
 > **NOT IMPLEMENTED — DEFERRED.** The mockup below is retained only as a record of the original
 > design intent. The pinned engine (StarRocks 4.1.4-4a9848e) has **no `NETWORK POLICY` object** and
-> no `enable_ip_based_authentication` FE config, so nothing here can be enforced. Nova must **not**
+> no `enable_ip_based_authentication` FE config, so nothing here can be enforced. LakeSpace must **not**
 > build this UI or a backing policy table — see `docs/gap-analysis.md` §5 for the probe evidence and
 > the reopen trigger. The real per-user network-restriction surface on this engine is host-scoped
 > identity (`'user'@'host'`), already live in `backend/app/modules/users/service.py:87-107,522-541`.

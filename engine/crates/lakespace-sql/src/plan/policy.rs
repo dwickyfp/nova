@@ -331,6 +331,7 @@ pub(crate) async fn owned_reads<'a>(
                     .ok()
                     .is_some_and(|p| {
                         !super::discovery::Information::is(p.as_ref())
+                            && !super::stage_reads::StagedFiles::is(p.as_ref())
                             && p.downcast_ref::<super::materialized::PublishedTable>()
                                 .is_none()
                     });
@@ -398,12 +399,13 @@ pub(crate) fn apply_noting(
             // A parent sees the masked columns' nullability.
             return Ok(Transformed::yes(node.recompute_schema()?));
         };
-        // An information_schema view holds only the role's own rows.
+        // An information_schema view holds only the role's own rows, and
+        // a stage's files were authorized by the stage's READ.
         let source = datafusion::datasource::source_as_provider(&scan.source).ok();
-        if source
-            .as_ref()
-            .is_some_and(|p| super::discovery::Information::is(p.as_ref()))
-        {
+        if source.as_ref().is_some_and(|p| {
+            super::discovery::Information::is(p.as_ref())
+                || super::stage_reads::StagedFiles::is(p.as_ref())
+        }) {
             return Ok(Transformed::no(node));
         }
         let resolved = scan.table_name.clone().resolve(current.0, current.1);

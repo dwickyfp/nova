@@ -51,7 +51,7 @@ async def test_uncertain_native_attempt_holds_graph_and_never_submits_again(monk
             return await super().fetchone()
 
     @asynccontextmanager
-    async def owner_connection(owner, session_id=None):
+    async def owner_connection(owner, session_id=None, **_):
         assert owner == "alice"
         try:
             yield _Conn(FaultCursor(statements))

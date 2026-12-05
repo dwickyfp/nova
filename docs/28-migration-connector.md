@@ -111,7 +111,7 @@ The invariant is AGENTS.md §2: credentials never appear in an API response, log
   second redactor (Ruling 3 hardening): one rule, one implementation.
   `SHOW CREATE MATERIALIZED VIEW` has no `hidePassword` equivalent, so a future
   or custom MV property holding a secret would be emitted verbatim — the
-  Nova-side filter is what closes that gap. It fails closed: a statement the
+  LakeSpace-side filter is what closes that gap. It fails closed: a statement the
   redactor refuses becomes a placeholder, never the raw string.
 - **`SanitizingJSONResponse`** is the response class on every endpoint, so a
   statement that somehow escaped the service is stripped at the boundary.
@@ -120,14 +120,14 @@ The invariant is AGENTS.md §2: credentials never appear in an API response, log
 
 `backend/app/modules/migration/engine.py` only checks whether an optional
 operator-provided binary exists. It never executes the binary, uses
-`subprocess`, or shells out. The current migration path uses Nova's SQL planner
+`subprocess`, or shells out. The current migration path uses LakeSpace's SQL planner
 and data mover.
 
 The binary's license is **not declared** (no `LICENSE`, no pom `<licenses>`, no
-public source repo → all-rights-reserved by default). Nova never bundles or
+public source repo → all-rights-reserved by default). LakeSpace never bundles or
 redistributes it. An operator may point `MIGRATION_CLUSTER_SYNC_BINARY` at a
 local copy for status reporting; a missing binary is a typed, non-fatal
-condition and does not block Nova's assessment or execute path.
+condition and does not block LakeSpace's assessment or execute path.
 
 ## Lossy / skipped list (v1)
 
@@ -154,7 +154,7 @@ target:
   an unqualified name (``CREATE TABLE `t` …``); internal references keep the
   source database.
 - **Repoints** `source_db.object` references to the target. A reference to any
-  other database is left untouched — an external dependency, not something Nova
+  other database is left untouched — an external dependency, not something LakeSpace
   invents.
 - **Preserves semantic clauses**: `SECURITY`, `REFRESH`, `PARTITION BY`,
   `DISTRIBUTED BY`, `DUPLICATE KEY`.
@@ -185,7 +185,7 @@ The plan is surfaced by `POST /api/v1/migration/plan`. The batch apply path is
 
 `POST /api/v1/migration/execute-batch` accepts 1–50 unique source database
 names and responds `202` with a job ID. The worker builds and applies each
-database's plan against Nova's local target, then persists each database's
+database's plan against LakeSpace's local target, then persists each database's
 status and counts. `GET /api/v1/migration/jobs/{id}` reports `queued`,
 `running`, `succeeded`, `partial`, `failed`, or `interrupted` and the current
 database. A single-database `POST /execute` compatibility route also queues a
@@ -324,7 +324,7 @@ coverage gap, not as a pass.
   identifiers, which is why the verdict is `lossy`, not `migratable`.
 - Execute is implemented but **disabled by default**; the operator opens the gate
   after a restorable backup exists (#7). The flag is the operator's
-  acknowledgement, not a guarantee Nova can enforce.
+  acknowledgement, not a guarantee LakeSpace can enforce.
 - Batch requests allow 1–50 unique databases. A valid originating session
   must remain available until the worker claims the job; logout, expiry, or
   security-context change makes the job fail closed.

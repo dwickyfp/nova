@@ -208,6 +208,7 @@ pub(crate) fn check_targets(export: &Export, file: &TargetsFile) -> Result<(), S
         if !seen.insert(t.source.clone()) {
             return Err(format!("{} has two targets", t.source));
         }
+        t.loaded_keys()?;
         for code in &t.accept {
             if !ACCEPTABLE.contains(&code.as_str()) {
                 return Err(format!(
@@ -330,6 +331,18 @@ async fn verify_table(
     let read = targets.read(target, &columns).await?;
     r.snapshot_id = read.snapshot_id;
     r.mismatches.extend(read.mismatches);
+    let keys = target.loaded_keys()?;
+    let missing = keys.difference(&read.loaded).count();
+    if missing > 0 {
+        r.mismatches.push(Finding {
+            column: None,
+            code: "loaded_files_missing",
+            detail: format!(
+                "{missing} of the {} loaded files are not recorded as loaded at the snapshot; a pipe would load them again",
+                keys.len()
+            ),
+        });
+    }
     if let (Some(e), Some(g)) = (&exported, &read.digest) {
         r.target_rows = Some(g.rows);
         if e.rows != g.rows {

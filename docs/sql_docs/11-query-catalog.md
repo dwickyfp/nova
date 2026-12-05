@@ -1,6 +1,6 @@
-# 11 — Katalog Query Nova & Semantik StarRocks 4.1.4
+# 11 — Katalog Query LakeSpace & Semantik StarRocks 4.1.4
 
-> Katalog lengkap setiap konstruksi SQL yang dapat dikirim ke engine melalui Nova, pasangan resmi StarRocks-nya, dan format yang sebenarnya diterima engine.
+> Katalog lengkap setiap konstruksi SQL yang dapat dikirim ke engine melalui LakeSpace, pasangan resmi StarRocks-nya, dan format yang sebenarnya diterima engine.
 
 - **Engine pin:** StarRocks `4.1.4`, commit `4a9848edf03f5c936dac664b2d52527f48e72eb0`.
 - **Tanggal akses:** 2026-09-18.
@@ -16,10 +16,10 @@
 | Regular SQL | `QueryService.execute` → repo | Ya, apa adanya | SQL standar StarRocks |
 | `@stage` reference | `parse_sql` → `translate_stage_query` → `_inject_files_params` | Ya, sebagai `FILES(...)` | `FILES()` table function |
 | `CREATE ML_MODEL ... AS SELECT` | `is_create_ml_model` → `ml_engine_service.train_model` | **Tidak** | tidak ada |
-| `CREATE TASK` (Nova) | `is_create_task` → lowering ke `CONFIG_TASK*` | **Tidak** (statement; SUBMIT TASK dijalankan worker) | `SUBMIT TASK` (engine) + grammar Nova |
+| `CREATE TASK` (LakeSpace) | `is_create_task` → lowering ke `CONFIG_TASK*` | **Tidak** (statement; SUBMIT TASK dijalankan worker) | `SUBMIT TASK` (engine) + grammar LakeSpace |
 | `AI_*` (7 fungsi) | SQL UDF di StarRocks | Ya (UDF wrapper) | `ai_query()` |
 | `ML_PREDICT` | UDF placeholder | Ya (UDF placeholder) | tidak ada |
-| `NOVA_SYSTEM.*` | dibaca Nova langsung / via SQL | Ya (tabel biasa) | tidak ada |
+| `NOVA_SYSTEM.*` | dibaca LakeSpace langsung / via SQL | Ya (tabel biasa) | tidak ada |
 
 ---
 
@@ -48,7 +48,7 @@ Parameter yang mungkin disuntik (`translator.build_files_function`, `sql_pipelin
 - Translator juga dapat menambah `aws.s3.region`, `aws.s3.enable_ssl`, `aws.s3.enable_path_style_access`, `aws.s3.use_aws_sdk_default_behavior`, `aws.s3.use_instance_profile` bila `config.access_key` terisi (`translator.py:70-82`).
 - CSV (auto-detect boto3, `service.py:1209-1217`): `csv.column_separator`, `csv.trim_space`, `csv.skip_header`, `csv.enclose`, `csv.escape`.
 
-**Semantik StarRocks resmi.** `FILES()` adalah table function dengan signature ke-7 argumen (lihat `10-starrocks-reference-comparison.md`). Kolom CSV dapat dirujuk `$1, $2, …` atau `*`. Nova mengganti nama kolom `$1..$n` dengan header CSV yang terdeteksi lewat `result.columns[i] = col_name` (`service.py:358-362`).
+**Semantik StarRocks resmi.** `FILES()` adalah table function dengan signature ke-7 argumen (lihat `10-starrocks-reference-comparison.md`). Kolom CSV dapat dirujuk `$1, $2, …` atau `*`. LakeSpace mengganti nama kolom `$1..$n` dengan header CSV yang terdeteksi lewat `result.columns[i] = col_name` (`service.py:358-362`).
 
 **Batasan/error path:**
 - Stage tidak dikenal → `ValueError("Stage '<name>' not found")` (`translator.py:115`); dicatat sebagai audit ERROR, dan `QueryResult.error` diisi (`service.py:287-313`).
@@ -58,11 +58,11 @@ Parameter yang mungkin disuntik (`translator.build_files_function`, `sql_pipelin
 
 **Bukti uji:** `test_dialect.py` (kelas `TestParser`, `TestStageVersusVariable`, `TestTranslator`, `TestBareAndDirectoryStagesReachTranslation`), `test_sql_pipeline_files_params.py`.
 
-**Invariant:** `@stage` tetap abstraksi first-class; SQL Nova hanya lewat SQL Workspace / `POST /api/v1/query/execute`, bukan port `9030` (lihat `AGENTS.md` dan `proxy/README.md`). Kredensial storage tidak boleh muncul di SQL contoh publik, response API, atau UI.
+**Invariant:** `@stage` tetap abstraksi first-class; SQL LakeSpace hanya lewat SQL Workspace / `POST /api/v1/query/execute`, bukan port `9030` (lihat `AGENTS.md` dan `proxy/README.md`). Kredensial storage tidak boleh muncul di SQL contoh publik, response API, atau UI.
 
 ---
 
-## 2. `CREATE ML_MODEL` — DDL training Nova
+## 2. `CREATE ML_MODEL` — DDL training LakeSpace
 
 **Bentuk:**
 ```sql
@@ -87,7 +87,7 @@ Parser: `dialect/ml_model.py` (`parse_create_ml_model`). Interception: `service.
 - `HYPERPARAMETERS` bukan JSON object valid → error (baris 102-106).
 - Training: minimal 10 baris valid (`service.py:201-202`); `target_column` tidak ada → error (baris 178-179).
 
-**Semantik StarRocks:** **tidak ada padanan** — engine 4.1.4 tidak punya `CREATE ML_MODEL` (lihat `10-...md` §2). Parser ANTLR Nova pun tidak menambahkan rule ini; interception murni di layer Python.
+**Semantik StarRocks:** **tidak ada padanan** — engine 4.1.4 tidak punya `CREATE ML_MODEL` (lihat `10-...md` §2). Parser ANTLR LakeSpace pun tidak menambahkan rule ini; interception murni di layer Python.
 
 **Output kolom** (`service.py:546-556`): `model_id, model_name, model_type, algorithm, version, status, training_rows, feature_columns, metrics`.
 
@@ -113,13 +113,13 @@ Daftar: `AI_COMPLETE`, `AI_SENTIMENT`, `AI_CLASSIFY`, `AI_SUMMARIZE`, `AI_EXTRAC
 | `AI_TRANSLATE` | `txt, target_lang STRING` | terjemah |
 | `AI_FILTER` | `txt, criteria STRING` | `"true"`/`"false"` |
 
-**Semantik StarRocks resmi.** Semua adalah **SQL UDF** yang membungkus builtin `ai_query(VARCHAR, JSON) -> VARCHAR`. Registrasi engine pada commit pin: `gensrc/script/functions.py:1520` → `[200000, 'ai_query', True, False, 'VARCHAR', ['VARCHAR', 'JSON'], "AiFunctions::ai_query"]`. Field config yang valid (dari source engine, bukan docs): `model` (wajib), `api_key` (wajib), `endpoint` (opsional), `temperature`, `max_tokens`, `top_p`, `timeout_ms`. Nova mengisi `model`, `api_key`, `endpoint` (`service.py:456-490`) dan menambahkan `default_params` alias bila ada.
+**Semantik StarRocks resmi.** Semua adalah **SQL UDF** yang membungkus builtin `ai_query(VARCHAR, JSON) -> VARCHAR`. Registrasi engine pada commit pin: `gensrc/script/functions.py:1520` → `[200000, 'ai_query', True, False, 'VARCHAR', ['VARCHAR', 'JSON'], "AiFunctions::ai_query"]`. Field config yang valid (dari source engine, bukan docs): `model` (wajib), `api_key` (wajib), `endpoint` (opsional), `temperature`, `max_tokens`, `top_p`, `timeout_ms`. LakeSpace mengisi `model`, `api_key`, `endpoint` (`service.py:456-490`) dan menambahkan `default_params` alias bila ada.
 
 **Registrasi & grant.** `init-nova.sql:743-781` membuat placeholder; `llm_functions/service.py:_register_single_udf` (baris 422) DROP lalu CREATE ulang; `_grant_udf_privileges` (baris 361) memberi `GRANT USAGE ON GLOBAL FUNCTION ...` ke role `root`, `db_admin`, `cluster_admin`, `user_admin`, `ACCOUNTADMIN` dengan tiga varian signature (`STRING`, `VARCHAR`, `VARCHAR(65533)`).
 
 **Error path bila belum dikonfigurasi.** UDF placeholder mengembalikan `ERROR: <fn> not configured. Set up an alias in AI Providers > Functions tab. Input was: ...` (baris 546-586) sehingga `SELECT` tidak gagal "function not found".
 
-**Keamanan:** `api_key` disimpan terenkripsi (`common/crypto.encrypt`, `ai_ml/service.py:148`) dan **tidak pernah** dikembalikan plaintext ke API (`_mask_api_key`, `list_providers`). UDF yang diregistrasi memuat api_key di dalam body SQL-nya — ini ada di dalam engine, bukan di response Nova.
+**Keamanan:** `api_key` disimpan terenkripsi (`common/crypto.encrypt`, `ai_ml/service.py:148`) dan **tidak pernah** dikembalikan plaintext ke API (`_mask_api_key`, `list_providers`). UDF yang diregistrasi memuat api_key di dalam body SQL-nya — ini ada di dalam engine, bukan di response LakeSpace.
 
 **Catatan sinkronisasi:** contoh `workspace/ai_functions_samples.sql` masih menyebut `endpoint_url`; kode dan engine memakai `endpoint`. Gunakan `endpoint`.
 
@@ -145,7 +145,7 @@ RETURNS CONCAT('Use POST /api/v1/ml/predict with {"model_alias":"', model_alias,
 
 ---
 
-## 5. `NOVA_SYSTEM` — tabel sistem Nova
+## 5. `NOVA_SYSTEM` — tabel sistem LakeSpace
 
 **Daftar tabel (dari `docker/init-nova.sql`):**
 
@@ -160,7 +160,7 @@ RETURNS CONCAT('Use POST /api/v1/ml/predict with {"model_alias":"', model_alias,
 | QUALITY | `QUALITY_TABLE_STATS` | Duplicate Key |
 | USAGE | `USAGE_QUERY_STATS` | Duplicate Key, partisi bulanan |
 
-**Semantik StarRocks:** `NOVA_SYSTEM` adalah database biasa berisi tabel Primary/Duplicate Key biasa. Padanan `information_schema` **tidak ada** — `information_schema` di StarRocks adalah database metadata read-only terpisah. Nova membacanya untuk: `information_schema.columns`, `information_schema.tasks`/`task_runs`, `information_schema.applicable_roles`, `information_schema.tables_config`/`tables`/`views`.
+**Semantik StarRocks:** `NOVA_SYSTEM` adalah database biasa berisi tabel Primary/Duplicate Key biasa. Padanan `information_schema` **tidak ada** — `information_schema` di StarRocks adalah database metadata read-only terpisah. LakeSpace membacanya untuk: `information_schema.columns`, `information_schema.tasks`/`task_runs`, `information_schema.applicable_roles`, `information_schema.tables_config`/`tables`/`views`.
 
 **Contoh query yang valid (aman, tanpa kredensial):**
 ```sql
@@ -190,15 +190,15 @@ WHERE event_type = 'query' ORDER BY event_time DESC LIMIT 20;
 - `backend/app/sql_dialect/grammar/StarRocks.g4` + `StarRocksLex.g4`, upstream di `grammar/upstream/`.
 - Pin: tag `4.1.4`, commit `4a9848edf03f5c936dac664b2d52527f48e72eb0`; sha256 upstream cocok dengan header.
 - Generated Python di-commit: `StarRocksParser.py`, `StarRocksLexer.py`, `StarRocksVisitor.py`, `*.tokens`.
-- Modifikasi Nova hanya `CREATE TASK` (NOVA-54 / 9b): `submitTaskStatement` menerima `CREATE`; clause tambahan `AFTER`/`FINALIZE`/`WHEN`/`SCHEDULE`/`OVERLAP_POLICY`; token baru `FINALIZE`, `CRON`, `OVERLAP_POLICY` (semua ditambahkan ke `nonReserved`).
+- Modifikasi LakeSpace hanya `CREATE TASK` (NOVA-54 / 9b): `submitTaskStatement` menerima `CREATE`; clause tambahan `AFTER`/`FINALIZE`/`WHEN`/`SCHEDULE`/`OVERLAP_POLICY`; token baru `FINALIZE`, `CRON`, `OVERLAP_POLICY` (semua ditambahkan ke `nonReserved`).
 - Guard: `backend/scripts/check_grammar_drift.py` + `test_grammar_drift_check.py`. Pin commit diuji di `test_engine_pin_is_the_4_1_4_commit`.
 - `@stage` **tidak** ada di grammar; diparse regex di Python, sehingga token `AT` upstream tak perlu diubah.
 
-**Batasan:** `SUBMIT TASK` (engine) hanya menerima penjadwalan terbatas; `CREATE TASK` Nova dengan cron memperluas permukaan dan **tidak dikirim** ke engine sebagai DDL (lihat `10-...md` dan `README.md` decision log).
+**Batasan:** `SUBMIT TASK` (engine) hanya menerima penjadwalan terbatas; `CREATE TASK` LakeSpace dengan cron memperluas permukaan dan **tidak dikirim** ke engine sebagai DDL (lihat `10-...md` dan `README.md` decision log).
 
 ---
 
-## 7. Grammar & semantik yang sengaja TIDAK diubah Nova
+## 7. Grammar & semantik yang sengaja TIDAK diubah LakeSpace
 
 - Tidak ada rule upstream untuk `@stage`, `CREATE ML_MODEL`, `ML_PREDICT`.
 - Tidak ada override `ai_query`.

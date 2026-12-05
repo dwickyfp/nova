@@ -1,7 +1,7 @@
 # Functional SQL test matrix
 
 The Python suite in `backend/tests/integration/functional_sql/` executes SQL through
-Nova's public MySQL proxy. It checks values, result types, refusals, fixture effects,
+LakeSpace's public MySQL proxy. It checks values, result types, refusals, fixture effects,
 and cleanup. A generated recipe is a candidate test; it becomes evidence only after
 execution and a passing oracle.
 
@@ -20,7 +20,7 @@ The engine source pin is
 Function inputs come from the
 [scalar registry](https://github.com/StarRocks/starrocks/blob/4a9848edf03f5c936dac664b2d52527f48e72eb0/gensrc/script/functions.py)
 and [FE function registry](https://github.com/StarRocks/starrocks/blob/4a9848edf03f5c936dac664b2d52527f48e72eb0/fe/fe-core/src/main/java/com/starrocks/catalog/FunctionSet.java),
-checked against runtime `SHOW FULL BUILTIN FUNCTIONS`. Nova statement inventory
+checked against runtime `SHOW FULL BUILTIN FUNCTIONS`. LakeSpace statement inventory
 comes from `backend/app/sql_dialect/grammar/StarRocks.g4`.
 
 This is a lossy inventory. The pinned
@@ -39,7 +39,7 @@ original arguments. `DumpFunctions.java` reflects only builtin definitions;
 the Python extractor runs in an explicitly selected test Compose container with
 64 MiB for compilation and 128 MiB for inspection. It records source, inspector,
 and FE jar checksums. Repeated extraction reproduced the same 7,522 definitions.
-This inventory does not execute user queries or replace tests through Nova.
+This inventory does not execute user queries or replace tests through LakeSpace.
 
 Typed recipes have separate scalar-source and engine-definition identities and
 coverage counts. Reports distinguish successful refusals from positive engine
@@ -103,7 +103,7 @@ require an explicit supported user path or a sourced exclusion; their presence i
 | Query | Joins, subqueries, CTEs, set operations, filtering, ordering, limits, quotes, comments, literals, and real client parameter binding |
 | DDL/DML | Database/table key models, CTAS/LIKE, views/MVs/indexes/partitions, generated columns, insert/overwrite/update/delete, alter/drop/truncate, and verified effects |
 | Stage | File schemas, CSV/Parquet/ORC, directory/glob, LIST, COPY, export, multi-stage joins, denied access, and all file/metadata cleanup |
-| Nova SQL | Task metadata plus actual execution, supported ML types, SQL prediction/forecast, API pairs where required, and relay materialization limits |
+| LakeSpace SQL | Task metadata plus actual execution, supported ML types, SQL prediction/forecast, API pairs where required, and relay materialization limits |
 | AI | Seven configured live aliases, `ai_query` contract, semantic/schema criteria, secret redaction, and a shared cost ceiling |
 | Session/protocol | Login, role/catalog/database, user/system variables, charset, result metadata/NULL, scripts, limits, ping, timeouts, disconnect, and actual mysql:8.0 |
 | Governance | Active-role enforcement, denied access, row filtering, masking, grants/revocations, protected ACCOUNTADMIN, redacted audit, and cache/session isolation |
@@ -151,7 +151,7 @@ the manifest. They never count as passed tests or positive coverage.
 `--host`, `--port`, `--api-url`, and `--user` select explicit endpoints and a caller.
 `--role` defaults to `ACCOUNTADMIN`; both clients explicitly activate that role.
 Use a role assigned to the tested principal for restricted-access cases.
-ML fixture training defaults to Nova's `balanced` mode. `--ml-mode` selects
+ML fixture training defaults to LakeSpace's `balanced` mode. `--ml-mode` selects
 `interactive`, `balanced`, or `best`; the chosen mode and SQL appear in the report.
 Mode-specific deadlines still apply. A timeout remains a blocked prerequisite,
 including when another mode can train successfully.
@@ -173,7 +173,7 @@ and reviewing the changed signatures and grammar alternatives.
 ## Fixtures and boundaries
 
 Each run creates its own `nova_sql_test_*` database and deterministic data. Stage
-fixtures use unique names and prefixes. Provisioning and confirmation use Nova's
+fixtures use unique names and prefixes. Provisioning and confirmation use LakeSpace's
 existing API, while primary query evidence comes from the public MySQL path.
 Cleanup checks database absence and removes uploaded files before stage metadata.
 A private `fixtures.json` journal records each provisioning attempt before dependent
@@ -195,7 +195,7 @@ A failed cleanup is part of the report and prevents a successful run.
 State combinator trials require `--isolated-stack`, a separate proxy port, and a
 separate API endpoint. The runner rejects the active local endpoints for this
 mode. Restart/fault/shared-data/global trials also belong in disposable stacks.
-Never seed the active governed Nova deployment or remove another checkout's
+Never seed the active governed LakeSpace deployment or remove another checkout's
 containers or volumes.
 
 Proxy transactions run on the caller's engine session: committed rows persist,
@@ -213,7 +213,7 @@ identity; failed storage cleanup leaves metadata available for retry.
 ## AI spending
 
 The approved configuration uses Kenari `deepseek-v4-1-flash` for the seven aliases.
-`--configure-ai` persists these aliases through Nova's existing configuration API.
+`--configure-ai` persists these aliases through LakeSpace's existing configuration API.
 The test first verifies redaction with a synthetic canary. A failed redaction check
 blocks live provider work.
 
@@ -319,7 +319,7 @@ API callers should use `ST_AsText` for readable geometry.
 ## Completion gates
 
 Complete coverage means the mandatory supported matrix and documented exclusions
-have been reviewed, every required live case passed, and cleanup and Nova health
+have been reviewed, every required live case passed, and cleanup and LakeSpace health
 were verified. It does not guarantee every possible SQL/input combination.
 
 Before delivery, run the full backend unit coverage suite, eval scorecard,

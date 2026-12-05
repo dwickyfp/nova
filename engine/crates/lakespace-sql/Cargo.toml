@@ -13,7 +13,7 @@ autotests = false
 [dependencies]
 sqlparser = { workspace = true }
 datafusion = { workspace = true, features = ["sql"] }
-arrow = { workspace = true }
+arrow = { workspace = true, features = ["csv", "json"] }
 arrow-schema = { workspace = true }
 parquet-variant = { workspace = true }
 parquet-variant-compute = { workspace = true }

@@ -204,6 +204,191 @@ async fn an_empty_export_loads_without_a_snapshot() {
     assert_eq!(metadata(&empty).await.snapshots().count(), 0);
 }
 
+/// A file a pipe of the app loaded, as the pipe migration step lists it.
+fn loaded_file(path: &str, etag: &str) -> Value {
+    json!({"stage": STAGE, "path": path, "size": 120, "etag": etag})
+}
+
+const STAGE: &str = "0193a1b2-0000-7000-8000-00000000aa01";
+
+/// The key `COPY INTO` computes for the file.
+fn key_of(path: &str, etag: &str) -> String {
+    let file = lakespace_sql::plan::stages::StagedFile {
+        path: path.into(),
+        size: 120,
+        last_modified: None,
+        etag: Some(etag.into()),
+    };
+    lakespace_sql::plan::copy::file_key(STAGE, &file)
+}
+
+fn with_loaded(mut target: Value, files: &[Value]) -> Value {
+    target["loaded_files"] = json!(files);
+    target
+}
+
+#[tokio::test]
+async fn loaded_files_are_recorded_in_the_import_commit_and_verified() {
+    let f = Fixture::new().await;
+    let export = orders_export(&f, 10);
+    let cols = columns(ORDERS);
+    let empty = f.warehouse.empty("orders", &cols, FormatVersion::V3).await;
+    let files = [
+        loaded_file("orders/1.csv", "\"e1\""),
+        loaded_file("orders/2.csv", "\"e2\""),
+    ];
+
+    let (report, ok) = load_into(
+        &f,
+        &export,
+        with_loaded(target("orders", &empty, &[]), &files),
+    )
+    .await;
+    assert!(ok, "{report:#}");
+    let t = table(&report, "sales.orders");
+    assert!(codes(t, "info").contains(&"loaded_files".to_owned()));
+    let loaded = t["metadata_location"].as_str().unwrap().to_owned();
+
+    // One snapshot holds the rows and the files' keys, as COPY INTO reads them.
+    let md = metadata(&loaded).await;
+    assert_eq!(md.snapshots().count(), 1);
+    let history = lakespace_iceberg_write::loads::history(&md);
+    let expected: std::collections::BTreeSet<String> = [
+        key_of("orders/1.csv", "\"e1\""),
+        key_of("orders/2.csv", "\"e2\""),
+    ]
+    .into();
+    assert_eq!(history.loaded, expected);
+    assert!(history.complete);
+
+    // verify requires the keys at the verified snapshot.
+    let file = f.targets(json!([with_loaded(target("orders", &loaded, &[]), &files)]));
+    let (verified, ok) = verify(&export, &file).await.unwrap();
+    assert!(ok, "{verified:#}");
+    let more = [
+        files[0].clone(),
+        files[1].clone(),
+        loaded_file("orders/3.csv", "\"e3\""),
+    ];
+    let file = f.targets(json!([with_loaded(target("orders", &loaded, &[]), &more)]));
+    let (verified, ok) = verify(&export, &file).await.unwrap();
+    assert!(!ok);
+    let v = table(&verified, "sales.orders");
+    assert_eq!(codes(v, "mismatches"), ["loaded_files_missing"]);
+    // Another ETag is another file: it is not recorded as loaded.
+    let changed = [loaded_file("orders/1.csv", "\"other\"")];
+    let file = f.targets(json!([with_loaded(
+        target("orders", &loaded, &[]),
+        &changed
+    )]));
+    let (_, ok) = verify(&export, &file).await.unwrap();
+    assert!(!ok);
+
+    // A rerun with the same files writes nothing.
+    let (again, ok) = load_into(
+        &f,
+        &export,
+        with_loaded(target("orders", &loaded, &[]), &files),
+    )
+    .await;
+    assert!(ok, "{again:#}");
+    assert!(codes(table(&again, "sales.orders"), "info").contains(&"already_loaded".to_owned()));
+    // A rerun naming a file the committed load does not hold is refused:
+    // the key cannot be added after the rows.
+    let (again, ok) = load_into(
+        &f,
+        &export,
+        with_loaded(target("orders", &loaded, &[]), &more),
+    )
+    .await;
+    assert!(!ok);
+    assert_eq!(
+        codes(table(&again, "sales.orders"), "mismatches"),
+        ["loaded_files_not_recorded"]
+    );
+    assert_eq!(metadata(&loaded).await.snapshots().count(), 1);
+}
+
+#[tokio::test]
+async fn an_empty_export_with_loaded_files_commits_them_without_rows() {
+    let f = Fixture::new().await;
+    let export = f.export(&[ExportSpec {
+        table: "orders",
+        ddl: ORDERS,
+        rows: 0,
+        files: vec![],
+    }]);
+    let cols = columns(ORDERS);
+    let empty = f.warehouse.empty("orders", &cols, FormatVersion::V3).await;
+    let files = [loaded_file("orders/1.csv", "\"e1\"")];
+    let (report, ok) = load_into(
+        &f,
+        &export,
+        with_loaded(target("orders", &empty, &[]), &files),
+    )
+    .await;
+    assert!(ok, "{report:#}");
+    let t = table(&report, "sales.orders");
+    let loaded = t["metadata_location"].as_str().unwrap().to_owned();
+    let md = metadata(&loaded).await;
+    assert_eq!(md.snapshots().count(), 1);
+    let s = md.current_snapshot().unwrap();
+    assert_eq!(s.summary().additional_properties["total-records"], "0");
+    assert_eq!(
+        lakespace_iceberg_write::loads::history(&md).loaded,
+        [key_of("orders/1.csv", "\"e1\"")].into()
+    );
+    let file = f.targets(json!([with_loaded(target("orders", &loaded, &[]), &files)]));
+    let (verified, ok) = verify(&export, &file).await.unwrap();
+    assert!(ok, "{verified:#}");
+    let (again, ok) = load_into(
+        &f,
+        &export,
+        with_loaded(target("orders", &loaded, &[]), &files),
+    )
+    .await;
+    assert!(ok, "{again:#}");
+    assert!(codes(table(&again, "sales.orders"), "info").contains(&"already_loaded".to_owned()));
+    assert_eq!(metadata(&loaded).await.snapshots().count(), 1);
+}
+
+#[tokio::test]
+async fn a_loaded_file_without_its_stage_path_or_etag_is_refused() {
+    let f = Fixture::new().await;
+    let export = orders_export(&f, 10);
+    let cols = columns(ORDERS);
+    let empty = f.warehouse.empty("orders", &cols, FormatVersion::V3).await;
+    for (bad, why) in [
+        (
+            json!({"stage": "", "path": "a.csv", "size": 1, "etag": "e"}),
+            "names no stage",
+        ),
+        (
+            json!({"stage": STAGE, "path": "/a.csv", "size": 1, "etag": "e"}),
+            "leading /",
+        ),
+        (
+            json!({"stage": STAGE, "path": "a.csv", "size": 1, "etag": ""}),
+            "needs its ETag",
+        ),
+    ] {
+        let file = f.targets(json!([with_loaded(target("orders", &empty, &[]), &[bad])]));
+        let e = load(&export, &file).await.err().unwrap();
+        assert!(e.contains(why), "{e}");
+        let e = verify(&export, &file).await.err().unwrap();
+        assert!(e.contains(why), "{e}");
+    }
+    // A loaded file without an ETag field does not parse at all.
+    let missing: Result<lakespace_migrate::target::TargetsFile, _> = serde_json::from_value(
+        json!({
+            "local_root": f.warehouse.root,
+            "tables": [with_loaded(target("orders", &empty, &[]), &[json!({"stage": STAGE, "path": "a.csv", "size": 1})])],
+        }),
+    );
+    assert!(missing.is_err());
+    assert_eq!(metadata(&empty).await.snapshots().count(), 0);
+}
+
 #[tokio::test]
 async fn a_catalog_load_needs_the_writer_credential() {
     let f = Fixture::new().await;

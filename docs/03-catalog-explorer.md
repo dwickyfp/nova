@@ -15,7 +15,7 @@ Catalogs
 │   │   │   ├── Views/
 │   │   │   ├── Materialized Views/
 │   │   │   ├── Functions/
-│   │   │   └── Stages/ ← Nova custom
+│   │   │   └── Stages/ ← LakeSpace custom
 │   │   ├── silver/
 │   │   └── gold/
 │   └── ANALYTICS/
@@ -46,13 +46,13 @@ not appear either.
 The caller's listings are reused for `CATALOG_VISIBILITY_CACHE_SECONDS`
 (default 60) in Redis, partitioned by principal, active role, and
 security-context version. A role switch never reads another role's answer, and
-an access change made through Nova, or a catalog create/alter/drop/refresh,
+an access change made through LakeSpace, or a catalog create/alter/drop/refresh,
 retires every cached answer at once. A grant or Ranger policy changed outside
-Nova shows up once the short TTL passes.
+LakeSpace shows up once the short TTL passes.
 
-## Nova Catalog store
+## LakeSpace Catalog store
 
-Descriptions come from the Nova Catalog store (`NOVA_SYSTEM.CATALOG_CATALOGS`,
+Descriptions come from the LakeSpace Catalog store (`NOVA_SYSTEM.CATALOG_CATALOGS`,
 `CATALOG_OBJECTS`, `CATALOG_COLUMNS`, `CATALOG_SYNC_RUNS`), never visibility:
 an object the caller can list but the store has not seen yet still appears,
 by name only. A control-plane loop syncs every engine catalog every
@@ -94,7 +94,7 @@ lists under the active role, exactly like the tree: a table or column whose
 relation the role cannot list never appears in a page, a search result, a
 lineage edge, or the assistant's `catalog_search` tool. A dropped object no
 longer exists in the engine, so only an active security-admin role
-(`ACCOUNTADMIN`, `SECURITYADMIN`, `security_admin`) sees it. Nova keeps no
+(`ACCOUNTADMIN`, `SECURITYADMIN`, `security_admin`) sees it. LakeSpace keeps no
 permission table of its own.
 
 **Who may change what.** Tags, the description, and a column's classification
@@ -114,10 +114,10 @@ opens it in the tree.
 
 **Lineage** is read from `AUDIT_LOG`: each successful
 `INSERT ... SELECT`, `CREATE TABLE ... AS SELECT`, `CREATE VIEW`, or
-`CREATE MATERIALIZED VIEW` run through Nova adds a table-to-table edge. The
+`CREATE MATERIALIZED VIEW` run through LakeSpace adds a table-to-table edge. The
 control-plane loop reads new audit rows after each sync pass, and
 **Refresh** on all catalogs does it at once. Statements run directly against
-the engine, outside Nova, leave no audit row and no edge. One-part names use
+the engine, outside LakeSpace, leave no audit row and no edge. One-part names use
 the statement's session database in `default_catalog`.
 
 **Semantic Views and entities** keep their stored dataset and relation names;
@@ -244,7 +244,7 @@ When user clicks a table, show:
 
 ---
 
-## Nova Addition: Stages
+## LakeSpace Addition: Stages
 
 In addition to standard StarRocks objects, each database.schema shows:
 
@@ -253,7 +253,7 @@ In addition to standard StarRocks objects, each database.schema shows:
 ├── Views/
 ├── Materialized Views/
 ├── Functions/
-└── Stages/          ← Nova custom object
+└── Stages/          ← LakeSpace custom object
     ├── stage1/
     │   ├── file1.csv
     │   └── data/
@@ -261,4 +261,4 @@ In addition to standard StarRocks objects, each database.schema shows:
     └── stage2/
 ```
 
-Stage is a Nova-managed object (not in StarRocks catalog). Stage files are browsed via storage provider layer.
+Stage is a LakeSpace-managed object (not in StarRocks catalog). Stage files are browsed via storage provider layer.

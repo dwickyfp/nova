@@ -27,7 +27,7 @@
 
 use std::collections::BTreeMap;
 
-use lakespace_sql::analyze::{StatementAnalysis, analyze};
+use lakespace_sql::analyze::{StatementAnalysis, analyze_parsed};
 use lakespace_sql::ast::Statement;
 use lakespace_sql::error::{ErrorCode, LakeSpaceError};
 use lakespace_sql::features::Phase;
@@ -144,7 +144,7 @@ async fn statement_json(
     params: &Parameters,
 ) -> Value {
     let stmt = &s.statement;
-    let a = analyze(&stmt.statement, database, schema);
+    let a = analyze_parsed(stmt, database, schema);
     let mut v = analysis_json(&a);
     if let Some(o) = v.as_object_mut() {
         o.insert("index".into(), stmt.index.into());

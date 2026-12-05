@@ -18,8 +18,9 @@ use sqlparser::ast::{
 
 use crate::ast::{
     Alter, AlterAction, ColumnChange, Copy, CopySource, Create, CreateBody, Describe, Grant,
-    GrantTarget, Maintenance, ObjectKind, Property, PropertyChange, PropertyValue, Revoke, Scope,
-    Show, ShowGrants, Statement, TableAction, TaskBody, UnloadSource, Use, folded,
+    GrantTarget, Maintenance, ObjectKind, ParsedStatement, Property, PropertyChange, PropertyValue,
+    Revoke, Scope, Show, ShowGrants, StageRead, Statement, TableAction, TaskBody, UnloadSource,
+    Use, folded,
 };
 use crate::plan::views::cte_names;
 
@@ -233,15 +234,36 @@ impl StatementAnalysis {
 
 /// Analyses one parsed statement, resolving names in `database`.`schema`.
 pub fn analyze(stmt: &Statement, database: &str, schema: &str) -> StatementAnalysis {
+    analyze_reading(stmt, &[], database, schema)
+}
+
+/// [`analyze`] of a parsed statement: a stage it reads as a table is a
+/// stage read, and its `$n` are columns, not parameters.
+pub fn analyze_parsed(stmt: &ParsedStatement, database: &str, schema: &str) -> StatementAnalysis {
+    analyze_reading(&stmt.statement, &stmt.stage_reads, database, schema)
+}
+
+fn analyze_reading(
+    stmt: &Statement,
+    stage_reads: &[StageRead],
+    database: &str,
+    schema: &str,
+) -> StatementAnalysis {
     let mut a = Analyzer {
         database,
         schema,
+        stage_reads,
+        reads_stage: false,
         objects: vec![],
         target: None,
         parameters: Parameters::default(),
         secret: false,
     };
-    let effects = a.statement(stmt);
+    let mut effects = a.statement(stmt);
+    if a.reads_stage {
+        a.parameters.highest = 0;
+        effects.reads_data = true;
+    }
     let kind = match stmt {
         Statement::Query(q) => match dml_in(q) {
             Some(inner) => Statement::Dml(Box::new(inner.clone())).kind_name(),
@@ -366,6 +388,9 @@ fn has_secret(properties: &[Property]) -> bool {
 struct Analyzer<'a> {
     database: &'a str,
     schema: &'a str,
+    stage_reads: &'a [StageRead],
+    /// Whether a stage is read as a table.
+    reads_stage: bool,
     objects: Vec<ObjectRef>,
     target: Option<usize>,
     parameters: Parameters,
@@ -400,6 +425,19 @@ impl Analyzer<'_> {
     }
 
     fn object(&mut self, kind: Option<ObjectKind>, name: &ObjectName, access: Access) -> usize {
+        if kind.is_none()
+            && let [ObjectNamePart::Identifier(i)] = name.0.as_slice()
+            && i.quote_style.is_none()
+            && let Some(read) = i
+                .value
+                .strip_prefix(crate::parser::STAGE_PREFIX)
+                .and_then(|n| n.parse::<usize>().ok())
+                .and_then(|n| self.stage_reads.get(n))
+        {
+            self.reads_stage = true;
+            let stage = read.stage.stage.clone();
+            return self.object(Some(ObjectKind::Stage), &stage, Access::Read);
+        }
         let resolved = self.resolve(kind, name);
         let written = name.to_string();
         if let Some(i) = self

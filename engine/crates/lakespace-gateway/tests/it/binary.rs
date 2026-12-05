@@ -5021,11 +5021,14 @@ mod iceberg_stack {
         drop(child);
     }
 
-    /// Loading on the gateway with credentials issued for one stage
-    /// (NSQL-STG-004, NSQL-STG-005, NSQL-STG-007): `COPY INTO` loads each staged file
-    /// once in one commit, `ON_ERROR = CONTINUE` loads the rows that cast
-    /// and reports the rest, and a pipe's loads, run by the task runner as
-    /// its owner, pick up only the files it has not loaded.
+    /// Loading and unloading on the gateway with credentials issued for one
+    /// stage (NSQL-STG-004, NSQL-STG-005, NSQL-STG-006, NSQL-STG-007): `COPY
+    /// INTO` loads each staged file once in one commit, `ON_ERROR =
+    /// CONTINUE` loads the rows that cast and reports the rest, a pipe's
+    /// loads, run by the task runner as its owner, pick up only the files it
+    /// has not loaded, `COPY INTO @stage` writes a query's rows to a new
+    /// file with a WRITE key, and a query reads staged files in each format
+    /// (NSQL-STG-001).
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore = "needs the catalog stack (engine/catalog-stack)"]
     async fn copy_and_pipes_load_staged_files_once() {
@@ -5200,6 +5203,101 @@ mod iceberg_stack {
         assert_eq!(count(&mut mia, &piped).await, "4");
         assert_eq!(refresh(&mut mia).await, ("succeeded".into(), None));
         assert_eq!(count(&mut mia, &piped).await, "4");
+
+        // Unloading: the query's rows go to a new file below the path, which
+        // LIST then shows and a READ key reads back.
+        let out = query(
+            &mut mia,
+            &format!(
+                "COPY INTO @{stage}/out FROM (SELECT id, name FROM {copied} ORDER BY id) \
+                 FORMAT = (TYPE = JSON)"
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.len(), 1, "{out:?}");
+        let row: Vec<&str> = out[0].split('|').collect();
+        assert!(
+            row[0].starts_with("out/data_") && row[0].ends_with("_0.json"),
+            "{out:?}"
+        );
+        assert_eq!(row[1], "3", "{out:?}");
+        let listed = query(&mut mia, &format!("LIST @{stage}/out"))
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert!(
+            listed[0].starts_with(&format!("{}|{}|", row[0], row[2])),
+            "{listed:?}"
+        );
+        let download = vendor
+            .store(&ResolvedStage {
+                name: datafusion::common::TableReference::full(db.as_str(), WRITE_NS, "drop"),
+                id: stage_id.clone(),
+                revision,
+                location: StageLocation::Internal {
+                    prefix: format!("{}/_stages/{stage_id}/", stack.lake_root()),
+                    profile: profile_name(&db),
+                },
+                path: None,
+                format: None,
+                access: StageAccess::Read,
+            })
+            .await
+            .unwrap();
+        let body = download
+            .store
+            .get(&ObjectPath::parse(format!("{}/{}", download.root.as_ref(), row[0])).unwrap())
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(body.to_vec()).unwrap(),
+            "{\"id\":1,\"name\":\"ann\"}\n{\"id\":2,\"name\":\"bo\"}\n{\"id\":3,\"name\":\"cy\"}\n"
+        );
+
+        // Reading staged files as a table, in each format: CSV by position
+        // in the stage's format, JSON and Parquet by name in the read's.
+        assert_eq!(
+            query(
+                &mut mia,
+                &format!("SELECT $1, $2 FROM @{stage}/a.csv ORDER BY $1")
+            )
+            .await
+            .unwrap(),
+            ["1|ann", "2|bo"]
+        );
+        assert_eq!(
+            query(
+                &mut mia,
+                &format!(
+                    "SELECT id, name FROM @{stage}/out (FORMAT => (TYPE = JSON)) \
+                     WHERE id > 1 ORDER BY id"
+                ),
+            )
+            .await
+            .unwrap(),
+            ["2|bo", "3|cy"]
+        );
+        query(
+            &mut mia,
+            &format!("COPY INTO @{stage}/pq FROM {copied} FORMAT = (TYPE = PARQUET)"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            query(
+                &mut mia,
+                &format!(
+                    "SELECT count(*), max(name) FROM @{stage}/pq (FORMAT => (TYPE = PARQUET))"
+                ),
+            )
+            .await
+            .unwrap(),
+            ["3|cy"]
+        );
         drop(child);
     }
 
