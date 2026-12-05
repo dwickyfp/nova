@@ -22,24 +22,32 @@
 //!   the table version whose history was checked, after the stage is
 //!   checked unchanged. `ON_ERROR = ABORT` (the default) fails the
 //!   statement on the first error and commits nothing; `ON_ERROR =
-//!   SKIP_FILE` leaves out each file with an error and reports it.
+//!   SKIP_FILE` leaves out each file with an error and reports it;
+//!   `ON_ERROR = CONTINUE` leaves out each row whose value does not cast to
+//!   its column or that leaves a `NOT NULL` column empty, counts it, and
+//!   loads the rest of the file. A file that cannot be read at all is left
+//!   out as under `SKIP_FILE`.
 //! - The result has one row per file: `file`, `status` (`LOADED`,
-//!   `LOAD_FAILED`, `SKIPPED`), `rows_loaded` and `note`.
-//! - Not served yet: `ON_ERROR = CONTINUE`, loading from a query over a
-//!   stage, unloading (`COPY INTO @stage`), and the `SKIP_ROWS`, `ENCODING`
-//!   and `STRIP_OUTER_ARRAY` format options.
+//!   `PARTIALLY_LOADED`, `LOAD_FAILED`, `SKIPPED`), `rows_loaded`,
+//!   `rows_skipped` and `note`.
+//! - Not served yet: loading from a query over a stage, unloading
+//!   (`COPY INTO @stage`), and the `SKIP_ROWS`, `ENCODING` and
+//!   `STRIP_OUTER_ARRAY` format options.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use arrow::array::{ArrayRef, Int64Array, RecordBatch, StringArray};
+use arrow::array::{Array, ArrayRef, AsArray, Int64Array, RecordBatch, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
 use datafusion::common::TableReference;
 use datafusion::execution::SendableRecordBatchStream;
 use datafusion::execution::object_store::ObjectStoreUrl;
-use datafusion::logical_expr::{Expr, col, lit, when};
+use datafusion::logical_expr::{
+    ColumnarValue, Expr, LogicalPlan, LogicalPlanBuilder, ScalarFunctionArgs, ScalarUDF,
+    ScalarUDFImpl, Signature, TryCast, Volatility, col, lit, when,
+};
 use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
 use datafusion::prelude::{CsvReadOptions, DataFrame, JsonReadOptions, ParquetReadOptions};
 use futures::{StreamExt, TryStreamExt};
@@ -116,6 +124,7 @@ pub fn file_key(stage_id: &str, file: &StagedFile) -> String {
 enum OnError {
     Abort,
     SkipFile,
+    Continue,
 }
 
 /// The properties of a `COPY INTO` table.
@@ -155,7 +164,7 @@ fn options(properties: &[Property]) -> Result<Options> {
                 o.on_error = match n.to_string().to_ascii_uppercase().as_str() {
                     "ABORT" => OnError::Abort,
                     "SKIP_FILE" => OnError::SkipFile,
-                    "CONTINUE" => return Err(unsupported("ON_ERROR = CONTINUE")),
+                    "CONTINUE" => OnError::Continue,
                     other => {
                         return Err(invalid(format!(
                             "ON_ERROR is ABORT, SKIP_FILE or CONTINUE, not {other}"
@@ -210,6 +219,8 @@ struct Outcome {
     path: String,
     status: &'static str,
     rows: Arc<AtomicU64>,
+    /// Rows left out under `ON_ERROR = CONTINUE`.
+    skipped: Arc<AtomicU64>,
     note: Arc<Mutex<Option<String>>>,
 }
 
@@ -219,6 +230,7 @@ impl Outcome {
             path: path.to_owned(),
             status,
             rows: Arc::default(),
+            skipped: Arc::default(),
             note: Arc::new(Mutex::new(note)),
         }
     }
@@ -229,6 +241,25 @@ impl Outcome {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
     }
+
+    /// The reported status and note: a loaded file with an error failed,
+    /// and one with skipped rows loaded in part.
+    fn report(&self) -> (&'static str, Option<String>) {
+        let note = self.note();
+        let skipped = self.skipped.load(Ordering::Relaxed);
+        match (self.status, note) {
+            ("LOADED", Some(note)) => ("LOAD_FAILED", Some(note)),
+            ("LOADED", None) if skipped > 0 => (
+                "PARTIALLY_LOADED",
+                Some(format!(
+                    "{skipped} {} not cast to {} column or left a NOT NULL column empty",
+                    if skipped == 1 { "row did" } else { "rows did" },
+                    if skipped == 1 { "its" } else { "their" },
+                )),
+            ),
+            (status, note) => (status, note),
+        }
+    }
 }
 
 fn result(outcomes: &[Outcome]) -> Result<RecordBatch> {
@@ -236,32 +267,35 @@ fn result(outcomes: &[Outcome]) -> Result<RecordBatch> {
         Field::new("file", DataType::Utf8, false),
         Field::new("status", DataType::Utf8, false),
         Field::new("rows_loaded", DataType::Int64, false),
+        Field::new("rows_skipped", DataType::Int64, false),
         Field::new("note", DataType::Utf8, true),
     ]);
+    let reports: Vec<_> = outcomes.iter().map(Outcome::report).collect();
+    let count = |n: fn(&Outcome) -> &AtomicU64| -> ArrayRef {
+        Arc::new(Int64Array::from(
+            outcomes
+                .iter()
+                .map(|o| n(o).load(Ordering::Relaxed) as i64)
+                .collect::<Vec<_>>(),
+        ))
+    };
     let columns: Vec<ArrayRef> = vec![
         Arc::new(StringArray::from(
             outcomes.iter().map(|o| o.path.clone()).collect::<Vec<_>>(),
         )),
         Arc::new(StringArray::from(
-            outcomes
+            reports
                 .iter()
-                .map(|o| {
-                    if o.note().is_some() && o.status == "LOADED" {
-                        "LOAD_FAILED"
-                    } else {
-                        o.status
-                    }
-                })
+                .map(|(status, _)| *status)
                 .collect::<Vec<_>>(),
         )),
-        Arc::new(Int64Array::from(
-            outcomes
-                .iter()
-                .map(|o| o.rows.load(Ordering::Relaxed) as i64)
-                .collect::<Vec<_>>(),
-        )),
+        count(|o| &o.rows),
+        count(|o| &o.skipped),
         Arc::new(StringArray::from(
-            outcomes.iter().map(Outcome::note).collect::<Vec<_>>(),
+            reports
+                .into_iter()
+                .map(|(_, note)| note)
+                .collect::<Vec<_>>(),
         )),
     ];
     RecordBatch::try_new(Arc::new(schema), columns).map_err(|e| engine_error(e.into()))
@@ -394,11 +428,23 @@ impl LakeSpaceSession {
                 let df = null_if(df, &format)?;
                 let (plan, file_slots) =
                     self.file_columns(df, &target.columns, &slots, o.match_by_name, &f.path)?;
+                let outcome = Outcome::new(&f.path, "LOADED", None);
+                let plan = match o.on_error {
+                    OnError::Continue => {
+                        castable_rows(plan, &target.columns, &file_slots, &outcome.skipped)?
+                    }
+                    OnError::Abort | OnError::SkipFile => plan,
+                };
                 let rows = self
                     .shaped_rows(plan, None, &target.columns, &file_slots)
                     .await?;
-                let outcome = Outcome::new(&f.path, "LOADED", None);
-                streams.push((rows, key, outcome.rows.clone(), outcome.note.clone()));
+                streams.push(FileRows {
+                    rows,
+                    key,
+                    count: outcome.rows.clone(),
+                    skipped: outcome.skipped.clone(),
+                    note: outcome.note.clone(),
+                });
                 outcomes.push(outcome);
             }
             Ok::<_, LakeSpaceError>(())
@@ -610,22 +656,116 @@ fn null_if(df: DataFrame, format: &FileFormat) -> Result<DataFrame> {
     df.select(exprs).map_err(engine_error)
 }
 
-type Stream = (
-    SendableRecordBatchStream,
-    String,
-    Arc<AtomicU64>,
-    Arc<Mutex<Option<String>>>,
-);
+/// `plan` without the rows that would not load: a value that does not cast
+/// to its column, or no value for a `NOT NULL` column. `skipped` counts
+/// them as they are read. A column with an extension type (`VARIANT`)
+/// takes any value its conversion rule takes; one it refuses fails the file.
+fn castable_rows(
+    plan: LogicalPlan,
+    target: &[InsertColumn],
+    slots: &[usize],
+    skipped: &Arc<AtomicU64>,
+) -> Result<LogicalPlan> {
+    let mut ok = lit(true);
+    for (column, slot) in plan.schema().columns().into_iter().zip(slots) {
+        let t = &target[*slot];
+        let value = Expr::Column(column);
+        let casts = if t.extension.is_empty() {
+            value.clone().is_null().or(Expr::TryCast(TryCast::new(
+                Box::new(value.clone()),
+                t.data_type.clone(),
+            ))
+            .is_not_null())
+        } else {
+            lit(true)
+        };
+        ok = ok.and(match t.nullable {
+            true => casts,
+            false => value.is_not_null().and(casts),
+        });
+    }
+    let counted = ScalarUDF::new_from_impl(CountRejected {
+        rejected: skipped.clone(),
+        signature: Signature::exact(vec![DataType::Boolean], Volatility::Volatile),
+    });
+    LogicalPlanBuilder::from(plan)
+        .filter(counted.call(vec![ok]))
+        .and_then(|b| b.build())
+        .map_err(engine_error)
+}
+
+/// Passes each row's verdict through and counts the rows it rejects.
+/// Volatile, so the filter that holds it runs once per row and is never
+/// pushed into a file scan.
+#[derive(Debug)]
+struct CountRejected {
+    rejected: Arc<AtomicU64>,
+    signature: Signature,
+}
+
+impl PartialEq for CountRejected {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.rejected, &other.rejected)
+    }
+}
+
+impl Eq for CountRejected {}
+
+impl std::hash::Hash for CountRejected {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        Arc::as_ptr(&self.rejected).hash(state);
+    }
+}
+
+impl ScalarUDFImpl for CountRejected {
+    fn name(&self) -> &str {
+        "lakespace$count_rejected"
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, _: &[DataType]) -> datafusion::error::Result<DataType> {
+        Ok(DataType::Boolean)
+    }
+
+    fn invoke_with_args(
+        &self,
+        args: ScalarFunctionArgs,
+    ) -> datafusion::error::Result<ColumnarValue> {
+        let verdict = args.args[0].to_array(args.number_rows)?;
+        let rejected = verdict.as_boolean().false_count() + verdict.null_count();
+        self.rejected.fetch_add(rejected as u64, Ordering::Relaxed);
+        Ok(ColumnarValue::Array(verdict))
+    }
+}
+
+/// One file's rows and where its outcome is kept.
+struct FileRows {
+    rows: SendableRecordBatchStream,
+    key: String,
+    count: Arc<AtomicU64>,
+    skipped: Arc<AtomicU64>,
+    note: Arc<Mutex<Option<String>>>,
+}
 
 /// The files' rows one file after another. A file whose rows are all read
-/// joins `loaded`; under `SKIP_FILE` a file with an error gives no rows and
-/// keeps its error as its note.
+/// joins `loaded`; under `SKIP_FILE` and `CONTINUE` a file with an error
+/// gives no rows and keeps its error as its note.
 fn chained(
-    streams: Vec<Stream>,
+    streams: Vec<FileRows>,
     on_error: OnError,
     loaded: LoadedFiles,
 ) -> impl futures::Stream<Item = datafusion::error::Result<RecordBatch>> + Send + 'static {
-    futures::stream::iter(streams).flat_map(move |(rows, key, count, note)| {
+    futures::stream::iter(streams).flat_map(move |file| {
+        let FileRows {
+            rows,
+            key,
+            count,
+            skipped,
+            note,
+        } = file;
         let loaded = loaded.clone();
         match on_error {
             OnError::Abort => rows
@@ -640,7 +780,7 @@ fn chained(
                 }))
                 .try_filter_map(|b| async move { Ok(b) })
                 .boxed(),
-            OnError::SkipFile => futures::stream::once(async move {
+            OnError::SkipFile | OnError::Continue => futures::stream::once(async move {
                 match rows.try_collect::<Vec<RecordBatch>>().await {
                     Ok(batches) => {
                         count.fetch_add(
@@ -651,6 +791,7 @@ fn chained(
                         batches
                     }
                     Err(e) => {
+                        skipped.store(0, Ordering::Relaxed);
                         *note.lock().unwrap_or_else(|p| p.into_inner()) =
                             Some(engine_error(e).message);
                         vec![]

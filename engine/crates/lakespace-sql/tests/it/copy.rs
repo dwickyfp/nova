@@ -347,7 +347,7 @@ async fn nsql_stg_004_copy_loads_each_file_once() {
     let copy = "copy into sales.public.t from @sales.public.landing/daily";
     assert_eq!(
         f.copy("loader", copy).await.unwrap(),
-        ["daily/a.csv|LOADED|2|NULL", "daily/b.csv|LOADED|1|NULL"]
+        ["daily/a.csv|LOADED|2|0|NULL", "daily/b.csv|LOADED|1|0|NULL"]
     );
     assert_eq!(f.rows(), ["1|ann", "2|NULL", "3|bo"]);
     assert_eq!(*f.table.commits.lock().unwrap(), 1);
@@ -365,8 +365,8 @@ async fn nsql_stg_004_copy_loads_each_file_once() {
     assert_eq!(
         f.copy("loader", copy).await.unwrap(),
         [
-            "daily/a.csv|SKIPPED|0|already loaded",
-            "daily/b.csv|SKIPPED|0|already loaded"
+            "daily/a.csv|SKIPPED|0|0|already loaded",
+            "daily/b.csv|SKIPPED|0|0|already loaded"
         ]
     );
     assert_eq!(*f.table.commits.lock().unwrap(), 1);
@@ -378,8 +378,8 @@ async fn nsql_stg_004_copy_loads_each_file_once() {
     assert_eq!(
         f.copy("loader", copy).await.unwrap(),
         [
-            "daily/a.csv|SKIPPED|0|already loaded",
-            "daily/b.csv|LOADED|2|NULL"
+            "daily/a.csv|SKIPPED|0|0|already loaded",
+            "daily/b.csv|LOADED|2|0|NULL"
         ]
     );
     // FORCE loads the loaded ones; PATTERN narrows by the path in the stage.
@@ -390,7 +390,7 @@ async fn nsql_stg_004_copy_loads_each_file_once() {
         )
         .await
         .unwrap(),
-        ["daily/a.csv|LOADED|2|NULL"]
+        ["daily/a.csv|LOADED|2|0|NULL"]
     );
     assert_eq!(*f.table.commits.lock().unwrap(), 3);
 }
@@ -427,9 +427,9 @@ async fn a_file_of_unknown_load_status_is_skipped() {
         .await
         .unwrap(),
         [
-            "new.csv|LOADED|1|NULL".to_owned(),
-            format!("old.csv|SKIPPED|0|{note}"),
-            format!("unknown.csv|SKIPPED|0|{note}"),
+            "new.csv|LOADED|1|0|NULL".to_owned(),
+            format!("old.csv|SKIPPED|0|0|{note}"),
+            format!("unknown.csv|SKIPPED|0|0|{note}"),
         ]
     );
     f.copy(
@@ -461,7 +461,7 @@ async fn json_maps_columns_by_name() {
         )
         .await
         .unwrap(),
-        ["e.json|LOADED|2|NULL"]
+        ["e.json|LOADED|2|0|NULL"]
     );
     assert_eq!(f.rows(), ["1|ann", "2|NULL"]);
     // A column list loads by position into the listed columns.
@@ -502,10 +502,10 @@ async fn errors_abort_the_load_or_skip_their_file() {
         )
         .await
         .unwrap();
-    assert_eq!(out[1], "good.csv|LOADED|1|NULL");
-    assert!(out[0].starts_with("bad.csv|LOAD_FAILED|0|"), "{out:?}");
+    assert_eq!(out[1], "good.csv|LOADED|1|0|NULL");
+    assert!(out[0].starts_with("bad.csv|LOAD_FAILED|0|0|"), "{out:?}");
     assert!(
-        out[2].starts_with("null.csv|LOAD_FAILED|0|column id is NOT NULL"),
+        out[2].starts_with("null.csv|LOAD_FAILED|0|0|column id is NOT NULL"),
         "{out:?}"
     );
     assert_eq!(f.rows(), ["1|ann"]);
@@ -515,6 +515,53 @@ async fn errors_abort_the_load_or_skip_their_file() {
         *f.table.loaded.lock().unwrap(),
         BTreeSet::from([file_key("stage-1", &good)])
     );
+}
+
+/// NSQL-STG-005: `ON_ERROR = CONTINUE` loads the rows that cast, leaves
+/// out the others and reports how many per file. A file it read is
+/// recorded as loaded, so running it again skips the file.
+#[tokio::test]
+async fn nsql_stg_005_continue_reports_skipped_rows() {
+    let f = fixture(Some(CSV));
+    f.files.put("good.csv", "id,name\n1,ann\n", None).await;
+    f.files
+        .put("mixed.csv", "id,name\n2,bo\nx,cy\nNA,dee\n3,NA\n", None)
+        .await;
+    f.files.put("one.csv", "id,name\n4.5,fay\n", None).await;
+    let copy = "copy into sales.public.t from @sales.public.landing on_error = continue";
+    let rows_note = "did not cast to their column or left a NOT NULL column empty";
+    assert_eq!(
+        f.copy("loader", copy).await.unwrap(),
+        [
+            "good.csv|LOADED|1|0|NULL".to_owned(),
+            format!("mixed.csv|PARTIALLY_LOADED|2|2|2 rows {rows_note}"),
+            "one.csv|PARTIALLY_LOADED|0|1|1 row did not cast to its column or left a \
+             NOT NULL column empty"
+                .to_owned(),
+        ]
+    );
+    assert_eq!(f.rows(), ["1|ann", "2|bo", "3|NULL"]);
+    assert_eq!(*f.table.commits.lock().unwrap(), 1);
+    assert_eq!(f.table.loaded.lock().unwrap().len(), 3);
+    assert_eq!(
+        f.copy("loader", copy).await.unwrap(),
+        [
+            "good.csv|SKIPPED|0|0|already loaded",
+            "mixed.csv|SKIPPED|0|0|already loaded",
+            "one.csv|SKIPPED|0|0|already loaded",
+        ]
+    );
+    // Without CONTINUE the same file fails the statement.
+    let e = f
+        .copy(
+            "loader",
+            "copy into sales.public.t from @sales.public.landing pattern = 'mixed.csv' \
+             force = true",
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidCast, "{e:?}");
+    assert_eq!(*f.table.commits.lock().unwrap(), 1);
 }
 
 /// The privileges come first, and what the load cannot serve is refused
@@ -534,8 +581,8 @@ async fn copy_refuses_before_it_reads() {
         ),
         (
             "loader",
-            format!("{from} on_error = continue"),
-            ErrorCode::FeatureUnsupported,
+            format!("{from} on_error = skip_rows"),
+            ErrorCode::InvalidProperty,
         ),
         (
             "loader",

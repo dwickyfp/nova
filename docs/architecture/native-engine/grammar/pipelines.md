@@ -79,7 +79,7 @@ copy_property ::= PATTERN '=' string_literal          -- regular expression on f
   skipped rows in the result; nothing is skipped silently.
 - Implemented now in the session (NSQL-STG-004, `frontend`): `COPY INTO
   table [(columns)] FROM @stage[/path]` with `PATTERN`, `FORMAT`,
-  `ON_ERROR = ABORT | SKIP_FILE`, `MATCH_BY_NAME` and `FORCE`. It needs
+  `ON_ERROR`, `MATCH_BY_NAME` and `FORCE`. It needs
   `INSERT` on the table and `READ` on the stage. The statement's `FORMAT`
   applies, else the stage's; without either it is
   `LAKESPACE_INVALID_PROPERTY`. CSV (`HEADER`, `DELIMITER`, `QUOTE`,
@@ -100,11 +100,20 @@ copy_property ::= PATTERN '=' string_literal          -- regular expression on f
   time) is skipped as of unknown status unless `FORCE = TRUE`. A stage
   changed while its files load is `LAKESPACE_CATALOG_CONFLICT`, before the
   commit. A load with no rows commits nothing.
+- `ON_ERROR = ABORT` (the default) fails the statement at the first error
+  and commits nothing. `SKIP_FILE` leaves out each file with an error.
+  `CONTINUE` (NSQL-STG-005, `frontend`) leaves out each row whose value
+  does not cast to its column type, or that gives a `NOT NULL` column no
+  value, and loads the rest of the file; a file that cannot be read at all
+  is left out as under `SKIP_FILE`. A `VARIANT` column takes what its
+  conversion takes; a value it refuses fails the file. A file read under
+  `CONTINUE` is recorded as loaded, skipped rows included; `FORCE = TRUE`
+  reads it again.
 - The result has one row per file: `file`, `status` (`LOADED`,
-  `LOAD_FAILED` under `SKIP_FILE`, `SKIPPED`), `rows_loaded` and `note`.
-- Not served yet (`LAKESPACE_FEATURE_UNSUPPORTED`): `ON_ERROR = CONTINUE`
-  (NSQL-STG-005), loading from a query over a stage, unloading
-  (NSQL-STG-006), `AVRO` and `ORC`, and `SKIP_ROWS`, a non-UTF8 `ENCODING`
+  `PARTIALLY_LOADED` with skipped rows, `LOAD_FAILED`, `SKIPPED`),
+  `rows_loaded`, `rows_skipped` and `note`.
+- Not served yet (`LAKESPACE_FEATURE_UNSUPPORTED`): loading from a query
+  over a stage, unloading (NSQL-STG-006), `AVRO` and `ORC`, and `SKIP_ROWS`, a non-UTF8 `ENCODING`
   and `STRIP_OUTER_ARRAY = TRUE`. The gateway reads a stage's files only
   once its stage storage issues credentials scoped to the stage (§1); until
   then `COPY INTO` is `LAKESPACE_FEATURE_UNSUPPORTED` there after the
