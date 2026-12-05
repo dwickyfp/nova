@@ -38,6 +38,9 @@ product behavior unless it says so.
 - [StarRocks dependencies before W5](STARROCKS_DEPENDENCIES.md): what still
   depends on StarRocks and Ranger, by owning lane, and what can go before
   cutover.
+- [W5 cutover execution plan](W5_CUTOVER_PLAN.md): readiness gates by
+  lane, the window's ordered steps with a gate and rollback each, the point
+  of no return and the rehearsals.
 - [StarRocks → Iceberg v3 table migration](TABLE_MIGRATION.md): cutover
   tooling that maps tables exactly or reports them, and verifies each copy
   by row count and content digest (ADR-003 D4).
