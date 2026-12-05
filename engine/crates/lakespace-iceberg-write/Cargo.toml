@@ -16,7 +16,9 @@ datafusion-proto = { workspace = true }
 ballista-core = { workspace = true }
 iceberg = { workspace = true }
 iceberg-catalog-rest = { workspace = true }
-parquet = { version = "=60.2.0", default-features = false }
+# `variant_experimental` writes a variant column with the Parquet VARIANT annotation.
+parquet = { version = "=60.2.0", default-features = false, features = ["arrow", "async", "variant_experimental"] }
+bytes = "1"
 prost = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -35,6 +37,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "for
 
 [dev-dependencies]
 tempfile = "3"
+parquet-variant-compute = { workspace = true }
 # Integration tests (tests/): test stack access, write helpers and in-process clusters.
 lakespace-testkit = { path = "../lakespace-testkit" }
 

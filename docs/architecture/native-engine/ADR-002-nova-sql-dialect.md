@@ -245,7 +245,7 @@ Iceberg v3 type in managed tables
 | `ARRAY(T)` | List | `list` | Element type is required; element nullability is tracked. |
 | `MAP(K, V)` | Map | `map` | Keys are non-null; a duplicate key on write is an error. |
 | `STRUCT(name T, ...)` | Struct | `struct` | Fields evolve by field ID, not by name. |
-| `VARIANT` | `arrow.parquet.variant` (metadata and value, optionally shredded) | `variant` | v3 type. SQL `NULL` and variant null are different values. Must default to null in Iceberg. |
+| `VARIANT` | `arrow.parquet.variant` (metadata and value, optionally shredded) | `variant` | v3 type. SQL `NULL` and variant null are different values. Must default to null in Iceberg. Nova writes it unshredded, as a Parquet `VARIANT` group (NSQL-TYPE-009). A value written to a `VARIANT` column becomes a variant, as a cast to `VARIANT` would make it. |
 | `GEOMETRY`, `GEOGRAPHY` | WKB | `geometry`, `geography` | Phase 3; rejected until then. |
 | `INTERVAL` | Interval | — | Expressions only (durations and date arithmetic); not a column type. |
 

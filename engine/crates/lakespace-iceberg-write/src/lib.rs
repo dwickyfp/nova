@@ -4,7 +4,8 @@
 //!   v3 row ids) because iceberg-rust keeps its producer crate-private.
 //! - [`rest`] sends REST commits and classifies their outcome.
 //! - [`dv`] writes and reads v3 deletion vectors (Puffin `deletion-vector-v1`).
-//! - [`files`] writes data files into the table's default partition spec.
+//! - [`files`] writes data files into the table's default partition spec;
+//!   [`parquet_files`] is their Parquet writer, `variant` columns included.
 //! - [`txn`] and [`intent`] run transactions with durable intents, the
 //!   per-table commit gate and recovery on the PostgreSQL engine store;
 //!   [`pins`] holds reader snapshot pins.
@@ -46,6 +47,7 @@ pub mod maintenance;
 pub mod manifests;
 pub mod merge;
 pub mod orphan;
+pub mod parquet_files;
 pub mod pins;
 pub mod policy;
 pub mod producer;

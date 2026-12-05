@@ -31,7 +31,7 @@ use arrow::compute::prep_null_mask_filter;
 use arrow::datatypes::{DataType, SchemaRef};
 use datafusion::common::tree_node::TreeNode;
 use datafusion::common::{DFSchema, TableReference};
-use datafusion::logical_expr::{Expr as DfExpr, LogicalPlan, cast};
+use datafusion::logical_expr::{Expr as DfExpr, LogicalPlan};
 use datafusion::optimizer::simplify_expressions::{ExprSimplifier, SimplifyContext};
 use datafusion::physical_expr::PhysicalExpr;
 use sqlparser::ast::{
@@ -408,7 +408,7 @@ impl LakeSpaceSession {
             let condition = planned.remove(0);
             let mut bound = vec![condition];
             for ((column, _), expr) in assigned.iter().zip(planned) {
-                bound.push(cast(expr, column.data_type.clone()));
+                bound.push(column.cast(expr));
             }
             if in_transaction && bound.iter().any(volatile) {
                 return Err(unsupported(&format!(

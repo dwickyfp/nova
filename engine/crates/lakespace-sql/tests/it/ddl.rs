@@ -446,12 +446,19 @@ fn declared_types_reach_the_table() {
 }
 
 #[test]
+fn a_variant_column_reaches_the_table_hook() {
+    let (out, _, calls) = run("builder", "create table x (v VARIANT, l ARRAY(VARIANT))");
+    out.unwrap();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(calls[0].contains("Variant"), "{calls:?}");
+}
+
+#[test]
 fn what_the_table_cannot_keep_is_refused() {
     for sql in [
         "create table x (n INT DEFAULT 1)",
         "create table x (n INT, primary key (n))",
         "create table x (n INT) cluster by (n)",
-        "create table x (v VARIANT)",
         "alter table t add column m INT NOT NULL",
         "alter table t alter column n set not null",
         "alter table t rename to u",

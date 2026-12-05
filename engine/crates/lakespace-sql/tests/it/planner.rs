@@ -365,6 +365,59 @@ fn nsql_expr_005_variant_path_forms_agree() {
     );
 }
 
+/// A variant column as an Iceberg table reads it: binary `metadata` and
+/// `value`, not the string views `PARSE_JSON` returns.
+#[test]
+fn paths_read_a_variant_stored_in_binaries() {
+    let json: ArrayRef = Arc::new(StringArray::from(vec![
+        r#"{"a":[1,true,null],"b":{"c":"x"}}"#,
+    ]));
+    let v: ArrayRef = Arc::new(
+        parquet_variant_compute::json_to_variant(&json)
+            .unwrap()
+            .into_inner(),
+    );
+    let storage = DataType::Struct(
+        vec![
+            Field::new("metadata", DataType::Binary, false),
+            Field::new("value", DataType::Binary, true),
+        ]
+        .into(),
+    );
+    let v = arrow::compute::cast(&v, &storage).unwrap();
+    let field = Field::new("v", storage, true).with_metadata(std::collections::HashMap::from([(
+        "ARROW:extension:name".to_string(),
+        "arrow.parquet.variant".to_string(),
+    )]));
+    let sql = "select cast(v:a[0] as int), cast(v:b.c as varchar), to_json(v) from docs";
+    let out = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let s = session();
+            register(&s, "docs", Arc::new(Schema::new(vec![field])), vec![v]);
+            rt.block_on(s.collect(sql))
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    let batches = out.unwrap_or_else(|e| panic!("{sql}: {e}"));
+    let options = FormatOptions::default().with_null("NULL");
+    let row: Vec<String> = batches[0]
+        .columns()
+        .iter()
+        .map(|c| {
+            ArrayFormatter::try_new(c.as_ref(), &options)
+                .unwrap()
+                .value(0)
+                .to_string()
+        })
+        .collect();
+    assert_eq!(row, ["1", "x", r#"{"a":[1,true,null],"b":{"c":"x"}}"#]);
+}
+
 /// NSQL-EXPR-006: a missing path is SQL NULL; JSON null is a variant null;
 /// `IS_VARIANT_NULL` separates them.
 #[test]

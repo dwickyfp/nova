@@ -25,6 +25,7 @@
 //!   also the events a filter in the query left out. `INSERT OVERWRITE`
 //!   that reads a stream is not served yet.
 
+use std::collections::HashMap;
 use std::fmt::Debug;
 use std::sync::Arc;
 
@@ -35,7 +36,7 @@ use datafusion::common::{ScalarValue, TableReference};
 
 use super::streams::ConsumedStream;
 use datafusion::execution::SendableRecordBatchStream;
-use datafusion::logical_expr::{Expr, LogicalPlanBuilder, cast, lit};
+use datafusion::logical_expr::{Cast, Expr, LogicalPlanBuilder, lit};
 use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
 use futures::StreamExt;
 use sqlparser::ast::{Ident, ObjectName, Query, SetExpr, Value, ValueWithSpan};
@@ -61,6 +62,26 @@ pub struct InsertColumn {
     pub nullable: bool,
     /// The column has a write default (not served by `INSERT` yet).
     pub has_default: bool,
+    /// The column's Arrow extension type, as field metadata
+    /// (`ARROW:extension:name`): a `VARIANT` or `UUID` column's. Empty for
+    /// other columns.
+    pub extension: HashMap<String, String>,
+}
+
+impl InsertColumn {
+    /// The column as an Arrow field, with its extension type.
+    pub fn field(&self) -> Field {
+        Field::new(&self.name, self.data_type.clone(), self.nullable)
+            .with_metadata(self.extension.clone())
+    }
+
+    /// `value` cast to the column. The cast keeps the extension type, so a
+    /// value written to a `VARIANT` column becomes a variant
+    /// ([`super::variant`]) rather than being read as one.
+    pub(crate) fn cast(&self, value: Expr) -> Expr {
+        let to = Field::new("", self.data_type.clone(), true).with_metadata(self.extension.clone());
+        Expr::Cast(Cast::new_from_field(Box::new(value), Arc::new(to)))
+    }
 }
 
 #[derive(Debug)]
@@ -463,7 +484,7 @@ impl LakeSpaceSession {
         let mut exprs = Vec::with_capacity(target.len());
         for (t, column) in target.iter().enumerate() {
             let value = match slots.iter().position(|s| *s == t) {
-                Some(k) => cast(qualified[k].clone(), column.data_type.clone()),
+                Some(k) => column.cast(qualified[k].clone()),
                 None => {
                     if column.has_default {
                         return Err(unsupported("a column default"));
@@ -488,10 +509,7 @@ impl LakeSpaceSession {
             .map_err(engine_error)?;
         let stream = df.execute_stream().await.map_err(engine_error)?;
         let schema: SchemaRef = Arc::new(Schema::new(
-            target
-                .iter()
-                .map(|c| Field::new(&c.name, c.data_type.clone(), c.nullable))
-                .collect::<Vec<_>>(),
+            target.iter().map(InsertColumn::field).collect::<Vec<_>>(),
         ));
         let names: Vec<String> = target.iter().map(|c| c.name.clone()).collect();
         let shaped = {
@@ -511,7 +529,18 @@ impl LakeSpaceSession {
                         )));
                     }
                 }
-                RecordBatch::try_new(schema.clone(), b.columns().to_vec()).map_err(Into::into)
+                // LakeSpace's variant storage can differ from the column's:
+                // Arrow converts it.
+                let columns = b
+                    .columns()
+                    .iter()
+                    .zip(schema.fields())
+                    .map(|(c, f)| match c.data_type() == f.data_type() {
+                        true => Ok(c.clone()),
+                        false => arrow::compute::cast(c, f.data_type()),
+                    })
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                RecordBatch::try_new(schema.clone(), columns).map_err(Into::into)
             })
         };
         if let Some((target, context)) = binding {

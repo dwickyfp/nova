@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use arrow::array::{Int32Array, RecordBatch, StringArray};
+use arrow::array::{Array, AsArray, Int32Array, RecordBatch, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::util::display::{ArrayFormatter, FormatOptions};
 use async_trait::async_trait;
@@ -98,18 +98,21 @@ fn t_columns() -> Vec<InsertColumn> {
             data_type: DataType::Int64,
             nullable: false,
             has_default: false,
+            extension: Default::default(),
         },
         InsertColumn {
             name: "name".into(),
             data_type: DataType::Utf8,
             nullable: true,
             has_default: false,
+            extension: Default::default(),
         },
         InsertColumn {
             name: "qty".into(),
             data_type: DataType::Int32,
             nullable: true,
             has_default: false,
+            extension: Default::default(),
         },
     ]
 }
@@ -296,6 +299,123 @@ fn code(r: Result<Vec<String>>) -> ErrorCode {
         Ok(rows) => panic!("expected an error, got {rows:?}"),
         Err(e) => e.code,
     }
+}
+
+/// `j (id BIGINT NOT NULL, v VARIANT)` as the gateway gives it: the variant
+/// in the table's storage (two binaries), tagged with its extension type.
+#[derive(Debug, Default)]
+struct Variants {
+    rows: Mutex<Vec<RecordBatch>>,
+}
+
+#[async_trait]
+impl TableWrite for Variants {
+    async fn insert_target(&self, _: &TableReference) -> Result<Option<Vec<InsertColumn>>> {
+        let storage = DataType::Struct(
+            vec![
+                Field::new("metadata", DataType::Binary, false),
+                Field::new("value", DataType::Binary, true),
+            ]
+            .into(),
+        );
+        Ok(Some(vec![
+            InsertColumn {
+                name: "id".into(),
+                data_type: DataType::Int64,
+                nullable: false,
+                has_default: false,
+                extension: Default::default(),
+            },
+            InsertColumn {
+                name: "v".into(),
+                data_type: storage,
+                nullable: true,
+                has_default: false,
+                extension: [(
+                    "ARROW:extension:name".to_string(),
+                    "arrow.parquet.variant".to_string(),
+                )]
+                .into(),
+            },
+        ]))
+    }
+
+    async fn insert(
+        &self,
+        _: &TableReference,
+        _: bool,
+        mut rows: SendableRecordBatchStream,
+        _: &[lakespace_sql::plan::streams::ConsumedStream],
+    ) -> Result<u64> {
+        let mut n = 0;
+        while let Some(b) = rows.next().await {
+            let b = b.map_err(lakespace_sql::plan::engine_error)?;
+            n += b.num_rows() as u64;
+            self.rows.lock().unwrap().push(b);
+        }
+        Ok(n)
+    }
+}
+
+/// NSQL-TYPE-009 (frontend half): values written to a `VARIANT` column
+/// become variants in the column's storage; a JSON `null` stays a variant
+/// null and SQL `NULL` stays null.
+#[test]
+fn values_written_to_a_variant_column_become_variants() {
+    let store = Arc::new(Variants::default());
+    let writer = store.clone();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let mut s = LakeSpaceSession::new();
+            s.set_policy_provider(Arc::new(Grants));
+            s.set_role("writer");
+            s.set_table_write(writer);
+            for sql in [
+                r#"insert into j values (1, parse_json('{"a":[1,true]}')), (2, parse_json('null'))"#,
+                "insert into j values (3, null)",
+                "insert into j values (4, 'text')",
+            ] {
+                rt.block_on(s.execute(sql)).unwrap_or_else(|e| panic!("{sql}: {e}"));
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    let batches = store.rows.lock().unwrap().clone();
+    let mut rows = vec![];
+    for b in &batches {
+        let ids = b.column(0).as_primitive::<arrow::datatypes::Int64Type>();
+        let v = b.column(1);
+        assert_eq!(v.data_type(), &store_type());
+        let json = parquet_variant_compute::variant_to_json(v).unwrap();
+        for i in 0..b.num_rows() {
+            rows.push(format!(
+                "{}|{}",
+                ids.value(i),
+                if v.is_null(i) { "NULL" } else { json.value(i) }
+            ));
+        }
+    }
+    rows.sort();
+    assert_eq!(
+        rows,
+        [r#"1|{"a":[1,true]}"#, "2|null", "3|NULL", r#"4|"text""#]
+    );
+}
+
+fn store_type() -> DataType {
+    DataType::Struct(
+        vec![
+            Field::new("metadata", DataType::Binary, false),
+            Field::new("value", DataType::Binary, true),
+        ]
+        .into(),
+    )
 }
 
 /// NSQL-DML-001: `INSERT ... VALUES` and `INSERT ... SELECT` each commit

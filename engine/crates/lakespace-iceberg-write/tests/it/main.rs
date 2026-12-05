@@ -40,3 +40,4 @@ mod write_columns;
 mod write_distributed;
 mod write_gate;
 mod write_partitioned;
+mod write_variant;

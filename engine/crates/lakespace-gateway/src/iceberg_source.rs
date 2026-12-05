@@ -60,7 +60,7 @@ use datafusion::physical_plan::ExecutionPlan;
 use futures::StreamExt;
 use iceberg::spec::{
     ListType, MapType, NestedField, NestedFieldRef, PartitionSpec, PrimitiveType, Schema,
-    StructType, Transform, Type,
+    StructType, Transform, Type, VariantType,
 };
 use iceberg::{Catalog, ErrorKind, NamespaceIdent, TableCreation, TableIdent};
 use iceberg_catalog_rest::RestCatalog;
@@ -1574,7 +1574,9 @@ fn iceberg_type(
             }
             return Ok(Type::Struct(StructType::new(out)));
         }
-        LakeSpaceType::Variant | LakeSpaceType::Geometry | LakeSpaceType::Geography => {
+        // Stored unshredded (`lakespace_iceberg_write::parquet_files`).
+        LakeSpaceType::Variant => return Ok(Type::Variant(VariantType)),
+        LakeSpaceType::Geometry | LakeSpaceType::Geography => {
             return Err(LakeSpaceError::new(
                 ErrorCode::FeatureUnsupported,
                 format!("a {t} column in a table is not served yet"),
@@ -3335,6 +3337,12 @@ impl IcebergDdl {
                     data_type: a.data_type().clone(),
                     nullable: !f.required,
                     has_default: f.write_default.is_some(),
+                    extension: a
+                        .metadata()
+                        .iter()
+                        .filter(|(k, _)| k.starts_with("ARROW:extension:"))
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect(),
                 })
                 .collect(),
         }))

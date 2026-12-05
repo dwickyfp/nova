@@ -206,11 +206,13 @@ async fn types_keep_their_values_and_writes_refuse_what_the_type_refuses() {
     let suffix = uuid::Uuid::now_v7().simple();
     let db = format!("types_{suffix}");
     let schema = format!("{db}.{WRITE_NS}");
-    let [times, nested, maps, copy] =
-        ["times", "nested", "maps", "copy"].map(|t| format!("{t}_{suffix}"));
+    let [times, nested, maps, copy, variants] =
+        ["times", "nested", "maps", "copy", "variants"].map(|t| format!("{t}_{suffix}"));
     let full = |t: &str| format!("{schema}.{t}");
     let ident = |t: &str| TableIdent::new(ns.clone(), t.to_string());
-    let tables: Vec<String> = [&times, &nested, &maps, &copy].map(|t| full(t)).to_vec();
+    let tables: Vec<String> = [&times, &nested, &maps, &copy, &variants]
+        .map(|t| full(t))
+        .to_vec();
     let dir = dir();
     let settings = json!({
         "listen":"127.0.0.1:0",
@@ -362,6 +364,68 @@ async fn types_keep_their_values_and_writes_refuse_what_the_type_refuses() {
             .await
             .unwrap(),
         ["1"]
+    );
+
+    // NSQL-TYPE-009: VARIANT is stored as Iceberg v3 `variant`; a JSON null
+    // stays a variant null and SQL NULL stays NULL.
+    let v = full(&variants);
+    query(
+        &mut alice,
+        &format!("CREATE TABLE {v} (id BIGINT NOT NULL, v VARIANT)"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        column_types(catalog.as_ref(), &ident(&variants)).await,
+        ["long", "variant"]
+    );
+    for values in [
+        r#"(1, PARSE_JSON('{"a":[1,true,null],"b":{"c":"x"}}')), (2, PARSE_JSON('null'))"#,
+        "(3, NULL)",
+        "(4, 'text')",
+    ] {
+        query(&mut alice, &format!("INSERT INTO {v} VALUES {values}"))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        query(
+            &mut alice,
+            &format!("SELECT id, TO_JSON(v), v IS NULL FROM {v} ORDER BY id")
+        )
+        .await
+        .unwrap(),
+        [
+            r#"1|{"a":[1,true,null],"b":{"c":"x"}}|false"#,
+            "2|null|false",
+            "3|NULL|true",
+            r#"4|"text"|false"#,
+        ]
+    );
+    assert_eq!(
+        query(
+            &mut alice,
+            &format!("SELECT CAST(v:a[0] AS INT), CAST(v:b.c AS VARCHAR) FROM {v} WHERE id = 1")
+        )
+        .await
+        .unwrap(),
+        ["1|x"]
+    );
+    // A variant read from the table writes back unchanged.
+    query(
+        &mut alice,
+        &format!("INSERT INTO {v} SELECT id + 10, v FROM {v} WHERE id <= 2"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        query(
+            &mut alice,
+            &format!("SELECT id, TO_JSON(v) FROM {v} WHERE id > 10 ORDER BY id")
+        )
+        .await
+        .unwrap(),
+        [r#"11|{"a":[1,true,null],"b":{"c":"x"}}"#, "12|null"]
     );
     std::fs::remove_dir_all(&dir).ok();
 }

@@ -202,6 +202,7 @@ impl TableWrite for Store {
                     data_type: f.data_type().clone(),
                     nullable: f.is_nullable(),
                     has_default: false,
+                    extension: Default::default(),
                 })
                 .collect()
         }))

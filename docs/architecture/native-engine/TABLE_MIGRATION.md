@@ -82,7 +82,7 @@ These need an owner decision before the table moves:
 | `external_table` | The data lives outside StarRocks | no |
 | `not_a_table` | A view or materialized view is SQL (ADR-001 consequence 7); [`plan-views` and `apply-views`](#views-and-materialized-views) recreate it | no |
 | type codes above, `name_collision`, `no_columns` | No exact mapping | no |
-| `variant_write_pending` | A column maps to `VARIANT` (a `JSON` column, nested or not), and neither the gateway nor `load` writes VARIANT yet (NSQL-TYPE-009, Lane B) | no: the table waits |
+| `variant_write_pending` | A column maps to `VARIANT` (a `JSON` column, nested or not), and `load` does not write VARIANT yet. The gateway creates and writes VARIANT columns (NSQL-TYPE-009); `load` and its verification are Lane A's part of W5 R16 | no: the table waits |
 
 A table with `variant_write_pending` is held at every step. `plan` names
 the column and gives no `columns_sql`. `load` and `verify` report the table
@@ -223,8 +223,9 @@ export.
 - The export itself is not automated: the operator runs the StarRocks
   statements of step 2.
 - Partition layout and sort order of the target: physical, not verified.
-- Loading and verifying `JSON` as `VARIANT`: waits for the VARIANT write
-  path (NSQL-TYPE-009, Lane B).
+- Loading and verifying `JSON` as `VARIANT`. The data-file write path
+  exists (`lakespace_iceberg_write::parquet_files`, NSQL-TYPE-009); `load` does
+  not use it for `JSON` yet (W5 R16, Lane A).
 - Canary, shadow reads and the read/write switch of M6-007 belong to the
   cutover of the proxy and the app path, not to this tool.
 
