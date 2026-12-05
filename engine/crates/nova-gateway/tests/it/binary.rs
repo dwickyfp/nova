@@ -30,6 +30,7 @@ mod spark_connect;
 mod transaction_rows;
 mod transaction_stream;
 mod transactions;
+mod types;
 
 fn dir() -> PathBuf {
     let d = Path::new(env!("CARGO_MANIFEST_DIR"))

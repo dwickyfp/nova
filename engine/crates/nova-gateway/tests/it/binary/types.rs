@@ -1,0 +1,367 @@
+use std::sync::Arc;
+
+use super::row_change::error_code;
+use super::transactions::client;
+use super::*;
+use arrow::array::{ArrayRef, Int32Array, Int64Array, MapArray, StructArray};
+use arrow::buffer::OffsetBuffer;
+use datafusion::parquet::file::properties::WriterProperties;
+use iceberg::spec::{DataFileFormat, NestedField, Schema as IcebergSchema, StructType, Type};
+use iceberg::transaction::{ApplyTransactionAction, Transaction};
+use iceberg::writer::base_writer::data_file_writer::DataFileWriterBuilder;
+use iceberg::writer::file_writer::ParquetWriterBuilder;
+use iceberg::writer::file_writer::location_generator::{
+    DefaultFileNameGenerator, DefaultLocationGenerator,
+};
+use iceberg::writer::file_writer::rolling_writer::RollingFileWriterBuilder;
+use iceberg::writer::{IcebergWriter, IcebergWriterBuilder};
+use iceberg::{Catalog, NamespaceIdent, TableIdent, TableRequirement, TableUpdate};
+use nova_iceberg::StorageProfiles;
+use nova_iceberg_write::files;
+use nova_iceberg_write::intent::IntentStore;
+use nova_iceberg_write::rest::{CommitPort, RestCommitPort};
+use nova_iceberg_write::txn::Coordinator;
+use nova_sql::ErrorCode;
+use nova_testkit::catalog_stack::{CatalogStack, PLANNER, WRITER};
+use nova_testkit::write_support::WRITE_NS;
+use serde_json::json;
+
+const NS: &str = "2026-01-02 03:04:05.123456789";
+const ID: &str = "0190a4f3-1b2c-7d4e-8f90-123456789abc";
+
+/// The Iceberg type of each column of `table`, in order.
+async fn column_types(catalog: &impl Catalog, table: &TableIdent) -> Vec<String> {
+    let t = catalog.load_table(table).await.unwrap();
+    t.metadata()
+        .current_schema()
+        .as_struct()
+        .fields()
+        .iter()
+        .map(|f| f.field_type.to_string())
+        .collect()
+}
+
+/// The Nova code of a statement that fails.
+async fn refused(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> (ErrorCode, String) {
+    match c.execute(sql.to_string(), None).await {
+        Err(arrow_flight::error::FlightError::Tonic(status)) => {
+            (error_code(&status), status.message().to_string())
+        }
+        other => panic!("{sql}: expected a Nova error, got {other:?}"),
+    }
+}
+
+/// Rows of `table` written by another engine: `(id, map)` with the given
+/// keys, all valued 1, straight to the catalog, without Nova's checks.
+async fn foreign_maps(
+    c: &Coordinator,
+    catalog: &impl Catalog,
+    ident: &TableIdent,
+    rows: &[(i64, &[&str])],
+) {
+    let table = c.load(ident).await.unwrap();
+    let schema = table.metadata().current_schema().clone();
+    let target = files::arrow_schema(&schema).unwrap();
+    let DataType::Map(entries, sorted) = target.field(1).data_type().clone() else {
+        panic!("column m is not a map")
+    };
+    let DataType::Struct(kv) = entries.data_type().clone() else {
+        panic!("map entries are not a struct")
+    };
+    let keys: Vec<&str> = rows.iter().flat_map(|(_, k)| k.iter().copied()).collect();
+    let values: ArrayRef = Arc::new(Int32Array::from(vec![1; keys.len()]));
+    let keys: ArrayRef = Arc::new(StringArray::from(keys));
+    let offsets = OffsetBuffer::from_lengths(rows.iter().map(|(_, k)| k.len()));
+    let map = MapArray::try_new(
+        entries,
+        offsets,
+        StructArray::try_new(kv, vec![keys, values], None).unwrap(),
+        None,
+        sorted,
+    )
+    .unwrap();
+    let ids: ArrayRef = Arc::new(Int64Array::from(
+        rows.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+    ));
+    let batch = RecordBatch::try_new(target, vec![ids, Arc::new(map)]).unwrap();
+    let dir = format!(
+        "{}/data/ext-{}",
+        table.metadata().location().trim_end_matches('/'),
+        uuid::Uuid::now_v7().simple()
+    );
+    let io = c.file_io(&ident.to_string(), &dir).await.unwrap();
+    let rolling = RollingFileWriterBuilder::new(
+        ParquetWriterBuilder::new(WriterProperties::builder().build(), schema),
+        128 << 20,
+        io,
+        DefaultLocationGenerator::with_data_location(dir),
+        DefaultFileNameGenerator::new("ext".into(), None, DataFileFormat::Parquet),
+    );
+    let mut w = DataFileWriterBuilder::new(rolling)
+        .build(None)
+        .await
+        .unwrap();
+    w.write(batch).await.unwrap();
+    let written = w.close().await.unwrap();
+    let tx = Transaction::new(&table);
+    let tx = tx.fast_append().add_data_files(written).apply(tx).unwrap();
+    tx.commit(catalog).await.unwrap();
+}
+
+/// Renames the nested field `parent.from` to `to` as another engine does:
+/// a new schema with the same field IDs.
+async fn rename_nested(
+    port: &RestCommitPort,
+    c: &Coordinator,
+    ident: &TableIdent,
+    parent: &str,
+    from: &str,
+    to: &str,
+) {
+    let table = c.load(ident).await.unwrap();
+    let md = table.metadata();
+    let current = md.current_schema();
+    let fields = current
+        .as_struct()
+        .fields()
+        .iter()
+        .map(|f| {
+            if f.name != parent {
+                return f.clone();
+            }
+            let Type::Struct(inner) = f.field_type.as_ref() else {
+                panic!("{parent} is not a struct")
+            };
+            let renamed = inner
+                .fields()
+                .iter()
+                .map(|n| {
+                    let mut n = n.as_ref().clone();
+                    if n.name == from {
+                        n.name = to.into();
+                    }
+                    Arc::new(n)
+                })
+                .collect::<Vec<_>>();
+            let mut f = f.as_ref().clone();
+            f.field_type = Box::new(Type::Struct(StructType::new(renamed)));
+            Arc::new(f)
+        })
+        .collect::<Vec<Arc<NestedField>>>();
+    let schema = IcebergSchema::builder()
+        .with_schema_id(md.schemas_iter().map(|s| s.schema_id()).max().unwrap_or(0) + 1)
+        .with_fields(fields)
+        .build()
+        .unwrap();
+    port.commit(
+        ident,
+        vec![TableRequirement::CurrentSchemaIdMatch {
+            current_schema_id: md.current_schema_id(),
+        }],
+        vec![
+            TableUpdate::AddSchema { schema },
+            TableUpdate::SetCurrentSchema { schema_id: -1 },
+        ],
+    )
+    .await
+    .unwrap();
+}
+
+/// Types on Iceberg v3 tables through Flight SQL:
+///
+/// - NSQL-TYPE-006: `TIMESTAMP(9)` and `TIMESTAMPTZ(9)` are stored as
+///   `timestamp_ns` and `timestamptz_ns` and keep every nanosecond;
+/// - NSQL-TYPE-013: `UUID` is stored as `uuid`, reads back as the same
+///   value and reaches the client as Arrow `arrow.uuid`;
+/// - NSQL-TYPE-014: after another engine renames a nested struct field, the
+///   rows written before and after read under the new name by field ID;
+/// - NSQL-TYPE-010: a `MAP` with a duplicate key, written by another
+///   engine, is readable but refused when a statement writes it, and
+///   nothing is committed. No Arrow map holds a `NULL` key, so a `NULL` key
+///   never reaches a write.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn types_keep_their_values_and_writes_refuse_what_the_type_refuses() {
+    let stack = CatalogStack::load();
+    let read = stack.catalog_config(PLANNER);
+    let write = stack.catalog_config(WRITER);
+    let catalog = nova_iceberg::catalog::connect(&write).await.unwrap();
+    let ns = NamespaceIdent::new(WRITE_NS.into());
+    if !catalog.namespace_exists(&ns).await.unwrap() {
+        catalog
+            .create_namespace(&ns, Default::default())
+            .await
+            .unwrap();
+    }
+    let port = RestCommitPort::connect(&write).await.unwrap();
+    let c = Coordinator {
+        port: Arc::new(RestCommitPort::connect(&write).await.unwrap()),
+        store: IntentStore::postgres(&stack.engine_db_config())
+            .await
+            .unwrap(),
+        profiles: StorageProfiles::new()
+            .with_profile("lake_write", stack.vended_profile(WRITER, None)),
+        profile: "lake_write".into(),
+    };
+    let suffix = uuid::Uuid::now_v7().simple();
+    let db = format!("types_{suffix}");
+    let schema = format!("{db}.{WRITE_NS}");
+    let [times, nested, maps, copy] =
+        ["times", "nested", "maps", "copy"].map(|t| format!("{t}_{suffix}"));
+    let full = |t: &str| format!("{schema}.{t}");
+    let ident = |t: &str| TableIdent::new(ns.clone(), t.to_string());
+    let tables: Vec<String> = [&times, &nested, &maps, &copy].map(|t| full(t)).to_vec();
+    let dir = dir();
+    let settings = json!({
+        "listen":"127.0.0.1:0",
+        "coordinator":{"db":stack.engine_db_config(),"name":format!("ty_{suffix}"),"heartbeat_secs":1},
+        "databases":[{"name":db,"iceberg":{"uri":read.uri,"warehouse":read.warehouse,"credential":read.credential,"scope":read.scope,"lake_root":stack.lake_root(),"storage":{"s3.region":"us-east-1","s3.path-style-access":"true"},"ddl_credential":write.credential,"engine_db":stack.engine_db_config()}}],
+        "users":[{"name":"alice","salt":"0a0b","password_sha256":password_hash("0a0b","pw"),"default_role":"builder","roles":["builder"]}],
+        "roles":[{"name":"builder",
+            "grants":tables.iter().map(|t| json!({"table":t})).collect::<Vec<_>>(),
+            "privileges":std::iter::once(json!({"privilege":"create","on":schema}))
+                .chain(tables.iter().map(|t| json!({"privilege":"ownership","on":t})))
+                .collect::<Vec<_>>()}]
+    });
+    let path = dir.join("gateway.json");
+    std::fs::write(&path, settings.to_string()).unwrap();
+    let (_gateway, address) = start(&path);
+    let mut alice = client(&address).await;
+    alice.handshake("alice", "pw").await.unwrap();
+
+    // NSQL-TYPE-006 and NSQL-TYPE-013.
+    let t = full(&times);
+    query(
+        &mut alice,
+        &format!("CREATE TABLE {t} (ts TIMESTAMP(9), tz TIMESTAMPTZ(9), u UUID)"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        column_types(catalog.as_ref(), &ident(&times)).await,
+        ["timestamp_ns", "timestamptz_ns", "uuid"]
+    );
+    query(
+        &mut alice,
+        &format!(
+            "INSERT INTO {t} VALUES (CAST('{NS}' AS TIMESTAMP(9)), \
+             CAST('{NS} +00:00' AS TIMESTAMPTZ(9)), CAST('{ID}' AS UUID))"
+        ),
+    )
+    .await
+    .unwrap();
+    let count = |filter: String| format!("SELECT count(*) FROM {t} WHERE {filter}");
+    assert_eq!(
+        query(
+            &mut alice,
+            &count(format!(
+                "ts = CAST('{NS}' AS TIMESTAMP(9)) AND tz = CAST('{NS} +00:00' AS TIMESTAMPTZ(9)) \
+                 AND u = CAST('{ID}' AS UUID)"
+            ))
+        )
+        .await
+        .unwrap(),
+        ["1"]
+    );
+    // The nanoseconds are stored, not rounded to microseconds.
+    assert_eq!(
+        query(
+            &mut alice,
+            &count("ts = CAST('2026-01-02 03:04:05.123457' AS TIMESTAMP(9))".into())
+        )
+        .await
+        .unwrap(),
+        ["0"]
+    );
+    assert_eq!(
+        query(&mut alice, &format!("SELECT CAST(u AS VARCHAR) FROM {t}"))
+            .await
+            .unwrap(),
+        [ID]
+    );
+    let info = alice
+        .execute(format!("SELECT u FROM {t}"), None)
+        .await
+        .unwrap();
+    let returned = info.try_decode_schema().unwrap();
+    let u = returned.field(0);
+    assert_eq!(u.data_type(), &DataType::FixedSizeBinary(16));
+    assert_eq!(
+        u.metadata().get("ARROW:extension:name").map(String::as_str),
+        Some("arrow.uuid")
+    );
+
+    // NSQL-TYPE-014.
+    let n = full(&nested);
+    query(
+        &mut alice,
+        &format!("CREATE TABLE {n} (id BIGINT NOT NULL, s STRUCT(a INT, b VARCHAR))"),
+    )
+    .await
+    .unwrap();
+    query(
+        &mut alice,
+        &format!("INSERT INTO {n} SELECT 1, STRUCT_CONSTRUCT(a => 10, b => 'x')"),
+    )
+    .await
+    .unwrap();
+    rename_nested(&port, &c, &ident(&nested), "s", "b", "note").await;
+    query(
+        &mut alice,
+        &format!("INSERT INTO {n} SELECT 2, STRUCT_CONSTRUCT(a => 20, note => 'y')"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        query(
+            &mut alice,
+            &format!("SELECT id, t.s.a, t.s.note FROM {n} t ORDER BY id")
+        )
+        .await
+        .unwrap(),
+        ["1|10|x", "2|20|y"]
+    );
+
+    // NSQL-TYPE-010.
+    let (m, m2) = (full(&maps), full(&copy));
+    for table in [&m, &m2] {
+        query(
+            &mut alice,
+            &format!("CREATE TABLE {table} (id BIGINT NOT NULL, m MAP(VARCHAR, INT))"),
+        )
+        .await
+        .unwrap();
+    }
+    foreign_maps(
+        &c,
+        catalog.as_ref(),
+        &ident(&maps),
+        &[(1, &["a", "b"]), (2, &["k", "k"])],
+    )
+    .await;
+    assert_eq!(
+        query(&mut alice, &format!("SELECT count(*) FROM {m}"))
+            .await
+            .unwrap(),
+        ["2"]
+    );
+    query(
+        &mut alice,
+        &format!("INSERT INTO {m2} SELECT * FROM {m} WHERE id = 1"),
+    )
+    .await
+    .unwrap();
+    let (code, message) = refused(&mut alice, &format!("INSERT INTO {m2} SELECT * FROM {m}")).await;
+    assert_eq!(code, ErrorCode::ConstraintViolation, "{message}");
+    assert!(
+        message.contains("column m: a MAP has a duplicate key"),
+        "{message}"
+    );
+    assert_eq!(
+        query(&mut alice, &format!("SELECT id FROM {m2}"))
+            .await
+            .unwrap(),
+        ["1"]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

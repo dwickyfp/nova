@@ -425,7 +425,7 @@ fn insert_surfaces_writer_outcome_and_retry_metadata() {
     use datafusion::common::TableReference;
     use datafusion::execution::SendableRecordBatchStream;
     use nova_gateway::iceberg_source::write_failed;
-    use nova_iceberg_write::{producer::CONFLICT, txn::OUTCOME_UNKNOWN};
+    use nova_iceberg_write::{producer::CONFLICT, txn::OUTCOME_UNKNOWN, values::INVALID_VALUE};
     use nova_sql::plan::dml::{InsertColumn, TableWrite};
     use nova_sql::plan::streams::ConsumedStream;
 
@@ -454,9 +454,10 @@ fn insert_surfaces_writer_outcome_and_retry_metadata() {
             _: &[ConsumedStream],
         ) -> nova_sql::error::Result<u64> {
             let detail = match table.table() {
-                "unconfirmed" => OUTCOME_UNKNOWN,
-                "replaced_before_send" => CONFLICT,
-                "unreachable_before_send" => "catalog connection refused",
+                "unconfirmed" => OUTCOME_UNKNOWN.to_string(),
+                "replaced_before_send" => CONFLICT.to_string(),
+                "unreachable_before_send" => "catalog connection refused".into(),
+                "refused_value" => format!("{INVALID_VALUE}: column v: a MAP has a duplicate key"),
                 other => panic!("unexpected test target {other}"),
             };
             Err(write_failed(&iceberg::Error::new(
@@ -479,6 +480,7 @@ fn insert_surfaces_writer_outcome_and_retry_metadata() {
                 ("unconfirmed", "08007", "unknown", "never_automatically"),
                 ("replaced_before_send", "40001", "none", "yes"),
                 ("unreachable_before_send", "58030", "none", "yes"),
+                ("refused_value", "23502", "none", "no"),
             ] {
                 let sql = format!("insert into {table} values (1)");
                 let status = raw_info(&channel, client.token().map(String::as_str), &sql)

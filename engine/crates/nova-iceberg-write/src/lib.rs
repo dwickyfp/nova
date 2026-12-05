@@ -55,6 +55,7 @@ pub mod scheduler;
 pub mod stats;
 pub mod ttl;
 pub mod txn;
+pub mod values;
 
 /// The engine database migrations of this crate, by the name
 /// `catalog-stack/bootstrap.sh` records in `nova_engine.schema_migrations`

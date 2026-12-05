@@ -267,10 +267,14 @@ impl DataWriter {
         })
     }
 
+    /// Writes `batch` conformed to the file's schema. A value its column's
+    /// type refuses fails the write ([`crate::values`]).
     pub async fn write(&mut self, batch: &RecordBatch) -> Result<()> {
         if batch.num_rows() > 0 {
+            let batch = conform(batch, &self.target)?;
+            crate::values::check(&batch)?;
             self.rows += batch.num_rows() as u64;
-            self.inner.write(conform(batch, &self.target)?).await?;
+            self.inner.write(batch).await?;
         }
         Ok(())
     }
