@@ -41,6 +41,9 @@ remove_stmt  ::= REMOVE stage_ref [ LIKE string_literal ]
   `PATH` names folders below the stage; `.`, `..`, empty folders and storage
   addresses are `LAKESPACE_INVALID_PROPERTY`, and so is a format option of
   another `TYPE`. `SHOW` and `DESCRIBE` never return a storage location.
+  Both return the stage's `object_id`, which `OR REPLACE` changes: a
+  `COPY INTO` names the files it loaded by it, with their path, size and
+  ETag, so the W5 pipe migration records loaded files by it.
 - Stage files (gateway): `LIST @stage[/path] [LIKE ...]` needs `READ` (or
   ownership) and returns each file's path below the stage, size, last
   modification and ETag, never a storage location. `REMOVE @stage[/path]

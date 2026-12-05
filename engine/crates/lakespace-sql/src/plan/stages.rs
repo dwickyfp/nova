@@ -406,6 +406,10 @@ fn schema() -> Arc<Schema> {
             true,
         ),
         text("comment", true),
+        // The stable object ID: `OR REPLACE` gives a new one. A `COPY INTO`
+        // names the files it loaded by it (`copy::file_key`), so a migration
+        // that records loaded files needs it.
+        text("object_id", false),
     ]))
 }
 
@@ -455,6 +459,7 @@ fn batch(rows: &[StageInfo]) -> Result<RecordBatch> {
             .with_timezone("UTC"),
         ),
         text(&|r| r.comment.clone()),
+        text(&|r| Some(r.id.clone())),
     ];
     RecordBatch::try_new(schema(), columns).map_err(|e| engine_error(e.into()))
 }
