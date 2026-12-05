@@ -47,7 +47,7 @@ Source: `docker/docker-compose-engine.yml` (development topology),
 | Ranger decides filters, masks and privileges; Ranger REST client and policy sync | `backend/app/integrations/ranger/`, `modules/access_control/service.py` | Lane C (policy store roles and privileges, D1.1) | No until the policy store governs; equivalence (D1.7) must pass first |
 | Ranger policy equivalence oracle | `engine/fixtures/ranger-java/`, `engine/fixtures/ranger-oracle.sh`, CI "Policy equivalence" step | W5 | No: it is the D1.7 cutover evidence |
 | `NOVA_SYSTEM` control metadata | 163 tables in [METADATA_OWNERSHIP.csv](../production-refactor/METADATA_OWNERSHIP.csv): 146 `PG_AUTHORITY_ACTIVE`; 17 retained, reserved or absent (agents 5, ml_engine 3, viz 2, monitoring 2, catalog, assistant, query, pipes, stages 1 each) | Production refactor (metadata owners) | Each domain at its verified PG cutover; `admin("system_metadata")` reads stay until then |
-| Existing analytical tables | StarRocks storage | Lane A (`nova-migrate`, [TABLE_MIGRATION.md](TABLE_MIGRATION.md)): plan, load, verify | Tooling ready; data moves in the migration window |
+| Existing analytical tables and other objects only in `default_catalog` | StarRocks storage ([by kind](#objects-only-in-starrocks-default_catalog)) | Lane A (`nova-migrate`, [TABLE_MIGRATION.md](TABLE_MIGRATION.md)): plan, load, verify | Tooling ready for tables; data moves in the migration window |
 
 ## SQL and app engine calls
 
@@ -60,6 +60,33 @@ Source: `docker/docker-compose-engine.yml` (development topology),
 | AI functions registered as StarRocks UDFs with a root connection | `modules/llm_functions/` | Lane A (UDF sandbox, M6-001) | No Nova UDF sandbox yet |
 | Engine lifecycle: FE start, time zone check, stop | `main.py`, `proxy/__main__.py`, `worker/__main__.py`, `scheduler/__main__.py` | Lane C audit, "Other callers" | Candidate: a Nova process checks gateway readiness instead (see below) |
 | FE monitoring | `modules/monitoring/repository.py`, `routine_load/reconciler.py` | Lane C audit, "Other callers"; gateway metrics are Lane A | Candidate (see below) |
+
+## Objects only in StarRocks `default_catalog`
+
+Objects created in StarRocks' internal catalog live in StarRocks storage and
+metadata, not in the gateway's Iceberg catalog. On the gateway engine
+(`NOVA_ENGINE=nova`) Explorer and Studio list the caller's gateway catalog
+(#489), so these objects are not shown there. That is not a gateway gap:
+they move to Iceberg v3 with `nova-migrate` in the W5 migration window
+(Lane A, [TABLE_MIGRATION.md](TABLE_MIGRATION.md)) and appear once they are
+loaded. Explorer is not changed to read StarRocks on the gateway engine
+(coordinator decision, 2026-12-05).
+
+Kinds, as Explorer lists them today (`backend/app/modules/explorer/repository.py`
+on the StarRocks path), and what `nova-migrate` does with each:
+
+| Kind | Where StarRocks lists it | Owner | `nova-migrate` today |
+|---|---|---|---|
+| Native table (duplicate, aggregate, unique or primary key model), its partitions and buckets | `SHOW FULL TABLES`, `information_schema.tables_config`, `partitions_meta` | Lane A (`nova-migrate`, W5) | Export, load and verify into an empty Iceberg v3 table. Key models and defaults are owner decisions per table (`aggregate_key`, `unique_key`, `primary_key`, `column_default`, `auto_increment`, `generated_column`). Partition layout and sort order of the target are physical and not verified |
+| View | `information_schema.views`, `SHOW CREATE VIEW` | Lane A (W5) | Reported as `not_a_table`, not acceptable: a view is SQL, not data (ADR-001 consequence 7). Recreating it in Nova SQL is not built yet (open) |
+| Asynchronous materialized view | `information_schema.materialized_views` | Lane A (W5) | Reported as `not_a_table`, not acceptable. Its Nova form (view or dynamic table) and recreation are open |
+| Table in `default_catalog` whose data is outside StarRocks (external table, resource) | `SHOW FULL TABLES` | Lane A (W5) | Reported as `external_table`, not acceptable: the data lives outside StarRocks; needs an owner decision per table |
+| User-defined function, including AI functions registered as UDFs | `SHOW FULL FUNCTIONS` | Lane A (UDF sandbox, M6-001) | Not covered: functions are not data. They wait for the Nova UDF sandbox (see "SQL and app engine calls") |
+
+Not in this list: Nova's own tasks, streams, stages and pipes, whose
+definitions are Nova control metadata (`METADATA_OWNERSHIP.csv`), and
+objects in external catalogs, which the gateway serves through its own
+catalogs.
 
 ## Observability, DR and operations
 
