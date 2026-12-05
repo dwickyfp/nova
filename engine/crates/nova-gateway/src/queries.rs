@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nova_sql::error::{ErrorCode, NovaError, Result};
-use nova_sql::plan::queries::QueryRow;
+use nova_sql::plan::queries::{QueryRow, Statistics};
 use tokio_postgres::{Client, IsolationLevel};
 use uuid::Uuid;
 
@@ -104,7 +104,8 @@ async fn connect(settings: &str) -> Result<Client> {
 /// The columns [`record`] reads.
 const RECORD: &str = "query_id::text, principal, role, pool, kind, state, error_code, reason,
      (extract(epoch FROM started_at) * 1000)::int8,
-     (extract(epoch FROM finished_at) * 1000)::int8";
+     (extract(epoch FROM finished_at) * 1000)::int8,
+     rows_scanned, bytes_read, estimated_rows, peak_memory_bytes";
 
 fn record(r: &tokio_postgres::Row) -> Result<QueryRow> {
     let bad = |_| unavailable();
@@ -119,6 +120,23 @@ fn record(r: &tokio_postgres::Row) -> Result<QueryRow> {
         reason: r.try_get(7).map_err(bad)?,
         started_at_ms: r.try_get(8).map_err(bad)?,
         finished_at_ms: r.try_get(9).map_err(bad)?,
+        statistics: {
+            let scanned: Option<i64> = r.try_get(10).map_err(bad)?;
+            let read: Option<i64> = r.try_get(11).map_err(bad)?;
+            let estimated: Option<i64> = r.try_get(12).map_err(bad)?;
+            let memory: Option<i64> = r.try_get(13).map_err(bad)?;
+            match (scanned, read, memory) {
+                (Some(rows_scanned), Some(bytes_read), Some(peak_memory_bytes)) => {
+                    Some(Statistics {
+                        rows_scanned,
+                        bytes_read,
+                        estimated_rows: estimated,
+                        peak_memory_bytes,
+                    })
+                }
+                _ => None,
+            }
+        },
     })
 }
 
@@ -364,7 +382,7 @@ impl QueryLog {
     /// Records how a statement ended, once; a record already closed (by
     /// this instance, or by a successor that fenced it) is left as it is.
     pub async fn finish(&self, query_id: Uuid, outcome: Outcome) -> Result<()> {
-        self.finish_with_snapshots(query_id, outcome, Default::default())
+        self.finish_with_snapshots(query_id, outcome, Default::default(), None)
             .await
     }
 
@@ -373,6 +391,7 @@ impl QueryLog {
         query_id: Uuid,
         outcome: Outcome,
         receipts: crate::query_history::Receipts,
+        statistics: Option<Statistics>,
     ) -> Result<()> {
         let pins = if outcome == Outcome::Succeeded {
             serde_json::to_string(&receipts).map_err(|_| unavailable())?
@@ -393,11 +412,22 @@ impl QueryLog {
             .await?
             .execute(
                 &format!(
-                    "UPDATE {} SET state = $2, error_code = $3, reason = $4, finished_at = now(), snapshots = $5::text::jsonb
+                    "UPDATE {} SET state = $2, error_code = $3, reason = $4, finished_at = now(), snapshots = $5::text::jsonb,
+                         rows_scanned = $6, bytes_read = $7, estimated_rows = $8, peak_memory_bytes = $9
                      WHERE query_id = $1::text::uuid AND finished_at IS NULL",
                     self.queries()
                 ),
-                &[&query_id.to_string(), &state, &code, &reason, &pins],
+                &[
+                    &query_id.to_string(),
+                    &state,
+                    &code,
+                    &reason,
+                    &pins,
+                    &statistics.map(|s| s.rows_scanned),
+                    &statistics.map(|s| s.bytes_read),
+                    &statistics.and_then(|s| s.estimated_rows),
+                    &statistics.map(|s| s.peak_memory_bytes),
+                ],
             )
             .await
             .map_err(|_| unavailable())?;

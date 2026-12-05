@@ -38,9 +38,13 @@ const UP: &str = concat!(
     include_str!("../../migrations/0018_gateway_queries.sql"),
     include_str!("../../migrations/0023_query_snapshots.sql"),
     "\n",
-    include_str!("../../migrations/0024_merge_query_receipts.sql")
+    include_str!("../../migrations/0024_merge_query_receipts.sql"),
+    "\n",
+    include_str!("../../migrations/0026_query_statistics.sql")
 );
 const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0026_query_statistics.sql"),
+    "\n",
     include_str!("../../migrations/down/0024_merge_query_receipts.sql"),
     "\n",
     include_str!("../../migrations/down/0023_query_snapshots.sql"),
@@ -741,6 +745,68 @@ fn the_inspector_reads_the_records_through_the_gateway() {
             .await
             .unwrap_err();
             assert_eq!(e.code(), tonic::Code::NotFound);
+            c.stop().await.unwrap();
+        })
+    });
+}
+
+/// A query's record keeps its counts: rows its scan produced, bytes read,
+/// the scan's estimate and its peak memory; `SHOW QUERIES` and `DESCRIBE
+/// QUERY` show them.
+#[test]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+fn a_querys_counts_are_recorded_and_shown() {
+    use crate::flight_sql::{factory, on_large_stack, query, read, rows, serve, signed_in};
+    use nova_gateway::Sessions;
+
+    on_large_stack(|| {
+        with_schema(|stack, schema| async move {
+            let (log, _) = start(&stack, &schema, "gw").await;
+            let c = Coordinator::new(
+                Some(log),
+                Duration::from_secs(60),
+                Duration::from_secs(3600),
+            );
+            let channel = serve(
+                Arc::new(Sessions::new(Duration::from_secs(60))),
+                factory,
+                c.clone(),
+            )
+            .await;
+            let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+
+            let info = alice
+                .execute("select v from t where v > 1 order by v desc".into(), None)
+                .await
+                .unwrap();
+            let id = query_id_of(&info);
+            // Planned, not read yet: running, with its estimate and nothing
+            // scanned.
+            let live = c.live_statistics(id).expect("a running query's counts");
+            assert_eq!((live.rows_scanned, live.estimated_rows), (0, Some(3)));
+            assert_eq!(rows(&read(&mut alice, &info).await), ["3", "2"]);
+            settled(&stack, &schema, &c, &[id]).await;
+            assert!(
+                c.live_statistics(id).is_none(),
+                "an ended query leaves the registry"
+            );
+
+            // ...|started_at|finished_at|rows_scanned|bytes_read|estimated_rows|peak_memory_bytes
+            let described = query(&mut alice, &format!("describe query '{id}'")).await;
+            let fields: Vec<&str> = described[0].split('|').collect();
+            assert_eq!(fields[5], "succeeded");
+            // The test table is in memory: it reports no rows or bytes
+            // scanned (file and Iceberg scans do); its estimate is exact.
+            assert_eq!(&fields[10..13], ["0", "0", "3"], "{described:?}");
+            assert!(fields[13].parse::<i64>().unwrap() >= 0);
+
+            let shown = query(&mut alice, "show queries").await;
+            let row = shown
+                .iter()
+                .map(|l| l.split('|').collect::<Vec<_>>())
+                .find(|f| f[0] == id.to_string())
+                .expect("the query's record");
+            assert_eq!(&row[10..13], ["0", "0", "3"], "{shown:?}");
             c.stop().await.unwrap();
         })
     });

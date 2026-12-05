@@ -9,7 +9,7 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 
-use arrow::array::{ArrayRef, RecordBatch, StringArray, TimestampMillisecondArray};
+use arrow::array::{ArrayRef, Int64Array, RecordBatch, StringArray, TimestampMillisecondArray};
 use arrow::datatypes::{DataType, Field, Schema, TimeUnit};
 use async_trait::async_trait;
 
@@ -19,7 +19,7 @@ use crate::error::{ErrorCode, NovaError, Result};
 pub const ACCOUNTADMIN: &str = "accountadmin";
 
 /// The columns of `SHOW QUERIES` and `DESCRIBE QUERY`.
-pub const COLUMNS: [&str; 10] = [
+pub const COLUMNS: [&str; 14] = [
     "query_id",
     "user_name",
     "role_name",
@@ -30,6 +30,10 @@ pub const COLUMNS: [&str; 10] = [
     "reason",
     "started_at",
     "finished_at",
+    "rows_scanned",
+    "bytes_read",
+    "estimated_rows",
+    "peak_memory_bytes",
 ];
 
 /// One statement's record. Never its text or a value it read.
@@ -48,6 +52,32 @@ pub struct QueryRow {
     /// Milliseconds since the Unix epoch.
     pub started_at_ms: i64,
     pub finished_at_ms: Option<i64>,
+    /// The statement's counts ([`super::progress::Progress`]): so far while
+    /// it runs, final once it ended; `None` for a statement without rows or
+    /// whose counts are not known (another instance's running statement).
+    pub statistics: Option<Statistics>,
+}
+
+/// A statement's counts as `SHOW QUERIES` shows them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Statistics {
+    pub rows_scanned: i64,
+    pub bytes_read: i64,
+    /// Rows its scans are expected to produce in all, when known.
+    pub estimated_rows: Option<i64>,
+    pub peak_memory_bytes: i64,
+}
+
+impl From<super::progress::Progress> for Statistics {
+    fn from(p: super::progress::Progress) -> Self {
+        let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+        Statistics {
+            rows_scanned: count(p.rows_scanned),
+            bytes_read: count(p.bytes_read),
+            estimated_rows: p.estimated_rows.map(count),
+            peak_memory_bytes: count(p.peak_memory_bytes),
+        }
+    }
 }
 
 /// Whose statements a call is about.
@@ -118,6 +148,10 @@ pub(crate) fn batch(rows: Vec<QueryRow>) -> Result<RecordBatch> {
         reason,
         started,
         finished,
+        scanned,
+        read,
+        estimated,
+        memory,
     ] = COLUMNS;
     let schema = Schema::new(vec![
         Field::new(id, DataType::Utf8, false),
@@ -130,7 +164,16 @@ pub(crate) fn batch(rows: Vec<QueryRow>) -> Result<RecordBatch> {
         Field::new(reason, DataType::Utf8, true),
         Field::new(started, ts(), false),
         Field::new(finished, ts(), true),
+        Field::new(scanned, DataType::Int64, true),
+        Field::new(read, DataType::Int64, true),
+        Field::new(estimated, DataType::Int64, true),
+        Field::new(memory, DataType::Int64, true),
     ]);
+    let count = |f: &dyn Fn(&Statistics) -> Option<i64>| -> ArrayRef {
+        Arc::new(Int64Array::from_iter(
+            rows.iter().map(|r| r.statistics.as_ref().and_then(f)),
+        ))
+    };
     let text = |f: &dyn Fn(&QueryRow) -> &str| -> ArrayRef {
         Arc::new(StringArray::from_iter_values(rows.iter().map(f)))
     };
@@ -154,6 +197,10 @@ pub(crate) fn batch(rows: Vec<QueryRow>) -> Result<RecordBatch> {
             TimestampMillisecondArray::from_iter(rows.iter().map(|r| r.finished_at_ms))
                 .with_timezone("UTC"),
         ),
+        count(&|s| Some(s.rows_scanned)),
+        count(&|s| Some(s.bytes_read)),
+        count(&|s| s.estimated_rows),
+        count(&|s| Some(s.peak_memory_bytes)),
     ];
     RecordBatch::try_new(Arc::new(schema), columns).map_err(|e| super::engine_error(e.into()))
 }

@@ -37,6 +37,7 @@ mod object;
 mod params;
 mod pivot;
 pub mod policy;
+pub mod progress;
 pub mod queries;
 pub mod result_cache;
 pub mod row_change;
@@ -131,6 +132,8 @@ pub struct NovaSession {
     transaction: Option<transactions::Transaction>,
     /// Reads tables at a point in their history (`AT`, `BEFORE`).
     query_history: Option<Arc<dyn travel::QueryHistory>>,
+    /// Receives each query's plan, for its progress and statistics.
+    statement_observer: Option<Arc<dyn progress::StatementObserver>>,
     time_travel: Option<Arc<dyn travel::TimeTravel>>,
     /// The most rows `SHOW` returns.
     show_limit: usize,
@@ -216,6 +219,7 @@ impl NovaSession {
             next_query_id: std::sync::Mutex::new(None),
             transaction: None,
             query_history: None,
+            statement_observer: None,
             time_travel: None,
             show_limit: discovery::SERVER_LIMIT,
             table_ddl: None,
@@ -263,6 +267,38 @@ impl NovaSession {
     /// Uses the gateway's query records for query-ID time travel.
     pub fn set_query_history(&mut self, history: Arc<dyn travel::QueryHistory>) {
         self.query_history = Some(history);
+    }
+
+    /// Gives `observer` each query's plan before its rows run
+    /// ([`progress`]).
+    pub fn set_statement_observer(&mut self, observer: Arc<dyn progress::StatementObserver>) {
+        self.statement_observer = Some(observer);
+    }
+
+    /// Runs a query's frame. With an observer, the query runs on its own
+    /// view of the session's memory pool and the observer gets its plan.
+    async fn observed_stream(
+        &self,
+        frame: datafusion::dataframe::DataFrame,
+    ) -> datafusion::error::Result<datafusion::physical_plan::SendableRecordBatchStream> {
+        let (Some(observer), Some(query_id)) = (&self.statement_observer, self.query_id()) else {
+            return frame.execute_stream().await;
+        };
+        let task = frame.task_ctx();
+        let plan = frame.create_physical_plan().await?;
+        let memory = Arc::new(progress::TrackedMemory::new(
+            task.runtime_env().memory_pool.clone(),
+        ));
+        let runtime = datafusion::execution::runtime_env::RuntimeEnvBuilder::from_runtime_env(
+            &task.runtime_env(),
+        )
+        .with_memory_pool(memory.clone())
+        .build_arc()?;
+        observer.planned(
+            &query_id,
+            progress::StatementPlan::new(plan.clone(), memory),
+        );
+        datafusion::physical_plan::execute_stream(plan, Arc::new(task.with_runtime(runtime)))
     }
 
     /// Serves `AT` and `BEFORE`. Without it, time travel is
@@ -1419,12 +1455,13 @@ impl NovaSession {
                 }
                 let plan = candidate.as_ref().map_or(plan, |q| q.plan.clone());
                 let position = stmt.position;
-                let stream = self
+                let frame = self
                     .ctx
                     .execute_logical_plan(plan)
                     .await
-                    .map_err(engine_error)?
-                    .execute_stream()
+                    .map_err(engine_error)?;
+                let stream = self
+                    .observed_stream(frame)
                     .await
                     .map_err(|e| engine_error(e).at_if_unset(Some(position)))?;
                 let schema = stream.schema();
