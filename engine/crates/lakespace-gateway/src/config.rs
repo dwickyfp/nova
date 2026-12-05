@@ -202,9 +202,11 @@ pub struct DatabaseConfig {
 
 /// The Iceberg REST catalog (Polaris) a database is read through, as one
 /// read-only principal with vended, table-scoped storage credentials. The
-/// gateway holds no storage key. With `ddl_credential` and `engine_db`, the
-/// database also takes table DDL, which the gateway sends as that writer
-/// principal after LakeSpace's own privilege check.
+/// gateway holds no storage key for tables. With `ddl_credential` and
+/// `engine_db`, the database also takes table DDL, which the gateway sends
+/// as that writer principal after LakeSpace's own privilege check. With
+/// `stage_vendor` as well, it serves the files of its internal stages: the
+/// one storage key the gateway may hold, limited to the stages folder.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IcebergConfig {
@@ -239,6 +241,96 @@ pub struct IcebergConfig {
     /// queues jobs but another process runs them).
     #[serde(default = "default_maintenance_workers")]
     pub maintenance_workers: u32,
+    /// Issues each statement short-lived storage credentials for the one
+    /// internal stage it was authorized on (`LIST`, `REMOVE`, `COPY INTO`).
+    /// Without it, reading a stage's files is refused.
+    #[serde(default)]
+    pub stage_vendor: Option<StageVendorConfig>,
+}
+
+/// The storage user that issues stage credentials, through STS
+/// `AssumeRole` with a session policy limited to one stage's folder and to
+/// the access that was checked. Its own permissions should cover only
+/// `<lake_root>/_stages/`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StageVendorConfig {
+    /// The STS endpoint, `http://` or `https://`.
+    pub sts_endpoint: String,
+    /// The S3 endpoint the credentials are used at; the database's
+    /// `s3.endpoint`, else the provider's default, when unset.
+    #[serde(default)]
+    pub s3_endpoint: Option<String>,
+    /// The storage user's access key ID (not secret).
+    pub access_key_id: String,
+    /// Where the storage user's secret key is read from at start: an
+    /// environment variable or a file. It is never written in this file.
+    pub secret_key: SecretSource,
+    /// The role to assume; required by AWS STS, unused by MinIO.
+    #[serde(default)]
+    pub role_arn: Option<String>,
+    /// How long an issued credential lives (900 to 3600 seconds).
+    #[serde(default = "default_stage_credential_secs")]
+    pub duration_secs: u32,
+}
+
+fn default_stage_credential_secs() -> u32 {
+    900
+}
+
+/// A secret kept outside the configuration file: `{"env": NAME}` or
+/// `{"file": "/absolute/path"}`.
+#[derive(Debug, Clone)]
+pub enum SecretSource {
+    /// The name of an environment variable of the gateway process.
+    Env(String),
+    /// A file holding the secret (surrounding whitespace is ignored).
+    File(PathBuf),
+}
+
+impl<'de> Deserialize<'de> for SecretSource {
+    /// Anything else is refused without repeating what was written: a
+    /// secret typed in by mistake must not reach an error message.
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let bad = || {
+            serde::de::Error::custom(
+                "secret_key must be {\"env\": NAME} or {\"file\": path}; \
+                 the secret itself is never written in the configuration",
+            )
+        };
+        let serde_json::Value::Object(map) = serde_json::Value::deserialize(d)? else {
+            return Err(bad());
+        };
+        match map.iter().collect::<Vec<_>>().as_slice() {
+            [(k, serde_json::Value::String(v))] if k.as_str() == "env" => {
+                Ok(SecretSource::Env(v.clone()))
+            }
+            [(k, serde_json::Value::String(v))] if k.as_str() == "file" => {
+                Ok(SecretSource::File(PathBuf::from(v)))
+            }
+            _ => Err(bad()),
+        }
+    }
+}
+
+impl SecretSource {
+    /// Reads the secret. Errors name the variable or file, never a value.
+    pub fn read(&self) -> Result<String, String> {
+        let value = match self {
+            SecretSource::Env(name) => std::env::var(name)
+                .map_err(|_| format!("environment variable {name} is not set"))?,
+            SecretSource::File(path) => std::fs::read_to_string(path)
+                .map_err(|e| format!("{} cannot be read: {}", path.display(), e.kind()))?,
+        };
+        let value = value.trim().to_string();
+        if value.is_empty() {
+            return Err(match self {
+                SecretSource::Env(name) => format!("environment variable {name} is empty"),
+                SecretSource::File(path) => format!("{} is empty", path.display()),
+            });
+        }
+        Ok(value)
+    }
 }
 
 fn default_maintenance_workers() -> u32 {
@@ -417,6 +509,45 @@ impl GatewayConfig {
             {
                 return Err(format!(
                     "database {}: ddl_credential (or maintenance_credential) and engine_db go together",
+                    d.name
+                ));
+            }
+        }
+        for d in &self.databases {
+            let i = &d.iceberg;
+            let Some(v) = &i.stage_vendor else { continue };
+            let endpoint = |e: &str| {
+                (e.starts_with("http://") || e.starts_with("https://")) && !e.contains('@')
+            };
+            if i.ddl_credential.is_none() {
+                return Err(format!(
+                    "database {}: stage_vendor needs ddl_credential and engine_db (stages live in the object catalog)",
+                    d.name
+                ));
+            }
+            if !i.lake_root.starts_with("s3://") {
+                return Err(format!(
+                    "database {}: stage_vendor needs an s3:// lake_root",
+                    d.name
+                ));
+            }
+            if !endpoint(&v.sts_endpoint) || !v.s3_endpoint.as_deref().is_none_or(endpoint) {
+                return Err(format!(
+                    "database {}: stage_vendor endpoints must be http:// or https:// URLs without user information",
+                    d.name
+                ));
+            }
+            if v.access_key_id.trim().is_empty() || !(900..=3600).contains(&v.duration_secs) {
+                return Err(format!(
+                    "database {}: stage_vendor needs an access_key_id, and duration_secs from 900 to 3600",
+                    d.name
+                ));
+            }
+            if !matches!(&v.secret_key, SecretSource::Env(n) if !n.is_empty())
+                && !matches!(&v.secret_key, SecretSource::File(p) if p.is_absolute())
+            {
+                return Err(format!(
+                    "database {}: stage_vendor secret_key is {{\"env\": NAME}} or {{\"file\": absolute path}}",
                     d.name
                 ));
             }
@@ -1049,5 +1180,101 @@ mod tests {
             assert!(e.contains(says), "{says}: {e}");
             assert!(!e.contains("secret\"") && !e.contains("password"), "{e}");
         }
+    }
+
+    /// A stage vendor reads its secret from the environment or a file only:
+    /// an inline secret does not parse, and a read error names the source,
+    /// never a value.
+    #[test]
+    fn a_stage_vendor_secret_is_never_inline() {
+        use super::SecretSource;
+
+        let database = |vendor: &str| {
+            config(
+                "127.0.0.1:0",
+                &format!(
+                    r#", "databases": [{{"name": "lake", "iceberg": {{
+                         "uri": "http://127.0.0.1:1/api/catalog", "warehouse": "w",
+                         "credential": "id:secret", "lake_root": "s3://b/w",
+                         "ddl_credential": "wid:wsecret", "engine_db": "host=db password=p",
+                         "stage_vendor": {{{vendor}}}}}}}]"#
+                ),
+            )
+        };
+        let ok = database(
+            r#""sts_endpoint": "http://127.0.0.1:9", "access_key_id": "lakespace_stage_vendor",
+               "secret_key": {"env": "LAKESPACE_TEST_STAGE_SECRET"}"#,
+        );
+        let c = GatewayConfig::parse(&ok).unwrap();
+        let v = c.databases[0].iceberg.stage_vendor.as_ref().unwrap();
+        assert_eq!(v.duration_secs, 900);
+        assert!(
+            matches!(&v.secret_key, SecretSource::Env(n) if n == "LAKESPACE_TEST_STAGE_SECRET")
+        );
+        GatewayConfig::parse(&database(
+            r#""sts_endpoint": "https://sts.example", "access_key_id": "k",
+               "secret_key": {"file": "/run/secrets/stage"}, "duration_secs": 3600"#,
+        ))
+        .unwrap();
+        for (vendor, says) in [
+            (
+                r#""sts_endpoint": "http://127.0.0.1:9", "access_key_id": "k", "secret_key": "inline-value""#,
+                "never written in the configuration",
+            ),
+            (
+                r#""sts_endpoint": "http://127.0.0.1:9", "access_key_id": "k", "secret_key": {"value": "inline-value"}"#,
+                "never written in the configuration",
+            ),
+            (
+                r#""sts_endpoint": "http://127.0.0.1:9", "access_key_id": "k", "secret_key": {"env": "X", "file": "inline-value"}"#,
+                "never written in the configuration",
+            ),
+            (
+                r#""sts_endpoint": "http://127.0.0.1:9", "access_key_id": "k", "secret_key": {"file": "relative"}"#,
+                "absolute path",
+            ),
+            (
+                r#""sts_endpoint": "ftp://x", "access_key_id": "k", "secret_key": {"env": "X"}"#,
+                "endpoints",
+            ),
+            (
+                r#""sts_endpoint": "http://user:inline-value@x", "access_key_id": "k", "secret_key": {"env": "X"}"#,
+                "endpoints",
+            ),
+            (
+                r#""sts_endpoint": "http://x", "access_key_id": "k", "secret_key": {"env": "X"}, "duration_secs": 43200"#,
+                "duration_secs",
+            ),
+        ] {
+            let e = GatewayConfig::parse(&database(vendor)).err().unwrap();
+            assert!(e.contains(says), "{says}: {e}");
+            assert!(!e.contains("inline-value"), "{e}");
+        }
+        // Without table DDL there are no stages to serve.
+        let e = GatewayConfig::parse(&ok.replace(
+            r#""ddl_credential": "wid:wsecret", "engine_db": "host=db password=p","#,
+            "",
+        ))
+        .err()
+        .unwrap();
+        assert!(e.contains("stage_vendor needs ddl_credential"), "{e}");
+
+        let missing = SecretSource::Env("LAKESPACE_TEST_STAGE_SECRET_UNSET_0192".into());
+        assert_eq!(
+            missing.read().unwrap_err(),
+            "environment variable LAKESPACE_TEST_STAGE_SECRET_UNSET_0192 is not set"
+        );
+        let dir = std::env::temp_dir().join(format!("stage-secret-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("secret");
+        std::fs::write(&file, "  file-held-value\n").unwrap();
+        assert_eq!(
+            SecretSource::File(file.clone()).read().unwrap(),
+            "file-held-value"
+        );
+        std::fs::write(&file, "\n").unwrap();
+        let e = SecretSource::File(file.clone()).read().unwrap_err();
+        assert!(e.ends_with("is empty"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
