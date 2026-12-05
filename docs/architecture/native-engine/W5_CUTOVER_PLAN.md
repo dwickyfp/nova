@@ -72,9 +72,10 @@ of W5.
 | R12 | Production Compose with the gateway, Polaris, object storage and the engine database | Lane A with the deployment owner | `docker compose config` on the credential-free template. Startup is fail-closed when the gateway is not ready (#499) | Development topology only |
 | R13 | Recovery on the new engine | Lane A (`nova-dr`), Owner (RPO/RTO) | Checkpoint, scratch restore and verify drills pass. Off-host copy tested. RPO/RTO recorded | Drills on the catalog stack. Off-host retention open |
 | R14 | Signed benchmark (M6-006) | Owner and Lane A | Signed Tracks A–D report | Needs an approved window |
+| R16 | VARIANT write path for migrated `JSON` columns | Lane B (NSQL-TYPE-009), then Lane A (`nova-migrate` load and verify of VARIANT) | The gateway creates and writes VARIANT columns. `nova-migrate` loads and verifies a `JSON` export as VARIANT, with tests, and drops the `variant_write_pending` hold | Owner decision 2026-12-05: `JSON` maps to `VARIANT`. Until this lands, `plan` holds each `JSON` table as `variant_write_pending` (#507) |
 | R15 | Migration rehearsal | Lane A | Offline: `nova-migrate` `tests/it/rehearsal.rs` in CI (#507). On a copy: the full runbook on an export of production into a scratch catalog, with every table `VERIFIED` or decided | Offline rehearsal in review. The copy rehearsal has not been run |
 
-R1–R13 are independent and run in parallel across lanes. R15 on a copy
+R1–R13 and R16 are independent and run in parallel across lanes. R15 on a copy
 runs last, once R12 gives a target deployment.
 
 ## The window
@@ -84,7 +85,7 @@ must hold before moving on, and how to go back.
 
 | Step | Action | Runs | Gate to continue | Rollback |
 |---|---|---|---|---|
-| 1 | **Go.** Confirm R1–R15. Announce the window | Owner | Every readiness gate has evidence | Do not start |
+| 1 | **Go.** Confirm R1–R16. Announce the window | Owner | Every readiness gate has evidence | Do not start |
 | 2 | **Freeze writes.** Pause tasks, streams, routine loads and pipes. Refuse writes and DDL in the app. Reads stay open | Operator, Lane C | No write committed on StarRocks after the freeze time (audit log, task and load history) | Lift the freeze |
 | 3 | **Checkpoint.** StarRocks backup by the existing procedure. `nova-dr checkpoint` of the engine stack. Backup of `nova_control` | Operator, Lane A | Each backup restores into scratch and verifies (`nova-dr restore`) | Nothing changed yet |
 | 4 | **Users and policies.** Import users (R5) and apply the Ranger plan (R3) to the policy store, which stays inactive | Lane C | User and role-assignment counts match. `ACCOUNTADMIN` is intact. The migration report is empty or decided. Equivalence on this snapshot has no mismatch | Remove the imported rows and grants. The store governs nothing yet |
@@ -107,7 +108,9 @@ step 9 needs the owner's sign-off.
 ### Tables that stay
 
 A table with an unacceptable code (`external_table`, `not_a_table`, a type
-without an exact mapping) is not migrated. Before step 9 the owner decides,
+without an exact mapping) is not migrated. A `JSON` table held as
+`variant_write_pending` moves only once R16 has landed; until then it counts
+as a table that stays. Before step 9 the owner decides,
 for each one, to recreate it on Nova by another route (a view as Nova SQL, a
 reload from its upstream) or to retire it. Step 9 does not start while such
 a table still has readers.
@@ -123,6 +126,7 @@ a table still has readers.
 
 ## Open decisions
 
+- Decided 2026-12-05: StarRocks `JSON` maps to Nova `VARIANT` (R16).
 - R3: member role translation.
 - R6: proxy client authentication method.
 - R8: owner of routine load and pipes on the gateway, or their retirement.
