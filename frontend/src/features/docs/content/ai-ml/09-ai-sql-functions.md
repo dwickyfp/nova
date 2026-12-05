@@ -63,3 +63,20 @@ a condition.
   [AI Search](/docs/ai-ml/ai-search) separately needs an embedding model.
 - SQL examples use the configured function alias. Changing that alias can
   change the output for subsequent queries.
+
+## On the LakeSpace engine
+
+When your workspace runs SQL on the LakeSpace engine, the same seven
+functions behave a little differently:
+
+- `AI_FILTER` returns `true` or `false`, so you can use it directly in a
+  condition, for example `WHERE AI_FILTER(body, 'mentions damage')`. An
+  answer the model gives in another form is empty (`NULL`) and does not
+  match.
+- A function with no model selected fails with an error that says so,
+  instead of returning text that starts with `ERROR:`.
+- Each statement has limits on how many rows it sends to the model, how many
+  tokens it spends and how long one request may take. A statement that goes
+  past a limit stops with an error; filter the rows first, or ask an
+  administrator about the limits.
+- A row whose text is empty (`NULL`) is not sent, and its result is empty.

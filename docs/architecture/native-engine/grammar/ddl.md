@@ -399,7 +399,9 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   object that maps each user function's qualified name
   (`database.function`) to the rows the statement evaluated it for, for
   example `{"sales.classify":120}`. User functions are SQL UDFs and the
-  registered AI functions; built-in functions are not counted. It is `{}`
+  registered AI functions, counted as `lakespace.ai_<name>`
+  ([ai_functions.md](ai_functions.md)); built-in functions are not
+  counted. It is `{}`
   for a query that ran no user function and `NULL` for a statement without
   a query plan (DDL, DML without one) or a running statement of another
   instance. Like the counts, it is so far while the statement runs on the
