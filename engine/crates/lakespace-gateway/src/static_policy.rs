@@ -572,8 +572,20 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
     let stage_storage: Option<Arc<dyn lakespace_sql::plan::stages::StageStorage>> =
         crate::stage_vending::StageVendor::open(config)?
             .map(|v| v as Arc<dyn lakespace_sql::plan::stages::StageStorage>);
+    // AI functions are answered by the app's internal API, under the caller.
+    let ai_functions = match &config.ai_functions {
+        Some(c) => Some((
+            Arc::new(crate::ai_functions::AppAiProvider::open(c)?)
+                as Arc<dyn lakespace_sql::plan::ai_functions::AiProvider>,
+            c.limits(),
+        )),
+        None => None,
+    };
     let open: Arc<dyn Fn() -> LakeSpaceSession + Send + Sync> = Arc::new(move || {
         let mut session = LakeSpaceSession::new();
+        if let Some((provider, limits)) = &ai_functions {
+            session.set_ai_functions(provider.clone(), *limits);
+        }
         let ctx = session.context();
         for (name, table) in &tables {
             let parts: Vec<&str> = name.split('.').collect();

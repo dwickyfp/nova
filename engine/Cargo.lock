@@ -3284,6 +3284,7 @@ dependencies = [
  "log",
  "object_store",
  "prost",
+ "reqwest",
  "rustls",
  "serde",
  "serde_json",
