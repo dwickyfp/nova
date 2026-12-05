@@ -13,7 +13,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.core.exceptions import NovaException, StorageError
+from app.core.exceptions import LakeSpaceException, StorageError
 from app.modules.task_orchestration.internal_handlers import HANDLERS
 from app.modules.viz import export_schedules as module
 from app.modules.viz.canvas import dashboard_definition
@@ -329,7 +329,7 @@ async def test_schedules_are_refused_with_a_reason(wired, change, status, words)
     elif change == "no_account":
         wired.tasks.get_role_execution_user.return_value = None
     elif change == "unpublished":
-        wired.documents.read.side_effect = NovaException("Document not found", status_code=404)
+        wired.documents.read.side_effect = LakeSpaceException("Document not found", status_code=404)
     elif change == "personal":
         wired.documents.workspace_of.return_value = "personal"
     elif change == "runner_cannot_export":

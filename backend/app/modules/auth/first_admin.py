@@ -34,12 +34,12 @@ from pathlib import Path
 from typing import Any
 
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.auth.user_store import NovaUserRepository
+from app.modules.auth.user_store import LakeSpaceUserRepository
 
 REPORT_FORMAT = "lakespace-first-admin/1"
 ROLE = "accountadmin"
 
-Transaction = Callable[[SecurityContext], AbstractAsyncContextManager[NovaUserRepository]]
+Transaction = Callable[[SecurityContext], AbstractAsyncContextManager[LakeSpaceUserRepository]]
 
 
 class FirstAdminRefused(Exception):
@@ -101,9 +101,9 @@ async def _with_store(run: Callable[[Transaction], Any]) -> Any:
         raise FirstAdminRefused("the metadata store did not start")
 
     @asynccontextmanager
-    async def transaction(actor: SecurityContext) -> AsyncIterator[NovaUserRepository]:
+    async def transaction(actor: SecurityContext) -> AsyncIterator[LakeSpaceUserRepository]:
         async with database.transaction(actor) as connection:
-            yield NovaUserRepository(connection, actor)
+            yield LakeSpaceUserRepository(connection, actor)
 
     try:
         return await run(transaction)

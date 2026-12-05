@@ -31,7 +31,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import uuid5
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.assistant.provider import AssistantProviderClient
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import (
@@ -394,7 +394,7 @@ async def _native_chart(
     try:
         inspected = await native_dataset_service.inspect(user, SqlInspect(
             dataset_id=dataset_id, source=SqlSelection(database=database, sql=sql)))
-    except NovaException as exc:
+    except LakeSpaceException as exc:
         raise _Refused(f"The result's query cannot be charted: {exc.message}") from None
     if not isinstance(inspected, SqlInspection):
         raise _Refused("The result's query cannot be charted.")

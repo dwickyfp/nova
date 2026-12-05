@@ -73,7 +73,7 @@ ACCOUNTADMIN protections:
 
 `backend/app/modules/auth/user_store.py`:
 
-1. `NovaSignIn.authenticate` reads the credential in a short read-only
+1. `LakeSpaceSignIn.authenticate` reads the credential in a short read-only
    transaction as the sign-in actor.
 2. It verifies the password outside any transaction, in a worker thread.
 3. It records the outcome with `user_sign_in_recorded`, against the revision
@@ -101,7 +101,7 @@ change their password, before anything is signed.
 
 `backend/app/modules/auth/service.py`, when the engine is Nova:
 
-- **Sign-in** authenticates with `NovaSignIn`. A refused password and an
+- **Sign-in** authenticates with `LakeSpaceSignIn`. A refused password and an
   unknown user read the same (401); a store outage is "sign-in unavailable"
   (503), not a wrong password. The Redis session gets the stored roles, the
   default role as the active role and security context version 1, and **no
@@ -137,7 +137,7 @@ change, a role switch, the role list and a governed query against the store on P
 `backend/app/proxy/engine_login.py`, when the engine is Nova. StarRocks no
 longer holds the password, so the relay in `backend/app/proxy/auth.py` has
 nothing to relay to; the proxy verifies the password with the same
-`NovaSignIn`, so lockout, audit and timing match the web sign-in.
+`LakeSpaceSignIn`, so lockout, audit and timing match the web sign-in.
 
 - The proxy accepts TLS connections only. Its certificate chain and key come
   from `PROXY_TLS_CERT_FILE` and `PROXY_TLS_KEY_FILE`; it does not start on

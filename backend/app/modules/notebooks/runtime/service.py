@@ -16,7 +16,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from app.core.config import settings
-from app.core.exceptions import NovaException, StorageError
+from app.core.exceptions import LakeSpaceException, StorageError
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.notebooks.documents import is_notebook_name, notebook_documents
 from app.modules.notebooks.packages import (
@@ -35,7 +35,7 @@ _IDEMPOTENCY_SECONDS = 600
 _LATEST_OUTPUT_BUDGET = 8 * 1024 * 1024
 
 
-class NotebookRuntimeError(NovaException):
+class NotebookRuntimeError(LakeSpaceException):
     """A runtime request that cannot be served; ``code`` is stable for the UI."""
 
     def __init__(self, message: str, *, status_code: int, code: str) -> None:

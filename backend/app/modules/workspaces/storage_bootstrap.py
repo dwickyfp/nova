@@ -23,7 +23,7 @@ import logging
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from app.core.config import get_storage_connection, load_nova_app_config
+from app.core.config import get_storage_connection, load_lakespace_app_config
 from app.modules.workspaces.service import workspace_service
 from app.modules.workspaces.storage_errors import classify_storage_error
 
@@ -42,7 +42,7 @@ def ensure_workspace_bucket() -> None:
             logged, never fatal, because the rest of Nova (query, explorer)
             does not depend on object storage.
     """
-    config = load_nova_app_config()
+    config = load_lakespace_app_config()
     bucket = get_storage_connection(config.workspace.storage_connection).bucket
     client = workspace_service._client()
 

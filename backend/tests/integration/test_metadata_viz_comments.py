@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_db import MetadataPermissionDenied
 from app.modules.viz.contracts.commands import GrantsReplace
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
@@ -53,7 +53,7 @@ async def test_commenters_post_and_viewers_read_but_cannot_post(viz):  # noqa: F
     with pytest.raises(MetadataPermissionDenied):
         async with viz.transaction(person("vera")) as (repository, _):
             await repository.add_comment(board, uuid4(), "Me too", page_id=None, widget_id=None)
-    with pytest.raises(NovaException):
+    with pytest.raises(LakeSpaceException):
         async with viz.transaction(person("mallory")) as (repository, _):
             await repository.comments(board)
 

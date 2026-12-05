@@ -13,7 +13,7 @@ from dataclasses import replace
 import pytest
 from pydantic import ValidationError
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.query.repository import QueryResult
 from app.modules.viz.contracts.queries import MAX_QUERY_OFFSET, DatasetQueryRequest
 from tests.unit.test_native_viz_datasets import (  # noqa: F401 - pytest fixtures
@@ -148,7 +148,7 @@ async def test_a_page_of_a_changed_source_is_stale_and_never_runs(
 ):
     case = query_setup
     case.provider.get_source_schema.return_value = replace(source, **{change: "b" * 64})
-    with pytest.raises(NovaException, match="SCHEMA_STALE") as error:
+    with pytest.raises(LakeSpaceException, match="SCHEMA_STALE") as error:
         await case.service.query(case.user, case.document.dataset_id,
                                  case.request.model_copy(update={"offset": 20}))
     assert error.value.status_code == 409
@@ -161,7 +161,7 @@ async def test_a_page_whose_source_changed_while_running_is_discarded(
     case = query_setup
     changed = replace(source, schema_version="c" * 64)
     case.provider.get_source_schema.side_effect = [source, source, changed, changed]
-    with pytest.raises(NovaException, match="SCHEMA_STALE"):
+    with pytest.raises(LakeSpaceException, match="SCHEMA_STALE"):
         await case.service.query(case.user, case.document.dataset_id,
                                  case.request.model_copy(update={"offset": 20}))
     assert len(case.aggregates) == 1
@@ -171,7 +171,7 @@ async def test_a_page_whose_source_changed_while_running_is_discarded(
 
 async def test_a_page_for_another_revision_never_reaches_the_engine(query_setup):  # noqa: F811
     case = query_setup
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await case.service.query(case.user, case.document.dataset_id,
                                  case.request.model_copy(update={"revision": 2, "offset": 10}))
     assert error.value.status_code == 404

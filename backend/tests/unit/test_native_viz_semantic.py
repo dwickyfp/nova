@@ -11,7 +11,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.agents.semantic.ir import SemanticModelIR
 from app.modules.query.repository import QueryResult
 from app.modules.viz import dataset_service as module
@@ -80,7 +80,7 @@ async def test_semantic_inspection_uses_existing_compiler_and_analyzer(semantic)
 @pytest.mark.parametrize("status", [403, 404, 409])
 async def test_denied_or_missing_pinned_model_never_queries_data(semantic, status):
     semantic.owner.side_effect = HTTPException(status, "private model detail")
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await semantic.service.inspect(semantic.user, semantic.request)
     assert error.value.status_code == (409 if status == 409 else 404)
     assert "private model detail" not in str(error.value)
@@ -89,7 +89,7 @@ async def test_denied_or_missing_pinned_model_never_queries_data(semantic, statu
 
 async def test_model_revoked_during_inspection_discards_schema(semantic):
     semantic.owner.side_effect = [semantic.record, HTTPException(404, "revoked")]
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await semantic.service.inspect(semantic.user, semantic.request)
     assert error.value.status_code == 404
     assert semantic.execute.await_count == 1
@@ -99,7 +99,7 @@ async def test_unknown_metric_is_rejected_by_shared_compiler(semantic):
     request = semantic.request.model_copy(update={
         "source": semantic.request.source.model_copy(update={"metrics": ("missing",)})
     })
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await semantic.service.inspect(semantic.user, request)
     assert error.value.status_code == 422
     semantic.execute.assert_not_awaited()
@@ -107,7 +107,7 @@ async def test_unknown_metric_is_rejected_by_shared_compiler(semantic):
 
 async def test_corrupt_pinned_model_is_refused_without_querying(semantic):
     semantic.record["definition"]["metrics"][0]["expression"] = "SUM(orders.id)"
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await semantic.service.inspect(semantic.user, semantic.request)
     assert error.value.status_code == 409
     semantic.execute.assert_not_awaited()
@@ -115,7 +115,7 @@ async def test_corrupt_pinned_model_is_refused_without_querying(semantic):
 
 async def test_invalid_semantic_metadata_does_not_expose_private_exception(semantic):
     semantic.owner.side_effect = ValueError("private serialized definition")
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await semantic.service.inspect(semantic.user, semantic.request)
     assert error.value.status_code == 422
     assert "private serialized definition" not in str(error.value)
@@ -124,7 +124,7 @@ async def test_invalid_semantic_metadata_does_not_expose_private_exception(seman
 
 async def test_authoritative_projection_must_match_compiled_names(semantic):
     semantic.execute.return_value = schema_result((BoundColumn("wrong", "bigint", 1, False),))
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await semantic.service.inspect(semantic.user, semantic.request)
     assert error.value.status_code == 422
 

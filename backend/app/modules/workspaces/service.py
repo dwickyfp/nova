@@ -13,7 +13,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from app.common.audit import write_audit_log
 from app.common.preferences import PreferenceChange, PreferenceRepository
-from app.core.config import get_storage_connection, load_nova_app_config
+from app.core.config import get_storage_connection, load_lakespace_app_config
 from app.core.exceptions import StorageError
 from app.core.metadata_scope import actor_for, current_scope, metadata_transaction
 from app.modules.query.dialect.injector import resolve_storage_credentials
@@ -41,7 +41,7 @@ class WorkspaceService:
     PREF_LAST_ROLE = "workspace.last_role"
 
     def _client(self):
-        config = load_nova_app_config()
+        config = load_lakespace_app_config()
         conn = get_storage_connection(config.workspace.storage_connection)
         # Credentials come from nova.yaml / env — never hardcoded.
         access_key, secret_key = resolve_storage_credentials(config.workspace.storage_connection)
@@ -55,7 +55,7 @@ class WorkspaceService:
         )
 
     def _bucket(self) -> str:
-        config = load_nova_app_config()
+        config = load_lakespace_app_config()
         return get_storage_connection(config.workspace.storage_connection).bucket
 
     @property
@@ -212,7 +212,7 @@ class WorkspaceService:
         clean = [part.strip("/") for part in parts if part and part.strip("/")]
         if any(part in {".", ".."} or "/.." in part or "../" in part for part in clean):
             raise StorageError("Invalid internal object path", status_code=400)
-        base_prefix = load_nova_app_config().workspace.base_prefix.strip("/")
+        base_prefix = load_lakespace_app_config().workspace.base_prefix.strip("/")
         return "/".join([p for p in [base_prefix, username, *clean] if p])
 
     async def put_internal_object(self, key: str, body: bytes) -> None:

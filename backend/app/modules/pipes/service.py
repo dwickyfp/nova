@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 
 from app.common.identifiers import check_identifier
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.pipes.schemas import PipeCreate
 from app.modules.query.service import query_service
 from app.modules.query.sql_pipeline import redact_for_output
 
 
-class PipeError(NovaException):
+class PipeError(LakeSpaceException):
     """An invalid request or a redacted SQL execution failure."""
 
     def __init__(self, message: str):

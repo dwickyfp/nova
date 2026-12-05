@@ -22,7 +22,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.common.audit import write_audit_log
-from app.core.exceptions import NovaException, StorageError
+from app.core.exceptions import LakeSpaceException, StorageError
 from app.core.metadata_scope import actor_for
 
 from .contracts.dashboards import DashboardDefinition
@@ -173,7 +173,7 @@ class ExportScheduleService:
         role, bound = await self._bound(user)
         try:
             published = (await documents.read(user, dashboard, draft=False))["definition"]
-        except NovaException:
+        except LakeSpaceException:
             raise _refused("Publish the dashboard first. Scheduled files use its published "
                            "version.") from None
         if not isinstance(published, DashboardDefinition) or not any(

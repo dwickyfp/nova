@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 
 from app.common.audit_text import fit_audit_text
 from app.common.sql_guard import redact_sql_credentials
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_db import MetadataConflict
 
 
@@ -285,7 +285,7 @@ class AuditFilter:
         return (" AND ".join(conditions) or "TRUE"), params
 
 
-class InvalidAuditFilter(NovaException):
+class InvalidAuditFilter(LakeSpaceException):
     def __init__(self) -> None:
         super().__init__("Invalid history filter", status_code=422)
 

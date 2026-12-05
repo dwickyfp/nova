@@ -47,7 +47,7 @@ proxy addendum, [IDENTITY_ASSERTION.md](../native-engine/IDENTITY_ASSERTION.md),
 
 | Path | Entry points | Engine calls | Status | What blocks it |
 |---|---|---|---|---|
-| HTTP sign-in | `modules/auth/service.py` `login`, `change_password`, `setup` | `verify_credentials` and `get_user_roles` open `asyncmy` connections to the FE; `_resolve_security_state` runs `connect_as_caller(...).activate_role(None)` | **Bypass** + Port | Sign-in must call the PG user store (`auth/user_store.py`, `NovaSignIn`) when the engine is Nova; the Redis session must stop needing the engine password (ADR-003 D3.3); `get_user_roles` is also used by `query/service.py` for role lists |
+| HTTP sign-in | `modules/auth/service.py` `login`, `change_password`, `setup` | `verify_credentials` and `get_user_roles` open `asyncmy` connections to the FE; `_resolve_security_state` runs `connect_as_caller(...).activate_role(None)` | **Bypass** + Port | Sign-in must call the PG user store (`auth/user_store.py`, `LakeSpaceSignIn`) when the engine is Nova; the Redis session must stop needing the engine password (ADR-003 D3.3); `get_user_roles` is also used by `query/service.py` for role lists |
 | Role switch | `auth/service.py` `switch_role` | `connect_as_caller(...).activate_role(role)` | **Port, refused** for a different role | Nova fixes a session's role: a switch must raise the security context version and open new sessions, not ask the open one |
 | Request sessions | `core/deps.py` `get_user_connection` (tables, views, indexes, functions, explorer and tasks routers) | `connect_as_caller(username, decrypted password)` | Port, untested | `NovaEngine` ignores the password and needs the request's bound actor, which `bind_request_actor` sets; these routers send StarRocks DDL and `SHOW` forms on the session and each needs its own review |
 | Worksheet SQL (one statement) | `modules/query/repository.py` `execute`, `query/service.py` | `connect_as_caller`, then `session.execute` for an engine session | **Port, Nova-tested** (`test_studio_runs_the_first_select_on_nova`) | Bound parameters are refused until the gateway serves prepared statements from Python |
@@ -87,7 +87,7 @@ proxy addendum, [IDENTITY_ASSERTION.md](../native-engine/IDENTITY_ASSERTION.md),
    location, an assertion key and TLS off loopback. The gateway tests then
    select it through the setting instead of replacing a module constant.
 2. **HTTP sign-in on the PG user store.** With the Nova engine, `login`
-   authenticates through `NovaSignIn`, builds the session from `StoredUser`,
+   authenticates through `LakeSpaceSignIn`, builds the session from `StoredUser`,
    and the Redis session holds no engine password. Role switch raises the
    security context version.
 3. **Worksheet scripts.** Drive the held session through `activate_role`

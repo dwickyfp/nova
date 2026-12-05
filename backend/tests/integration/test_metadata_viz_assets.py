@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_db import (
     MetadataDatabase,
     MetadataIntegrityViolation,
@@ -58,7 +58,7 @@ async def test_a_viewer_cannot_register_and_a_stranger_learns_nothing(viz):  # n
     with pytest.raises(MetadataPermissionDenied):
         async with viz.transaction(person("vera")) as (repository, _):
             await repository.register_asset(board, uuid4(), object_key(board, uuid4()), PICTURE)
-    with pytest.raises(NovaException) as refused:
+    with pytest.raises(LakeSpaceException) as refused:
         async with viz.transaction(person("mallory")) as (repository, _):
             await repository.asset(board, asset)
     assert refused.value.status_code == 404
@@ -72,7 +72,7 @@ async def test_a_picture_of_another_dashboard_is_not_found(viz):  # noqa: F811
     first = await shared(viz, {"carol": ["view", "edit"]})
     second = await shared(viz, {"carol": ["view", "edit"]})
     asset, _ = await uploaded(viz, first)
-    with pytest.raises(NovaException) as refused:
+    with pytest.raises(LakeSpaceException) as refused:
         async with viz.transaction(person("carol")) as (repository, _):
             await repository.asset(second, asset)
     assert refused.value.status_code == 404

@@ -9,11 +9,11 @@ import httpx
 
 from app.common.ssrf_guard import BlockedEndpointError, guarded_async_client
 from app.core.config import settings
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.ai_ml.service import ai_service
 
 
-class EmbeddingError(NovaException):
+class EmbeddingError(LakeSpaceException):
     def __init__(self, message: str, status_code: int = 400) -> None:
         super().__init__(message, status_code=status_code)
 

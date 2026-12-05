@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI
 
 from app.core.deps import get_current_user
-from app.core.exceptions import NovaException, register_exception_handlers
+from app.core.exceptions import LakeSpaceException, register_exception_handlers
 from app.modules.viz import router as module
 
 USER = {"username": "carol", "active_role": "EDITOR", "assigned_roles": ["EDITOR"],
@@ -71,5 +71,5 @@ async def test_resolve_delete_and_list_go_through_the_service(api):
 
 async def test_a_refusal_from_the_store_reaches_the_caller(api):
     client, service = api
-    service.comments.side_effect = NovaException("Document not found", status_code=404)
+    service.comments.side_effect = LakeSpaceException("Document not found", status_code=404)
     assert (await client.get(f"/viz/dashboards/{uuid4()}/comments")).status_code == 404

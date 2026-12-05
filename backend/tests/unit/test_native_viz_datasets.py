@@ -13,7 +13,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.core.exceptions import NovaException, StarRocksError
+from app.core.exceptions import LakeSpaceException, StarRocksError
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.modules.query.admission import QueryAdmission
 from app.modules.query.repository import QueryResult
@@ -147,7 +147,7 @@ async def test_preview_denied_document_never_reaches_data_engine(preview_setup):
 
 async def test_preview_stale_revision_never_reaches_data_engine(preview_setup):
     case = preview_setup
-    with pytest.raises(NovaException, match="revision changed"):
+    with pytest.raises(LakeSpaceException, match="revision changed"):
         await case.service.preview(
             case.user, case.document.dataset_id, case.request.model_copy(update={"revision": 2})
         )
@@ -170,7 +170,7 @@ async def test_preview_refuses_reused_source_identity(preview_setup, source, whe
     case.provider.get_source_schema.side_effect = (
         [other, other] if when == "before" else [source, source, other, other]
     )
-    with pytest.raises(NovaException, match="SCHEMA_STALE"):
+    with pytest.raises(LakeSpaceException, match="SCHEMA_STALE"):
         await case.service.preview(case.user, case.document.dataset_id, case.request)
 
 
@@ -178,7 +178,7 @@ async def test_preview_refuses_reused_source_identity(preview_setup, source, whe
 async def test_preview_discards_rows_when_metadata_changes(preview_setup, change):
     case = preview_setup
     case.repository.read.side_effect = [case.snapshot, {**case.snapshot, change: 2}]
-    with pytest.raises(NovaException, match="access or revision changed"):
+    with pytest.raises(LakeSpaceException, match="access or revision changed"):
         await case.service.preview(case.user, case.document.dataset_id, case.request)
 
 
@@ -199,7 +199,7 @@ async def test_preview_role_switch_while_reading_discards_rows(preview_setup):
 async def test_preview_engine_failure_is_redacted(preview_setup):
     case = preview_setup
     case.execute.side_effect = StarRocksError("private-engine-marker")
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await case.service.preview(case.user, case.document.dataset_id, case.request)
     assert error.value.status_code == 403
     assert "private-engine-marker" not in str(error.value)
@@ -214,7 +214,7 @@ async def test_an_unreachable_engine_is_unavailable_not_a_refusal(preview_setup,
     """An engine that is down or full answers 503, so nobody is told they lack access."""
     case = preview_setup
     case.execute.side_effect = failure
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await case.service.preview(case.user, case.document.dataset_id, case.request)
     assert error.value.status_code == 503
     assert "not responding" in error.value.message
@@ -224,7 +224,7 @@ async def test_an_unreachable_engine_is_unavailable_not_a_refusal(preview_setup,
 async def test_an_engine_refusal_stays_a_refusal(preview_setup):
     case = preview_setup
     case.execute.side_effect = StarRocksError("SQL error: (1142) denied", engine_code=1142)
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await case.service.preview(case.user, case.document.dataset_id, case.request)
     assert error.value.status_code == 403
 
@@ -243,7 +243,7 @@ async def test_preview_deadline_cancels_the_stream(preview_setup, monkeypatch):
 
     case.execute.side_effect = execute
     monkeypatch.setattr(module, "SOURCE_TIMEOUT_SECONDS", 0.02)
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await case.service.preview(case.user, case.document.dataset_id, case.request)
     assert error.value.status_code == 504 and cancelled.is_set()
 
@@ -257,7 +257,7 @@ async def test_preview_capacity_refusal_precedes_metadata_and_engine_io(preview_
     async with AsyncExitStack() as stack:
         for _ in range(4):
             await stack.enter_async_context(admission.slot("viz", source_limit=4))
-        with pytest.raises(NovaException) as error:
+        with pytest.raises(LakeSpaceException) as error:
             await case.service.preview(case.user, case.document.dataset_id, case.request)
         assert error.value.status_code == 429
         case.repository.read.assert_not_awaited()
@@ -416,7 +416,7 @@ async def test_unrepresentable_types_fail_before_query_instead_of_guessing(
         source,
         columns=(BoundColumn("value", data_type, 1, True),),
     )
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await setup.service.inspect(setup.user, inspection_request)
     assert error.value.status_code == 422
     setup.execute.assert_not_awaited()
@@ -430,7 +430,7 @@ async def test_replacement_or_schema_change_during_query_is_stale(
         source,
         replace(source, **{change: "different"}),
     ]
-    with pytest.raises(NovaException, match="SCHEMA_STALE") as error:
+    with pytest.raises(LakeSpaceException, match="SCHEMA_STALE") as error:
         await setup.service.inspect(setup.user, inspection_request)
     assert error.value.status_code == 409
 
@@ -439,7 +439,7 @@ async def test_catalog_reflection_does_not_substitute_for_select_permission(
     setup, inspection_request
 ):
     setup.execute.side_effect = StarRocksError("private-engine-error-marker")
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await setup.service.inspect(setup.user, inspection_request)
     assert error.value.status_code == 403
     assert "private-engine-error-marker" not in str(error.value)
@@ -458,7 +458,7 @@ async def test_projection_protocol_mismatch_does_not_infer_from_rows(
     setup, inspection_request, result
 ):
     setup.execute.return_value = result
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await setup.service.inspect(setup.user, inspection_request)
     assert error.value.status_code == 422
     assert "private-engine-marker" not in str(error.value)
@@ -483,7 +483,7 @@ async def test_expired_session_does_not_read_catalog(setup, inspection_request):
 
 async def test_catalog_refusal_is_audited_without_echoing_object_details(setup, inspection_request):
     setup.provider.get_source_schema.side_effect = SemanticError("private-catalog-marker")
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await setup.service.inspect(setup.user, inspection_request)
     assert error.value.status_code == 403
     assert "private-catalog-marker" not in str(error.value)
@@ -502,7 +502,7 @@ async def test_inspection_deadline_cancels_dependency(setup, inspection_request,
 
     monkeypatch.setattr(module, "SOURCE_TIMEOUT_SECONDS", 0.01)
     setup.provider.get_source_schema.side_effect = blocked
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await setup.service.inspect(setup.user, inspection_request)
     assert error.value.status_code == 504
     assert cancelled.is_set()
@@ -569,7 +569,7 @@ async def test_stale_inspection_cannot_open_metadata_write_transaction(
         "expected_schema_fingerprint": inspected.schema_fingerprint,
         field: value,
     }
-    with pytest.raises(NovaException, match="SCHEMA_STALE"):
+    with pytest.raises(LakeSpaceException, match="SCHEMA_STALE"):
         await setup.service.create(setup.user, ObjectDatasetCreate(**values), operation_id=uuid4())
     assert repository.dataset_intent_receipt.await_count == 2
 
@@ -689,7 +689,7 @@ async def test_update_checks_document_permission_before_source_io(update_setup):
 async def test_update_refuses_a_source_that_changed_after_inspection(update_setup, source):
     case = update_setup
     case.provider.get_source_schema.return_value = replace(source, physical_id="999999")
-    with pytest.raises(NovaException, match="SCHEMA_STALE"):
+    with pytest.raises(LakeSpaceException, match="SCHEMA_STALE"):
         await case.service.update(
             case.user, case.request, operation_id=uuid4(), expected_revision=1
         )
@@ -709,7 +709,7 @@ async def test_source_update_cannot_silently_remove_semantic_bindings(update_set
     case = update_setup
     document = case.current.model_copy(update={"grain": (case.current.fields[0].field_id,)})
     case.repository.read.return_value = {"definition": document, "revision": 1}
-    with pytest.raises(NovaException, match="semantic bindings"):
+    with pytest.raises(LakeSpaceException, match="semantic bindings"):
         await case.service.update(
             case.user, case.request, operation_id=uuid4(), expected_revision=1
         )
@@ -807,7 +807,7 @@ async def test_sql_inspection_binds_sources_and_uses_authorized_engine_schema(se
 )
 async def test_invalid_sql_dataset_never_reaches_catalog_or_engine(setup, sql_request, sql):
     request = sql_request.model_copy(update={"source": SqlSelection(database="analytics", sql=sql)})
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await setup.service.inspect(setup.user, request)
     assert error.value.status_code == 422
     setup.execute.assert_not_awaited()
@@ -816,7 +816,7 @@ async def test_invalid_sql_dataset_never_reaches_catalog_or_engine(setup, sql_re
 
 async def test_sql_replaced_source_is_refused_after_engine_inspection(setup, sql_request, source):
     setup.provider.get_source_schema.side_effect = [source, replace(source, physical_id="new")]
-    with pytest.raises(NovaException, match="SCHEMA_STALE"):
+    with pytest.raises(LakeSpaceException, match="SCHEMA_STALE"):
         await setup.service.inspect(setup.user, sql_request)
 
 
@@ -895,7 +895,7 @@ async def test_sql_create_cannot_persist_stale_preview(setup, sql_request, monke
         title="Revenue",
         expected_schema_fingerprint="0" * 64,
     )
-    with pytest.raises(NovaException, match="SCHEMA_STALE"):
+    with pytest.raises(LakeSpaceException, match="SCHEMA_STALE"):
         await setup.service.create(setup.user, body, operation_id=uuid4())
     assert repository.dataset_intent_receipt.await_count == 2
 
@@ -983,7 +983,7 @@ async def test_parameter_preview_keeps_values_private_and_uses_existing_stream_a
     assert setup.execute.await_count == 3 and repository.read.await_count == 2
     assert document.parameters[0].defaults == () and "parameters" not in result.model_dump()
     setup.execute.reset_mock()
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await setup.service.preview(
             setup.user, document.dataset_id, DatasetPreviewRequest(revision=1),
         )
@@ -992,7 +992,7 @@ async def test_parameter_preview_keeps_values_private_and_uses_existing_stream_a
 
 
 # A refusal before admission (no valid context) or at session revalidation.
-REFUSED = (NovaException, HTTPException)
+REFUSED = (LakeSpaceException, HTTPException)
 
 
 @pytest.mark.parametrize("claim", [

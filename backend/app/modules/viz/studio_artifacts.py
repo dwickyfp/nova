@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID, uuid5
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 
 from . import studio_drafts
 from .contracts.charts import ChartDefinition
@@ -119,7 +119,7 @@ async def authoring_capability(
     try:
         inspected = await native_dataset_service.inspect(user, SqlInspect(
             dataset_id=dataset_id, source=SqlSelection(database=database, sql=sql)))
-    except NovaException as error:
+    except LakeSpaceException as error:
         if error.status_code in (401, 403, 404):
             return cannot_read(user)
         raise
@@ -323,7 +323,7 @@ async def _draft_dataset(user: dict[str, Any], draft: ResolvedDraft) -> Any:
         inspected = await native_dataset_service.inspect(user, SqlInspect(
             dataset_id=draft.chart.dataset_id,
             source=SqlSelection(database=draft.database, sql=draft.sql)))
-    except NovaException as error:
+    except LakeSpaceException as error:
         if error.status_code in (401, 403, 404):
             raise DraftError(cannot_read(user).message, status_code=403) from None
         raise
@@ -534,7 +534,7 @@ async def publish_draft(
         receipt = await place_chart(user, dashboard_id, base, workspace, saved)
     except Refusal as exc:
         raise PublishError(str(exc)) from exc
-    except NovaException as exc:
+    except LakeSpaceException as exc:
         refusal = _explain(exc)
         if refusal.code == "NOT_PERMITTED":
             refusal = PublishError(
@@ -571,7 +571,7 @@ async def publish_draft(
     try:
         log, index = await _append(user, draft, revision, log, entry, still_valid=recorded)
         event: dict[str, Any] | None = _served(journal, log, index)
-    except (DraftError, NovaException):
+    except (DraftError, LakeSpaceException):
         # The chart is saved; only the conversation's note of it failed. A retry
         # with the same key records it without saving twice.
         logger.warning("Saved a chart but could not record it on the answer", exc_info=True)

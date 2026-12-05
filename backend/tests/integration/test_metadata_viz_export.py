@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_db import MetadataIntegrityViolation, MetadataPermissionDenied
 from app.modules.viz.contracts.commands import GrantsReplace, PublicationRequest
 from app.modules.workspaces.metadata_files import WorkspaceFileRepository
@@ -52,7 +52,7 @@ async def test_task_login_reads_a_published_dashboard_its_role_was_granted(viz):
 async def test_task_login_sees_nothing_its_role_was_not_granted(viz):  # noqa: F811
     board = await published(viz, grant_role="VIEWER")
     for read in ("permissions", "read"):
-        with pytest.raises(NovaException) as hidden:
+        with pytest.raises(LakeSpaceException) as hidden:
             async with viz.transaction(runner(), workload="task") as (repository, _):
                 await getattr(repository, read)(board.dashboard_id)
         assert hidden.value.status_code == 404

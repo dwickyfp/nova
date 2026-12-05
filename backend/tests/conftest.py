@@ -388,9 +388,9 @@ async def app(sr_root, minio_client, redis_client):
     os.environ["MINIO_SECRET_KEY"] = secret_key
     cfg.settings.S3_ACCESS_KEY = access_key
     cfg.settings.S3_SECRET_KEY = secret_key
-    # ``load_nova_app_config`` is lru_cached; drop any earlier parse so the
+    # ``load_lakespace_app_config`` is lru_cached; drop any earlier parse so the
     # substituted credentials take effect.
-    cfg.load_nova_app_config.cache_clear()
+    cfg.load_lakespace_app_config.cache_clear()
     cfg.settings.SECRET_KEY = "test-secret-key-for-testing-only-32chars!"
     cfg.settings.FERNET_KEY = "8f3Q1sVx0m2pR7tY5uW9zB4cD6eF1gH3jK5lM7nO9pQ="
     cfg.settings.SESSION_TTL_SECONDS = 300

@@ -16,7 +16,7 @@ reference, the query fails with a redacted error rather than silently falling
 back to the inline credentials — see ``resolve_storage_credentials``.
 """
 
-from app.core.config import get_storage_connection, load_nova_app_config, settings
+from app.core.config import get_storage_connection, load_lakespace_app_config, settings
 from app.storage.secrets import resolve_secret_reference
 
 
@@ -35,7 +35,7 @@ def resolve_storage_credentials(storage_connection: str | None = None) -> tuple[
     Raises:
         SecretResolutionError: if a configured reference cannot be resolved.
     """
-    config = load_nova_app_config()
+    config = load_lakespace_app_config()
     name = storage_connection or config.workspace.storage_connection
     if name not in config.storage_connections:
         raise ValueError(f"Storage connection '{name}' not found")
