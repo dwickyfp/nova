@@ -3640,7 +3640,7 @@ mod iceberg_stack {
         ] {
             assert_eq!(
                 nova_code(&mut cy, &dml).await,
-                "NOVA_FEATURE_UNSUPPORTED",
+                "LAKESPACE_FEATURE_UNSUPPORTED",
                 "{dml}"
             );
         }

@@ -58,7 +58,7 @@ What the engine serves today (`nova-sql` with `nova-gateway`):
 - No DML writes a dynamic table (only its refresh does) or a table of a
   database the deployment configures without write credentials: `INSERT`,
   `INSERT OVERWRITE`, `UPDATE`, `DELETE` and `MERGE` fail with
-  `NOVA_FEATURE_UNSUPPORTED` and commit nothing, whatever the role's
+  `LAKESPACE_FEATURE_UNSUPPORTED` and commit nothing, whatever the role's
   privileges. Linked databases (NSQL-DDL-020) are not served yet; their
   refusal is added with them, so NSQL-DML-013 stays pending.
 - The result is one row, `rows_inserted`; a Flight SQL update returns the

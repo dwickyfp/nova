@@ -10,7 +10,7 @@ use serde_json::json;
 /// A database the deployment configures without write credentials reads
 /// its tables but takes no DML: `INSERT`, `INSERT OVERWRITE`, `UPDATE`,
 /// `DELETE` and `MERGE` into one of its tables fail with
-/// `NOVA_FEATURE_UNSUPPORTED` and commit nothing, its owner's included.
+/// `LAKESPACE_FEATURE_UNSUPPORTED` and commit nothing, its owner's included.
 /// The same table written through a database with write credentials takes
 /// them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
