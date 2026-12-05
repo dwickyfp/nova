@@ -1246,9 +1246,18 @@ impl Validator<'_> {
                             return Err(not_nova(span, "time travel on a table function"));
                         }
                     }
-                    Some(TableVersion::Changes { .. }) => {
+                    Some(v @ TableVersion::Changes { .. }) => {
                         gate("query.changes", self.release, pos(span))?;
-                        return Err(not_rewritten(span, "CHANGES", Some("query.changes")));
+                        let range = crate::plan::travel::changes_of(v)
+                            .map_err(|e| e.at_if_unset(pos(span)))?;
+                        for point in std::iter::once(&range.start).chain(&range.end) {
+                            if let crate::ast::Point::Timestamp(e) = point {
+                                self.expr(e)?;
+                            }
+                        }
+                        if args.is_some() {
+                            return Err(not_nova(span, "CHANGES on a table function"));
+                        }
                     }
                     Some(
                         TableVersion::ForSystemTimeAsOf(_)

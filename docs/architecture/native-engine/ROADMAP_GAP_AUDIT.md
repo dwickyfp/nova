@@ -98,8 +98,8 @@ ID to be named in the evidence file) before it can be `pass`:
 - DML (DML-001, -003, -004): `insert_commits_one_snapshot_under_the_write_privileges`.
 - Maintenance (MNT-001..006): `maintenance` in `binary.rs` and the M4 tests.
 
-Genuinely unimplemented in SQL: `CHANGES` (TT-006/007 and the `CHANGES`
-half of VAL-007), `CREATE DATABASE` (NAME-003), stages and `COPY INTO`
+Genuinely unimplemented in SQL (`CHANGES`, TT-006/007 and VAL-007, has
+since been served): `CREATE DATABASE` (NAME-003), stages and `COPY INTO`
 (STG-001..007), connections and linked databases (DDL-020/021, DML-013
 half), the C-W2 governance statements in the Nova dialect, and several
 write-side type checks (TYPE-003, -010, -011).

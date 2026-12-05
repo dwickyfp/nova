@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 use tonic::Code;
 use tonic::transport::Channel;
 
+mod changes;
 mod dynamic_incremental_policy;
 mod joined_change;
 mod merge_authorization;

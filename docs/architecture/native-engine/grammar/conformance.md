@@ -110,8 +110,8 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-TT-003 | v1 | A wall-clock `TIMESTAMP` point is `LAKESPACE_TYPE_MISMATCH` with a hint |
 | NSQL-TT-004 | v1 | `AT (OFFSET => -1 HOUR)` and `BEFORE (QUERY => id)` |
 | NSQL-TT-005 | v1 | A point outside retention is `LAKESPACE_SNAPSHOT_EXPIRED`; no newer snapshot is substituted |
-| NSQL-TT-006 | v1.x | `CHANGES (MODE => ALL) AT ... END ...` returns insert and delete events with metadata columns |
-| NSQL-TT-007 | v1.x | `CHANGES (MODE => APPEND_ONLY)` returns inserts only |
+| NSQL-TT-006 | v1 | `CHANGES (MODE => ALL) AT ... END ...` returns insert and delete events with metadata columns |
+| NSQL-TT-007 | v1 | `CHANGES (MODE => APPEND_ONLY)` returns inserts only |
 | NSQL-TT-008 | v1 | Time travel in `MERGE ... USING t AT (...)` reads the pinned snapshot |
 
 ## EXPR and TYPE: expressions and types (LANG-002, LANG-003, LANG-004)

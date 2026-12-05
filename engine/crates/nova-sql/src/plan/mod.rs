@@ -672,6 +672,13 @@ impl NovaSession {
                     "query-ID time travel requires a table policy provider",
                 ));
             }
+            if t.changes.is_some() && matches!(t.point, crate::ast::Point::Query(_)) {
+                return Err(NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    "CHANGES from a query ID is not served yet",
+                )
+                .with_hint("use AT (SNAPSHOT => n), AT (TIMESTAMP => ...) or AT (OFFSET => ...)"));
+            }
             let at = if let crate::ast::Point::Query(id) = &t.point {
                 let (user, admin) = self.inspector_caller()?;
                 let whose = if admin {
@@ -699,9 +706,22 @@ impl NovaSession {
                     ));
                 };
                 let point = self.travel_point_at(&t.point, params, started).await?;
-                time_travel
-                    .at(&reference, provider, point, t.before)
-                    .await?
+                match &t.changes {
+                    Some(range) => {
+                        let end = match &range.end {
+                            Some(end) => Some(self.travel_point_at(end, params, started).await?),
+                            None => None,
+                        };
+                        time_travel
+                            .changes(&reference, provider, point, end, range.append_only)
+                            .await?
+                    }
+                    None => {
+                        time_travel
+                            .at(&reference, provider, point, t.before)
+                            .await?
+                    }
+                }
             };
             schema
                 .register_table(format!("t{n}"), at)

@@ -910,14 +910,32 @@ fn nsql_val_003_time_travel_is_held() {
     );
 }
 
-/// NSQL-VAL-004: `CHANGES` never reaches the planner until rewritten.
+/// NSQL-VAL-004: `CHANGES` is admitted only in the form the planner
+/// rewrites to a change scan; every other form is refused here.
 #[test]
 fn nsql_val_004_changes_is_held() {
-    let e = rejects(
-        "select * from t changes (information => default) at (offset => -1)",
-        ErrorCode::FeatureUnsupported,
+    ok("select * from t changes (mode => all) at (offset => -1 hour)");
+    ok("select * from t changes (mode => append_only) at (snapshot => 1) end (snapshot => 2) c");
+    ok(
+        "select * from t changes (mode => all) at (timestamp => timestamptz '2026-01-01 00:00:00 +00:00')",
     );
-    assert_eq!(e.feature_id.as_deref(), Some("query.changes"));
+    for sql in [
+        "select * from t changes (information => default) at (offset => -1 hour)",
+        "select * from t changes (mode => delta) at (offset => -1 hour)",
+        "select * from t changes (mode => 'all') at (offset => -1 hour)",
+        "select * from t changes (mode => all) before (offset => -1 hour)",
+    ] {
+        rejects_with_hint(sql, ErrorCode::SyntaxError, "CHANGES (MODE => ALL)");
+    }
+    rejects_with_hint(
+        "select * from t changes (mode => all) at (offset => -1 hour) end (version => 2)",
+        ErrorCode::SyntaxError,
+        "SNAPSHOT => n",
+    );
+    rejects(
+        "select * from t changes (mode => all) at (offset => -1)",
+        ErrorCode::SyntaxError,
+    );
 }
 
 /// NSQL-VAL-005: `SAMPLE` reaches the planner only in the form it rewrites

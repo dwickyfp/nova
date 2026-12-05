@@ -59,7 +59,7 @@ features! {
     "ddl.semantic_view", P2, "SEMANTIC VIEW", None;
     "ddl.column_masking_policy", V1x, "WITH MASKING POLICY", None;
     // Query (query.md)
-    "query.changes", V1x, "CHANGES", None;
+    "query.changes", V1, "CHANGES", None;
     "query.pivot", V1, "PIVOT", None;
     "query.unpivot", V1, "UNPIVOT", None;
     "query.asof_join", V1, "ASOF JOIN", None;

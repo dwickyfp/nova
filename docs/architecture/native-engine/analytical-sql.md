@@ -87,11 +87,11 @@ with `USING prices AT (SNAPSHOT=>81)` consumes 10 even after 82 lands.
 [Snowflake](https://docs.snowflake.com/en/sql-reference/constructs/at-before), [Databricks](https://docs.databricks.com/aws/en/tables/history), [BigQuery](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/query-syntax#for_system_time_as_of)
 
 Track incremental analytics in the existing M5 pipeline work. Native streams,
-consuming INSERT and task graphs have merged. The change reader can supply
-history, but admission holds SQL `CHANGES` (TT-006/007 pending). For a tracked
+consuming INSERT and task graphs have merged. SQL `CHANGES` reads the change
+reader's history (TT-006/007). For a tracked
 table with one insert of k=4 between retained snapshots 81 and 82,
 `SELECT k FROM prices CHANGES (MODE=>APPEND_ONLY) AT (SNAPSHOT=>81) END (SNAPSHOT=>82)`
-should yield just 4. Repeating the read must preserve that range. For M5-007,
+yields just 4. Repeating the read must preserve that range. For M5-007,
 compare refreshed rows to full recomputation at the same source snapshots
 before accepting each incremental operator. [Change reader](../../../engine/crates/nova-iceberg-write/src/changes.rs), [stream consumption #439](https://github.com/dwickyfp/nova/pull/439), [task graphs #447](https://github.com/dwickyfp/nova/pull/447), [M5 handoff](source/IMPLEMENTATION_HANDOFF.md)
 
