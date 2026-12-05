@@ -81,6 +81,7 @@ Privileges per kind:
 | `STAGE` | `READ`, `WRITE`, `USAGE` |
 | `TASK`, `PIPE`, `DYNAMIC TABLE` | `OPERATE`, `MONITOR` |
 | `CONNECTION`, `MODEL` | `USAGE` |
+| `FUNCTION` | `USAGE`: the role may call and see the SQL function ([ddl.md section 10](ddl.md#10-sql-function-v1)) |
 | `ROW ACCESS POLICY`, `MASKING POLICY` | `APPLY` |
 | `USER` | `IMPERSONATE`: the role may act as that user, which the task worker does to run a task as its owner ([IDENTITY_ASSERTION.md](../IDENTITY_ASSERTION.md)). Granted by name only: `ALL` and ownership do not apply to a user |
 | `ACCOUNT` | `CREATE DATABASE`, `CREATE ROLE`, `CREATE USER`, `CREATE CONNECTION`, `MONITOR` |

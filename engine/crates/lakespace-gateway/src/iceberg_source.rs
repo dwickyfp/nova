@@ -43,6 +43,7 @@
 //!   an earlier table of that name and is marked dropped first.
 
 mod dynamic;
+mod functions;
 mod stages;
 mod transactions;
 use std::any::Any;
@@ -2713,8 +2714,9 @@ impl TableDdl for IcebergDdl {
                     Kind::Stream => RecordKind::Stream,
                     Kind::Task => RecordKind::Task,
                     Kind::DynamicTable => RecordKind::DynamicTable,
-                    // Listed by SHOW STAGES, never as a table.
-                    Kind::Stage => return None,
+                    // Listed by SHOW STAGES and SHOW USER FUNCTIONS, never
+                    // as a table.
+                    Kind::Stage | Kind::Function => return None,
                 };
                 Some(ObjectInfo {
                     kind,

@@ -272,6 +272,7 @@ impl Validator<'_> {
             CreateBody::Database { .. }
             | CreateBody::Schema { .. }
             | CreateBody::Stage { .. }
+            | CreateBody::Function(_)
             | CreateBody::Connection { .. }
             | CreateBody::Role { .. }
             | CreateBody::User { .. }

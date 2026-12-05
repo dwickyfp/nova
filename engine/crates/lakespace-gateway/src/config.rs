@@ -422,6 +422,8 @@ pub enum PrivilegeKind {
     Connection,
     /// A stage (`database.schema.stage`).
     Stage,
+    /// A SQL function (`database.schema.function`): `usage` calls it.
+    Function,
     /// A user, named with one part: `impersonate` lets the role act as it.
     User,
 }
@@ -686,6 +688,10 @@ impl GatewayConfig {
                     p.privilege == "impersonate" && parts == 1
                 } else if p.kind == Some(PrivilegeKind::Connection) {
                     matches!(p.privilege.as_str(), "usage" | "ownership") && parts == 1
+                } else if p.kind == Some(PrivilegeKind::Function) {
+                    matches!(p.privilege.as_str(), "usage" | "ownership")
+                        && parts == 3
+                        && in_database
                 } else if p.kind == Some(PrivilegeKind::Stage) {
                     matches!(
                         p.privilege.as_str(),
@@ -699,9 +705,10 @@ impl GatewayConfig {
                         && in_database
                 } else {
                     match p.privilege.as_str() {
-                        "create task" | "create dynamic table" | "create stage" => {
-                            parts == 2 && in_database
-                        }
+                        "create task"
+                        | "create dynamic table"
+                        | "create stage"
+                        | "create function" => parts == 2 && in_database,
                         // A model is stored by the LakeSpace app, not in the
                         // catalog: its schema is one the gateway serves.
                         "create model" => {

@@ -58,6 +58,10 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-DDL-019 | v1 | A view whose source changes type is marked invalid, not silently retyped |
 | NSQL-DDL-020 | v1.x | `CREATE DATABASE ... FROM CONNECTION` is read-only; writes fail |
 | NSQL-DDL-021 | v1.x | `CREATE CONNECTION` stores a secret reference; `DESCRIBE` never shows a credential |
+| NSQL-DDL-022 | v1 | `CREATE FUNCTION` records a SQL function; a query calls it by a one-, two- or three-part name and gets the body's value cast to the return type; a built-in keeps its unqualified name |
+| NSQL-DDL-023 | v1 | A function body that reads a table, holds a subquery, aggregates, adds a clause or calls itself is `LAKESPACE_FEATURE_UNSUPPORTED` at `CREATE`; nothing is recorded |
+| NSQL-DDL-024 | v1 | `CREATE FUNCTION` needs `CREATE FUNCTION` on the schema; calling and `SHOW USER FUNCTIONS` need `USAGE` or ownership, and a role without it is told the function does not exist; `DROP` and `OR REPLACE` need ownership |
+| NSQL-DDL-025 | v1 | `CREATE OR REPLACE FUNCTION` is used from the next statement; a dropped function fails the call; `IF NOT EXISTS` and `IF EXISTS` leave a notice |
 
 ## SHOW, DESCRIBE, USE and session (LANG-006)
 
@@ -70,7 +74,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-SHOW-005 | v1 | `DESCRIBE TABLE` returns one row per column; `DESCRIBE <kind>` one row per property |
 | NSQL-SHOW-006 | v1 | `DESC TABLE t` is `LAKESPACE_SYNONYM_NOT_ALLOWED` with hint `DESCRIBE` |
 | NSQL-SHOW-007 | v1 | `DESCRIBE SESSION` shows exactly one active role and the policy revision |
-| NSQL-SHOW-008 | v1 | `DESCRIBE QUERY` `function_calls` maps each user function (`database.function`) to the rows it evaluated; built-ins are not counted; `{}` when none ran |
+| NSQL-SHOW-008 | v1 | `DESCRIBE QUERY` `function_calls` maps each user function (SQL function `database.schema.function`, AI function `database.function`) to the rows it evaluated; built-ins are not counted; `{}` when none ran |
 | NSQL-SESS-001 | v1 | `USE ROLE` switches the active role; a role not granted fails closed |
 | NSQL-SESS-002 | v1 | `USE SECONDARY ROLES` is rejected |
 | NSQL-SESS-003 | v1 | `ALTER SESSION SET TIMEZONE` changes display and `CURRENT_DATE`, not stored instants |
