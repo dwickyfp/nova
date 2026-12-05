@@ -3683,6 +3683,7 @@ dependencies = [
 name = "nova-migrate"
 version = "0.0.0"
 dependencies = [
+ "arrow-flight",
  "async-trait",
  "datafusion",
  "futures",
@@ -3697,6 +3698,7 @@ dependencies = [
  "sqlparser",
  "tempfile",
  "tokio",
+ "tonic",
  "uuid",
 ]
 

@@ -79,7 +79,7 @@ These need an owner decision before the table moves:
 | `auto_increment` | Nova does not generate values | yes |
 | `generated_column` | The stored values are kept; Nova does not compute them | yes |
 | `external_table` | The data lives outside StarRocks | no |
-| `not_a_table` | A view or materialized view is SQL (ADR-001 consequence 7) | no |
+| `not_a_table` | A view or materialized view is SQL (ADR-001 consequence 7); [`plan-views` and `apply-views`](#views-and-materialized-views) recreate it | no |
 | type codes above, `name_collision`, `no_columns` | No exact mapping | no |
 
 An accepted code leaves every stored value unchanged, so the copy is still
@@ -211,3 +211,101 @@ rows or another export.
   `VARIANT` rule, once the gateway serves `VARIANT`.
 - Canary, shadow reads and the read/write switch of M6-007 belong to the
   cutover of the proxy and the app path, not to this tool.
+
+## Views and materialized views
+
+Views and materialized views are SQL, not data (ADR-001 consequence 7).
+They are recreated in Nova SQL after their tables are loaded, by
+`nova-migrate plan-views` and `apply-views` (`src/views/`).
+
+**Export.** Next to `manifest.json`, the export holds `views.json` (format
+`lakespace-starrocks-views/1`). It has one entry per object: `database`, `name`,
+`kind` and `ddl`, the path of its `SHOW CREATE VIEW` or `SHOW CREATE
+MATERIALIZED VIEW` text. `kind` is one of:
+
+- `view`;
+- `materialized_view`, an asynchronous materialized view;
+- `synchronous_materialized_view`, listed with `refresh_type = ROLLUP` in
+  `information_schema.materialized_views`.
+
+**Names file.** `databases` maps each StarRocks database to a Nova
+`database.schema`. `objects` renames one table or view from
+`database.name` to `database.schema.name`. It holds no credentials.
+
+**Mapping.**
+
+| StarRocks | Nova |
+|---|---|
+| View | `CREATE VIEW` with the same columns, column comments and comment |
+| Asynchronous materialized view | `CREATE DYNAMIC TABLE` (pipelines.md §6) |
+| `REFRESH ASYNC EVERY (INTERVAL n SECOND/MINUTE/HOUR/DAY)` | `TARGET_LAG = n unit`; `WEEK` becomes days |
+| `REFRESH MANUAL` | `TARGET_LAG = DOWNSTREAM` (info `manual_refresh`) |
+| `REFRESH DEFERRED` | `INITIALIZE = ON_SCHEDULE` |
+| `START (...)`, `PARTITION BY`, `DISTRIBUTED BY`, `ORDER BY`, storage, rewrite and `session.` properties | Dropped, each as an info entry |
+| `default_catalog.db.t`, `db.t`, `t` | The full Nova name from the names file |
+| `IF`, `IFNULL`, `SUBSTR` | `IFF`, `COALESCE`, `SUBSTRING` |
+| Backquoted names, double-quoted strings | Nova quoting: bare when lower case and not a keyword, else `"..."`; strings in `'...'` with the same characters |
+
+A function is kept only when it is on the list of functions with the same
+meaning in both engines (`translate::SAME`) and in Nova's registry. Every
+statement must then pass Nova's own parser and admission validator.
+
+Every translated materialized view carries the info entry `no_query_rewrite`:
+StarRocks answered queries on the base tables from it, while Nova reads a
+dynamic table only when a query names it. Views that did not say `SECURITY
+INVOKER` carry the info entry `invoker_rights`: a Nova view runs with the
+reader's rights, so its readers need `SELECT` on the tables it reads.
+
+**Manual items.** An object that cannot be translated exactly gets no
+statement. It is reported as `manual`, with one entry per reason:
+
+| Code | Why |
+|---|---|
+| `synchronous_materialized_view` | A rollup inside its base table; Nova has no rollups |
+| `refresh_lag` | `REFRESH ASYNC` without `EVERY`, or a month or year interval: choose a `TARGET_LAG` |
+| `refresh` | Another `REFRESH` form, or one that cannot be read |
+| `property` | `partition_ttl`, `partition_ttl_number`, `excluded_trigger_tables`, or a property this tool does not know |
+| `function` | A function without a known same-meaning Nova function (for example `AVG` of integers, `LENGTH` in bytes, `DATE_FORMAT`, bitmap functions, user-defined functions) |
+| `operator` | `\|\|`, which is OR in StarRocks by default |
+| `cross_database` | It reads a table in another Nova database; a Nova view reads only its own |
+| `external_catalog` | It reads an external catalog; recreate it on the Nova connection |
+| `unmapped_database` | The names file does not map a database it reads |
+| `renamed_qualifier` | A column is qualified with the old name of a renamed table |
+| `sql_refused` | Nova's parser or validator refuses the translation; the detail is Nova's message |
+| `unreadable_definition`, `unreadable_query` | The text is not a definition this tool reads |
+
+An object that reads a manual object is `blocked`. Its statement is still
+printed, but `apply-views` does not send it. `plan-views` is `TRANSLATED`
+(exit 0) only when every object translates, and otherwise `NOT_COMPLETE`
+(exit 2).
+
+**Apply.** `nova-migrate apply-views --export DIR --names FILE --gateway URL
+--user NAME [--ca FILE]` signs in over Flight SQL as the user who will own
+the objects. The password is read from `LAKESPACE_MIGRATE_PASSWORD`. No
+service credential is used: the gateway authorizes each `CREATE` as that
+user and role, and records them as the owner and execution principal of each
+dynamic table. `https` needs the gateway's CA certificate. Plain `http` is
+refused unless the gateway is on the same host.
+
+Objects are created in dependency order, one statement each. The status of
+each one is:
+
+- `created`;
+- `exists`, when an object of that name exists already; it is not replaced
+  or compared;
+- `failed`, when the gateway refused the statement; the objects that read it
+  become `blocked`;
+- `unknown`, when the connection or sign-in ended before the outcome was
+  known.
+
+After an `unknown` outcome the run stops, the remaining objects are
+`not_run`, and nothing is sent again. A rerun creates nothing twice: an
+object that was created reports `exists`. The run is `APPLIED` (exit 0) only
+when every object is `created` or `exists`.
+
+Tests: `tests/it/views.rs` runs the exported definitions in
+`tests/fixtures/views/`: translated views and dynamic tables, every manual
+code, dependency order and blocking, apply against a recording session
+(rerun, refusal, unknown outcome), and the gateway's error classification.
+No StarRocks and no gateway run in these tests. Creating the objects on a
+real gateway is part of the W5 rehearsal.

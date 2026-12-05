@@ -1,0 +1,1 @@
+CREATE VIEW `starrocks_functions` AS SELECT bitmap_union_count(to_bitmap(`id`)) AS `users`, date_format(`ts`, '%Y-%m') AS `month`, avg(`amount`) AS `mean` FROM `sales`.`orders` GROUP BY date_format(`ts`, '%Y-%m')

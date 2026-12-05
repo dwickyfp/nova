@@ -10,6 +10,7 @@ publish.workspace = true
 autotests = false
 
 [dependencies]
+arrow-flight = { workspace = true }
 datafusion = { workspace = true }
 async-trait = { workspace = true }
 iceberg = { workspace = true }
@@ -23,6 +24,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 sqlparser = { workspace = true }
 tokio = { workspace = true }
+tonic = { workspace = true, features = ["tls-aws-lc"] }
 uuid = { workspace = true }
 
 [[bin]]

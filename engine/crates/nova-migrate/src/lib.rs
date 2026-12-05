@@ -9,10 +9,13 @@
 //!   digest.
 //! - [`verify`] runs a plan or a verification into one report.
 //! - [`load`] writes the export into its empty targets, once and repeatably.
+//! - [`views`] translates views and materialized views to Nova views and
+//!   dynamic tables, reports what needs an owner, and creates the rest
+//!   through the gateway as their owner.
 //!
 //! Cutover tooling for wave W5: nothing here is in the product path. Only
-//! `load` writes, and only into empty target tables; nothing deletes a
-//! source.
+//! `load` writes, only into empty target tables, and `views` creates
+//! objects only through the gateway; nothing deletes or replaces anything.
 
 pub mod ddl;
 pub mod digest;
@@ -21,3 +24,4 @@ pub mod load;
 pub mod mapping;
 pub mod target;
 pub mod verify;
+pub mod views;

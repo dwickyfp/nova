@@ -1,0 +1,113 @@
+{
+  "format": "lakespace-starrocks-views/1",
+  "objects": [
+    {
+      "database": "sales",
+      "name": "big_orders",
+      "kind": "view",
+      "ddl": "sales/big_orders.sql"
+    },
+    {
+      "database": "sales",
+      "name": "customer_names",
+      "kind": "view",
+      "ddl": "sales/customer_names.sql"
+    },
+    {
+      "database": "sales",
+      "name": "big_order_count",
+      "kind": "view",
+      "ddl": "sales/big_order_count.sql"
+    },
+    {
+      "database": "sales",
+      "name": "accounts",
+      "kind": "view",
+      "ddl": "sales/accounts.sql"
+    },
+    {
+      "database": "sales",
+      "name": "starrocks_functions",
+      "kind": "view",
+      "ddl": "sales/starrocks_functions.sql"
+    },
+    {
+      "database": "sales",
+      "name": "lake_view",
+      "kind": "view",
+      "ddl": "sales/lake_view.sql"
+    },
+    {
+      "database": "sales",
+      "name": "legacy_view",
+      "kind": "view",
+      "ddl": "sales/legacy_view.sql"
+    },
+    {
+      "database": "sales",
+      "name": "pipes",
+      "kind": "view",
+      "ddl": "sales/pipes.sql"
+    },
+    {
+      "database": "sales",
+      "name": "int_div",
+      "kind": "view",
+      "ddl": "sales/int_div.sql"
+    },
+    {
+      "database": "sales",
+      "name": "daily",
+      "kind": "materialized_view",
+      "ddl": "sales/daily.sql"
+    },
+    {
+      "database": "sales",
+      "name": "weekly",
+      "kind": "materialized_view",
+      "ddl": "sales/weekly.sql"
+    },
+    {
+      "database": "sales",
+      "name": "on_demand",
+      "kind": "materialized_view",
+      "ddl": "sales/on_demand.sql"
+    },
+    {
+      "database": "sales",
+      "name": "on_change",
+      "kind": "materialized_view",
+      "ddl": "sales/on_change.sql"
+    },
+    {
+      "database": "sales",
+      "name": "monthly",
+      "kind": "materialized_view",
+      "ddl": "sales/monthly.sql"
+    },
+    {
+      "database": "sales",
+      "name": "kept_partitions",
+      "kind": "materialized_view",
+      "ddl": "sales/kept_partitions.sql"
+    },
+    {
+      "database": "sales",
+      "name": "rollup",
+      "kind": "synchronous_materialized_view",
+      "ddl": "sales/rollup.sql"
+    },
+    {
+      "database": "sales",
+      "name": "reads_daily",
+      "kind": "view",
+      "ddl": "sales/reads_daily.sql"
+    },
+    {
+      "database": "sales",
+      "name": "reads_on_change",
+      "kind": "view",
+      "ddl": "sales/reads_on_change.sql"
+    }
+  ]
+}
