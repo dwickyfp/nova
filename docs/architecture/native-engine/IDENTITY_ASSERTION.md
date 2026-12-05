@@ -133,9 +133,13 @@ reason for each step is in brackets.
 8. For an `act` claim, the task worker acts as the task's owner:
    - the owner exists, is enabled and is a user, not a service
      [`owner_unavailable`];
-   - the service's `role` holds `IMPERSONATE` on that user, granted by name
-     with `GRANT IMPERSONATE ON USER <owner> TO ROLE <role>` to that role or
-     one it inherits; `ALL` on a user is not loaded and a user has no owner
+   - the service's `role` holds `IMPERSONATE` on that user in the policy
+     store (metadata 0070, POLICY_STORE.md): a grant that names exactly
+     that role and that user, not one inherited through the role hierarchy.
+     The gateway reads the grants from the store and from nowhere else; a
+     governance script cannot grant them. When the grants cannot be
+     answered (no policy store configured, not yet read, or last read more
+     than 30 seconds ago) the assertion is refused
      [`impersonation_not_granted`];
    - `PolicyProvider::may_activate(owner, act.role)` allows that role now
      [`role_not_granted`].
@@ -268,7 +272,7 @@ same file, in order, with one replay cache. The cases cover:
   `jti` is reused, when `act` is missing, incomplete or on another purpose or
   a user assertion, when another service signs it, when the owner is
   disabled, unknown or a service, when the service's role has no
-  `IMPERSONATE` on the owner, and when the owner or the service lacks the
+  `IMPERSONATE` on the owner in the policy store, and when the owner or the service lacks the
   role it names;
 - `USE ROLE` on a session opened by assertion is refused;
 - every refusal has the same client message, and the audit record names the
