@@ -456,6 +456,7 @@ impl TableWrite for Store {
             data_type,
             nullable,
             has_default: false,
+            extension: Default::default(),
         };
         Ok(Some(vec![
             column("dept", DataType::Utf8, false),

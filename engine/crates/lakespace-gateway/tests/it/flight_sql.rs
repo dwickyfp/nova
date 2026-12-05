@@ -448,6 +448,7 @@ fn insert_surfaces_writer_outcome_and_retry_metadata() {
                 data_type: DataType::Int32,
                 nullable: true,
                 has_default: false,
+                extension: Default::default(),
             }]))
         }
 

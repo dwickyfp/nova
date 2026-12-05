@@ -34,7 +34,7 @@ use crate::error::{ErrorCode, LakeSpaceError};
 
 use super::object;
 use super::semantics::{nova, rewrite_plan};
-use super::types::{is_uuid, is_variant, variant_field};
+use super::types::{VARIANT_STORAGE, is_uuid, is_variant, variant_field};
 
 /// `lakespace$variant_get(v, key, ...)`: the variant at a path of literal keys
 /// (strings) and indexes (integers).
@@ -96,11 +96,19 @@ fn takes_variant<T>(name: &str) -> DfResult<T> {
     ))
 }
 
+/// The first argument as an array. A variant comes in LakeSpace's storage
+/// ([`VARIANT_STORAGE`]): one read from a table holds binaries, and a
+/// function that returns part of its input declares LakeSpace's.
 fn one_array(args: &ScalarFunctionArgs) -> DfResult<ArrayRef> {
-    match args.args.first() {
-        Some(v) => v.to_array(args.number_rows),
-        None => plan_err!("missing argument"),
+    let Some(v) = args.args.first() else {
+        return plan_err!("missing argument");
+    };
+    let array = v.to_array(args.number_rows)?;
+    let variant = args.arg_fields.first().is_some_and(|f| is_variant(f));
+    if variant && array.data_type() != &*VARIANT_STORAGE {
+        return Ok(arrow::compute::cast(&array, &VARIANT_STORAGE)?);
     }
+    Ok(array)
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]

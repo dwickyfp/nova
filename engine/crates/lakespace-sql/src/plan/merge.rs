@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use arrow::array::{Array, BooleanArray, RecordBatchOptions, UInt32Array, new_null_array};
 use arrow::compute::{cast, concat_batches, filter_record_batch, take_record_batch};
-use arrow::datatypes::{DataType, Field, Schema};
+use arrow::datatypes::{DataType, Schema};
 use arrow::record_batch::RecordBatch;
 use datafusion::common::{DFSchema, TableReference};
 use datafusion::logical_expr::{Expr as DfExpr, LogicalPlan, LogicalPlanBuilder};
@@ -391,7 +391,7 @@ impl LakeSpaceSession {
         let exprs: Vec<DfExpr> = assigned
             .iter()
             .zip(projection.expr)
-            .map(|((column, _), e)| datafusion::logical_expr::cast(e, column.data_type.clone()))
+            .map(|((column, _), e)| column.cast(e))
             .collect();
         if self.in_transaction() && exprs.iter().any(volatile) {
             return Err(unsupported(
@@ -647,8 +647,7 @@ impl LakeSpaceSession {
             .map(|(t, s)| {
                 let column = &target.columns[t];
                 let expr = DfExpr::Column(columns[s].clone());
-                datafusion::logical_expr::cast(expr, column.data_type.clone())
-                    .alias(column.name.clone())
+                column.cast(expr).alias(column.name.clone())
             })
             .collect::<Vec<_>>();
         exprs.extend(
@@ -859,10 +858,7 @@ impl LakeSpaceSession {
 /// target column, so the source has each one under its target name.
 fn insert_rows(rows: RecordBatch, columns: &[InsertColumn]) -> Result<RecordBatch> {
     let schema = Arc::new(Schema::new(
-        columns
-            .iter()
-            .map(|c| Field::new(&c.name, c.data_type.clone(), c.nullable))
-            .collect::<Vec<_>>(),
+        columns.iter().map(InsertColumn::field).collect::<Vec<_>>(),
     ));
     let values = columns
         .iter()

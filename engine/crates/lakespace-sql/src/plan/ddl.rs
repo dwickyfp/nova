@@ -485,7 +485,6 @@ pub(crate) fn column_name(id: &sqlparser::ast::Ident) -> String {
 /// without losing part of them.
 fn storable(t: &LakeSpaceType) -> Result<()> {
     match t {
-        LakeSpaceType::Variant => Err(unsupported("a VARIANT column in a table")),
         LakeSpaceType::Array(i) => storable(i),
         LakeSpaceType::Map(k, v) => storable(k).and_then(|_| storable(v)),
         LakeSpaceType::Struct(fields) => fields.iter().try_for_each(|f| storable(&f.data_type)),

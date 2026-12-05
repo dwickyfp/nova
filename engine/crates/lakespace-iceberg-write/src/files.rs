@@ -219,7 +219,7 @@ pub fn arrow_schema(schema: &Schema) -> Result<ArrowSchemaRef> {
 }
 
 type Inner = iceberg::writer::base_writer::data_file_writer::DataFileWriter<
-    ParquetWriterBuilder,
+    crate::parquet_files::ParquetFiles,
     DefaultLocationGenerator,
     DefaultFileNameGenerator,
 >;
@@ -260,7 +260,7 @@ impl DataWriter {
     ) -> Result<Self> {
         let target = arrow_schema(&schema)?;
         let rolling = RollingFileWriterBuilder::new(
-            ParquetWriterBuilder::new(opts.parquet(), schema),
+            crate::parquet_files::ParquetFiles::new(opts.parquet(), schema),
             opts.target_file_size,
             file_io.clone(),
             DefaultLocationGenerator::with_data_location(dir.trim_end_matches('/').to_string()),
