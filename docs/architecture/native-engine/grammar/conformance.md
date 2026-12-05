@@ -174,6 +174,10 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-DML-013 | v1 | DML on a dynamic table or a linked database is rejected |
 | NSQL-DML-014 | v1 | Iceberg v3 row lineage (`_row_id`, `_last_updated_sequence_number`) is correct after update and merge |
 
+NSQL-DML-013 stays pending until linked databases (NSQL-DDL-020) exist. The
+refusal for dynamic tables and for databases configured without write
+credentials is tested already; the linked-database half lands with DDL-020.
+
 ## TXN: transactions (LANG-005)
 
 | ID | Phase | Case |

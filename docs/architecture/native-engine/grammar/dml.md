@@ -55,6 +55,12 @@ What the engine serves today (`nova-sql` with `nova-gateway`):
 
   A row another engine wrote with such a value can be read but not written
   again, so a rewrite of its file fails the same way.
+- No DML writes a dynamic table (only its refresh does) or a table of a
+  database the deployment configures without write credentials: `INSERT`,
+  `INSERT OVERWRITE`, `UPDATE`, `DELETE` and `MERGE` fail with
+  `NOVA_FEATURE_UNSUPPORTED` and commit nothing, whatever the role's
+  privileges. Linked databases (NSQL-DDL-020) are not served yet; their
+  refusal is added with them, so NSQL-DML-013 stays pending.
 - The result is one row, `rows_inserted`; a Flight SQL update returns the
   same count. An `INSERT` into a change-tracked table is a change that its
   streams return.

@@ -25,6 +25,7 @@ mod dynamic_incremental_policy;
 mod joined_change;
 mod merge_authorization;
 mod merge_recovery;
+mod read_only;
 mod row_change;
 mod spark_connect;
 mod transaction_rows;
@@ -3627,6 +3628,20 @@ mod iceberg_stack {
             nova_code(&mut cy, &dynamic_target).await,
             "LAKESPACE_FEATURE_UNSUPPORTED"
         );
+        // No table DML writes a dynamic table, its owner's included: only
+        // its refresh does.
+        for dml in [
+            format!("insert into {published} values (99, 'north', 1)"),
+            format!("insert overwrite into {published} select id, region, qty from {src}"),
+            format!("update {published} set qty = 0 where id = 1"),
+            format!("delete from {published} where id = 1"),
+        ] {
+            assert_eq!(
+                nova_code(&mut cy, &dml).await,
+                "NOVA_FEATURE_UNSUPPORTED",
+                "{dml}"
+            );
+        }
         assert_eq!(
             query(&mut cy, &format!("select count(*) from {published}"))
                 .await
