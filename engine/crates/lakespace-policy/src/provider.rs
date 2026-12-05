@@ -536,6 +536,10 @@ impl PolicyProvider for LakeSpacePolicy {
             },
             Securable::Account => Object::Account,
             Securable::Connection(c) => Object::Connection(c.clone()),
+            Securable::Stage(stage) => match full_name(stage) {
+                Some(name) => Object::Stage(name),
+                None => return Ok(false),
+            },
         };
         Ok(self.governance.may_ddl(role, privilege.as_str(), &object))
     }

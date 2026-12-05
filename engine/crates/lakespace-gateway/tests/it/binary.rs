@@ -2252,6 +2252,257 @@ mod iceberg_stack {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// Stages through the gateway (grammar/pipelines.md §1): the engine
+    /// database keeps a stage as an object of its schema with its folder
+    /// and format, owned by the creating role; `SHOW` and `DESCRIBE` reach a
+    /// role holding a privilege on it and nobody else, and never show a
+    /// storage location; only the owner changes it; `OR REPLACE` makes a new
+    /// object; the table refuses a folder that leaves the stage even when
+    /// written directly. Reading a stage's files is not served yet.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn stages_are_schema_objects_with_their_own_privileges() {
+        let stack = CatalogStack::load();
+        let db = format!("stages_{}", uuid::Uuid::now_v7().simple());
+        let read = stack.catalog_config(PLANNER);
+        let write = stack.catalog_config(WRITER);
+        let writer = catalog::connect(&write).await.unwrap();
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let schema = format!("{db}.{WRITE_NS}");
+        let stage = format!("{schema}.landing");
+        let settings = serde_json::json!({
+            "listen":"127.0.0.1:0",
+            "coordinator":{"name":db,"db":stack.engine_db_config()},
+            "databases":[{"name":db,"iceberg":{"uri":read.uri,"warehouse":read.warehouse,"credential":read.credential,
+                "scope":read.scope,"lake_root":stack.lake_root(),"storage":{"s3.region":"us-east-1","s3.path-style-access":"true"},
+                "ddl_credential":write.credential,"engine_db":stack.engine_db_config()}}],
+            "users":[
+                {"name":"mia","salt":"0a0b","password_sha256":password_hash("0a0b","mia-pw"),"default_role":"maker","roles":["maker"]},
+                {"name":"rui","salt":"0c0d","password_sha256":password_hash("0c0d","rui-pw"),"default_role":"reader","roles":["reader"]},
+                {"name":"sid","salt":"0e0f","password_sha256":password_hash("0e0f","sid-pw"),"default_role":"stranger","roles":["stranger"]}],
+            "roles":[
+                {"name":"maker","grants":[],"privileges":[{"privilege":"create stage","on":schema}]},
+                {"name":"reader","grants":[],"privileges":[{"kind":"stage","privilege":"read","on":stage}]},
+                {"name":"stranger","grants":[]}]
+        });
+        let dir = dir();
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, settings.to_string()).unwrap();
+        let (mut child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut mia = FlightSqlServiceClient::new(channel.clone());
+        mia.handshake("mia", "mia-pw").await.unwrap();
+        let mut rui = FlightSqlServiceClient::new(channel.clone());
+        rui.handshake("rui", "rui-pw").await.unwrap();
+        let mut sid = FlightSqlServiceClient::new(channel);
+        sid.handshake("sid", "sid-pw").await.unwrap();
+        let (pg, connection) =
+            tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+                .await
+                .unwrap();
+        tokio::spawn(connection);
+        async fn stored(pg: &tokio_postgres::Client, db: &str) -> Vec<String> {
+            pg.query(
+                "SELECT o.object_id::text, o.object_name, o.owner_role, o.revision::text, \
+                   coalesce(s.path, '-'), coalesce(s.format_type, '-'), \
+                   coalesce(s.header::text, '-'), coalesce(o.comment, '-') \
+                 FROM nova_engine.engine_objects o \
+                 JOIN nova_engine.engine_stages s ON s.stage_id = o.object_id \
+                 WHERE o.database_name = $1 AND o.dropped_at IS NULL",
+                &[&db],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (0..8)
+                    .map(|i| r.get::<_, String>(i))
+                    .collect::<Vec<_>>()
+                    .join("|")
+            })
+            .collect()
+        }
+
+        // Creating needs CREATE STAGE on the schema; the creator owns it.
+        let create = format!(
+            "create stage {stage} path = 'daily/' \
+             format = (type = csv header = true null_if = ('', 'NA')) comment = 'partner drops'"
+        );
+        assert_eq!(
+            lakespace_code(&mut rui, &create).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        query(&mut mia, &create).await.unwrap();
+        let rows = stored(&pg, &db).await;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let (first_id, rest) = rows[0].split_once('|').unwrap();
+        assert_eq!(rest, "landing|maker|1|daily|CSV|true|partner drops");
+        assert_eq!(
+            lakespace_code(&mut mia, &create).await,
+            "LAKESPACE_OBJECT_EXISTS"
+        );
+        query(
+            &mut mia,
+            &create.replace("create stage", "create stage if not exists"),
+        )
+        .await
+        .unwrap();
+
+        // A role with READ sees it, property by property, without a
+        // location; a role without a privilege learns nothing.
+        let described = query(&mut rui, &format!("describe stage {stage}"))
+            .await
+            .unwrap();
+        assert!(
+            described
+                .iter()
+                .any(|r| r.starts_with("format|(TYPE = CSV HEADER = TRUE NULL_IF = ('', 'NA'))|")),
+            "{described:?}"
+        );
+        assert!(described.iter().any(|r| r.starts_with("type|INTERNAL|")));
+        assert!(described.iter().any(|r| r.starts_with("path|daily|")));
+        assert!(
+            described
+                .iter()
+                .all(|r| !r.contains("s3://") && !r.contains("_stages")),
+            "{described:?}"
+        );
+        let shown = query(&mut rui, &format!("show stages in schema {schema}"))
+            .await
+            .unwrap();
+        assert_eq!(shown.len(), 1);
+        assert!(shown[0].starts_with(&format!("landing|{db}|{WRITE_NS}|INTERNAL|")));
+        assert!(
+            query(&mut sid, &format!("show stages in database {db}"))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            lakespace_code(&mut sid, &format!("describe stage {stage}")).await,
+            "LAKESPACE_OBJECT_NOT_FOUND"
+        );
+        // A stage is not a table.
+        let tables = query(&mut mia, &format!("show tables in schema {schema}"))
+            .await
+            .unwrap();
+        assert!(
+            tables.iter().all(|r| !r.split('|').any(|c| c == "landing")),
+            "{tables:?}"
+        );
+
+        // Its files need stage credentials, not served yet; the privilege
+        // check comes first.
+        assert_eq!(
+            lakespace_code(&mut rui, &format!("list @{stage}")).await,
+            "LAKESPACE_FEATURE_UNSUPPORTED"
+        );
+        assert_eq!(
+            lakespace_code(&mut sid, &format!("list @{stage}")).await,
+            "LAKESPACE_OBJECT_NOT_FOUND"
+        );
+        assert_eq!(
+            lakespace_code(&mut rui, &format!("remove @{stage}")).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        assert_eq!(
+            lakespace_code(
+                &mut mia,
+                &format!("create stage {schema}.external connection = partner")
+            )
+            .await,
+            "LAKESPACE_FEATURE_UNSUPPORTED"
+        );
+
+        // Only the owner changes it; each change moves the revision.
+        assert_eq!(
+            lakespace_code(&mut rui, &format!("alter stage {stage} set comment = 'x'")).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        assert_eq!(
+            lakespace_code(&mut rui, &format!("drop stage {stage}")).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        query(
+            &mut mia,
+            &format!("alter stage {stage} set path = 'weekly' format = (type = parquet)"),
+        )
+        .await
+        .unwrap();
+        query(&mut mia, &format!("alter stage {stage} unset comment"))
+            .await
+            .unwrap();
+        assert_eq!(
+            stored(&pg, &db).await,
+            [format!("{first_id}|landing|maker|3|weekly|PARQUET|-|-")]
+        );
+
+        // OR REPLACE is a new object; the old one is retired.
+        query(
+            &mut mia,
+            &create.replace("create stage", "create or replace stage"),
+        )
+        .await
+        .unwrap();
+        let rows = stored(&pg, &db).await;
+        assert_eq!(rows.len(), 1);
+        assert!(!rows[0].starts_with(first_id), "{rows:?}");
+        let retired: i64 = pg
+            .query_one(
+                "SELECT count(*) FROM nova_engine.engine_objects \
+                 WHERE object_id = $1::text::uuid AND dropped_at IS NOT NULL",
+                &[&first_id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(retired, 1);
+
+        // The table refuses a folder that leaves the stage.
+        let e = pg
+            .execute(
+                "UPDATE nova_engine.engine_stages SET path = '../other' \
+                 WHERE stage_id = $1::text::uuid",
+                &[&rows[0].split('|').next().unwrap()],
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            e.code(),
+            Some(&tokio_postgres::error::SqlState::CHECK_VIOLATION)
+        );
+
+        query(&mut mia, &format!("drop stage {stage}"))
+            .await
+            .unwrap();
+        assert!(stored(&pg, &db).await.is_empty());
+        assert_eq!(
+            lakespace_code(&mut mia, &format!("drop stage {stage}")).await,
+            "LAKESPACE_OBJECT_NOT_FOUND"
+        );
+        query(&mut mia, &format!("drop stage if exists {stage}"))
+            .await
+            .unwrap();
+
+        child.kill().ok();
+        child.wait().ok();
+        let logs = child.take_stderr();
+        for (key, value) in stack.secrets() {
+            assert!(!logs.contains(&value), "the gateway's output carries {key}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// Schemas through the gateway as `cy` (role builder, with `CREATE` on
     /// database `lake` and `OWNERSHIP` of `lake.{sch}`): CREATE SCHEMA makes
     /// the namespace and records owner, comment and retention; DROP SCHEMA

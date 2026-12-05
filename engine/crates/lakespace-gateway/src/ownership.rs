@@ -113,7 +113,10 @@ impl LiveObjects for ObjectCatalog {
                 return Ok(None);
             }
             Securable::Schema { database, schema } => self.schema(database, schema).await?,
-            Securable::Table(t) | Securable::Task(t) | Securable::DynamicTable(t) => {
+            Securable::Table(t)
+            | Securable::Task(t)
+            | Securable::DynamicTable(t)
+            | Securable::Stage(t) => {
                 let (Some(database), Some(schema)) = (t.catalog(), t.schema()) else {
                     return Ok(None);
                 };
@@ -129,7 +132,11 @@ impl LiveObjects for ObjectCatalog {
             .filter(|o| match o.kind {
                 crate::objects::Kind::Task => matches!(object, Securable::Task(_)),
                 crate::objects::Kind::DynamicTable => matches!(object, Securable::DynamicTable(_)),
-                _ => !matches!(object, Securable::Task(_) | Securable::DynamicTable(_)),
+                crate::objects::Kind::Stage => matches!(object, Securable::Stage(_)),
+                _ => !matches!(
+                    object,
+                    Securable::Task(_) | Securable::DynamicTable(_) | Securable::Stage(_)
+                ),
             })
             .map(|o| o.id))
     }
