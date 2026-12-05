@@ -65,7 +65,7 @@ proxy addendum, [IDENTITY_ASSERTION.md](../native-engine/IDENTITY_ASSERTION.md),
 
 | Area | Entry points | Engine calls | Status | What blocks it |
 |---|---|---|---|---|
-| Query Autopilot | `modules/query_autopilot/runtime.py` | `connect_as_caller` | Port, StarRocks SQL | Reads StarRocks profiles and `EXPLAIN` output |
+| Query Autopilot | `modules/query_autopilot/runtime.py` | `connect_as_caller` | Port, StarRocks SQL | Reads StarRocks profiles and `EXPLAIN` output. Capabilities come from the selected engine (`current_engine().capabilities()`); on Nova every optional feature is off, so evidence that needs a StarRocks feature is not collected and nothing reaches StarRocks for them (`test_autopilot_asks_the_selected_engine_and_never_starrocks`) |
 | Objects and DDL | `modules/objects/repository.py` | `connect_as_caller` ×2 | Port, StarRocks SQL | StarRocks `SHOW CREATE` and DDL forms |
 | ML data reads | `modules/ml_engine/data/mysql_fallback.py` | `connect_as_caller` | Port, untested | Reads rows through cursors; needs a Nova test |
 | Tasks | `modules/task_orchestration/execution.py`, `access.py`, `native.py`, `repository.py` | `connect_as_caller`, `connect_as_service_principal("task_worker_impersonation")`, `admin` | **Port, refused** for service principals | `NovaEngine.connect_as_service_principal` refuses until service principals have gateway identities (assertion kind `service`) |
