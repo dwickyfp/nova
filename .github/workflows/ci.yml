@@ -116,8 +116,8 @@ jobs:
           configuration = json.loads(
               (Path(os.environ["RUNNER_TEMP"]) / "nova-metadata-pg/connection.json").read_text()
           )
-          os.environ["NOVA_TEST_METADATA_ADMIN_DSN"] = configuration["admin_dsn"]
-          os.environ["NOVA_TEST_METADATA_DISPOSABLE"] = "acknowledged"
+          os.environ["LAKESPACE_TEST_METADATA_ADMIN_DSN"] = configuration["admin_dsn"]
+          os.environ["LAKESPACE_TEST_METADATA_DISPOSABLE"] = "acknowledged"
           raise SystemExit(pytest.main([
               "tests/integration/test_metadata_pg_foundation.py",
               "tests/integration/test_metadata_bootstrap.py",
@@ -484,7 +484,7 @@ jobs:
         working-directory: backend
         env:
           LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
-          NOVA_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
+          LAKESPACE_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
         run: uv run --locked pytest tests/integration/test_nova_dataset_inspection.py -m gateway -v
 
       - name: MySQL client disconnect rollback through Flight SQL
@@ -572,8 +572,8 @@ jobs:
         env:
           BINARY: ${{ steps.build.outputs.binary }}
         run: |
-          NOVA_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
-          export NOVA_TEST_METADATA_ADMIN_DSN NOVA_TEST_METADATA_DISPOSABLE=acknowledged
+          LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
+          export LAKESPACE_TEST_METADATA_ADMIN_DSN LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged
           uv run python ../engine/scripts/policy-store-pg17.py "$BINARY"
       - name: Tear down PostgreSQL
         if: always()
@@ -764,8 +764,8 @@ jobs:
           LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
           LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
         run: |
-          NOVA_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
-          export NOVA_TEST_METADATA_ADMIN_DSN NOVA_TEST_METADATA_DISPOSABLE=acknowledged
+          LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
+          export LAKESPACE_TEST_METADATA_ADMIN_DSN LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged
           uv run pytest tests/integration/test_nova_sign_in_e2e.py \
             tests/integration/test_nova_app_without_starrocks.py \
             -m "gateway and metadata_pg" -v -rs
@@ -814,8 +814,8 @@ jobs:
           cp ~/.cache/mysql-connector-j/mysql-connector-j-8.4.0.jar "$MYSQL_CONNECTOR_J_JAR"
           echo "d77962877d010777cff997015da90ee689f0f4bb76848340e1488f2b83332af5  $MYSQL_CONNECTOR_J_JAR" \
             | sha256sum -c -
-          NOVA_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
-          export NOVA_TEST_METADATA_ADMIN_DSN NOVA_TEST_METADATA_DISPOSABLE=acknowledged
+          LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
+          export LAKESPACE_TEST_METADATA_ADMIN_DSN LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged
           uv run pytest tests/integration/test_proxy_gateway_e2e.py -m "gateway and metadata_pg" -v -rs
 
       - name: Tear down PostgreSQL
@@ -835,10 +835,10 @@ jobs:
         working-directory: backend
         env:
           LAKESPACE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-          NOVA_POLICY_DECISIONS_BIN: ${{ github.workspace }}/engine/target/debug/examples/policy_decisions
-          NOVA_RANGER_ORACLE: ${{ github.workspace }}/engine/fixtures/ranger-oracle.sh
-          NOVA_POLICY_EQUIVALENCE_SEEDS: "200"
-          NOVA_EQUIVALENCE_REPORT: ${{ github.workspace }}/backend/policy-equivalence.json
+          LAKESPACE_POLICY_DECISIONS_BIN: ${{ github.workspace }}/engine/target/debug/examples/policy_decisions
+          LAKESPACE_RANGER_ORACLE: ${{ github.workspace }}/engine/fixtures/ranger-oracle.sh
+          LAKESPACE_POLICY_EQUIVALENCE_SEEDS: "200"
+          LAKESPACE_EQUIVALENCE_REPORT: ${{ github.workspace }}/backend/policy-equivalence.json
         run: uv run pytest tests/policy_equivalence -m policy_equivalence -v -rs
 
       - name: Save Maven and the Ranger jars
@@ -951,7 +951,7 @@ jobs:
     # starting (run 41998251723), while the same stack completes on 24.04.
     runs-on: ubuntu-24.04
     env:
-      NOVA_TEST_FE_HEAP_MB: "2048"
+      LAKESPACE_TEST_FE_HEAP_MB: "2048"
       COMPOSE_FILE: docker-compose.test.yml:docker-compose.test-ranger.yml
       RANGER_ADMIN_URL: http://127.0.0.1:6080
       RANGER_SERVICE_NAME: nova_starrocks_ci
@@ -983,8 +983,8 @@ jobs:
           dsn = json.loads((Path(os.environ["RUNNER_TEMP"]) / "nova-engine-pg/connection.json").read_text())["admin_dsn"]
           print("::add-mask::" + dsn)
           with open(os.environ["GITHUB_ENV"], "a") as handle:
-              handle.write("NOVA_TEST_METADATA_ADMIN_DSN=" + dsn + "\n")
-              handle.write("NOVA_TEST_METADATA_DISPOSABLE=acknowledged\n")
+              handle.write("LAKESPACE_TEST_METADATA_ADMIN_DSN=" + dsn + "\n")
+              handle.write("LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged\n")
           PY
 
       # The proxy acceptance suite self-gates on a local `mysql:8.0` image

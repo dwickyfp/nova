@@ -3,18 +3,18 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-if (process.env.NOVA_INTELLIGENCE_BROWSER_ACCEPTANCE !== '1') {
+if (process.env.LAKESPACE_INTELLIGENCE_BROWSER_ACCEPTANCE !== '1') {
   throw new Error('Opt in to the isolated Studio browser acceptance');
 }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const { chromium } = await import(path.join(root, 'frontend/node_modules/playwright/index.mjs'));
-const base = process.env.NOVA_BROWSER_FRONTEND || 'http://127.0.0.1:5174';
-const backend = process.env.NOVA_BROWSER_API || 'http://127.0.0.1:58012';
+const base = process.env.LAKESPACE_BROWSER_FRONTEND || 'http://127.0.0.1:5174';
+const backend = process.env.LAKESPACE_BROWSER_API || 'http://127.0.0.1:58012';
 for (const endpoint of [base, backend]) {
   assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname));
 }
-const fixture = JSON.parse(await fs.readFile(process.env.NOVA_BROWSER_FIXTURE, 'utf8'));
-const destination = process.env.NOVA_BROWSER_OUTPUT;
+const fixture = JSON.parse(await fs.readFile(process.env.LAKESPACE_BROWSER_FIXTURE, 'utf8'));
+const destination = process.env.LAKESPACE_BROWSER_OUTPUT;
 assert(destination);
 await fs.mkdir(destination, { recursive: true });
 const browser = await chromium.launch({ headless: true });
@@ -43,8 +43,8 @@ try {
       }
     });
     await page.goto(base + '/studio?view=news');
-    await page.getByLabel('Username', { exact: true }).fill(process.env.NOVA_BROWSER_USER);
-    await page.getByLabel('Password', { exact: true }).fill(process.env.NOVA_BROWSER_PASSWORD);
+    await page.getByLabel('Username', { exact: true }).fill(process.env.LAKESPACE_BROWSER_USER);
+    await page.getByLabel('Password', { exact: true }).fill(process.env.LAKESPACE_BROWSER_PASSWORD);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.waitForURL('**/studio?view=news', { timeout: 120000 });
     // The API fixture was created after an explicit activation of this same role.

@@ -1,6 +1,6 @@
 """Write the benchmark report (Indonesian) and a compact HTML summary.
 
-    cd backend && NOVA_BENCH_OUT=... uv run python -m tests.benchmark.studio_capability.report
+    cd backend && LAKESPACE_BENCH_OUT=... uv run python -m tests.benchmark.studio_capability.report
 
 Reads ``turns/`` and ``judgments/`` from the results directory and writes
 ``REPORT.md`` and ``summary.html`` there (the HTML is self-contained and kept

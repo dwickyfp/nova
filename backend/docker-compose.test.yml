@@ -19,10 +19,10 @@ services:
       - /bin/bash
       - -c
       - |
-        case "$${NOVA_TEST_FE_HEAP_MB}" in
-          ''|0*|*[!0-9]*) echo 'NOVA_TEST_FE_HEAP_MB must be a positive integer' >&2; exit 1 ;;
+        case "$${LAKESPACE_TEST_FE_HEAP_MB}" in
+          ''|0*|*[!0-9]*) echo 'LAKESPACE_TEST_FE_HEAP_MB must be a positive integer' >&2; exit 1 ;;
         esac
-        sed -i -E "s/-Xmx[0-9]+[mMgG]/-Xmx$${NOVA_TEST_FE_HEAP_MB}m/g" /opt/starrocks/fe/conf/fe.conf
+        sed -i -E "s/-Xmx[0-9]+[mMgG]/-Xmx$${LAKESPACE_TEST_FE_HEAP_MB}m/g" /opt/starrocks/fe/conf/fe.conf
         printf '\narrow_flight_port = 9408\n' >> /opt/starrocks/fe/conf/fe.conf
         /opt/starrocks/fe/bin/start_fe.sh --host_type IP --logconsole
     ports:
@@ -33,11 +33,11 @@ services:
       # FILES() endpoint by rewriting the hostname and *keeping the port*
       # (see the MinIO note further down). Defaults are the original numbers,
       # so CI and any single-stack run are unchanged.
-      - "${NOVA_TEST_FE_MYSQL_PORT:-29030}:9030"   # MySQL protocol (test port)
-      - "${NOVA_TEST_FE_HTTP_PORT:-28030}:8030"    # HTTP
-      - "${NOVA_TEST_FE_ARROW_PORT:-29408}:9408"   # Arrow Flight SQL
+      - "${LAKESPACE_TEST_FE_MYSQL_PORT:-29030}:9030"   # MySQL protocol (test port)
+      - "${LAKESPACE_TEST_FE_HTTP_PORT:-28030}:8030"    # HTTP
+      - "${LAKESPACE_TEST_FE_ARROW_PORT:-29408}:9408"   # Arrow Flight SQL
     environment:
-      - NOVA_TEST_FE_HEAP_MB=${NOVA_TEST_FE_HEAP_MB:-1024}
+      - LAKESPACE_TEST_FE_HEAP_MB=${LAKESPACE_TEST_FE_HEAP_MB:-1024}
       - FE_QUERY_PORT=9030
       - AWS_EC2_METADATA_DISABLED=true
       - JAVA_TOOL_OPTIONS=--add-opens=java.base/java.nio=org.apache.arrow.memory.core,ALL-UNNAMED
@@ -124,14 +124,14 @@ services:
     # handed `http://minio:29000` — nothing listening — and every @stage query
     # failed with "Access storage error. Connection refused".
     #
-    # `NOVA_TEST_MINIO_PORT` therefore moves BOTH sides together (the container
+    # `LAKESPACE_TEST_MINIO_PORT` therefore moves BOTH sides together (the container
     # `--address` and the published host port) so a concurrent checkout can
     # shift off the default without breaking the host→docker rewrite. Only the
     # console port may differ between sides; nothing routes to it internally.
-    command: server /data --address ":${NOVA_TEST_MINIO_PORT:-29000}" --console-address ":29001"
+    command: server /data --address ":${LAKESPACE_TEST_MINIO_PORT:-29000}" --console-address ":29001"
     ports:
-      - "${NOVA_TEST_MINIO_PORT:-29000}:${NOVA_TEST_MINIO_PORT:-29000}"  # S3 API, same number both sides
-      - "${NOVA_TEST_MINIO_CONSOLE_PORT:-29001}:29001"  # Web console
+      - "${LAKESPACE_TEST_MINIO_PORT:-29000}:${LAKESPACE_TEST_MINIO_PORT:-29000}"  # S3 API, same number both sides
+      - "${LAKESPACE_TEST_MINIO_CONSOLE_PORT:-29001}:29001"  # Web console
     environment:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
@@ -142,7 +142,7 @@ services:
       # actually serves.
       test:
         - CMD-SHELL
-        - "curl -fsS http://127.0.0.1:${NOVA_TEST_MINIO_PORT:-29000}/minio/health/live || exit 1"
+        - "curl -fsS http://127.0.0.1:${LAKESPACE_TEST_MINIO_PORT:-29000}/minio/health/live || exit 1"
       interval: 5s
       timeout: 3s
       retries: 10
@@ -150,7 +150,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "${NOVA_TEST_REDIS_PORT:-26379}:6379"   # Redis (test port)
+      - "${LAKESPACE_TEST_REDIS_PORT:-26379}:6379"   # Redis (test port)
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s

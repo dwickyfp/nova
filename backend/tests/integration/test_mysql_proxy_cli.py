@@ -182,7 +182,7 @@ async def _latest_rewritten_sql(user_name: str) -> list[str]:
     import psycopg
 
     async with await psycopg.AsyncConnection.connect(
-        os.environ["NOVA_TEST_METADATA_ADMIN_DSN"],
+        os.environ["LAKESPACE_TEST_METADATA_ADMIN_DSN"],
         autocommit=True,
     ) as connection:
         cursor = await connection.execute(

@@ -19,7 +19,7 @@ editor sends and checks what Neva does, not only what it says:
   the chart will show and the page gets a pointer event for that widget.
 
 Every approval is denied, so no turn changes a document. Credentials come
-from NOVA_QA_OWNER_PASSWORD (alice) and NOVA_QA_OUTSIDER_PASSWORD (bob) and
+from LAKESPACE_QA_OWNER_PASSWORD (alice) and LAKESPACE_QA_OUTSIDER_PASSWORD (bob) and
 are never printed. Everything created is removed afterwards.
 
 Usage (from backend/, with nova-dev running on 5173):
@@ -157,8 +157,8 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                               "result": "FAIL", "cleanup": "NOT_RUN", "turns": {}}
     created: list[tuple[str, str]] = []  # (collection, id)
     async with httpx.AsyncClient(base_url=args.base_url, timeout=120) as client:
-        alice = await login(client, "alice", "NOVA_QA_OWNER_PASSWORD")
-        bob = await login(client, "bob", "NOVA_QA_OUTSIDER_PASSWORD")
+        alice = await login(client, "alice", "LAKESPACE_QA_OWNER_PASSWORD")
+        bob = await login(client, "bob", "LAKESPACE_QA_OUTSIDER_PASSWORD")
         try:
             switched = await alice.call("POST", "/api/v1/auth/switch-role",
                                         body={"role": "regional_manager"})

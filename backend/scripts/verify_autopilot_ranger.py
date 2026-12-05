@@ -30,12 +30,12 @@ async def run(output: Path) -> dict:
     from app.modules.query_autopilot.telemetry import purpose
     from app.sql_frontend.autopilot import materialized_view_definition
 
-    if os.getenv("NOVA_AUTOPILOT_FIXTURE_STACK") != "1":
+    if os.getenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK") != "1":
         raise ValueError("Explicit isolated patched-FE Ranger fixture required")
     await db.init_system_pool()
     service = QueryService()
     cases = []
-    password = os.environ["NOVA_ADMIN_TEST_PASSWORD"]
+    password = os.environ["LAKESPACE_ADMIN_TEST_PASSWORD"]
     revision = await current_policy_revision()
     if revision is None:
         raise ValueError("fixture_policy_revision_unavailable")

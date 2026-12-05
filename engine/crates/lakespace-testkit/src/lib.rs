@@ -74,7 +74,7 @@ mod tests {
                 "NOVA_CATALOG_POLARIS_URI",   // rebrand-r1: keep
                 "NOVA_CATALOG_CONFLICT",      // rebrand-r1: keep
                 "NOVA_TEST_BUCKET",           // rebrand-r2: keep
-                "NOVA_TEST_METADATA_ADMIN_DSN",
+                "LAKESPACE_TEST_METADATA_ADMIN_DSN",
                 "LAKESPACE_TEST_BUCKET",
                 "LAKESPACE_ENGINE_DB_NAME",
             ]),

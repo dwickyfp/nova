@@ -92,7 +92,7 @@ async def run(
     from app.modules.task_orchestration.execution import DelegateExecutor
     from app.sql_frontend.fingerprint import fingerprint
 
-    if os.getenv("NOVA_AUTOPILOT_FIXTURE_STACK") != "1":
+    if os.getenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK") != "1":
         raise ValueError("Explicit isolated patched-FE fixture required")
     if not 30 <= repetitions <= 100:
         raise ValueError("fixture_repetition_budget")
@@ -106,7 +106,7 @@ async def run(
     prefix, database = "governed-cycle-" + suffix, "autopilot_gov_" + suffix
     snapshot = database + "_snapshot"
     group, builder = "autopilot_gov_budget_" + suffix, "autopilot_gov_builder"
-    password = os.environ["NOVA_ADMIN_TEST_PASSWORD"]
+    password = os.environ["LAKESPACE_ADMIN_TEST_PASSWORD"]
     runtime = AuthorizedSQL(
         DelegateExecutor(
             StaticCredentialProvider(

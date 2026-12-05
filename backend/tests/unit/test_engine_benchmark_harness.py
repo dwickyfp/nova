@@ -289,8 +289,8 @@ def test_manifest_refuses_when_the_query_cache_is_on() -> None:
 
 
 def test_root_is_refused_before_sign_in(monkeypatch) -> None:
-    monkeypatch.setenv("NOVA_BENCH_USER", "root")
-    monkeypatch.setenv("NOVA_BENCH_PASSWORD", "unused")
+    monkeypatch.setenv("LAKESPACE_BENCH_USER", "root")
+    monkeypatch.setenv("LAKESPACE_BENCH_PASSWORD", "unused")
     args = run_baseline._arguments(["--out", "x"])
     with pytest.raises(run_baseline.BaselineRefused):
         asyncio.run(run_baseline._session(args))

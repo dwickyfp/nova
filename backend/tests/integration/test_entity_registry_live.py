@@ -11,7 +11,7 @@ from app.core.security import encrypt_password
 from app.modules.intelligence.entities import EntityCreate, entity_registry
 
 pytestmark = pytest.mark.skipif(
-    os.environ.get("NOVA_LIVE_STARROCKS_TEST") != "1", reason="Live StarRocks test is opt-in"
+    os.environ.get("LAKESPACE_LIVE_STARROCKS_TEST") != "1", reason="Live StarRocks test is opt-in"
 )
 
 

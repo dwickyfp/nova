@@ -52,10 +52,10 @@ class MetadataFixture(NamedTuple):
 
 @pytest_asyncio.fixture
 async def metadata():
-    dsn = os.environ.get("NOVA_TEST_METADATA_ADMIN_DSN")
+    dsn = os.environ.get("LAKESPACE_TEST_METADATA_ADMIN_DSN")
     if not dsn:
-        pytest.skip("Dedicated PG17 TLS fixture requires NOVA_TEST_METADATA_ADMIN_DSN")
-    if os.environ.get("NOVA_TEST_METADATA_DISPOSABLE") != "acknowledged":
+        pytest.skip("Dedicated PG17 TLS fixture requires LAKESPACE_TEST_METADATA_ADMIN_DSN")
+    if os.environ.get("LAKESPACE_TEST_METADATA_DISPOSABLE") != "acknowledged":
         pytest.fail("PG fixture requires an explicit disposable database acknowledgement")
     if conninfo_to_dict(dsn).get("dbname") != "nova_control":
         pytest.fail("PG fixture must select nova_control")

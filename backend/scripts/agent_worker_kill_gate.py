@@ -16,9 +16,9 @@ from app.modules.agents.harness_worker import AgentHarnessWorker
 
 
 async def main() -> None:
-    kind = os.environ["NOVA_KILL_PROBE_KIND"]
-    target = os.environ["NOVA_KILL_PROBE_ROOT_ID"]
-    marker = Path(os.environ["NOVA_KILL_PROBE_MARKER"])
+    kind = os.environ["LAKESPACE_KILL_PROBE_KIND"]
+    target = os.environ["LAKESPACE_KILL_PROBE_ROOT_ID"]
+    marker = Path(os.environ["LAKESPACE_KILL_PROBE_MARKER"])
     if kind not in {"root", "child"}:
         raise ValueError("Probe kind must be root or child")
 

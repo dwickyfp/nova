@@ -1,6 +1,6 @@
 """Ground truth of corpus v3: reference queries executed as admin and as the user.
 
-    cd backend && NOVA_BENCH_PASSWORD=... \\
+    cd backend && LAKESPACE_BENCH_PASSWORD=... \\
         uv run python -m tests.benchmark.studio_capability.v2.ground_truth --compute [--check]
     cd backend && uv run python -m tests.benchmark.studio_capability.v2.ground_truth --import-v1
 

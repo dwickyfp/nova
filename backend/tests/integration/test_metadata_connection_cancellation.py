@@ -18,7 +18,7 @@ async def test_cancelled_metadata_response_discards_real_mysql_connection(
     request, docker_services, waiting_borrower,
 ):
     require_shared_stack(request)
-    target_port = shared_stack_host_port("NOVA_TEST_FE_MYSQL_PORT", 29030)
+    target_port = shared_stack_host_port("LAKESPACE_TEST_FE_MYSQL_PORT", 29030)
     armed = False
     response_ready, release_response = asyncio.Event(), asyncio.Event()
     connections, handlers = [], set()

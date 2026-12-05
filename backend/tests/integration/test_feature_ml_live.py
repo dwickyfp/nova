@@ -20,7 +20,7 @@ from app.modules.intelligence.feature_store import (
 from app.modules.ml_engine.service import ml_engine_service
 
 pytestmark = pytest.mark.skipif(
-    os.environ.get("NOVA_LIVE_FEATURE_ML_TEST") != "1",
+    os.environ.get("LAKESPACE_LIVE_FEATURE_ML_TEST") != "1",
     reason="Live Feature Store and ML engine test is opt-in",
 )
 

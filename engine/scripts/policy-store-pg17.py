@@ -2,8 +2,8 @@
 against PostgreSQL 17 with the LakeSpace metadata schema.
 
 Creates a disposable metadata deployment on the dedicated PG17 TLS fixture
-(the one the metadata boundary tests use: NOVA_TEST_METADATA_ADMIN_DSN and
-NOVA_TEST_METADATA_DISPOSABLE=acknowledged), bootstraps the logins, applies
+(the one the metadata boundary tests use: LAKESPACE_TEST_METADATA_ADMIN_DSN and
+LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged), bootstraps the logins, applies
 every migration, activates a new epoch, runs the tests as the
 nova_meta_maintenance login and removes the deployment again. No setting is
 printed.
@@ -49,7 +49,7 @@ async def main(binary: str) -> int:
         child = dict(
             os.environ,
             LAKESPACE_POLICY_STORE_TEST_DSN=env.role_config("nova_meta_maintenance").dsn,
-            LAKESPACE_POLICY_STORE_TEST_ADMIN_DSN=os.environ["NOVA_TEST_METADATA_ADMIN_DSN"],
+            LAKESPACE_POLICY_STORE_TEST_ADMIN_DSN=os.environ["LAKESPACE_TEST_METADATA_ADMIN_DSN"],
             LAKESPACE_POLICY_STORE_TEST_EPOCH=epoch,
         )
         proc = await asyncio.create_subprocess_exec(

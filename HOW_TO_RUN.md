@@ -510,8 +510,8 @@ tidak dicetak:
 
 ```bash
 cd backend
-read -rs NOVA_PASSWORD && export NOVA_PASSWORD
-NOVA_USER=nova_admin uv run --no-sync python scripts/notebook_live_check.py
+read -rs LAKESPACE_PASSWORD && export LAKESPACE_PASSWORD
+LAKESPACE_USER=nova_admin uv run --no-sync python scripts/notebook_live_check.py
 ```
 
 ---

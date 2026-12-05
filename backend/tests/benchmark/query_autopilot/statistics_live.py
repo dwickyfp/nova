@@ -21,7 +21,8 @@ from app.modules.query_autopilot.telemetry import purpose
 
 
 async def statistics_case(database: str) -> dict:
-    if os.getenv("NOVA_AUTOPILOT_FIXTURE_STACK") != "1" or not database.startswith("autopilot_"):
+    fixture = os.getenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK") == "1"
+    if not fixture or not database.startswith("autopilot_"):
         raise ValueError("Explicit isolated retail fixture required")
     check_identifier(database, field="fixture database")
     table = "autopilot_stats_" + uuid4().hex[:10]
@@ -29,7 +30,7 @@ async def statistics_case(database: str) -> dict:
     phases = {}
     durations = {"before": [], "after": []}
     async with db.user_conn(
-        "nova_admin", os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+        "nova_admin", os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
     ) as conn:
 
         async def execute(sql, *, confirmed=False):

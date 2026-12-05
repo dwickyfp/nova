@@ -467,9 +467,9 @@ async def test_bootstrap_and_review_use_production_api_with_restricted_identity(
 
         from tests.benchmark.business_intelligence.stories import write_report
 
-        if os.getenv("NOVA_INTELLIGENCE_STORY_REPORT"):
+        if os.getenv("LAKESPACE_INTELLIGENCE_STORY_REPORT"):
             write_report(
-                Path(os.environ["NOVA_INTELLIGENCE_STORY_REPORT"]),
+                Path(os.environ["LAKESPACE_INTELLIGENCE_STORY_REPORT"]),
                 stories,
                 observation_manifest=observation_manifest,
             )

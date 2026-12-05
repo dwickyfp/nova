@@ -2,7 +2,8 @@
 
 Run against a local dev stack (backend on :8000, worker and OpenSandbox up)::
 
-    NOVA_USER=nova_admin NOVA_PASSWORD=... uv run --no-sync python scripts/notebook_live_check.py
+    LAKESPACE_USER=nova_admin LAKESPACE_PASSWORD=... \
+        uv run --no-sync python scripts/notebook_live_check.py
 
 It creates a notebook in the user's Workspace, starts its runtime, runs SQL and
 Python cells (local DuckDB and governed Nova data), follows the event stream,
@@ -21,7 +22,7 @@ import uuid
 
 import httpx
 
-BASE = os.environ.get("NOVA_API", "http://127.0.0.1:8000/api/v1")
+BASE = os.environ.get("LAKESPACE_API", "http://127.0.0.1:8000/api/v1")
 
 
 class Checks:
@@ -35,15 +36,15 @@ class Checks:
 
 
 async def login(client: httpx.AsyncClient) -> None:
-    password = os.environ["NOVA_PASSWORD"].strip().strip("'\"")
+    password = os.environ["LAKESPACE_PASSWORD"].strip().strip("'\"")
     response = await client.post(
         f"{BASE}/auth/login",
-        json={"username": os.environ.get("NOVA_USER", "nova_admin"), "password": password},
+        json={"username": os.environ.get("LAKESPACE_USER", "nova_admin"), "password": password},
     )
     response.raise_for_status()
     body = response.json()
     client.headers["Authorization"] = f"Bearer {body['access_token']}"
-    role = os.environ.get("NOVA_ROLE")
+    role = os.environ.get("LAKESPACE_ROLE")
     if role:
         (await client.post(f"{BASE}/auth/switch-role", json={"role": role})).raise_for_status()
 

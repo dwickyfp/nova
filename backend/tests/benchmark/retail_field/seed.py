@@ -1,6 +1,6 @@
 """Publish the retail lab's Semantic Views, business ontology and specialist agents.
 
-    NOVA_RETAIL_LAB_PASSWORD=... STARROCKS_FE_MYSQL_PORT=29030 \\
+    LAKESPACE_RETAIL_LAB_PASSWORD=... STARROCKS_FE_MYSQL_PORT=29030 \\
         uv run python -m tests.benchmark.retail_field.seed [--api http://localhost:8000/api/v1]
 
 Everything is created through the production API as ``nova_admin`` except the
@@ -170,7 +170,7 @@ CONCEPTS = {
 
 
 def login(client: httpx.Client, api: str) -> None:
-    password = os.environ["NOVA_RETAIL_LAB_PASSWORD"]
+    password = os.environ["LAKESPACE_RETAIL_LAB_PASSWORD"]
     res = client.post(f"{api}/auth/login", json={"username": "nova_admin", "password": password})
     res.raise_for_status()
     client.headers["Authorization"] = "Bearer " + res.json()["access_token"]

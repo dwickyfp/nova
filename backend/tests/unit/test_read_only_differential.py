@@ -91,8 +91,8 @@ POLICY_CASES = (
 def _corpus() -> list[str]:
     statements: list[str] = list(POLICY_CASES)
     statements.extend(nova_corpus.ENGINE_CASES)
-    statements.extend(nova_corpus.NOVA_AI_CASES)
-    statements.extend(nova_corpus.NOVA_GRAMMAR_CASES)
+    statements.extend(nova_corpus.LAKESPACE_AI_CASES)
+    statements.extend(nova_corpus.LAKESPACE_GRAMMAR_CASES)
     statements.append(nova_corpus.DEFAULT_SCHEMA_CASE)
     statements.extend(sql for sql, _ in nova_corpus.MALFORMED_CASES)
     for case in core_cases("nova_differential"):

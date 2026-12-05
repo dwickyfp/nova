@@ -1,6 +1,6 @@
 """Set the registered DeepSeek LLM using an existing ACCOUNTADMIN API session.
 
-Supply NOVA_ACCESS_TOKEN through the environment. No provider key is read,
+Supply LAKESPACE_ACCESS_TOKEN through the environment. No provider key is read,
 copied, or printed; the API validates the encrypted registry credential.
 """
 
@@ -60,9 +60,9 @@ async def main(url: str):
         parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "localhost", "::1"}
     ):
         raise ValueError("Use HTTPS, or HTTP on a local loopback address")
-    token = os.getenv("NOVA_ACCESS_TOKEN")
+    token = os.getenv("LAKESPACE_ACCESS_TOKEN")
     if not token:
-        raise ValueError("NOVA_ACCESS_TOKEN must contain an existing administrator session")
+        raise ValueError("LAKESPACE_ACCESS_TOKEN must contain an existing administrator session")
     async with httpx.AsyncClient(
         base_url=url.rstrip("/"),
         headers={"Authorization": "Bearer " + token},

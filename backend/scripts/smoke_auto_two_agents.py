@@ -10,7 +10,7 @@ Run from backend with the same environment as dev.sh::
     STARROCKS_FE_MYSQL_PORT=29030 \
       .venv/bin/python -m scripts.smoke_auto_two_agents
 
-Set NOVA_SMOKE_EXTERNAL_WORKER=1 when dev.sh already runs the agent worker.
+Set LAKESPACE_SMOKE_EXTERNAL_WORKER=1 when dev.sh already runs the agent worker.
 """
 
 from __future__ import annotations
@@ -24,12 +24,12 @@ from contextlib import suppress
 from uuid import NAMESPACE_URL, uuid5
 
 import httpx
+from app.modules.agents.capabilities import CapabilityManifest, capability_repository
 
 from app.core.database import db
 from app.core.redis import session_store
 from app.core.security import create_access_token, encrypt_password
 from app.modules.agents.access import access_fingerprint
-from app.modules.agents.capabilities import CapabilityManifest, capability_repository
 from app.modules.agents.harness_repository import TERMINAL, harness_repository
 from app.modules.agents.repository import agent_repository
 from app.modules.assistant.repository import assistant_repository
@@ -205,7 +205,7 @@ async def main() -> None:
         )
         token = create_access_token(username, session_id)
         headers = {"Authorization": f"Bearer {token}"}
-        if os.environ.get("NOVA_SMOKE_EXTERNAL_WORKER") != "1":
+        if os.environ.get("LAKESPACE_SMOKE_EXTERNAL_WORKER") != "1":
             worker_env = os.environ.copy()
             worker_env["NOVA_METRICS_AGENT_WORKER_PORT"] = "0"
             worker = await asyncio.create_subprocess_exec(
