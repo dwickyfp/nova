@@ -796,6 +796,32 @@ async def _pending_rule_proposal(model_id: str, proposal_id: str, user: dict) ->
     return proposal, model
 
 
+async def _single_read(sql: str, user: dict, database: str | None) -> bool:
+    """Whether ``sql`` is exactly one read-only statement.
+
+    Where the engine analyses statements, its analysis on the caller's own
+    session decides, and an unanswered or refused check is not a read (W5
+    R11). Elsewhere the app's grammar decides.
+    """
+    from app.modules.assistant.tools import policy
+    from app.sql_frontend.engine import current_engine
+
+    engine = current_engine()
+    if engine.analyzes_statements:
+        analysis = await policy.analyze_as_caller(
+            sql, user=user, database=database, engine=engine
+        )
+        if analysis is None or analysis.error is not None or len(analysis.statements) != 1:
+            return False
+        classification, _ = policy.classify_analysis(sql, analysis)
+        return classification == "read_only"
+    from app.common.sql_guard import split_sql_statements
+
+    statements = split_sql_statements(sql)
+    classification, _ = policy.classify_statements(statements)
+    return len(statements) == 1 and classification == "read_only"
+
+
 @router.post(
     "/semantic-models/{model_id}/rule-proposals/{proposal_id}/preview",
     response_model=RuleProposalPreviewResponse,
@@ -804,8 +830,7 @@ async def _pending_rule_proposal(model_id: str, proposal_id: str, user: dict) ->
 async def preview_rule_proposal(
     model_id: str, proposal_id: str, user: dict = Depends(get_current_user)
 ):
-    from app.common.sql_guard import redact_sql_credentials, split_sql_statements
-    from app.modules.assistant.tools import policy
+    from app.common.sql_guard import redact_sql_credentials
     from app.modules.query.service import query_service
 
     proposal, model = await _pending_rule_proposal(model_id, proposal_id, user)
@@ -825,9 +850,7 @@ async def preview_rule_proposal(
         )
     values: list[str | None] = []
     for sql in (old_sql, new_sql):
-        statements = split_sql_statements(sql)
-        classification, _ = policy.classify_statements(statements)
-        if len(statements) != 1 or classification != "read_only":
+        if not await _single_read(sql, user, model.get("database_name")):
             raise HTTPException(status_code=422, detail="Preview SQL must be read-only")
         try:
             results = await query_service.execute_statements(
