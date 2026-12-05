@@ -3572,16 +3572,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "nova-dr"
+name = "lakespace-dr"
 version = "0.0.0"
 dependencies = [
  "datafusion",
  "futures",
  "iceberg",
- "nova-gateway",
- "nova-iceberg",
- "nova-iceberg-write",
- "nova-testkit",
+ "lakespace-gateway",
+ "lakespace-iceberg",
+ "lakespace-iceberg-write",
+ "lakespace-testkit",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3592,7 +3592,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nova-gateway"
+name = "lakespace-gateway"
 version = "0.0.0"
 dependencies = [
  "arrow",
@@ -3607,12 +3607,12 @@ dependencies = [
  "iceberg",
  "iceberg-catalog-rest",
  "log",
- "nova-iceberg",
- "nova-iceberg-write",
- "nova-policy",
- "nova-spark-connect",
- "nova-sql",
- "nova-testkit",
+ "lakespace-iceberg",
+ "lakespace-iceberg-write",
+ "lakespace-policy",
+ "lakespace-spark-connect",
+ "lakespace-sql",
+ "lakespace-testkit",
  "prost",
  "rustls",
  "serde",
@@ -3628,7 +3628,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nova-iceberg"
+name = "lakespace-iceberg"
 version = "0.0.0"
 dependencies = [
  "async-trait",
@@ -3640,7 +3640,7 @@ dependencies = [
  "iceberg-catalog-rest",
  "iceberg-storage-opendal",
  "log",
- "nova-testkit",
+ "lakespace-testkit",
  "opendal",
  "prost",
  "reqwest",
@@ -3651,7 +3651,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nova-iceberg-write"
+name = "lakespace-iceberg-write"
 version = "0.0.0"
 dependencies = [
  "async-trait",
@@ -3664,8 +3664,8 @@ dependencies = [
  "iceberg",
  "iceberg-catalog-rest",
  "log",
- "nova-iceberg",
- "nova-testkit",
+ "lakespace-iceberg",
+ "lakespace-testkit",
  "parquet",
  "prost",
  "reqwest",
@@ -3680,7 +3680,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nova-migrate"
+name = "lakespace-migrate"
 version = "0.0.0"
 dependencies = [
  "arrow-flight",
@@ -3688,10 +3688,10 @@ dependencies = [
  "datafusion",
  "futures",
  "iceberg",
- "nova-gateway",
- "nova-iceberg",
- "nova-iceberg-write",
- "nova-sql",
+ "lakespace-gateway",
+ "lakespace-iceberg",
+ "lakespace-iceberg-write",
+ "lakespace-sql",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3703,13 +3703,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "nova-policy"
+name = "lakespace-policy"
 version = "0.0.0"
 dependencies = [
  "arrow",
  "async-trait",
  "datafusion",
- "nova-sql",
+ "lakespace-sql",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3718,14 +3718,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "nova-spark-connect"
+name = "lakespace-spark-connect"
 version = "0.0.0"
 dependencies = [
  "arrow",
  "datafusion",
  "futures",
  "icu_normalizer",
- "nova-sql",
+ "lakespace-sql",
  "prost",
  "prost-types",
  "protox",
@@ -3740,7 +3740,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nova-sql"
+name = "lakespace-sql"
 version = "0.0.0"
 dependencies = [
  "arrow",
@@ -3766,7 +3766,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nova-testkit"
+name = "lakespace-testkit"
 version = "0.0.0"
 dependencies = [
  "ballista",
@@ -3779,8 +3779,8 @@ dependencies = [
  "iceberg",
  "iceberg-catalog-rest",
  "log",
- "nova-iceberg",
- "nova-iceberg-write",
+ "lakespace-iceberg",
+ "lakespace-iceberg-write",
  "prost",
  "serde",
  "serde_json",

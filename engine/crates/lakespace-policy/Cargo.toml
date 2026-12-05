@@ -1,0 +1,25 @@
+[package]
+name = "lakespace-policy"
+description = "The LakeSpace policy engine: roles, grants, row access and masking policies as a PolicyProvider"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lakespace-sql = { path = "../lakespace-sql" }
+datafusion = { workspace = true }
+sqlparser = { workspace = true }
+sha2 = { workspace = true }
+async-trait = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+arrow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+
+[lints]
+workspace = true

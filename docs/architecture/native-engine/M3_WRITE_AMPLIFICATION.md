@@ -2,8 +2,8 @@
 
 Measured on 2026-12-01. **No StarRocks primary-key baseline was run** (owner,
 2026-11-30), so this record does not compare the two engines. It measures what
-Nova's Iceberg writer (`nova-iceberg-write`) writes for one UPDATE. The gate is
-`engine/crates/nova-iceberg-write/tests/it/write_amplification.rs`; it writes the
+Nova's Iceberg writer (`lakespace-iceberg-write`) writes for one UPDATE. The gate is
+`engine/crates/lakespace-iceberg-write/tests/it/write_amplification.rs`; it writes the
 evidence file `write-amplification.json`.
 
 ## Method
@@ -40,7 +40,7 @@ delete files accumulate.
 - Commit `ccf7aab9` plus this test.
 
 **CI** runs the gate at 200 000 rows. The tables below use 1 000 000 rows
-(`NOVA_WA_ROWS=1000000`), which is 250 000 rows per file. The 200 000-row run
+(`LAKESPACE_WA_ROWS=1000000`), which is 250 000 rows per file. The 200 000-row run
 gives the same ratios.
 
 Wall times are for a laptop with local object storage. Use them to compare

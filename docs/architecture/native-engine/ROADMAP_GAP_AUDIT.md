@@ -4,7 +4,7 @@
   product behavior; StarRocks stays the only product engine until W5.
 - Sources: the [implementation handoff](source/IMPLEMENTATION_HANDOFF.md)
   (milestones M0–M6), [ADR-003](ADR-003-access-protocol-platform.md#lane-c-delivery-order)
-  (waves W2–W5), the [conformance registry](../../../engine/crates/nova-sql/conformance/registry.tsv),
+  (waves W2–W5), the [conformance registry](../../../engine/crates/lakespace-sql/conformance/registry.tsv),
   the exit records ([M1](M1_EXIT.md), [M3](M3_EXIT.md), [C1](C1_EXIT_REPORT.md))
   and the [M6 exit review](../production-refactor/DELIVERY_STATUS_AND_QA_BACKLOG.md#native-engine-m6-exit-review).
 - "Verified" means a merged test or tool on `main` covers the item. A stack
@@ -15,18 +15,18 @@
 
 | Lane | Owns | Active work at audit time |
 |---|---|---|
-| A | SQL frontend (`nova-sql`), gateway sessions and compute (`nova-gateway`), workload pools, query records, recovery drills | this audit |
-| B | Iceberg storage and the write path (`nova-iceberg`, `nova-iceberg-write`), types on write, streams storage, session transactions | #466, #467 |
-| C | Policy and identity (`nova-policy`, user store, Ranger migration), the Python Engine Port and the MySQL proxy | #465, app cutover to the gateway |
+| A | SQL frontend (`lakespace-sql`), gateway sessions and compute (`lakespace-gateway`), workload pools, query records, recovery drills | this audit |
+| B | Iceberg storage and the write path (`lakespace-iceberg`, `lakespace-iceberg-write`), types on write, streams storage, session transactions | #466, #467 |
+| C | Policy and identity (`lakespace-policy`, user store, Ranger migration), the Python Engine Port and the MySQL proxy | #465, app cutover to the gateway |
 
 ## Milestones
 
 | Milestone | State | Evidence on `main` | Open |
 |---|---|---|---|
 | C1 (S1–S5) | Exit gate met | Engine Port admin groups 2–4 merged (#296, #302, #306); [C1 exit report](C1_EXIT_REPORT.md) | The [native engine index](README.md) still shows S4 and the M0 table as "in review" (stale doc) |
-| M0 compute foundation | Done | Workspace, pinned toolchain, cargo-deny and SBOM in CI (`.github/workflows/ci.yml` engine jobs); `nova-sql` parser, validator and planner; gateway sessions, query IDs and records (#436); cancellation (#433); query inspector (#438); Ballista distribution (`nova-sql` `tests/it/distributed.rs`) | No M0 exit record maps M0-001..007 to tests; M0-007 (plan inspector with stage and task metrics) has no dedicated acceptance test |
+| M0 compute foundation | Done | Workspace, pinned toolchain, cargo-deny and SBOM in CI (`.github/workflows/ci.yml` engine jobs); `lakespace-sql` parser, validator and planner; gateway sessions, query IDs and records (#436); cancellation (#433); query inspector (#438); Ballista distribution (`lakespace-sql` `tests/it/distributed.rs`) | No M0 exit record maps M0-001..007 to tests; M0-007 (plan inspector with stage and task metrics) has no dedicated acceptance test |
 | M1 distributed Iceberg reads | Done except M1-007 | [M1 exit](M1_EXIT.md): ICE-001..007 pass | SF10 performance report (M1-007) |
-| M2 distributed INSERT and transactions | Done | `nova-iceberg-write` intents, commit classification, `UNKNOWN_COMMIT` reconciliation, orphan cleanup; `nova-iceberg-write/tests/it/commit_gate.rs`, `intent_pg.rs`, `recovery_sweep.rs` | Metadata DB failover test (M2-006) runs only as the M6-005 PostgreSQL loss drill (#463) |
+| M2 distributed INSERT and transactions | Done | `lakespace-iceberg-write` intents, commit classification, `UNKNOWN_COMMIT` reconciliation, orphan cleanup; `lakespace-iceberg-write/tests/it/commit_gate.rs`, `intent_pg.rs`, `recovery_sweep.rs` | Metadata DB failover test (M2-006) runs only as the M6-005 PostgreSQL loss drill (#463) |
 | M3 DML and DDL | Done (engine), SQL entry partial | [M3 exit](M3_EXIT.md); session INSERT (#434), MERGE binding (#458), staged VALUES (#462), DDL (#386, #401, #404, #426, #437) | Differential row-level conformance through SQL text; session `UPDATE ... FROM` / `DELETE ... USING` claims (NSQL-DML-005..007 pending); key enforcement (KEY-001..004) not built |
 | M4 maintenance | Done | M4-001..010 merged (#367–#415); `SHOW TABLE HEALTH` and maintenance statements (#403, #408) | Registry still lists NSQL-MNT-001..006 as pending (B-W3): evidence not linked, see below |
 | M5 streams, tasks, dynamic tables | Done for full and verified incremental refresh | Streams (#429), consuming INSERT (#439), tasks (#445), task graphs (#447), full refresh (#451, #453), incremental (#454); NSQL-DT-001..006 pass | `CHANGES` clause (NSQL-TT-006/007) is rejected by the validator (`query.changes`); stream-consuming DML inside a transaction (NSQL-TXN-011) is Lane B #467; M5-008 UI integration waits for W5 |
@@ -54,7 +54,7 @@ against W1, which this audit reads as the C1 and M0 foundation.
 |---|---|---|---|---|
 | W1 | Foundation (C1, M0) | Met | Above | — |
 | W2 | Nova Engine Port implementation with identity assertions; first `SELECT` from Studio and Dataviz | Met for the gate as written | `backend/app/sql_frontend/engine/nova.py`, `gateway.py`, `assertion.py`; #364 end-to-end test | Proxy hop cost measurement (Lane C); prepared statements through the Python port (`nova.py` refuses bound parameters); 19 `B-W2` registry IDs |
-| W3 | Policy engine, grants in PG, RLS/masking in the planner, audit, Ranger migration tool, user store, Flight SQL auth | Mostly built, not cut over | `nova-policy` (#374), policy equivalence (#381), [Ranger migration](RANGER_POLICY_MIGRATION.md), [user store](USER_STORE.md) (0065), [policy store](POLICY_STORE.md) (0066) ownership only | Roles, hierarchy and privileges in the PG policy store (D1.1); `member_role` translation waits on an owner decision; 17 `A-W3` and 13 `B-W3` registry IDs |
+| W3 | Policy engine, grants in PG, RLS/masking in the planner, audit, Ranger migration tool, user store, Flight SQL auth | Mostly built, not cut over | `lakespace-policy` (#374), policy equivalence (#381), [Ranger migration](RANGER_POLICY_MIGRATION.md), [user store](USER_STORE.md) (0065), [policy store](POLICY_STORE.md) (0066) ownership only | Roles, hierarchy and privileges in the PG policy store (D1.1); `member_role` translation waits on an owner decision; 17 `A-W3` and 13 `B-W3` registry IDs |
 | W4 | Workload pools, monitoring, HA on one host | Built for the single gateway | M6-002/003/004 above | Cancel in queue/planning; scheduler failover; 11 `A-W4` IDs |
 | W5 | User, policy and table migration, proxy on the gateway, StarRocks and Ranger removed | Not started as a cutover | User and policy tooling exist; the proxy client is Lane C | **Table migration tool (D4) is absent**; dedicated `nova_meta_engine` login; root `AGENTS.md` contract changes; signed benchmark |
 

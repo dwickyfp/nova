@@ -3,7 +3,7 @@
 Status: contract agreed with Lane A (2026-11-30) for
 [ADR-003](ADR-003-access-protocol-platform.md)
 D3.4, roadmap wave W2. Lane C owns the signer (Python app and MySQL proxy) and
-Lane A the verifier (`engine/crates/nova-gateway`). Nothing here is active
+Lane A the verifier (`engine/crates/lakespace-gateway`). Nothing here is active
 product behavior: StarRocks is the only engine in the product path until the
 W5 cutover. This page defines what one side signs and the other side checks,
 so both can be built and tested against the same rules.
@@ -62,10 +62,10 @@ change together.
 ## Transport
 
 The assertion goes in the Flight SQL `Handshake` as
-`authorization: Nova-Assertion <jws>`, on the Compose-internal network with
+`authorization: LakeSpace-Assertion <jws>`, on the Compose-internal network with
 TLS (ADR-003 addendum, item 1). The gateway checks it with an
 `AssertionVerifier`, a trait separate from the password `Authenticator`
-(#316). On success it answers like a password sign-in: one `NovaSession` and
+(#316). On success it answers like a password sign-in: one `LakeSpaceSession` and
 an opaque bearer token. The session's `Principal` carries `user`, `role`,
 `kind`, `scv`, `sid` and `purpose` from the assertion. The bearer token stays
 opaque: `scv` lives on the server-side session and in audit records, never in
@@ -92,7 +92,7 @@ Gateway sessions have a fixed lifetime (#316). When a statement returns
 assertion and opens a new session. A statement whose outcome is unknown is
 never replayed on the new session (root AGENTS.md, state and effects).
 
-`NovaSession` applies this rule as follows. The gateway looks up the session
+`LakeSpaceSession` applies this rule as follows. The gateway looks up the session
 before it reads a statement, so an expired session refused on a statement's
 first call (`GetFlightInfo` for rows, `DoPut` for an update, `GetTables`)
 means the statement never ran. The session then signs a new assertion for the
@@ -201,7 +201,7 @@ streams results batch by batch, reports gateway errors with their `lakespace-*`
 fields, and raises a separate error for an expired session so the caller can
 sign a new assertion. The Engine Port session on top of it is
 `backend/app/sql_frontend/engine/nova.py`: `open_nova_session` signs the
-assertion and opens the gateway session, and `NovaSession` runs statements
+assertion and opens the gateway session, and `LakeSpaceSession` runs statements
 only as the asserted role and refuses any other role, since a role switch
 needs a new assertion. `NovaEngine` in the same module implements the port.
 `open_nova_session` folds the role name to lowercase before it signs, so
@@ -214,7 +214,7 @@ caller's login password. `connect_as_service_principal` and
 `adopt_authenticated` are refused until the W5 cutover. No product setting
 selects `NovaEngine`: the W2 end-to-end test
 (`backend/tests/integration/test_nova_gateway_e2e.py`) sets it inside the
-test and runs Studio's and Dataviz's query path against the `nova-gateway`
+test and runs Studio's and Dataviz's query path against the `lakespace-gateway`
 binary.
 A password sign-in against the Nova user store reaches the same signer:
 `open_user_session` (`backend/app/modules/auth/user_store.py`) checks the

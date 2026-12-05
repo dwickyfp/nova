@@ -111,7 +111,7 @@ Semantics:
   (table property `nova.change-tracking`); commits before that are not
   reported. `OR REPLACE` starts the stream again from the current snapshot.
 - `MODE = ALL` returns every change event (insert and delete events; an update
-  is a delete plus an insert with `nova$is_update = TRUE`). It is an event
+  is a delete plus an insert with `lakespace$is_update = TRUE`). It is an event
   feed, not a net-change summary. `MODE = APPEND_ONLY` returns inserts that
   are not half of an update. `MODE` is fixed at `CREATE`.
 - `INITIAL_ROWS = TRUE` also returns the rows of the starting snapshot, as
@@ -121,10 +121,10 @@ Semantics:
 
   | Column | Type | Meaning |
   |---|---|---|
-  | `nova$action` | `VARCHAR` | `INSERT` or `DELETE` |
-  | `nova$is_update` | `BOOLEAN` | Event is half of an update |
-  | `nova$row_id` | `BIGINT` | Iceberg v3 row lineage `_row_id` |
-  | `nova$commit_sequence` | `BIGINT` | Iceberg sequence number of the change |
+  | `lakespace$action` | `VARCHAR` | `INSERT` or `DELETE` |
+  | `lakespace$is_update` | `BOOLEAN` | Event is half of an update |
+  | `lakespace$row_id` | `BIGINT` | Iceberg v3 row lineage `_row_id` |
+  | `lakespace$commit_sequence` | `BIGINT` | Iceberg sequence number of the change |
 
 - Access: reading needs a grant on the stream and on its source. The
   source's row filters and masks apply to every event, the before image of a

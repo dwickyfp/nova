@@ -37,7 +37,7 @@ Source: `docker/docker-compose-engine.yml` (development topology),
 | App services wait for `starrocks-init` and `ranger-bootstrap` and get `STARROCKS_*` and `RANGER_*` settings | `nova-backend`, `nova-query`, workers in `docker-compose-engine.yml` and `docker-compose.split.yml` | W5 | No: the default engine needs them |
 | `starrocks:` block (root user for system work) | `docker/nova.yaml` | W5 with Lane C (System rows of the cutover audit) | No |
 | StarRocks compat fixtures: `kafka`, `iceberg-rest`, `iceberg-minio-init` (profile `starrocks-compat`) | `docker-compose-engine.yml`, [starrocks-compat/INFRA.md](../starrocks-compat/INFRA.md) | W5 | Only by profile; they never start by default |
-| Gateway side already present: `nova-gateway`, `nova-polaris`, `nova-lake`, `nova-catalog-db`, `nova-engine-bootstrap` | `docker-compose-engine.yml` | Lane A / Lane C | Stays |
+| Gateway side already present: `lakespace-gateway`, `nova-polaris`, `nova-lake`, `nova-catalog-db`, `nova-engine-bootstrap` | `docker-compose-engine.yml` | Lane A / Lane C | Stays |
 
 ## Identity, governance and metadata
 
@@ -48,7 +48,7 @@ Source: `docker/docker-compose-engine.yml` (development topology),
 | ML training needs no model privilege: any role that can read the training data trains a model | `modules/ml_engine/service.py` on the StarRocks path | Lane C: on the gateway, `CREATE MODEL` on the schema, checked by the policy engine ([CREATE MODEL grants](#create-model-grants-at-cutover)) | Yes, behind `NOVA_ENGINE=nova` |
 | Ranger policy equivalence oracle | `engine/fixtures/ranger-java/`, `engine/fixtures/ranger-oracle.sh`, CI "Policy equivalence" step | W5 | No: it is the D1.7 cutover evidence |
 | `NOVA_SYSTEM` control metadata | 163 tables in [METADATA_OWNERSHIP.csv](../production-refactor/METADATA_OWNERSHIP.csv): 146 `PG_AUTHORITY_ACTIVE`; 17 retained, reserved or absent (agents 5, ml_engine 3, viz 2, monitoring 2, catalog, assistant, query, pipes, stages 1 each) | Production refactor (metadata owners) | Each domain at its verified PG cutover; `admin("system_metadata")` reads stay until then |
-| Existing analytical tables and other objects only in `default_catalog` | StarRocks storage ([by kind](#objects-only-in-starrocks-default_catalog)) | Lane A (`nova-migrate`, [TABLE_MIGRATION.md](TABLE_MIGRATION.md)): plan, load, verify | Tooling ready for tables; data moves in the migration window |
+| Existing analytical tables and other objects only in `default_catalog` | StarRocks storage ([by kind](#objects-only-in-starrocks-default_catalog)) | Lane A (`lakespace-migrate`, [TABLE_MIGRATION.md](TABLE_MIGRATION.md)): plan, load, verify | Tooling ready for tables; data moves in the migration window |
 
 ### `CREATE MODEL` grants at cutover
 
@@ -91,17 +91,17 @@ Objects created in StarRocks' internal catalog live in StarRocks storage and
 metadata, not in the gateway's Iceberg catalog. On the gateway engine
 (`NOVA_ENGINE=nova`) Explorer and Studio list the caller's gateway catalog
 (#489), so these objects are not shown there. That is not a gateway gap:
-they move to Iceberg v3 with `nova-migrate` in the W5 migration window
+they move to Iceberg v3 with `lakespace-migrate` in the W5 migration window
 (Lane A, [TABLE_MIGRATION.md](TABLE_MIGRATION.md)) and appear once they are
 loaded. Explorer is not changed to read StarRocks on the gateway engine
 (coordinator decision, 2026-12-05).
 
 Kinds, as Explorer lists them today (`backend/app/modules/explorer/repository.py`
-on the StarRocks path), and what `nova-migrate` does with each:
+on the StarRocks path), and what `lakespace-migrate` does with each:
 
-| Kind | Where StarRocks lists it | Owner | `nova-migrate` today |
+| Kind | Where StarRocks lists it | Owner | `lakespace-migrate` today |
 |---|---|---|---|
-| Native table (duplicate, aggregate, unique or primary key model), its partitions and buckets | `SHOW FULL TABLES`, `information_schema.tables_config`, `partitions_meta` | Lane A (`nova-migrate`, W5) | Export, load and verify into an empty Iceberg v3 table. Key models and defaults are owner decisions per table (`aggregate_key`, `unique_key`, `primary_key`, `column_default`, `auto_increment`, `generated_column`). Partition layout and sort order of the target are physical and not verified |
+| Native table (duplicate, aggregate, unique or primary key model), its partitions and buckets | `SHOW FULL TABLES`, `information_schema.tables_config`, `partitions_meta` | Lane A (`lakespace-migrate`, W5) | Export, load and verify into an empty Iceberg v3 table. Key models and defaults are owner decisions per table (`aggregate_key`, `unique_key`, `primary_key`, `column_default`, `auto_increment`, `generated_column`). Partition layout and sort order of the target are physical and not verified |
 | View | `information_schema.views`, `SHOW CREATE VIEW` | Lane A (W5) | `not_a_table` for the table steps (a view is SQL, not data; ADR-001 consequence 7). `plan-views` translates it to a Nova `CREATE VIEW` or reports manual items, and `apply-views` creates it as its owner (TABLE_MIGRATION.md, "Views and materialized views") |
 | Asynchronous materialized view | `information_schema.materialized_views`, `SHOW CREATE MATERIALIZED VIEW` | Lane A (W5) | `not_a_table` for the table steps. `plan-views` translates it to a Nova dynamic table (`EVERY` becomes `TARGET_LAG`) or reports manual items, and `apply-views` creates it. A synchronous (rollup) materialized view is always a manual item |
 | Table in `default_catalog` whose data is outside StarRocks (external table, resource) | `SHOW FULL TABLES` | Lane A (W5) | Reported as `external_table`, not acceptable: the data lives outside StarRocks; needs an owner decision per table |
@@ -118,7 +118,7 @@ catalogs.
 |---|---|---|---|
 | Prometheus scrapes `starrocks-fe:8030` and `starrocks-be:8040`; Ranger health probe | `docker/observability/prometheus/prometheus.yml`, `prometheus.split.yml`, `alerts.yml` | W5 | No: they watch the default engine. The gateway has its own metrics endpoint |
 | StarRocks Grafana dashboard and panels in other dashboards | `docker/observability/grafana/dashboards/nova-starrocks.json`, `nova-dependencies.json`, `nova-overview.json`, `nova-api-sql.json`, `nova-jobs-agents.json`, `nova-host-system.json`; `build_dashboards.py`, `check_stack.py` | W5 | No |
-| StarRocks backup and restore | User docs `administration/04-backup-and-restore.md`, `docs/21-backup-recovery.md`, `backend/scripts/starrocks_compat/backup_restore_live.py` | W5; engine DR is `nova-dr` (M6-005, Lane A) | No: today's data lives in StarRocks |
+| StarRocks backup and restore | User docs `administration/04-backup-and-restore.md`, `docs/21-backup-recovery.md`, `backend/scripts/starrocks_compat/backup_restore_live.py` | W5; engine DR is `lakespace-dr` (M6-005, Lane A) | No: today's data lives in StarRocks |
 | StarRocks compat lane scripts | `backend/scripts/starrocks_compat/`, `docs/architecture/starrocks-compat/` | W5 | No |
 | Seed and verification scripts that write through StarRocks or Ranger | `backend/scripts/seed_*.py`, `verify_ranger_e2e.py`, `verify_autopilot_ranger.py`, `_ranger_fixture.py` | W5 | No |
 
@@ -137,9 +137,9 @@ catalogs.
 | Engineering docs naming StarRocks | 201 files in `docs/*.md` (product guides, `arch-*` pages); `HOW_TO_RUN.md`, `README.md` and the `AGENTS.md` guides | W5 | No |
 | UI that names StarRocks or a StarRocks source type | 20 files under `frontend/src/` (connections, database explorer, admin settings, agents, assistant, ontology, task orchestration, time zone) | UI owners (LakeSpace work is out of this inventory's scope) | No |
 
-`engine/` has no runtime StarRocks dependency: `nova-sql` implements ADR-002
+`engine/` has no runtime StarRocks dependency: `lakespace-sql` implements ADR-002
 only and mentions StarRocks only where a Ranger mask or cast keeps the
-pinned service's result shape; `nova-migrate` reads StarRocks exports
+pinned service's result shape; `lakespace-migrate` reads StarRocks exports
 offline.
 
 ## What can go before cutover

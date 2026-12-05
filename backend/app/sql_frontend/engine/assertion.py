@@ -180,4 +180,4 @@ def sign_assertion(
 
 def authorization_header(assertion: str) -> tuple[str, str]:
     """The Flight SQL handshake header that carries an assertion."""
-    return ("authorization", f"Nova-Assertion {assertion}")
+    return ("authorization", f"LakeSpace-Assertion {assertion}")

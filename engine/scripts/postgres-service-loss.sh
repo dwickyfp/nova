@@ -7,9 +7,9 @@ src_polaris=$("${compose[@]}" ps -q polaris)
 [[ -n $src_pg && -n $src_polaris ]]
 net=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' "$src_pg")
 image=$(docker inspect -f '{{.Image}}' "$src_pg")
-db_name="nova-dr-pg-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+db_name="lakespace-dr-pg-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 export LAKESPACE_DR_CHECKPOINT_DIR
-LAKESPACE_DR_CHECKPOINT_DIR=$(mktemp -d "$RUNNER_TEMP/nova-dr-service-loss.XXXXXXXX")
+LAKESPACE_DR_CHECKPOINT_DIR=$(mktemp -d "$RUNNER_TEMP/lakespace-dr-service-loss.XXXXXXXX")
 dst_pg=
 dst_polaris=
 stopped=false
@@ -75,7 +75,7 @@ export -n LAKESPACE_ENGINE_DB_OWNER_PASSWORD LAKESPACE_ENGINE_DB_APP_PASSWORD
 
 # Restore checks the file digests before loading the databases. With the
 # source down, it must hold until a catalog can vend storage credentials.
-tool=target/debug/nova-dr
+tool=target/debug/lakespace-dr
 report="$LAKESPACE_DR_CHECKPOINT_DIR/offline.json"
 rc=0
 "$tool" restore --stack-dir "$stack" --container "$dst_pg" \

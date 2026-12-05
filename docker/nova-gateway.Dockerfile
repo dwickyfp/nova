@@ -1,4 +1,4 @@
-# nova-gateway: the Nova engine's Flight SQL gateway (engine/crates/nova-gateway).
+# nova-gateway: the Nova engine's Flight SQL gateway (engine/crates/lakespace-gateway).
 # Built from the engine workspace with its pinned toolchain and lockfile;
 # the runtime image holds the binary only and runs as an unprivileged user.
 
@@ -9,13 +9,13 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY engine/ ./
-RUN cargo build --locked --release -p nova-gateway --bin nova-gateway
+RUN cargo build --locked --release -p lakespace-gateway --bin lakespace-gateway
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10010 --no-create-home nova-gateway
-COPY --from=build /src/target/release/nova-gateway /usr/local/bin/nova-gateway
+COPY --from=build /src/target/release/lakespace-gateway /usr/local/bin/lakespace-gateway
 USER nova-gateway
-ENTRYPOINT ["/usr/local/bin/nova-gateway"]
+ENTRYPOINT ["/usr/local/bin/lakespace-gateway"]

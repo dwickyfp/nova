@@ -241,7 +241,7 @@ def test_a_signed_assertion_carries_exactly_the_contract_claims() -> None:
         session="s-9", now=NOW,
     )
     assert _decode(second.split(".")[1])["jti"] != claims["jti"]  # single use
-    assert authorization_header(token) == ("authorization", f"Nova-Assertion {token}")
+    assert authorization_header(token) == ("authorization", f"LakeSpace-Assertion {token}")
 
 
 @pytest.mark.parametrize(

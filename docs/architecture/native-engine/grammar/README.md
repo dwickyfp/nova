@@ -87,7 +87,7 @@ Rules:
   distinct object. These rules also apply to CTE declarations and references.
 - Identifiers are Unicode NFC-normalized before comparison. Two names that
   differ only after normalization are rejected as duplicates.
-- A `$` may not start an identifier. Names that start with `nova$` are reserved
+- A `$` may not start an identifier. Names that start with `lakespace$` are reserved
   for system metadata columns (stream and row lineage columns).
 - Values are always bound through parameters. The engine never interpolates
   parameter values into SQL text.

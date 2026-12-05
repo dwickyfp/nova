@@ -1,11 +1,11 @@
-# Engine catalog stack: production-shaped Polaris for the Nova engine.
+# Engine catalog stack: production-shaped Polaris for the LakeSpace engine.
 #
 #   Polaris 1.9.1 (Iceberg REST catalog) with PostgreSQL 17 persistence,
 #   MinIO with STS for credential vending, one Polaris principal per engine
 #   function. Lane C wires this into the product Compose file (docker/); this
 #   file is its tested template and the engine's M1 acceptance stack.
 #
-# Its own Compose project; it never touches the Nova `docker` project or the
+# Its own Compose project; it never touches the LakeSpace `docker` project or the
 # engine test stack. Ports bind to 127.0.0.1, PostgreSQL included (28203, for
 # the engine's own `nova_engine` database).
 # Secrets live in ./.env (gitignored, mode 600), created by ./init-env.sh;

@@ -65,7 +65,7 @@ where a role gets `CREATE TABLE` (decided 2026-12-05):
 - `migration.py` holds the mapping in `IMPLIED_PRIVILEGES`.
   `test_model_creation_follows_create_table` checks the plan, and
   `migrated_create_table_carries_create_model_and_reading_does_not` in
-  `engine/crates/nova-policy/tests/policy.rs` loads the same plan
+  `engine/crates/lakespace-policy/tests/policy.rs` loads the same plan
   (`tests/fixtures/migrated_model_grants.sql`) into the policy store and
   checks that the table creator may create a model and the reader may not.
 
@@ -196,9 +196,9 @@ applied through the Nova gateway when the policy engine exists (W3).
 
 ## Loading the plan into the policy engine
 
-The `nova-policy` crate (`engine/crates/nova-policy`) loads the plan as it is
+The `lakespace-policy` crate (`engine/crates/lakespace-policy`) loads the plan as it is
 written. `Governance::load` reads the statements in order, and
-`NovaPolicy::compile` compiles each row access and masking policy through the
+`LakeSpacePolicy::compile` compiles each row access and masking policy through the
 Nova planner. The result is the planner's `PolicyProvider`. The crate's tests
 load a plan in this tool's output form and run queries under each role.
 
@@ -271,7 +271,7 @@ and no Docker, and it runs in the CI gateway job:
    roles, grants, row filters and masks (200 in CI, 25 by default).
 2. **Nova.** This tool plans each corpus snapshot. Its report must hold
    exactly one `member_role` entry per member role and nothing else. The
-   `nova-policy` example `policy_decisions` loads the plan and answers.
+   `lakespace-policy` example `policy_decisions` loads the plan and answers.
 3. **Ranger.** Ranger's own policy engine (`ranger-plugins-common` 2.8.0,
    the version and exclusions of the pinned FE) runs in a JVM
    (`engine/fixtures/ranger-oracle.sh`). It loads the snapshot's roles and
@@ -293,7 +293,7 @@ The check fails while any class exists. On 2026-12-01, with member roles
 reported: 201 corpora, 8,965 cases, 3,078 activations, 1,850 table reads,
 784 row filters and 1,518 masked columns, and no mismatch class.
 
-Mask output is not compared here. The `nova-sql` planner tests check each
+Mask output is not compared here. The `lakespace-sql` planner tests check each
 mask function against the service definition's transforms: `MASK_SHAPE`
 maps letters and digits and casts back to the column's type (a number masks
 to zero), and `MASK_YEAR` keeps a date a date. One output difference is
@@ -307,7 +307,7 @@ Locally (a JDK 17 on the path; the first run downloads Maven and the Ranger
 jars into `engine/.tools`):
 
 ```bash
-cargo build -p nova-policy --example policy_decisions   # in engine/
+cargo build -p lakespace-policy --example policy_decisions   # in engine/
 NOVA_RANGER_ORACLE=../engine/fixtures/ranger-oracle.sh \
     uv run pytest tests/policy_equivalence -m policy_equivalence   # in backend/
 ```

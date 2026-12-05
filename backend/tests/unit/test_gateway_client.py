@@ -1,6 +1,6 @@
 """The Flight SQL client for the Nova gateway, against an in-process stand-in.
 
-The stand-in follows nova-gateway's wire behavior (engine/crates/nova-gateway,
+The stand-in follows lakespace-gateway's wire behavior (engine/crates/lakespace-gateway,
 #316): the handshake answers ``authorization: Bearer <token>`` and the token as
 its payload; a statement is a ``google.protobuf.Any``-wrapped
 ``CommandStatementQuery`` whose ``FlightInfo`` carries the query ID as
@@ -66,7 +66,7 @@ class _Calls(flight.ServerMiddlewareFactory):
     def start_call(self, info, headers) -> _Call:
         authorization = (headers.get("authorization") or [""])[0]
         if info.method == flight.FlightMethod.HANDSHAKE:
-            assertion = authorization.removeprefix("Nova-Assertion ")
+            assertion = authorization.removeprefix("LakeSpace-Assertion ")
             if authorization == assertion or assertion != self.server.accepted_assertion:
                 raise flight.FlightUnauthenticatedError("invalid identity assertion")
         elif not (info.method == flight.FlightMethod.DO_ACTION and not authorization):
@@ -154,7 +154,7 @@ class FakeGateway(flight.FlightServerBase):
 
     def do_action(self, context, action):
         if action.type == "Ready":
-            # nova-gateway's Ready: no session; Unavailable until it serves;
+            # lakespace-gateway's Ready: no session; Unavailable until it serves;
             # the canonical name of a known time zone, InvalidArgument else.
             zone = action.body.to_pybytes().decode()
             self.ready_asked.append(zone)

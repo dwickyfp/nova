@@ -105,6 +105,13 @@ def engine_database() -> str:
             REVOKE ALL ON nova_engine.schema_migrations FROM nova_engine_app;
             GRANT SELECT ON nova_engine.schema_migrations TO nova_engine_app;
         """)
+        # Rebrand R2 renamed the crates: a migration recorded under its old
+        # crate name is the same migration under the new one. Idempotent.
+        connection.execute(
+            "UPDATE nova_engine.schema_migrations"
+            " SET name = 'lakespace-' || substr(name, length('nova-') + 1)"  # rebrand-r2: keep
+            " WHERE name LIKE 'nova-%'"  # rebrand-r2: keep
+        )
         applied = 0
         for path in sorted(glob.glob("/engine/crates/*/migrations/*.sql")):
             name = f"{Path(path).parent.parent.name}/{Path(path).name}"

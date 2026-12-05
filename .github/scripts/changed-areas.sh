@@ -30,7 +30,7 @@ while IFS= read -r f; do
     # The Rust engine's Compose profile (also a backend change).
     docker/nova-engine/* | docker/nova-gateway.Dockerfile | docker/docker-compose-engine.yml)
       engine_compose=true backend=true ;;
-    # The nova-sql conformance tests read these documents.
+    # The lakespace-sql conformance tests read these documents.
     docs/architecture/native-engine/ADR-002-nova-sql-dialect.md \
       | docs/architecture/native-engine/grammar/*) engine=true ;;
     docker/notebook-runtime/*) notebook=true ;;

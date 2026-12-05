@@ -120,7 +120,7 @@ S1 to S5 are valuable under all three options and do not lock in a choice.
 - Ballista with one scheduler and 2 to 3 executors in a separate,
   **owner-approved** Compose stack (must not duplicate Nova's FE/BE stack).
 - Prototype a multi-partition Iceberg scan (the core of
-  `NovaDistributedIcebergScan`) over test tables written by Iceberg Java or
+  `LakeSpaceDistributedIcebergScan`) over test tables written by Iceberg Java or
   PyIceberg, with position and equality deletes and schema evolution.
 - **Exit gate (G2-lite):** at least 2 executor IDs read different partitions;
   results match the reference reader on ICE-001/003/004/005; no credentials in

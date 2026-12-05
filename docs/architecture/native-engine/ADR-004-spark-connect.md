@@ -20,7 +20,7 @@
 
 | # | Question | Proposed decision |
 |---|---|---|
-| S1 | Where Spark Connect runs | **A protocol of `nova-gateway`, on the Flight SQL address.** The `nova-spark-connect` crate owns the protocol and translation; the gateway owns sessions, admission, records and audit. No second engine, sign-in, catalog or policy path. |
+| S1 | Where Spark Connect runs | **A protocol of `lakespace-gateway`, on the Flight SQL address.** The `lakespace-spark-connect` crate owns the protocol and translation; the gateway owns sessions, admission, records and audit. No second engine, sign-in, catalog or policy path. |
 | S2 | Who may connect | **Internal notebooks only (K1),** signed in by an identity assertion per Spark session. No password and no external Spark clients. Without assertion keys every call is refused. |
 | S3 | Plan form | **A typed Nova statement, never SQL text.** Each Spark relation becomes a node of the Nova AST, validated by the ADR-002 admission validator. Values are bound parameters with their Spark type. M7a extends this into a typed IR with plan-id binding before joins. |
 | S4 | Semantics | **Nova semantics, with a Spark function profile only where proven.** `spark.sql()` is the Nova dialect (K1). A DataFrame function is served only once it matches the Spark golden oracle (scheduled job, K5); every other function, relation and command is `LAKESPACE_FEATURE_UNSUPPORTED`. No silent approximation. |

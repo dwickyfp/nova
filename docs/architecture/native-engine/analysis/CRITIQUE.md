@@ -181,7 +181,7 @@ not measurements**, and the ranges are deliberately wide.
 | Package | Main content | Person-months |
 |---|---|---|
 | M0 | Rust workspace, DF/Ballista/iceberg compile matrix, gateway, sessions, base parser/binder/type system, Ballista with ≥2 executors, Parquet, result streaming | 8–14 |
-| M1 | Polaris adapter, pin admission, `NovaDistributedIcebergScan`, v2 deletes, codec, differential conformance against Iceberg Java | 10–16 |
+| M1 | Polaris adapter, pin admission, `LakeSpaceDistributedIcebergScan`, v2 deletes, codec, differential conformance against Iceberg Java | 10–16 |
 | M2 | Distributed writer, write intent, commit authority, unknown-commit reconciliation, COPY/batch ingestion, change artifacts | 10–16 |
 | M3 | Overwrite/row-delta snapshot producer (not upstream), CoW UPDATE/DELETE/MERGE, constraints, DDL saga, time travel, CDC ingestion | 14–24 |
 | M4 | Health, compaction (file rewrites), expiry, orphan GC with reservations, integrity scrub | 10–16 |

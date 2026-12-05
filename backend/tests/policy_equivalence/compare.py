@@ -123,9 +123,9 @@ def nova_mask(sql: str | None) -> str | None:
     assert text is not None
     if text == "null":
         return "null"
-    if text.startswith("nova$mask_shape("):
+    if text.startswith("lakespace$mask_shape("):
         return "shape"
-    if text.startswith("nova$mask_year("):
+    if text.startswith("lakespace$mask_year("):
         return "year"
     if text.startswith("encode(sha256(") and text.endswith(",'hex')"):
         return "hash"

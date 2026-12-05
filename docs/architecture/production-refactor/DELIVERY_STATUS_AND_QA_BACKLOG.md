@@ -68,16 +68,16 @@ The four read features already have native implementations.
 The [dialect research and acceptance cases](../native-engine/analytical-sql.md)
 identify the source revision, relevant PRs, example rows and error codes.
 
-The [MERGE writer acceptance tests](../../../engine/crates/nova-iceberg-write/tests/it/merge/recovery.rs)
+The [MERGE writer acceptance tests](../../../engine/crates/lakespace-iceberg-write/tests/it/merge/recovery.rs)
 exercise an absent-key race, dropped requests, lost replies and recovery after
-another writer advances the table. The [Flight recovery test](../../../engine/crates/nova-gateway/tests/it/binary/merge_recovery.rs)
+another writer advances the table. The [Flight recovery test](../../../engine/crates/lakespace-gateway/tests/it/binary/merge_recovery.rs)
 holds a catalog response across the pool deadline or a dropped client connection.
 It checks cancellation before dispatch, SQLSTATE `40001` on a changed target,
 and SQLSTATE `08007` after the catalog accepts the commit. Query inspection
 after a restart verifies the original intent and snapshot count.
 
 W4/W5 below is the proposed integration and verification window. The
-[conformance registry](../../../engine/crates/nova-sql/conformance/registry.tsv)
+[conformance registry](../../../engine/crates/lakespace-sql/conformance/registry.tsv)
 tracks NSQL-DML-008/010 in B-W2. NSQL-DML-009 and NSQL-TT-004/008
 have Flight SQL and Iceberg snapshot evidence.
 

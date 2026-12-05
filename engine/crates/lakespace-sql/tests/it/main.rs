@@ -1,0 +1,31 @@
+//! Conformance, planner and session tests of lakespace-sql, linked into one
+//! binary so the workspace links the stack once per crate. Each module was a
+//! separate `tests/*.rs` file; select one with a name filter, e.g.
+//! `cargo test -p lakespace-sql --test it ddl::`.
+
+mod asof;
+mod conformance_registry;
+mod connections;
+mod corpus;
+mod ddl;
+mod discovery;
+mod distributed;
+mod dml;
+mod errors;
+mod frontend;
+mod listing;
+mod parameters;
+mod plan_shape;
+mod planner;
+mod policy;
+mod progress;
+mod queries;
+mod row_change;
+mod schedule;
+mod schemas;
+mod session;
+mod streams;
+mod support;
+mod travel;
+mod try_cast_errors;
+mod views;

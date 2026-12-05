@@ -1,7 +1,7 @@
 """Gateway readiness and the session time zone under ``NOVA_ENGINE=nova``.
 
-The stand-in answers nova-gateway's ``Ready`` action as the gateway does
-(engine/crates/nova-gateway/src/flight.rs): no session, ``Unavailable`` until
+The stand-in answers lakespace-gateway's ``Ready`` action as the gateway does
+(engine/crates/lakespace-gateway/src/flight.rs): no session, ``Unavailable`` until
 it serves, the canonical name of a known time zone, ``InvalidArgument`` for an
 unknown one. StarRocks stays the default engine and its lifecycle is unchanged.
 """

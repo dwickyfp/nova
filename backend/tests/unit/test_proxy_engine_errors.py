@@ -17,7 +17,7 @@ from app.proxy.engine_errors import (
 from app.proxy.protocol import ER_ACCESS_DENIED_ERROR
 from app.sql_frontend.engine.gateway import GatewayFailure, GatewaySignInRefused
 
-CATALOG = Path(__file__).resolve().parents[3] / "engine/crates/nova-sql/src/error.rs"
+CATALOG = Path(__file__).resolve().parents[3] / "engine/crates/lakespace-sql/src/error.rs"
 
 
 def _catalog() -> dict[str, str]:

@@ -33,7 +33,7 @@
       <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
     </dependency>
     <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-nop</artifactId><version>2.0.17</version></dependency>
-    <!-- Reads Nova's NDV theta sketches (statistics files); 5.x runs on JDK 17. -->
+    <!-- Reads LakeSpace's NDV theta sketches (statistics files); 5.x runs on JDK 17. -->
     <dependency><groupId>org.apache.datasketches</groupId><artifactId>datasketches-java</artifactId><version>5.0.2</version></dependency>
   </dependencies>
 </project>

@@ -1,7 +1,7 @@
 """Flight SQL client for the Nova gateway (ADR-003 D2.2 and its addendum).
 
 The Nova implementation of the Engine Port and the MySQL proxy reach the Rust
-gateway (``engine/crates/nova-gateway``) through this client. It opens one
+gateway (``engine/crates/lakespace-gateway``) through this client. It opens one
 gateway session per identity with a signed identity assertion
 (docs/architecture/native-engine/IDENTITY_ASSERTION.md) and runs statements
 on that session:

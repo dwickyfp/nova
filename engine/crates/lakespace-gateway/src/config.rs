@@ -1,0 +1,1039 @@
+//! The gateway process configuration (`lakespace-gateway --config <file>`).
+//!
+//! One JSON file, kept outside Git with the deployment's other files. It
+//! names where to listen, the TLS identity, the databases and tables sessions
+//! can read, and a static policy: users, the roles each may activate, each
+//! role's table grants with optional row filters and column masks, and its
+//! DDL privileges.
+//!
+//! The static policy is the W2 stand-in for the LakeSpace policy store (ADR-003
+//! D1, W3). It is fail-closed like the store will be: a table no grant names
+//! is refused, a policy expression that does not compile against its table
+//! stops the gateway at start (or, for a table created later, refuses it), and
+//! there is no setting that turns policy off.
+//! Static sign-in (salted SHA-256 password hashes) is for tests; identity
+//! assertions (IDENTITY_ASSERTION.md) are the product sign-in.
+//!
+//! The file is never printed: [`GatewayConfig`] has no `Debug`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use serde::Deserialize;
+
+/// The whole configuration file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GatewayConfig {
+    /// The Flight SQL listen address.
+    pub listen: SocketAddr,
+    /// The TLS identity. Required unless `listen` is a loopback address.
+    #[serde(default)]
+    pub tls: Option<TlsConfig>,
+    /// Where to serve `GET /metrics` (Prometheus text format). Plain HTTP
+    /// without authentication, so only a loopback address is accepted.
+    /// Without it, no metrics endpoint listens.
+    #[serde(default)]
+    pub metrics_listen: Option<SocketAddr>,
+    /// How long a session lives after sign-in.
+    #[serde(default = "default_ttl")]
+    pub session_ttl_secs: u64,
+    /// Parquet tables, by full name.
+    #[serde(default)]
+    pub tables: Vec<TableConfig>,
+    /// Databases served from an Iceberg catalog: every table of the
+    /// catalog, by `database.namespace.table`.
+    #[serde(default)]
+    pub databases: Vec<DatabaseConfig>,
+    pub users: Vec<UserConfig>,
+    #[serde(default)]
+    pub roles: Vec<RoleConfig>,
+    /// A LakeSpace governance script: roles, role and privilege grants, row
+    /// access and masking policies, such as the Ranger migration plan
+    /// (RANGER_POLICY_MIGRATION.md). With it, the LakeSpace policy engine answers
+    /// every read, role activation and DDL check, and `roles` and each
+    /// user's `roles` stay empty: the grants are in the script.
+    #[serde(default)]
+    pub governance: Option<PathBuf>,
+    /// Identity assertion public keys: `kid` to a standard-base64 Ed25519
+    /// key. Without them, assertion sign-in is refused.
+    #[serde(default)]
+    pub assertion_keys: BTreeMap<String, String>,
+    /// The LakeSpace policy store (POLICY_STORE.md): object ownership. With it,
+    /// the gateway grants each new object's owner there and runs the
+    /// ownership reconciler over the object catalog.
+    #[serde(default)]
+    pub policy_store: Option<PolicyStoreConfig>,
+    /// Workload pools (M6-003). Without them every user is in a built-in
+    /// `default` pool; with them, one must be named `default`.
+    #[serde(default)]
+    pub pools: Vec<PoolConfig>,
+    /// Durable query records (M6-002): every statement is recorded in the
+    /// engine database before it runs, under this gateway's instance name.
+    #[serde(default)]
+    pub coordinator: Option<CoordinatorConfig>,
+    /// On SIGTERM, how long running statements get to finish before the
+    /// rest are cancelled (0 to 3600).
+    #[serde(default = "default_drain_secs")]
+    pub drain_secs: u64,
+}
+
+fn default_drain_secs() -> u64 {
+    30
+}
+
+/// Where and as what the gateway records its statements.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorConfig {
+    /// libpq `key=value` settings for the engine database's application
+    /// login. Never printed.
+    pub db: String,
+    /// This gateway's instance name (one host slot): lowercase letters,
+    /// digits, `_` and `-`. A start fences every live instance of it.
+    pub name: String,
+    /// How often the instance renews its heartbeat and checks it still
+    /// holds its name (1 to 60).
+    #[serde(default = "default_heartbeat_secs")]
+    pub heartbeat_secs: u64,
+    /// How long finished records are kept (1 to 3650 days).
+    #[serde(default = "default_retain_days")]
+    pub retain_days: u64,
+}
+
+impl std::fmt::Debug for CoordinatorConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CoordinatorConfig")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+fn default_heartbeat_secs() -> u64 {
+    5
+}
+
+fn default_retain_days() -> u64 {
+    7
+}
+
+/// A workload pool: how many statements of its users run at once, how many
+/// wait and for how long, and the memory, spill space and time they get.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct PoolConfig {
+    pub name: String,
+    /// Statements running at once (1 to 1024).
+    pub max_concurrent: u32,
+    /// Statements waiting for a place, beyond which a statement is refused.
+    #[serde(default)]
+    pub queue_len: u32,
+    /// How long a statement waits for a place before it is refused.
+    #[serde(default = "default_queue_timeout_ms")]
+    pub queue_timeout_ms: u64,
+    /// Memory the pool's running statements share (at least 16 MiB); a
+    /// statement spills or fails past it.
+    pub memory_bytes: u64,
+    /// Spill file space the pool's statements share; 0 disables spilling.
+    #[serde(default)]
+    pub spill_bytes: u64,
+    /// Stops a statement still planning or producing rows after this long;
+    /// 0 for no limit.
+    #[serde(default)]
+    pub statement_timeout_ms: u64,
+}
+
+fn default_queue_timeout_ms() -> u64 {
+    30_000
+}
+
+/// The policy store in the LakeSpace metadata database, reached as the
+/// ownership service.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyStoreConfig {
+    /// libpq `key=value` settings for the `nova_meta_maintenance` login,
+    /// with `sslmode=verify-full` and `sslrootcert`. Never printed.
+    pub db: String,
+    /// The metadata epoch this deployment activated; the store refuses
+    /// every other.
+    pub epoch: String,
+    /// Seconds between ownership reconciler passes; the first runs at start.
+    #[serde(default = "default_reconcile_secs")]
+    pub reconcile_secs: u64,
+}
+
+fn default_reconcile_secs() -> u64 {
+    60
+}
+
+fn default_ttl() -> u64 {
+    3600
+}
+
+/// PEM files of the gateway's certificate chain and private key.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TlsConfig {
+    pub cert: PathBuf,
+    pub key: PathBuf,
+}
+
+/// A Parquet table sessions can read, by its three-part name.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableConfig {
+    /// `database.schema.table`, lower case.
+    pub name: String,
+    /// A Parquet file, or a directory of Parquet files.
+    pub parquet: PathBuf,
+}
+
+/// A LakeSpace database served from one Iceberg catalog (a Polaris catalog):
+/// each namespace is a schema and each table a table.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseConfig {
+    /// The database name, lower case.
+    pub name: String,
+    pub iceberg: IcebergConfig,
+}
+
+/// The Iceberg REST catalog (Polaris) a database is read through, as one
+/// read-only principal with vended, table-scoped storage credentials. The
+/// gateway holds no storage key. With `ddl_credential` and `engine_db`, the
+/// database also takes table DDL, which the gateway sends as that writer
+/// principal after LakeSpace's own privilege check.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IcebergConfig {
+    pub uri: String,
+    pub warehouse: String,
+    /// `client_id:client_secret` of the principal. Never printed.
+    pub credential: String,
+    #[serde(default = "default_scope")]
+    pub scope: String,
+    /// The location every table lives under, like `s3://bucket/warehouse`.
+    pub lake_root: String,
+    /// Non-secret storage settings: `s3.region`, `s3.endpoint`,
+    /// `s3.path-style-access`.
+    #[serde(default)]
+    pub storage: BTreeMap<String, String>,
+    /// `client_id:client_secret` of the principal table DDL is sent as.
+    /// Never printed.
+    #[serde(default)]
+    pub ddl_credential: Option<String>,
+    /// The engine database (libpq `key=value` settings) that holds the
+    /// tables' commit gates, so DDL never races a data commit. Never
+    /// printed.
+    #[serde(default)]
+    pub engine_db: Option<String>,
+    /// `client_id:client_secret` of the principal table maintenance runs as
+    /// (compaction, snapshot expiry, orphan removal). With `engine_db`, the
+    /// database takes maintenance statements and `SHOW TABLE HEALTH`. Never
+    /// printed.
+    #[serde(default)]
+    pub maintenance_credential: Option<String>,
+    /// Maintenance jobs this process runs at once for the database (0: it
+    /// queues jobs but another process runs them).
+    #[serde(default = "default_maintenance_workers")]
+    pub maintenance_workers: u32,
+}
+
+fn default_maintenance_workers() -> u32 {
+    1
+}
+
+fn default_scope() -> String {
+    "PRINCIPAL_ROLE:ALL".into()
+}
+
+/// The storage settings an Iceberg source may set. Keys, secrets and
+/// tokens come only from the catalog, per table.
+pub const STORAGE_SETTINGS: [&str; 3] = ["s3.region", "s3.endpoint", "s3.path-style-access"];
+
+/// A user who may sign in with a password (tests).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserConfig {
+    pub name: String,
+    /// `user` (default) or `service`. Only users sign in with a password.
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    /// A disabled principal cannot sign in at all.
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    /// The purposes a service principal's assertions may name.
+    #[serde(default)]
+    pub purposes: Vec<String>,
+    /// Password sign-in (tests): hex salt, and `SHA-256(salt || password)`
+    /// in hex. Without them the principal signs in only by assertion.
+    #[serde(default)]
+    pub salt: Option<String>,
+    #[serde(default)]
+    pub password_sha256: Option<String>,
+    /// The role a password session starts with; one of `roles`.
+    #[serde(default)]
+    pub default_role: Option<String>,
+    /// The roles the principal may activate. Empty with a governance
+    /// script, which grants them.
+    #[serde(default)]
+    pub roles: Vec<String>,
+    /// The user's workload pool; `default` when unset.
+    #[serde(default)]
+    pub pool: Option<String>,
+}
+
+fn default_kind() -> String {
+    "user".into()
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+/// A role, the tables it may read and the DDL privileges it holds.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleConfig {
+    pub name: String,
+    pub grants: Vec<GrantConfig>,
+    #[serde(default)]
+    pub privileges: Vec<PrivilegeConfig>,
+}
+
+/// A DDL privilege: `create` on a catalog database (`database`, for
+/// CREATE SCHEMA) or on a schema (`database.schema`), `drop` or
+/// `ownership` on a schema or a table (`database.schema.table`), `create
+/// model` on a schema the gateway serves (of a catalog database, or holding
+/// a configured table), or
+/// `alter`, `insert`, `update` or `delete` on a table (`INSERT` needs `insert`, and
+/// `INSERT OVERWRITE` also `delete`). Table
+/// maintenance needs `alter`, and `ownership` when destructive; `OPERATE`
+/// is not grantable on a table.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrivilegeConfig {
+    /// Task grants have their own namespace in the policy.
+    pub kind: Option<PrivilegeKind>,
+    pub privilege: String,
+    pub on: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrivilegeKind {
+    Task,
+    DynamicTable,
+    /// An account-level connection, named with one part.
+    Connection,
+}
+
+/// Read access to one table, with its policies as SQL expressions over the
+/// table's columns.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GrantConfig {
+    pub table: String,
+    #[serde(default)]
+    pub row_filter: Option<String>,
+    /// Column name to the expression read in its place.
+    #[serde(default)]
+    pub masks: BTreeMap<String, String>,
+}
+
+impl GatewayConfig {
+    /// Parses and checks the file's own consistency. Policy expressions are
+    /// compiled later, against the tables' schemas.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let config: GatewayConfig =
+            serde_json::from_str(text).map_err(|e| format!("the configuration is invalid: {e}"))?;
+        config.check()?;
+        Ok(config)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.tls.is_none() && !self.listen.ip().is_loopback() {
+            return Err(format!(
+                "listening on {} needs TLS; set tls, or listen on a loopback address",
+                self.listen
+            ));
+        }
+        if let Some(metrics) = self.metrics_listen
+            && !metrics.ip().is_loopback()
+        {
+            return Err(format!(
+                "metrics_listen {metrics} is not a loopback address; the metrics \
+                 endpoint has no authentication, so scrape it through the host"
+            ));
+        }
+        let mut databases = BTreeSet::new();
+        for d in &self.databases {
+            if d.name.is_empty() || d.name.contains('.') || !databases.insert(d.name.as_str()) {
+                return Err(format!(
+                    "database {:?} is empty, dotted or listed twice",
+                    d.name
+                ));
+            }
+            let i = &d.iceberg;
+            if let Some(key) = i
+                .storage
+                .keys()
+                .find(|k| !STORAGE_SETTINGS.contains(&k.as_str()))
+            {
+                return Err(format!(
+                    "iceberg storage setting {key} is not allowed; storage credentials \
+                     are vended by the catalog per table"
+                ));
+            }
+            let pair = |c: &str| {
+                c.split_once(':')
+                    .is_some_and(|(id, secret)| !id.is_empty() && !secret.is_empty())
+            };
+            if !pair(&i.credential)
+                || !i.ddl_credential.as_deref().is_none_or(pair)
+                || !i.maintenance_credential.as_deref().is_none_or(pair)
+            {
+                return Err(format!(
+                    "database {}: iceberg credentials must be client_id:client_secret",
+                    d.name
+                ));
+            }
+            if i.maintenance_credential.is_some() && i.engine_db.is_none() {
+                return Err(format!(
+                    "database {}: maintenance_credential needs engine_db",
+                    d.name
+                ));
+            }
+            if i.ddl_credential.is_some() && i.engine_db.is_none()
+                || i.engine_db.is_some()
+                    && i.ddl_credential.is_none()
+                    && i.maintenance_credential.is_none()
+            {
+                return Err(format!(
+                    "database {}: ddl_credential (or maintenance_credential) and engine_db go together",
+                    d.name
+                ));
+            }
+        }
+        let mut pools = BTreeSet::new();
+        for p in &self.pools {
+            if p.name.is_empty() || !pools.insert(p.name.as_str()) {
+                return Err(format!(
+                    "workload pool {:?} is empty or listed twice",
+                    p.name
+                ));
+            }
+            if !(1..=1024).contains(&p.max_concurrent)
+                || p.memory_bytes < 16 << 20
+                || p.queue_timeout_ms > 3_600_000
+            {
+                return Err(format!(
+                    "workload pool {}: max_concurrent must be 1 to 1024, memory_bytes at least \
+                     16 MiB and queue_timeout_ms at most an hour",
+                    p.name
+                ));
+            }
+        }
+        if !self.pools.is_empty() && !pools.contains(crate::pools::DEFAULT_POOL) {
+            return Err("the workload pools need one named default".into());
+        }
+        for u in &self.users {
+            if let Some(pool) = &u.pool
+                && pool != crate::pools::DEFAULT_POOL
+                && !pools.contains(pool.as_str())
+            {
+                return Err(format!(
+                    "user {}: workload pool {pool} is not configured",
+                    u.name
+                ));
+            }
+        }
+        if self.drain_secs > 3600 {
+            return Err("drain_secs must be at most 3600".into());
+        }
+        if let Some(c) = &self.coordinator
+            && (!crate::queries::valid_name(&c.name)
+                || !(1..=60).contains(&c.heartbeat_secs)
+                || !(1..=3650).contains(&c.retain_days))
+        {
+            return Err(
+                "coordinator: name must be lowercase letters, digits, _ and - (at most 64), \
+                 heartbeat_secs 1 to 60 and retain_days 1 to 3650"
+                    .into(),
+            );
+        }
+        if let Some(store) = &self.policy_store {
+            if uuid::Uuid::parse_str(store.epoch.trim()).is_err()
+                || !(5..=86_400).contains(&store.reconcile_secs)
+            {
+                return Err(
+                    "policy_store needs the deployment's epoch (a UUID) and reconcile_secs from 5 to 86400"
+                        .into(),
+                );
+            }
+            // One object catalog: the reconciler retires the owner of every
+            // object it does not find, so it must see all of them.
+            let catalogs: BTreeSet<&str> = self
+                .databases
+                .iter()
+                .filter_map(|d| d.iceberg.engine_db.as_deref())
+                .collect();
+            if catalogs.len() > 1 {
+                return Err(
+                    "policy_store needs every database's engine_db to be the same object catalog"
+                        .into(),
+                );
+            }
+        }
+        let mut tables = BTreeSet::new();
+        for t in &self.tables {
+            let parts: Vec<&str> = t.name.split('.').collect();
+            if parts.len() != 3 || parts.iter().any(|p| p.is_empty()) {
+                return Err(format!(
+                    "table {} needs a three-part name: database.schema.table",
+                    t.name
+                ));
+            }
+            if databases.contains(parts[0]) {
+                return Err(format!(
+                    "table {} is in database {}, which an iceberg catalog serves",
+                    t.name, parts[0]
+                ));
+            }
+            if !tables.insert(t.name.as_str()) {
+                return Err(format!("table {} is listed twice", t.name));
+            }
+        }
+        // A grant names a configured table, or any table of a catalog
+        // database: tables created later are granted by name in advance.
+        let known_table = |name: &str| {
+            let parts: Vec<&str> = name.split('.').collect();
+            tables.contains(name)
+                || (parts.len() == 3
+                    && parts.iter().all(|p| !p.is_empty())
+                    && databases.contains(parts[0]))
+        };
+        if self.governance.is_some() {
+            if !self.roles.is_empty() {
+                return Err(
+                    "roles are granted in the governance script; leave roles empty".to_owned(),
+                );
+            }
+            if let Some(u) = self.users.iter().find(|u| !u.roles.is_empty()) {
+                return Err(format!(
+                    "user {}'s roles are granted in the governance script; leave them empty",
+                    u.name
+                ));
+            }
+        }
+        let mut roles = BTreeSet::new();
+        for r in &self.roles {
+            if r.name.is_empty() || !roles.insert(r.name.as_str()) {
+                return Err(format!("role {:?} is empty or listed twice", r.name));
+            }
+            for g in &r.grants {
+                if !known_table(&g.table) {
+                    return Err(format!(
+                        "role {} grants table {}, which is not configured",
+                        r.name, g.table
+                    ));
+                }
+            }
+            for p in &r.privileges {
+                let parts = p.on.split('.').count();
+                let in_database =
+                    p.on.split('.')
+                        .next()
+                        .is_some_and(|d| databases.contains(d));
+                let fits = if p.kind == Some(PrivilegeKind::Connection) {
+                    matches!(p.privilege.as_str(), "usage" | "ownership") && parts == 1
+                } else if p.kind.is_some() {
+                    (matches!(p.privilege.as_str(), "operate" | "monitor" | "ownership")
+                        || (p.kind == Some(PrivilegeKind::DynamicTable) && p.privilege == "select"))
+                        && parts == 3
+                        && in_database
+                } else {
+                    match p.privilege.as_str() {
+                        "create task" | "create dynamic table" => parts == 2 && in_database,
+                        // A model is stored by the LakeSpace app, not in the
+                        // catalog: its schema is one the gateway serves.
+                        "create model" => {
+                            parts == 2
+                                && (in_database
+                                    || tables.iter().any(|t| {
+                                        t.rsplit_once('.').is_some_and(|(s, _)| s == p.on)
+                                    }))
+                        }
+                        "create connection" => p.on == "account",
+                        "create" => (parts == 1 || parts == 2) && in_database,
+                        "drop" | "ownership" => {
+                            (parts == 2 && in_database) || (parts == 3 && known_table(&p.on))
+                        }
+                        "alter" | "insert" | "update" | "delete" => {
+                            parts == 3 && known_table(&p.on)
+                        }
+                        _ => {
+                            return Err(format!(
+                                "role {}: privilege {} is not create, create task, create \
+                                 dynamic table, create model, alter, drop, ownership, insert, \
+                                 update or delete",
+                                r.name, p.privilege
+                            ));
+                        }
+                    }
+                };
+                if !fits || p.on.split('.').any(str::is_empty) {
+                    return Err(format!(
+                        "role {}: {} is held on a catalog database (create), on a \
+                         schema of one (create, drop, ownership) or on a table (alter, \
+                         drop, ownership, insert, delete), not on {}",
+                        r.name, p.privilege, p.on
+                    ));
+                }
+            }
+        }
+        let mut users = BTreeSet::new();
+        for u in &self.users {
+            if u.name.is_empty() || !users.insert(u.name.as_str()) {
+                return Err(format!("user {:?} is empty or listed twice", u.name));
+            }
+            if let Some(r) = u.roles.iter().find(|r| !roles.contains(r.as_str())) {
+                return Err(format!(
+                    "user {} names role {r}, which is not configured",
+                    u.name
+                ));
+            }
+            if u.kind != "user" && u.kind != "service" {
+                return Err(format!("user {}'s kind must be user or service", u.name));
+            }
+            if u.kind == "user" && !u.purposes.is_empty() {
+                return Err(format!(
+                    "user {} is not a service; it has no purposes",
+                    u.name
+                ));
+            }
+            match (&u.salt, &u.password_sha256, &u.default_role) {
+                (None, None, None) => {}
+                (Some(salt), Some(hash), Some(role)) if u.kind == "user" => {
+                    // With a governance script, the build checks it there.
+                    if self.governance.is_none() && !u.roles.contains(role) {
+                        return Err(format!(
+                            "user {}'s default role must be one of the user's roles",
+                            u.name
+                        ));
+                    }
+                    if hex(salt).is_none() || hex(hash).map(|h| h.len()) != Some(32) {
+                        return Err(format!(
+                            "user {} needs a hex salt and a hex SHA-256 password hash",
+                            u.name
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "user {}: password sign-in needs salt, password_sha256 and \
+                         default_role together, and only for kind user",
+                        u.name
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Bytes of a hex string; `None` when it is not hex.
+pub(crate) fn hex(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GatewayConfig;
+
+    fn config(listen: &str, extra: &str) -> String {
+        format!(
+            r#"{{
+              "listen": "{listen}",
+              "tables": [{{"name": "nova.public.t", "parquet": "/x"}}],
+              "users": [{{"name": "alice", "salt": "00ff",
+                          "password_sha256": "{h}",
+                          "default_role": "analyst", "roles": ["analyst"]}}],
+              "roles": [{{"name": "analyst", "grants": [{{"table": "nova.public.t"}}]}}]
+              {extra}
+            }}"#,
+            h = "ab".repeat(32)
+        )
+    }
+
+    #[test]
+    fn a_consistent_file_parses() {
+        let c = GatewayConfig::parse(&config("127.0.0.1:0", "")).unwrap();
+        assert_eq!(c.session_ttl_secs, 3600);
+    }
+
+    #[test]
+    fn inconsistent_files_are_refused() {
+        // Plain text off loopback.
+        let e = GatewayConfig::parse(&config("0.0.0.0:32010", ""))
+            .err()
+            .unwrap();
+        assert!(e.contains("needs TLS"), "{e}");
+        // Unknown settings, such as a switch to turn policy off, are refused.
+        let e = GatewayConfig::parse(&config("127.0.0.1:0", r#", "policy": "off""#))
+            .err()
+            .unwrap();
+        assert!(e.contains("unknown field"), "{e}");
+        let c = config("127.0.0.1:0", "");
+        for (from, to) in [
+            ("nova.public.t\", \"parquet", "t\", \"parquet"),
+            ("\"roles\": [\"analyst\"]", "\"roles\": [\"admin\"]"),
+            (
+                "\"default_role\": \"analyst\"",
+                "\"default_role\": \"admin\"",
+            ),
+            ("\"00ff\"", "\"xyz\""),
+        ] {
+            assert!(
+                GatewayConfig::parse(&c.replacen(from, to, 1)).is_err(),
+                "{to}"
+            );
+        }
+    }
+
+    /// `create model` is held on a schema the gateway serves: one holding a
+    /// configured table here; a table, a database or an unknown schema is
+    /// refused.
+    #[test]
+    fn create_model_is_held_on_a_served_schema() {
+        let with = |on: &str| {
+            GatewayConfig::parse(&config("127.0.0.1:0", "").replacen(
+                r#""grants": [{"table": "nova.public.t"}]"#,
+                &format!(
+                    r#""grants": [{{"table": "nova.public.t"}}],
+                       "privileges": [{{"privilege": "create model", "on": "{on}"}}]"#
+                ),
+                1,
+            ))
+        };
+        let c = with("nova.public").unwrap();
+        assert_eq!(c.roles[0].privileges[0].privilege, "create model");
+        for bad in ["nova", "nova.public.t", "nova.other", "elsewhere.public"] {
+            let e = with(bad).err().unwrap();
+            assert!(e.contains("not on"), "{bad}: {e}");
+        }
+    }
+
+    /// The coordinator needs a plain instance name and sane intervals; the
+    /// drain is at most an hour.
+    #[test]
+    fn the_coordinator_and_drain_are_checked() {
+        let with = |extra: &str| GatewayConfig::parse(&config("127.0.0.1:0", extra));
+        let c = with("").unwrap();
+        assert_eq!(c.drain_secs, 30);
+        assert!(c.coordinator.is_none());
+        let c =
+            with(r#", "coordinator": {"db": "host=db", "name": "gw-1"}, "drain_secs": 0"#).unwrap();
+        let k = c.coordinator.unwrap();
+        assert_eq!((k.heartbeat_secs, k.retain_days, c.drain_secs), (5, 7, 0));
+        assert!(
+            !format!("{k:?}").contains("host=db"),
+            "settings are never printed"
+        );
+        for bad in [
+            r#", "drain_secs": 3601"#,
+            r#", "coordinator": {"db": "host=db", "name": "GW"}"#,
+            r#", "coordinator": {"db": "host=db", "name": ""}"#,
+            r#", "coordinator": {"db": "host=db", "name": "gw", "heartbeat_secs": 0}"#,
+            r#", "coordinator": {"db": "host=db", "name": "gw", "retain_days": 0}"#,
+            r#", "coordinator": {"db": "host=db", "name": "gw", "replicas": 2}"#,
+        ] {
+            assert!(with(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// Pools need a `default`, unique names and sane limits; a user's pool
+    /// must exist.
+    #[test]
+    fn workload_pools_are_checked() {
+        let pool = |name: &str, extra: &str| {
+            format!(r#"{{"name": "{name}", "max_concurrent": 4, "memory_bytes": 33554432{extra}}}"#)
+        };
+        let file = |pools: &[String], user_pool: &str| {
+            config(
+                "127.0.0.1:0",
+                &format!(r#", "pools": [{}]"#, pools.join(", ")),
+            )
+            .replacen(
+                "\"roles\": [\"analyst\"]",
+                &format!("\"roles\": [\"analyst\"]{user_pool}"),
+                1,
+            )
+        };
+        let good = [
+            pool("default", ""),
+            pool(
+                "etl",
+                r#", "queue_len": 2, "spill_bytes": 0, "statement_timeout_ms": 1000"#,
+            ),
+        ];
+        let c = GatewayConfig::parse(&file(&good, r#", "pool": "etl""#)).unwrap();
+        assert_eq!(c.pools[0].queue_timeout_ms, 30_000);
+        assert_eq!(c.users[0].pool.as_deref(), Some("etl"));
+        // Without pools, only `default` may be named.
+        GatewayConfig::parse(&config("127.0.0.1:0", "")).unwrap();
+        for (pools, user_pool, why) in [
+            (vec![pool("etl", "")], "", "named default"),
+            (
+                vec![pool("default", ""), pool("default", "")],
+                "",
+                "listed twice",
+            ),
+            (
+                vec![pool("default", "").replace(": 4,", ": 0,")],
+                "",
+                "1 to 1024",
+            ),
+            (
+                vec![pool("default", "").replace(": 4,", ": 1025,")],
+                "",
+                "1 to 1024",
+            ),
+            (
+                vec![pool("default", "").replace("33554432", "1024")],
+                "",
+                "16 MiB",
+            ),
+            (
+                vec![pool("default", r#", "queue_timeout_ms": 3600001"#)],
+                "",
+                "an hour",
+            ),
+            (
+                vec![pool("default", "")],
+                r#", "pool": "etl""#,
+                "not configured",
+            ),
+            (
+                vec![pool("default", r#", "priority": 1"#)],
+                "",
+                "unknown field",
+            ),
+        ] {
+            let e = GatewayConfig::parse(&file(&pools, user_pool))
+                .err()
+                .unwrap_or_else(|| panic!("{why}"));
+            assert!(e.contains(why), "{why}: {e}");
+        }
+    }
+
+    /// The policy store needs an epoch, a sane interval and one object
+    /// catalog across databases.
+    #[test]
+    fn the_policy_store_needs_one_object_catalog() {
+        let database = |name: &str, db: &str| {
+            format!(
+                r#"{{"name": "{name}", "iceberg": {{
+                     "uri": "http://127.0.0.1:1/api/catalog", "warehouse": "w",
+                     "credential": "id:secret", "lake_root": "s3://b/w",
+                     "ddl_credential": "wid:wsecret", "engine_db": "{db}"}}}}"#
+            )
+        };
+        let store = |extra: &str| {
+            format!(
+                r#""policy_store": {{"db": "host=meta sslmode=verify-full", "epoch": "0190a0b1-0000-7000-8000-000000000001"{extra}}}"#
+            )
+        };
+        let file = |databases: &[String], store: &str| {
+            config(
+                "127.0.0.1:0",
+                &format!(r#", "databases": [{}], {store}"#, databases.join(", ")),
+            )
+        };
+        let one = [database("lake", "host=db"), database("sea", "host=db")];
+        let c = GatewayConfig::parse(&file(&one, &store(""))).unwrap();
+        assert_eq!(c.policy_store.unwrap().reconcile_secs, 60);
+        let two = [database("lake", "host=db"), database("sea", "host=other")];
+        let e = GatewayConfig::parse(&file(&two, &store(""))).err().unwrap();
+        assert!(e.contains("same object catalog"), "{e}");
+        for bad in [
+            store(r#", "reconcile_secs": 0"#),
+            r#""policy_store": {"db": "host=meta", "epoch": " "}"#.to_owned(),
+            store(r#", "enabled": false"#),
+        ] {
+            assert!(GatewayConfig::parse(&file(&one, &bad)).is_err(), "{bad}");
+        }
+    }
+
+    /// A catalog database with vended credentials parses; a storage key in
+    /// the file, a half-configured DDL writer, a Parquet table inside a
+    /// catalog database or a misplaced privilege is refused.
+    #[test]
+    fn iceberg_databases_take_no_storage_keys() {
+        let database = |storage: &str, ddl: &str| {
+            format!(
+                r#", "databases": [{{"name": "lake", "iceberg": {{
+                     "uri": "http://127.0.0.1:1/api/catalog", "warehouse": "w",
+                     "credential": "id:secret", "lake_root": "s3://b/w",
+                     "storage": {{{storage}}}{ddl}}}}}]"#
+            )
+        };
+        let ddl = r#", "ddl_credential": "wid:wsecret", "engine_db": "host=db password=p""#;
+        let with_privileges = |c: String, privileges: &str| {
+            c.replacen(
+                r#""grants": [{"table": "nova.public.t"}]"#,
+                &format!(
+                    r#""grants": [{{"table": "nova.public.t"}}, {{"table": "lake.sales.later"}}],
+                       "privileges": [{privileges}]"#
+                ),
+                1,
+            )
+        };
+        let ok = with_privileges(
+            config(
+                "127.0.0.1:0",
+                &database(
+                    r#""s3.region": "us-east-1", "s3.path-style-access": "true""#,
+                    ddl,
+                ),
+            ),
+            r#"{"privilege": "create", "on": "lake.sales"},
+               {"privilege": "ownership", "on": "lake.sales.later"},
+               {"privilege": "create", "on": "lake"},
+               {"privilege": "drop", "on": "lake.staging"},
+               {"privilege": "ownership", "on": "lake.staging"}"#,
+        );
+        let c = GatewayConfig::parse(&ok).unwrap();
+        assert_eq!(c.databases[0].iceberg.scope, "PRINCIPAL_ROLE:ALL");
+        assert_eq!(c.roles[0].privileges.len(), 5);
+        assert_eq!(c.databases[0].iceberg.maintenance_workers, 1);
+
+        // Maintenance: its own principal with the engine database; a role
+        // maintains a table with `alter` (or `ownership`).
+        let maintained = with_privileges(
+            config(
+                "127.0.0.1:0",
+                &database(
+                    "",
+                    r#", "maintenance_credential": "mid:msecret", "engine_db": "host=db password=p",
+                       "maintenance_workers": 0"#,
+                ),
+            ),
+            r#"{"privilege": "alter", "on": "lake.sales.later"}"#,
+        );
+        let c = GatewayConfig::parse(&maintained).unwrap();
+        assert_eq!(c.databases[0].iceberg.maintenance_workers, 0);
+        assert_eq!(c.roles[0].privileges[0].privilege, "alter");
+        for (bad, says) in [
+            (
+                maintained.replacen(r#", "engine_db": "host=db password=p""#, "", 1),
+                "needs engine_db",
+            ),
+            (
+                maintained.replacen("mid:msecret", "msecret", 1),
+                "client_id:client_secret",
+            ),
+            (
+                maintained.replacen(r#""on": "lake.sales.later""#, r#""on": "lake.sales""#, 1),
+                "not on",
+            ),
+            // Ownership of a database, and CREATE in one the gateway does
+            // not serve, are not held.
+            (
+                maintained.replacen(
+                    r#"{"privilege": "alter", "on": "lake.sales.later"}"#,
+                    r#"{"privilege": "ownership", "on": "lake"}"#,
+                    1,
+                ),
+                "not on lake",
+            ),
+            (
+                maintained.replacen(
+                    r#"{"privilege": "alter", "on": "lake.sales.later"}"#,
+                    r#"{"privilege": "create", "on": "elsewhere"}"#,
+                    1,
+                ),
+                "not on elsewhere",
+            ),
+            // `OPERATE` is not grantable on a table (governance.md).
+            (
+                maintained.replacen(r#""privilege": "alter""#, r#""privilege": "operate""#, 1),
+                "privilege operate is not create,",
+            ),
+        ] {
+            let e = GatewayConfig::parse(&bad).err().unwrap();
+            assert!(e.contains(says), "{e}");
+            assert!(!e.contains("msecret") && !e.contains("password"), "{e}");
+        }
+
+        for (bad, says) in [
+            (
+                config(
+                    "127.0.0.1:0",
+                    &database(r#""s3.secret-access-key": "k""#, ""),
+                ),
+                "not allowed",
+            ),
+            (
+                config(
+                    "127.0.0.1:0",
+                    &database("", r#", "ddl_credential": "wid:wsecret""#),
+                ),
+                "go together",
+            ),
+            (
+                ok.replacen("wid:wsecret", "wsecret", 1),
+                "client_id:client_secret",
+            ),
+            (
+                ok.replacen("id:secret", "secret", 1),
+                "client_id:client_secret",
+            ),
+            (
+                ok.replacen(
+                    r#""name": "nova.public.t""#,
+                    r#""name": "lake.public.t""#,
+                    1,
+                )
+                .replacen(
+                    r#"{"table": "nova.public.t"}"#,
+                    r#"{"table": "lake.public.t"}"#,
+                    1,
+                ),
+                "an iceberg catalog serves",
+            ),
+            (
+                ok.replacen(r#""on": "lake.sales"}"#, r#""on": "nova.public"}"#, 1),
+                "not on",
+            ),
+            (
+                ok.replacen(
+                    r#""on": "lake.sales.later""#,
+                    r#""on": "lake.sales.x.y""#,
+                    1,
+                ),
+                "not on",
+            ),
+            (
+                ok.replacen(r#""privilege": "create""#, r#""privilege": "all""#, 1),
+                "is not create",
+            ),
+            (
+                ok.replacen("lake.sales.later\"}]", "elsewhere.s.t\"}]", 1),
+                "not configured",
+            ),
+        ] {
+            let e = GatewayConfig::parse(&bad).err().unwrap();
+            assert!(e.contains(says), "{says}: {e}");
+            assert!(!e.contains("secret\"") && !e.contains("password"), "{e}");
+        }
+    }
+}

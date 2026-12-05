@@ -55,7 +55,7 @@ reason = "Rollbacks of applied PostgreSQL migrations."
 removed_in = "never"
 
 [[paths]]
-glob = "engine/crates/*/migrations/*.sql"
+glob = "engine/crates/*/migrations/**"
 reason = "Applied engine migrations are history; the W5 stack is bootstrapped with new names."
 removed_in = "never"
 

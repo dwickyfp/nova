@@ -13,7 +13,7 @@ client_image=$(docker inspect -f '{{.Image}}' "$init")
 listener=$(docker port "$src_store" 9000/tcp)
 [[ $listener =~ ^127\.0\.0\.1:[0-9]+$ ]]
 
-work=$(mktemp -d "$RUNNER_TEMP/nova-dr-warehouse.XXXXXXXX")
+work=$(mktemp -d "$RUNNER_TEMP/lakespace-dr-warehouse.XXXXXXXX")
 export LAKESPACE_DR_CHECKPOINT_DIR="$work/checkpoint"
 mkdir "$work/copy" "$work/readback"
 dst_store=
@@ -78,7 +78,7 @@ docker start "$polaris" >/dev/null
 ready "$polaris"
 source_down
 
-tool=target/debug/nova-dr
+tool=target/debug/lakespace-dr
 rc=0
 "$tool" restore --stack-dir "$stack" --checkpoint "$LAKESPACE_DR_CHECKPOINT_DIR" \
     --name warehouse_empty >"$work/empty.json" || rc=$?

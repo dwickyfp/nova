@@ -56,6 +56,11 @@ class Phase:
     id: str
     done: bool
     names: tuple[re.Pattern[str], ...]
+    # Where the names count; empty means everywhere.
+    paths: tuple[re.Pattern[str], ...] = ()
+
+    def applies_to(self, path: str) -> bool:
+        return not self.paths or any(p.match(path) for p in self.paths)
 
     @property
     def keep_marker(self) -> str:
@@ -113,7 +118,13 @@ def load_phases(text: str) -> tuple[Phase, ...]:
         names = entry.get("names") or []
         if not names:
             raise ValueError(f"phase {pid} lists no names")
-        phases.append(Phase(pid, entry["done"], tuple(re.compile(n) for n in names)))
+        paths = entry.get("paths", [])
+        if not isinstance(paths, list):
+            raise ValueError(f"phase {pid} paths must be a list of globs")
+        phases.append(Phase(
+            pid, entry["done"], tuple(re.compile(n) for n in names),
+            tuple(glob_regex(g) for g in paths),
+        ))
     return tuple(phases)
 
 
@@ -162,14 +173,16 @@ def has_old_name(line: str, allow: Allowlist) -> bool:
     return strip_tokens(line, allow) is not None
 
 
-def counts_line(line: str, allow: Allowlist) -> bool:
-    """True when the line carries a name of a finished phase that it does not
-    mark as kept for that phase."""
+def counts_line(line: str, allow: Allowlist, path: str = "") -> bool:
+    """True when the line, in ``path``, carries a name of a finished phase
+    that applies there and the line does not mark as kept for that phase."""
     rest = strip_tokens(line, allow)
     if rest is None:
         return False
     return any(
-        phase.keep_marker not in line and any(n.search(rest) for n in phase.names)
+        phase.applies_to(path)
+        and phase.keep_marker not in line
+        and any(n.search(rest) for n in phase.names)
         for phase in allow.enforced
     )
 
@@ -182,7 +195,7 @@ def scan_text(path: str, text: str, allow: Allowlist) -> tuple[int, int, list[st
     for number, line in enumerate(text.splitlines(), 1):
         if has_old_name(line, allow):
             total += 1
-            if counts_line(line, allow):
+            if counts_line(line, allow, path):
                 count += 1
         if MISSPELLED.search(line):
             misspelled.append(f"{path}:{number}: {line.strip()[:160]}")
@@ -217,7 +230,7 @@ def scan(files: list[str], allow: Allowlist) -> tuple[Counter[str], int, list[st
     for path in files:
         if any(p.match(path) for p in allow.paths):
             continue
-        if counts_line(path, allow):
+        if counts_line(path, allow, path):
             counts[PATHS_KEY] += 1
         text = read_text(path)
         if text is None:
@@ -251,7 +264,7 @@ def added_lines(base: str, allow: Allowlist) -> list[str]:
         if line.startswith("+++ "):
             path = line[6:] if line.startswith("+++ b/") else ""
         elif line.startswith("+") and path and not any(p.match(path) for p in allow.paths):
-            if counts_line(line[1:], allow):
+            if counts_line(line[1:], allow, path):
                 found.append(f"{path}: {line[1:].strip()[:160]}")
     return found
 

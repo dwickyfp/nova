@@ -808,7 +808,7 @@ def render_sql(plan: MigrationPlan) -> str:
     """The plan as one SQL script, in apply order."""
     summary = plan.summary()
     header = [
-        "-- Nova grants and policies migrated from Ranger (ADR-003 D1.6).",
+        "-- LakeSpace grants and policies migrated from Ranger (ADR-003 D1.6).",
         f"-- Statements: {summary['statements']}. Reported, not migrated: "
         f"{summary['reported_objects']} objects. See the report before applying.",
     ]
