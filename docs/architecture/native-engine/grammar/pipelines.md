@@ -90,7 +90,7 @@ copy_property ::= PATTERN '=' string_literal          -- regular expression on f
   unless `FORCE = TRUE`.
 - One `COPY INTO` table commits one snapshot. `ON_ERROR = CONTINUE` reports
   skipped rows in the result; nothing is skipped silently.
-- Implemented now in the session (NSQL-STG-004, `frontend`): `COPY INTO
+- Implemented (NSQL-STG-004): `COPY INTO
   table [(columns)] FROM @stage[/path]` with `PATTERN`, `FORMAT`,
   `ON_ERROR`, `MATCH_BY_NAME` and `FORCE`. It needs
   `INSERT` on the table and `READ` on the stage. The statement's `FORMAT`
@@ -115,7 +115,7 @@ copy_property ::= PATTERN '=' string_literal          -- regular expression on f
   commit. A load with no rows commits nothing.
 - `ON_ERROR = ABORT` (the default) fails the statement at the first error
   and commits nothing. `SKIP_FILE` leaves out each file with an error.
-  `CONTINUE` (NSQL-STG-005, `frontend`) leaves out each row whose value
+  `CONTINUE` (NSQL-STG-005) leaves out each row whose value
   does not cast to its column type, or that gives a `NOT NULL` column no
   value, and loads the rest of the file; a file that cannot be read at all
   is left out as under `SKIP_FILE`. A `VARIANT` column takes what its
@@ -125,12 +125,12 @@ copy_property ::= PATTERN '=' string_literal          -- regular expression on f
 - The result has one row per file: `file`, `status` (`LOADED`,
   `PARTIALLY_LOADED` with skipped rows, `LOAD_FAILED`, `SKIPPED`),
   `rows_loaded`, `rows_skipped` and `note`.
+- On the gateway, `COPY INTO` reads the files with a `READ` key issued for
+  that one stage after the privilege checks (§1); a database without
+  `stage_vendor` answers `LAKESPACE_FEATURE_UNSUPPORTED` there.
 - Not served yet (`LAKESPACE_FEATURE_UNSUPPORTED`): loading from a query
-  over a stage, unloading (NSQL-STG-006), `AVRO` and `ORC`, and `SKIP_ROWS`, a non-UTF8 `ENCODING`
-  and `STRIP_OUTER_ARRAY = TRUE`. The gateway reads a stage's files only
-  once its stage storage issues credentials scoped to the stage (§1); until
-  then `COPY INTO` is `LAKESPACE_FEATURE_UNSUPPORTED` there after the
-  privilege checks.
+  over a stage, unloading (NSQL-STG-006), `AVRO` and `ORC`, and
+  `SKIP_ROWS`, a non-UTF8 `ENCODING` and `STRIP_OUTER_ARRAY = TRUE`.
 
 ## 3. Pipe `[v1.x]`
 
@@ -143,7 +143,7 @@ pipe_action ::= RESUME | SUSPEND | REFRESH
 
 A pipe runs its `COPY INTO` as files arrive. It runs as its owner role.
 
-- Implemented now (NSQL-STG-007, `frontend`): `CREATE [OR REPLACE] PIPE
+- Implemented (NSQL-STG-007): `CREATE [OR REPLACE] PIPE
   [IF NOT EXISTS]` with `AUTO_INGEST` and `COMMENT`, `ALTER PIPE [IF EXISTS]
   ... RESUME | SUSPEND | REFRESH`, `DROP PIPE [IF EXISTS]`, `SHOW PIPES` and
   `DESCRIBE PIPE` (the columns of `SHOW TASKS`). A pipe is an object of its
