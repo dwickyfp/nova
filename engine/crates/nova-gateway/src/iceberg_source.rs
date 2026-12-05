@@ -1255,6 +1255,29 @@ impl TableMaintenance for IcebergMaintenance {
         }
         Ok(rows)
     }
+
+    async fn partition_columns(&self, table: &TableReference) -> NovaResult<Vec<String>> {
+        let (m, _, ident) = self.service(table)?;
+        let loaded = m
+            .coordinator
+            .load(&ident)
+            .await
+            .map_err(|e| match e.kind() {
+                ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound => not_found(table),
+                _ => maintenance_failed(table, "reading the table"),
+            })?;
+        let metadata = loaded.metadata();
+        let schema = metadata.current_schema();
+        let mut columns: Vec<String> = metadata
+            .default_partition_spec()
+            .fields()
+            .iter()
+            .filter_map(|f| schema.field_by_id(f.source_id).map(|c| c.name.clone()))
+            .collect();
+        columns.sort();
+        columns.dedup();
+        Ok(columns)
+    }
 }
 
 fn not_found(table: &TableReference) -> NovaError {

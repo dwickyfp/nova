@@ -58,8 +58,12 @@ Semantics:
   show its state.
 - Values a statement gives never go below Nova's safety floors (snapshot age,
   snapshots kept, orphan age, file size bounds).
-- `OPTIMIZE WHERE` is `NOVA_FEATURE_UNSUPPORTED` until partition filters reach
-  the rewrite; `OPTIMIZE` without it rewrites only the files that need it.
+- `OPTIMIZE WHERE` is checked against the table's partition columns first: a
+  predicate that reads no column, or any column that is not a partition
+  column, is `NOVA_INVALID_PROPERTY` and its hint names the partition columns.
+  A predicate on partition columns only is `NOVA_FEATURE_UNSUPPORTED` until
+  partition filters reach the rewrite. `OPTIMIZE` without `WHERE` rewrites
+  only the files that need it.
 - Maintenance actions are DDL for transaction purposes: inside `BEGIN` they
   fail with `NOVA_DDL_IN_TRANSACTION`.
 
