@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-/** Fallback when the backend has not answered yet. Matches NOVA_TIMEZONE. */
+/** Fallback when the backend has not answered yet. Matches LAKESPACE_TIMEZONE. */
 export const DEFAULT_TIMEZONE = "Asia/Jakarta";
 
 interface TimezoneState {

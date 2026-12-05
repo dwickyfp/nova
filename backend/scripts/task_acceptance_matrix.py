@@ -692,7 +692,7 @@ async def main() -> None:
     settings.STARROCKS_ROOT_USER = "root"
     settings.STARROCKS_ROOT_PASSWORD = os.environ.get("LAKESPACE_TEST_SR_PASSWORD", "")
     settings.REDIS_URL = args.redis_url
-    settings.NOVA_TIMEZONE = "UTC"
+    settings.LAKESPACE_TIMEZONE = "UTC"
     matrix = Matrix(args.output)
     settings.TASK_STREAM_KEY = f"nova:acceptance:{matrix.suffix}"
     settings.TASK_STREAM_GROUP = f"acceptance-{matrix.suffix}"

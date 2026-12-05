@@ -1,7 +1,7 @@
 """Auth service: sign-in, role switch, password change and sessions.
 
 On the StarRocks engine (the default until the W5 cutover) StarRocks checks
-passwords and holds role assignments. On the Nova engine (``NOVA_ENGINE=nova``)
+passwords and holds role assignments. On the Nova engine (``LAKESPACE_ENGINE=nova``)
 Nova's PostgreSQL user store does (ADR-003 D3, ``auth/user_store.py``) and the
 Rust gateway confirms each identity by assertion before a session is used.
 """

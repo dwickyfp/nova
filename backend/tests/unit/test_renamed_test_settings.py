@@ -10,8 +10,8 @@ def test_old_test_settings_are_named_and_others_are_not():
         "NOVA_ORCH_SR_HOST",  # rebrand-r3d: keep
         "NOVA_NEVA_SQL_PLANNING_RANGER_ACCEPTANCE",  # rebrand-r3d: keep
         "LAKESPACE_TEST_FE_MYSQL_PORT",
-        "NOVA_METADATA_HOST",
-        "NOVA_SECRET_KEY",
+        "LAKESPACE_METADATA_HOST",
+        "LAKESPACE_SECRET_KEY",
         "NOVA_BENCHMARK",
     ]
     assert renamed_test_settings(keys) == [

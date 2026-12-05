@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
-const origin = process.env.NOVA_UI_URL || "http://127.0.0.1:5173";
+const origin = process.env.LAKESPACE_UI_URL || "http://127.0.0.1:5173";
 const credentialFile =
   process.env.RBAC_DEMO_CREDENTIAL_FILE ||
   path.resolve(

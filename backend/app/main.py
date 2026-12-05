@@ -160,7 +160,7 @@ async def lifespan(app: FastAPI):
     # dies at boot with a clear message instead of at first login.
     require_configured_secrets()
     log_studio_capabilities(logger, "api")
-    role = settings.NOVA_PROCESS_ROLE
+    role = settings.LAKESPACE_PROCESS_ROLE
     service = _service_label(role)
 
     # Control metadata lives in nova_control. Admit this process only at the
@@ -408,7 +408,7 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     async def health():
-        return {"status": "ok", "version": "0.1.0", "role": settings.NOVA_PROCESS_ROLE}
+        return {"status": "ok", "version": "0.1.0", "role": settings.LAKESPACE_PROCESS_ROLE}
 
     @app.get("/ready")
     async def ready():
@@ -421,7 +421,7 @@ def create_app() -> FastAPI:
         metadata = getattr(app.state, "metadata", None)
         if not getattr(app.state, "started", False) or metadata is None:
             return JSONResponse(status_code=503, content={"status": "starting"})
-        role = settings.NOVA_PROCESS_ROLE
+        role = settings.LAKESPACE_PROCESS_ROLE
         try:
             async with asyncio.timeout(READINESS_TIMEOUT_SECONDS):
                 # ``read_only`` while the deployment is frozen: reads still

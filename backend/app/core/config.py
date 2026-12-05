@@ -20,10 +20,12 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+from app.core.renamed_settings import refuse_renamed_settings
+
 
 class MetadataMigratorSettings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="NOVA_METADATA_MIGRATOR_", hide_input_in_errors=True,
+        env_prefix="LAKESPACE_METADATA_MIGRATOR_", hide_input_in_errors=True,
     )
 
     dsn: SecretStr
@@ -33,7 +35,7 @@ class MetadataMigratorSettings(BaseSettings):
 
 class MetadataBootstrapSettings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="NOVA_METADATA_BOOTSTRAP_", hide_input_in_errors=True,
+        env_prefix="LAKESPACE_METADATA_BOOTSTRAP_", hide_input_in_errors=True,
     )
 
     dsn: SecretStr
@@ -47,14 +49,14 @@ class MetadataRuntimeSettings(BaseSettings):
     """Where application processes reach `nova_control` and which epoch they serve.
 
     Every process connects with its own workload login (`app.core.metadata_process`).
-    Passwords come from exactly one of `NOVA_METADATA_PASSWORDS` (a JSON object
-    from login name to password) or `NOVA_METADATA_PASSWORDS_FILE` (the same
+    Passwords come from exactly one of `LAKESPACE_METADATA_PASSWORDS` (a JSON object
+    from login name to password) or `LAKESPACE_METADATA_PASSWORDS_FILE` (the same
     JSON in a private file). Owner, migrator, backup and readonly logins are
     never accepted here.
     """
 
     model_config = SettingsConfigDict(
-        env_prefix="NOVA_METADATA_", env_file=".env", env_file_encoding="utf-8",
+        env_prefix="LAKESPACE_METADATA_", env_file=".env", env_file_encoding="utf-8",
         extra="ignore", hide_input_in_errors=True,
     )
 
@@ -94,7 +96,7 @@ class Settings(BaseSettings):
     #: and naive DATETIME round-trips agree regardless of the engine's global.
     #: ``init-nova.sql`` sets the matching global. Empty or whitespace falls back
     #: to ``Asia/Jakarta`` (``database.DEFAULT_TIMEZONE``).
-    NOVA_TIMEZONE: str = "Asia/Jakarta"
+    LAKESPACE_TIMEZONE: str = "Asia/Jakarta"
 
     # --- Process role ---
     #: Which share of the API service this process runs. ``all`` is the single
@@ -104,7 +106,7 @@ class Settings(BaseSettings):
     #: and any number of ``query`` processes (SQL and ML execution) behind a
     #: gateway that routes by path, with ``python -m app.proxy`` serving MySQL.
     #: Every role mounts every route; the gateway decides where a request lands.
-    NOVA_PROCESS_ROLE: Literal["all", "web", "query"] = "all"
+    LAKESPACE_PROCESS_ROLE: Literal["all", "web", "query"] = "all"
 
     # --- MySQL protocol proxy ---
     # Values mirror the ``proxy:`` block in docker/nova.yaml; the defaults here
@@ -127,7 +129,7 @@ class Settings(BaseSettings):
     #: hostname/load balancer than the web UI.
     PROXY_PUBLIC_HOST: str = ""
     #: The proxy's TLS certificate chain and private key (PEM files). Required
-    #: when ``NOVA_ENGINE`` is ``nova``: clients then sign in with
+    #: when ``LAKESPACE_ENGINE`` is ``nova``: clients then sign in with
     #: ``caching_sha2_password`` over TLS only, and the proxy does not start
     #: without them. Unused on StarRocks.
     PROXY_TLS_CERT_FILE: str = ""
@@ -280,15 +282,15 @@ class Settings(BaseSettings):
     #: base64 of the 32-byte private key, and the ``kid`` the gateway holds its
     #: public key under. Read only where the Nova engine opens gateway
     #: sessions; StarRocks is the engine until the W5 cutover.
-    NOVA_ASSERTION_SIGNING_KEY: SecretStr = SecretStr("")
-    NOVA_ASSERTION_KEY_ID: str = ""
+    LAKESPACE_ASSERTION_SIGNING_KEY: SecretStr = SecretStr("")
+    LAKESPACE_ASSERTION_KEY_ID: str = ""
     #: The engine this deployment runs governed SQL on (``current_engine()``).
     #: ``starrocks`` until the W5 cutover. ``nova`` runs caller sessions on the
     #: Rust gateway (docs/architecture/production-refactor/
     #: ENGINE_PORT_CUTOVER_AUDIT.md lists which paths serve it) and needs the
     #: gateway location and the assertion key above; a process refuses to
     #: start without them.
-    NOVA_ENGINE: Literal["starrocks", "nova"] = "starrocks"
+    LAKESPACE_ENGINE: Literal["starrocks", "nova"] = "starrocks"
     #: The gateway's Flight SQL endpoint on the internal network:
     #: ``grpc+tls://host:port``. Plain ``grpc://`` is accepted for a loopback
     #: host only.
@@ -318,16 +320,16 @@ class Settings(BaseSettings):
     # Pre-shared secret for callers with no Nova session (e.g. the Java UDF
     # bridge). No default on purpose: unset means the internal endpoints fail
     # closed (503). Configure via env/secret manager, never commit a value.
-    NOVA_INTERNAL_TOKEN: str = ""
+    LAKESPACE_INTERNAL_TOKEN: str = ""
     #: Comma-separated peer addresses allowed to reach internal endpoints in
     #: addition to loopback. Empty means loopback only.
-    NOVA_INTERNAL_TRUSTED_PROXY: str = ""
+    LAKESPACE_INTERNAL_TRUSTED_PROXY: str = ""
 
     # ── Nova Notebook runtimes (docs/arch-20-nova-notebook.md) ─────────────
     #: The OpenSandbox lifecycle server that creates one sandbox per active
     #: notebook runtime (``host:port``). Only the backend talks to it.
     OPENSANDBOX_DOMAIN: str = "127.0.0.1:8090"
-    #: API key of that server (``NOVA_OPENSANDBOX_API_KEY`` in docker/.env).
+    #: API key of that server (``LAKESPACE_OPENSANDBOX_API_KEY`` in docker/.env).
     #: No default: unset means notebook runtimes cannot start (fail closed).
     OPENSANDBOX_API_KEY: str = ""
     #: Reach sandboxes through the server's proxy (topology: the backend does
@@ -483,7 +485,7 @@ class Settings(BaseSettings):
     S3_ACCESS_KEY: str = "minioadmin"
     S3_SECRET_KEY: str = "minioadmin"
     S3_BUCKET: str = "nova-stages"
-    NOVA_CONFIG_PATH: str = str(Path(__file__).resolve().parents[3] / "docker" / "nova.yaml")
+    LAKESPACE_CONFIG_PATH: str = str(Path(__file__).resolve().parents[3] / "docker" / "nova.yaml")
 
     # --- CORS ---
     CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://localhost:5173"]
@@ -509,7 +511,7 @@ class Settings(BaseSettings):
             # The shared dev file has two owners. Keep unknown keys forbidden,
             # including operator credentials and misspelled metadata settings.
             metadata_keys = {
-                f"nova_metadata_{name}" for name in MetadataRuntimeSettings.model_fields
+                f"lakespace_metadata_{name}" for name in MetadataRuntimeSettings.model_fields
             }
             dotenv_settings.env_vars = {
                 key: value for key, value in dotenv_settings.env_vars.items()
@@ -518,6 +520,7 @@ class Settings(BaseSettings):
         return init_settings, env_settings, dotenv_settings, file_secret_settings
 
 
+refuse_renamed_settings()
 settings = Settings()
 
 
@@ -617,7 +620,7 @@ def to_docker_endpoint(endpoint: str) -> str:
 
 @lru_cache(maxsize=1)
 def load_lakespace_app_config() -> LakeSpaceAppConfig:
-    path = Path(settings.NOVA_CONFIG_PATH)
+    path = Path(settings.LAKESPACE_CONFIG_PATH)
     if not path.exists():
         return LakeSpaceAppConfig(
             storage_connections={

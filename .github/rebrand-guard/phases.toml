@@ -95,3 +95,11 @@ paths = ["docs/*.md", "docs/sql_docs/**.md", "docs/roadmap/*.md"]
 names = [
   '(?<![\w$./`-])Nova(?![\w$`]|[-.][A-Za-z0-9_]*[A-Z_])(?!\.(?:md|py|rs)\b)',
 ]
+
+[[phases]]
+id = "R5a"
+done = true
+scope = "Runtime settings (scripts/rebrand/r5a-runtime-env.sh): NOVA_* settings that the API, workers, proxy, notebook runtime, deployment and dev tooling read become LAKESPACE_*. Processes refuse to start on an old name and name its replacement (app/core/renamed_settings.py)."
+names = [
+  '\bNOVA_(?=(?:METADATA|METRICS|POLARIS|LAKE|ASSERTION)_|(?:SECRET_KEY|FERNET_KEY|CONFIG_PATH|PROCESS_ROLE|ENGINE|TIMEZONE|INTERNAL_TOKEN|INTERNAL_TRUSTED_PROXY|OPENSANDBOX_API_KEY|API_PORT|API_TLS_PORT|WEB_PORT|MYSQL_PORT|TLS_CERT_DIR|CATALOG_DB_ADMIN_PASSWORD|DUCKDB_EXTENSION_DIR|SEMANTIC_EMBEDDING_ALIAS|MEMORY_EMBEDDING_ALIAS|SEMANTIC_CATALOG_TOKENS|WORKER_PARENT_PID|WEB_API_URL|QUERY_API_URL|UI_URL|SQL_MYSQL_CLI_HOST|MAP_BENCHMARK_OUTPUT)\b)',
+]

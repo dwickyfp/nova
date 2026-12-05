@@ -324,14 +324,14 @@ _DEFAULT_PORTS = {
 def metrics_port(service: str) -> int:
     if service not in _DEFAULT_PORTS:
         raise ValueError(f"unknown metrics service: {service}")
-    env_name = f"NOVA_METRICS_{service.upper().replace('-', '_')}_PORT"
+    env_name = f"LAKESPACE_METRICS_{service.upper().replace('-', '_')}_PORT"
     return int(os.getenv(env_name, str(_DEFAULT_PORTS[service])))
 
 
 def start_metrics_server(service: str) -> None:
     """Expose metrics from a standalone process on its dedicated internal port."""
     port = metrics_port(service)
-    host = os.getenv("NOVA_METRICS_HOST", "0.0.0.0")
+    host = os.getenv("LAKESPACE_METRICS_HOST", "0.0.0.0")
     start_http_server(port, addr=host)
     SERVICE_UP.labels(service=service).set(1)
     heartbeat(service)

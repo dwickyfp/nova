@@ -34,11 +34,11 @@ Settings, by name only. The process reads them from the environment or from
 
 | Setting | Purpose |
 |---|---|
-| `NOVA_METADATA_HOST`, `NOVA_METADATA_HOSTADDR`, `NOVA_METADATA_PORT` | Where PostgreSQL is |
-| `NOVA_METADATA_SSLROOTCERT` | Path of the TLS root certificate file |
-| `NOVA_METADATA_PASSWORDS_FILE` or `NOVA_METADATA_PASSWORDS` | Workload login passwords; only the `nova_meta_web` entry is used |
-| `NOVA_METADATA_SCHEMA_VERSION`, `NOVA_METADATA_EPOCH` | The schema and epoch the process must match before it reads anything |
-| Other `NOVA_METADATA_*` pool and timeout settings | Optional; defaults apply |
+| `LAKESPACE_METADATA_HOST`, `LAKESPACE_METADATA_HOSTADDR`, `LAKESPACE_METADATA_PORT` | Where PostgreSQL is |
+| `LAKESPACE_METADATA_SSLROOTCERT` | Path of the TLS root certificate file |
+| `LAKESPACE_METADATA_PASSWORDS_FILE` or `LAKESPACE_METADATA_PASSWORDS` | Workload login passwords; only the `nova_meta_web` entry is used |
+| `LAKESPACE_METADATA_SCHEMA_VERSION`, `LAKESPACE_METADATA_EPOCH` | The schema and epoch the process must match before it reads anything |
+| Other `LAKESPACE_METADATA_*` pool and timeout settings | Optional; defaults apply |
 
 Files: the TLS root certificate and the password file named by those settings.
 

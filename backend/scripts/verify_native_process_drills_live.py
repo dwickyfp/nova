@@ -65,8 +65,8 @@ class Probe:
 
 
 def start(role: str, port: int, log: Path) -> subprocess.Popen[bytes]:
-    env = {**os.environ, "NOVA_PROCESS_ROLE": role, "PROXY_ENABLED": "false",
-           "ML_TRAINING_EXECUTOR": "worker", "NOVA_METRICS_HOST": "127.0.0.1"}
+    env = {**os.environ, "LAKESPACE_PROCESS_ROLE": role, "PROXY_ENABLED": "false",
+           "ML_TRAINING_EXECUTOR": "worker", "LAKESPACE_METRICS_HOST": "127.0.0.1"}
     return subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1",
          "--port", str(port)],

@@ -114,7 +114,7 @@ def assess(agent: dict[str, Any], models: list[dict[str, Any]]) -> dict[str, Any
             f"{ir.name}: the planner sees the catalog",
             f"About {tokens} tokens against a budget of {CATALOG_TOKEN_BUDGET}"
             + ("; cut to fit." if cut else "; narrowed by meaning." if narrowed else "."),
-            "Set NOVA_SEMANTIC_EMBEDDING_ALIAS so a large catalog is narrowed by meaning."
+            "Set LAKESPACE_SEMANTIC_EMBEDDING_ALIAS so a large catalog is narrowed by meaning."
             if cut else "",
         ))
     questions = [str(item) for item in agent.get("sample_questions") or []][:20]

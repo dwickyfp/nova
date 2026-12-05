@@ -2,7 +2,7 @@
 
 Starts the ``lakespace-gateway`` binary (engine/crates/lakespace-gateway) on loopback
 with one Parquet table under a static policy, selects the Nova engine the
-way a deployment does (``NOVA_ENGINE=nova`` with the gateway location and the
+way a deployment does (``LAKESPACE_ENGINE=nova`` with the gateway location and the
 assertion key, read by ``current_engine()``), and drives:
 
 * Studio's query path: ``QueryService.execute`` (parse, bind through the
@@ -175,12 +175,12 @@ def nova(gateway: str, monkeypatch) -> Iterator[NovaEngine]:
     from app.core.config import settings
 
     raw = KEY.private_key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
-    monkeypatch.setattr(settings, "NOVA_ENGINE", "nova")
+    monkeypatch.setattr(settings, "LAKESPACE_ENGINE", "nova")
     monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_LOCATION", f"grpc://{gateway}")
     monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_TIMEOUT_SECONDS", 10.0)
-    monkeypatch.setattr(settings, "NOVA_ASSERTION_KEY_ID", KEY.kid)
+    monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_KEY_ID", KEY.kid)
     monkeypatch.setattr(
-        settings, "NOVA_ASSERTION_SIGNING_KEY", SecretStr(base64.b64encode(raw).decode())
+        settings, "LAKESPACE_ASSERTION_SIGNING_KEY", SecretStr(base64.b64encode(raw).decode())
     )
     monkeypatch.setattr(selection, "_ENGINE", None)  # built from the settings above
     engine = current_engine()

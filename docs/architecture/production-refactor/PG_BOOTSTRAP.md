@@ -16,11 +16,11 @@ The separate settings class reads these environment values without `.env`:
 
 | Variable | Value |
 | --- | --- |
-| `NOVA_METADATA_BOOTSTRAP_DSN` | Direct administrative DSN with `dbname=nova_control`, explicit TCP hostname and `sslmode=verify-full` |
-| `NOVA_METADATA_BOOTSTRAP_DEPLOYMENT_ID` | Stable, nonzero deployment UUID; keep the same value across restarts |
-| `NOVA_METADATA_BOOTSTRAP_ROLE_PASSWORDS` | JSON object from every login name below to its distinct password |
-| `NOVA_METADATA_BOOTSTRAP_STATEMENT_TIMEOUT_MS` | Optional statement budget, 60,000 ms by default |
-| `NOVA_METADATA_BOOTSTRAP_LOCK_TIMEOUT_MS` | Optional deployment-lock budget, 5,000 ms by default |
+| `LAKESPACE_METADATA_BOOTSTRAP_DSN` | Direct administrative DSN with `dbname=nova_control`, explicit TCP hostname and `sslmode=verify-full` |
+| `LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID` | Stable, nonzero deployment UUID; keep the same value across restarts |
+| `LAKESPACE_METADATA_BOOTSTRAP_ROLE_PASSWORDS` | JSON object from every login name below to its distinct password |
+| `LAKESPACE_METADATA_BOOTSTRAP_STATEMENT_TIMEOUT_MS` | Optional statement budget, 60,000 ms by default |
+| `LAKESPACE_METADATA_BOOTSTRAP_LOCK_TIMEOUT_MS` | Optional deployment-lock budget, 5,000 ms by default |
 
 Every password must have 24–256 characters, contain no NUL and be distinct from
 the other login passwords and an explicitly supplied administrative password.

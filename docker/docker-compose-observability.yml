@@ -1,6 +1,6 @@
 # Add to docker-compose-engine.yml for Prometheus and Grafana.
-# NOVA_METRICS_MODE=host scrapes processes started by ../dev.sh.
-# NOVA_METRICS_MODE=container scrapes the application services below.
+# LAKESPACE_METRICS_MODE=host scrapes processes started by ../dev.sh.
+# LAKESPACE_METRICS_MODE=container scrapes the application services below.
 services:
   prometheus:
     image: prom/prometheus:v3.14.0
@@ -15,7 +15,7 @@ services:
     volumes:
       - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
-      - ./observability/prometheus/targets/${NOVA_METRICS_MODE:-host}:/etc/prometheus/targets:ro
+      - ./observability/prometheus/targets/${LAKESPACE_METRICS_MODE:-host}:/etc/prometheus/targets:ro
       - prometheus_data:/prometheus
     restart: unless-stopped
     networks:
@@ -103,10 +103,10 @@ services:
       RANGER_USERNAME: admin
       RANGER_PASSWORD: ${RANGER_ADMIN_PASSWORD:?set RANGER_ADMIN_PASSWORD in docker/.env}
       RANGER_TLS_VERIFY: "false"
-      SECRET_KEY: ${NOVA_SECRET_KEY:?set NOVA_SECRET_KEY in docker/.env}
-      FERNET_KEY: ${NOVA_FERNET_KEY:?set NOVA_FERNET_KEY in docker/.env}
-      NOVA_CONFIG_PATH: /opt/nova/config/nova.yaml
-      NOVA_METRICS_HOST: 0.0.0.0
+      SECRET_KEY: ${LAKESPACE_SECRET_KEY:?set LAKESPACE_SECRET_KEY in docker/.env}
+      FERNET_KEY: ${LAKESPACE_FERNET_KEY:?set LAKESPACE_FERNET_KEY in docker/.env}
+      LAKESPACE_CONFIG_PATH: /opt/nova/config/nova.yaml
+      LAKESPACE_METRICS_HOST: 0.0.0.0
       # A provider endpoint on localhost means the host machine, not this container.
       AI_PROVIDER_LOOPBACK_HOST: ${AI_PROVIDER_LOOPBACK_HOST:-host.docker.internal}
     volumes:

@@ -1,6 +1,6 @@
 """Which engine this process runs governed SQL on (``current_engine()``).
 
-``NOVA_ENGINE`` names it. ``starrocks`` is the default until the W5 cutover.
+``LAKESPACE_ENGINE`` names it. ``starrocks`` is the default until the W5 cutover.
 ``nova`` builds ``NovaEngine`` over the Rust gateway and fails closed when its
 configuration is incomplete. The first call, which every process makes at
 startup, raises ``EngineConfigurationError`` for a missing gateway location,
@@ -95,7 +95,7 @@ def build_engine(settings: Settings) -> Engine:
     from app.sql_frontend.engine.starrocks import StarRocksEngine
 
     refuse_renamed_settings(os.environ)
-    if settings.NOVA_ENGINE == "starrocks":
+    if settings.LAKESPACE_ENGINE == "starrocks":
         return StarRocksEngine()
     from app.sql_frontend.engine.assertion import load_assertion_key
     from app.sql_frontend.engine.gateway import GatewayClient
@@ -104,7 +104,8 @@ def build_engine(settings: Settings) -> Engine:
     location = gateway_location(settings.LAKESPACE_GATEWAY_LOCATION)
     # Raises MissingSecretError, naming the setting, for a missing or bad key.
     key = load_assertion_key(
-        settings.NOVA_ASSERTION_SIGNING_KEY.get_secret_value(), settings.NOVA_ASSERTION_KEY_ID
+        settings.LAKESPACE_ASSERTION_SIGNING_KEY.get_secret_value(),
+        settings.LAKESPACE_ASSERTION_KEY_ID,
     )
     client = GatewayClient(
         location,

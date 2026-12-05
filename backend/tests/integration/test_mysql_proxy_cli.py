@@ -233,7 +233,7 @@ def proxy_server(engine_metadata):
             loop.run_until_complete(
                 metadata.open(
                     schema_version=len(load_migrations()),
-                    metadata_epoch=os.environ["NOVA_METADATA_EPOCH"],
+                    metadata_epoch=os.environ["LAKESPACE_METADATA_EPOCH"],
                 )
             )
             install_metadata_db(metadata)

@@ -3,7 +3,7 @@
 The one-shot command `python -m app.core.metadata_migrations --app-version SHA`
 installs the revisions shipped in `backend/metadata_migrations/`. `SHA` is the
 40-character source commit. The command reads its TLS DSN from
-`NOVA_METADATA_MIGRATOR_DSN`; never put that DSN in command arguments or reports.
+`LAKESPACE_METADATA_MIGRATOR_DSN`; never put that DSN in command arguments or reports.
 The separate settings class does not load `.env`. Production deployment will
 supply the value only to the migration process through its private Compose file.
 

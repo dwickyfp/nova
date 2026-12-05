@@ -119,7 +119,7 @@ class AutomationCreate(BaseModel):
     prompt: str = Field(min_length=3, max_length=4000)
     schedule_kind: Literal["cron", "interval"]
     schedule_expr: str = Field(min_length=1, max_length=128)
-    timezone: str = Field(default_factory=lambda: settings.NOVA_TIMEZONE, max_length=64)
+    timezone: str = Field(default_factory=lambda: settings.LAKESPACE_TIMEZONE, max_length=64)
     condition: AutomationCondition | None = None
     delivery: AutomationDelivery = Field(default_factory=AutomationDelivery)
     enabled: bool = True

@@ -1,7 +1,7 @@
 """One-shot operator commands that freeze, publish and reopen Nova control metadata.
 
 Run outside application processes with the migrator login
-(`NOVA_METADATA_MIGRATOR_DSN`), never from startup:
+(`LAKESPACE_METADATA_MIGRATOR_DSN`), never from startup:
 
     python -m app.core.metadata_cutover status  --app-version SHA --operator NAME
     python -m app.core.metadata_cutover freeze  --app-version SHA --operator NAME --reason TEXT

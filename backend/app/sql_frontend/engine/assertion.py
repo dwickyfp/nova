@@ -5,7 +5,7 @@ The contract is docs/architecture/native-engine/IDENTITY_ASSERTION.md
 one principal, its one active role, the Nova session's security context
 version and the session; the Nova gateway verifies it before it opens a
 session. The Nova implementation of the Engine Port, selected with
-``NOVA_ENGINE=nova`` (``selection.py``), is the one caller that signs;
+``LAKESPACE_ENGINE=nova`` (``selection.py``), is the one caller that signs;
 StarRocks stays the default engine until the W5 cutover.
 
 An assertion never carries a password or any other credential, and the
@@ -82,7 +82,7 @@ def load_assertion_key(encoded: str, kid: str) -> AssertionKey:
     """
     if not kid or not _KID.fullmatch(kid):
         raise MissingSecretError(
-            "NOVA_ASSERTION_KEY_ID is not set or is not a short label "
+            "LAKESPACE_ASSERTION_KEY_ID is not set or is not a short label "
             "(letters, digits, '.', '_' or '-')."
         )
     try:
@@ -91,7 +91,7 @@ def load_assertion_key(encoded: str, kid: str) -> AssertionKey:
         raw = b""
     if len(raw) != 32:
         raise MissingSecretError(
-            "NOVA_ASSERTION_SIGNING_KEY is not set or is not the base64 of a "
+            "LAKESPACE_ASSERTION_SIGNING_KEY is not set or is not the base64 of a "
             "32-byte Ed25519 private key."
         )
     return AssertionKey(kid, Ed25519PrivateKey.from_private_bytes(raw))
@@ -107,7 +107,8 @@ def configured_assertion_key() -> AssertionKey:
     from app.core.config import settings
 
     return load_assertion_key(
-        settings.NOVA_ASSERTION_SIGNING_KEY.get_secret_value(), settings.NOVA_ASSERTION_KEY_ID
+        settings.LAKESPACE_ASSERTION_SIGNING_KEY.get_secret_value(),
+        settings.LAKESPACE_ASSERTION_KEY_ID,
     )
 
 

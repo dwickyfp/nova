@@ -22,9 +22,9 @@ from app.modules.agents.semantic.time_ranges import RANGE_GRAMMAR_HELP
 logger = logging.getLogger(__name__)
 
 #: Catalogs up to this size go to the model whole; larger ones are narrowed.
-CATALOG_TOKEN_BUDGET = int(os.environ.get("NOVA_SEMANTIC_CATALOG_TOKENS", "6000"))
+CATALOG_TOKEN_BUDGET = int(os.environ.get("LAKESPACE_SEMANTIC_CATALOG_TOKENS", "6000"))
 #: Logical alias of the embedding model that narrows a large catalog.
-CATALOG_EMBEDDING_ALIAS = os.environ.get("NOVA_SEMANTIC_EMBEDDING_ALIAS", "")
+CATALOG_EMBEDDING_ALIAS = os.environ.get("LAKESPACE_SEMANTIC_EMBEDDING_ALIAS", "")
 
 PLANNER_RULES = (
     "Select semantic concepts from the supplied catalog. Return one JSON SemanticPlan. "

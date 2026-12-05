@@ -63,8 +63,8 @@ def _raw_key(private: Ed25519PrivateKey) -> str:
 @pytest.fixture
 def key(monkeypatch) -> AssertionKey:
     private = Ed25519PrivateKey.generate()
-    monkeypatch.setattr(settings, "NOVA_ASSERTION_SIGNING_KEY", SecretStr(_raw_key(private)))
-    monkeypatch.setattr(settings, "NOVA_ASSERTION_KEY_ID", "k1")
+    monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_SIGNING_KEY", SecretStr(_raw_key(private)))
+    monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_KEY_ID", "k1")
     return AssertionKey("k1", private)
 
 
@@ -276,7 +276,7 @@ async def test_an_open_connection_ends_when_its_grant_stops_holding(
 
 
 async def test_no_delegated_session_without_a_signing_key(redis, monkeypatch, engine) -> None:  # noqa: F811
-    monkeypatch.setattr(settings, "NOVA_ASSERTION_SIGNING_KEY", SecretStr(""))
+    monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_SIGNING_KEY", SecretStr(""))
     with pytest.raises(data_tokens.DataTokenError):
         await data_tokens.create_delegated_session("alice", "finance", 300, run=RUN)
     assert await redis.keys(data_tokens.DELEGATED_PREFIX + "*") == []
