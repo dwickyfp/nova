@@ -26,6 +26,7 @@ mod dynamic_incremental_policy;
 mod joined_change;
 mod merge_authorization;
 mod merge_recovery;
+mod read_only;
 mod row_change;
 mod spark_connect;
 mod transaction_rows;
@@ -3484,7 +3485,9 @@ mod iceberg_stack {
                                 {"privilege": "create dynamic table", "on": format!("lake.{WRITE_NS}")},
                                 {"kind": "dynamic_table", "privilege": "ownership", "on": published},
                                 {"kind": "dynamic_table", "privilege": "select", "on": published},
-                                {"privilege": "update", "on": published}]}
+                                {"privilege": "insert", "on": published},
+                                {"privilege": "update", "on": published},
+                                {"privilege": "delete", "on": published}]}
             ]
         });
         let path = dir.join("gateway.json");
@@ -3841,6 +3844,20 @@ mod iceberg_stack {
             nova_code(&mut cy, &dynamic_target).await,
             "LAKESPACE_FEATURE_UNSUPPORTED"
         );
+        // No table DML writes a dynamic table, its owner's included, even
+        // with every write privilege on its name: only its refresh does.
+        for dml in [
+            format!("insert into {published} values (99, 'north', 1)"),
+            format!("insert overwrite into {published} select id, region, qty from {src}"),
+            format!("update {published} set qty = 0 where id = 1"),
+            format!("delete from {published} where id = 1"),
+        ] {
+            assert_eq!(
+                nova_code(&mut cy, &dml).await,
+                "LAKESPACE_FEATURE_UNSUPPORTED",
+                "{dml}"
+            );
+        }
         assert_eq!(
             query(&mut cy, &format!("select count(*) from {published}"))
                 .await
