@@ -4829,6 +4829,188 @@ mod iceberg_stack {
         drop(child);
     }
 
+    /// Loading on the gateway with credentials issued for one stage
+    /// (NSQL-STG-004, NSQL-STG-005, NSQL-STG-007): `COPY INTO` loads each staged file
+    /// once in one commit, `ON_ERROR = CONTINUE` loads the rows that cast
+    /// and reports the rest, and a pipe's loads, run by the task runner as
+    /// its owner, pick up only the files it has not loaded.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn copy_and_pipes_load_staged_files_once() {
+        use datafusion::object_store::path::Path as ObjectPath;
+        use datafusion::object_store::{ObjectStoreExt, PutPayload};
+        use lakespace_gateway::config::GatewayConfig;
+        use lakespace_gateway::iceberg_source::profile_name;
+        use lakespace_gateway::stage_vending::StageVendor;
+        use lakespace_sql::plan::stages::{
+            ResolvedStage, StageAccess, StageLocation, StageStorage,
+        };
+
+        let stack = CatalogStack::load();
+        let db = format!("loads_{}", uuid::Uuid::now_v7().simple());
+        let read = stack.catalog_config(PLANNER);
+        let write = stack.catalog_config(WRITER);
+        let writer = catalog::connect(&write).await.unwrap();
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let schema = format!("{db}.{WRITE_NS}");
+        let suffix = uuid::Uuid::now_v7().simple().to_string();
+        let copied = format!("{schema}.copied_{suffix}");
+        let piped = format!("{schema}.piped_{suffix}");
+        let stage = format!("{schema}.drop");
+        let pipe = format!("{schema}.feed");
+        let dir = dir();
+        let secret_file = dir.join("stage-vendor-secret");
+        std::fs::write(&secret_file, stack.stage_vendor_secret()).unwrap();
+        let settings = serde_json::json!({
+            "listen":"127.0.0.1:0",
+            "coordinator":{"name":db,"db":stack.engine_db_config()},
+            "databases":[{"name":db,"iceberg":{"uri":read.uri,"warehouse":read.warehouse,"credential":read.credential,
+                "scope":read.scope,"lake_root":stack.lake_root(),"storage":{"s3.region":"us-east-1","s3.path-style-access":"true"},
+                "ddl_credential":write.credential,"engine_db":stack.engine_db_config(),
+                "stage_vendor":{"sts_endpoint":stack.s3_endpoint(),"s3_endpoint":stack.s3_endpoint(),
+                    "access_key_id":stack.stage_vendor_access_key(),
+                    "secret_key":{"file":secret_file.to_string_lossy()}}}}],
+            "users":[{"name":"mia","salt":"0a0b","password_sha256":password_hash("0a0b","mia-pw"),"default_role":"loader","roles":["loader"]}],
+            "roles":[{"name":"loader","grants":[{"table":copied},{"table":piped}],"privileges":[
+                {"privilege":"create","on":schema},
+                {"privilege":"create stage","on":schema},
+                {"privilege":"create pipe","on":schema},
+                {"privilege":"ownership","on":copied},
+                {"privilege":"ownership","on":piped},
+                {"kind":"stage","privilege":"ownership","on":stage},
+                {"kind":"pipe","privilege":"ownership","on":pipe}]}]
+        });
+        let text = settings.to_string();
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, &text).unwrap();
+        let (child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut mia = FlightSqlServiceClient::new(channel);
+        mia.handshake("mia", "mia-pw").await.unwrap();
+        let (pg, connection) =
+            tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+                .await
+                .unwrap();
+        tokio::spawn(connection);
+
+        for t in [&copied, &piped] {
+            query(
+                &mut mia,
+                &format!("CREATE TABLE {t} (id BIGINT NOT NULL, name VARCHAR)"),
+            )
+            .await
+            .unwrap();
+        }
+        query(
+            &mut mia,
+            &format!("CREATE STAGE {stage} FORMAT = (TYPE = CSV HEADER = TRUE)"),
+        )
+        .await
+        .unwrap();
+        let row = pg
+            .query_one(
+                "SELECT object_id::text, revision FROM nova_engine.engine_objects \
+                 WHERE database_name = $1 AND object_name = 'drop' AND kind = 'stage' \
+                   AND dropped_at IS NULL",
+                &[&db],
+            )
+            .await
+            .unwrap();
+        let (stage_id, revision): (String, i64) = (row.get(0), row.get(1));
+        // The test places files with a WRITE key, as an upload would.
+        let vendor = StageVendor::open(&GatewayConfig::parse(&text).unwrap())
+            .unwrap()
+            .expect("a stage vendor is configured");
+        let upload = vendor
+            .store(&ResolvedStage {
+                name: datafusion::common::TableReference::full(db.as_str(), WRITE_NS, "drop"),
+                id: stage_id.clone(),
+                revision,
+                location: StageLocation::Internal {
+                    prefix: format!("{}/_stages/{stage_id}/", stack.lake_root()),
+                    profile: profile_name(&db),
+                },
+                path: None,
+                format: None,
+                access: StageAccess::Write,
+            })
+            .await
+            .unwrap();
+        let put = async |name: &str, body: &str| {
+            upload
+                .store
+                .put(
+                    &ObjectPath::parse(format!("{}/{name}", upload.root.as_ref())).unwrap(),
+                    PutPayload::from(body.as_bytes().to_vec()),
+                )
+                .await
+                .unwrap();
+        };
+        put("a.csv", "id,name\n1,ann\n2,bo\n").await;
+        put("b.csv", "id,name\n3,cy\nx,dee\n").await;
+        let count = async |c: &mut FlightSqlServiceClient<Channel>, t: &str| -> String {
+            query(c, &format!("SELECT count(*) FROM {t}"))
+                .await
+                .unwrap()[0]
+                .clone()
+        };
+
+        // COPY: b.csv holds a value that does not cast. CONTINUE loads the
+        // rest and says so; running it again loads nothing.
+        let copy = format!("COPY INTO {copied} FROM @{stage} ON_ERROR = CONTINUE");
+        let out = query(&mut mia, &copy).await.unwrap();
+        assert_eq!(out[0], "a.csv|LOADED|2|0|NULL", "{out:?}");
+        assert!(out[1].starts_with("b.csv|PARTIALLY_LOADED|1|1|"), "{out:?}");
+        assert_eq!(count(&mut mia, &copied).await, "3");
+        let again = query(&mut mia, &copy).await.unwrap();
+        assert!(again.iter().all(|r| r.contains("|SKIPPED|")), "{again:?}");
+        assert_eq!(count(&mut mia, &copied).await, "3");
+
+        // A pipe: each REFRESH is a load run as mia under loader, and loads
+        // only the files it has not loaded yet.
+        query(
+            &mut mia,
+            &format!("CREATE PIPE {pipe} AS COPY INTO {piped} FROM @{stage} ON_ERROR = CONTINUE"),
+        )
+        .await
+        .unwrap();
+        let refresh = async |c: &mut FlightSqlServiceClient<Channel>| -> (String, Option<String>) {
+            query(c, &format!("ALTER PIPE {pipe} REFRESH"))
+                .await
+                .unwrap();
+            let run: String = pg
+                .query_one(
+                    "SELECT r.run_id::text FROM nova_engine.engine_task_runs r \
+                       JOIN nova_engine.engine_objects o ON o.object_id = r.task_id \
+                      WHERE o.database_name = $1 AND o.object_name = 'feed' AND o.kind = 'pipe' \
+                      ORDER BY r.created_at DESC, r.run_id DESC LIMIT 1",
+                    &[&db],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            await_run(&pg, &run).await
+        };
+        assert_eq!(refresh(&mut mia).await, ("succeeded".into(), None));
+        assert_eq!(count(&mut mia, &piped).await, "3");
+        put("c.csv", "id,name\n4,eve\n").await;
+        assert_eq!(refresh(&mut mia).await, ("succeeded".into(), None));
+        assert_eq!(count(&mut mia, &piped).await, "4");
+        assert_eq!(refresh(&mut mia).await, ("succeeded".into(), None));
+        assert_eq!(count(&mut mia, &piped).await, "4");
+        drop(child);
+    }
+
     /// All six TASK commands through Flight SQL, including a run submitted by
     /// a different role and a scheduled run on the gateway's clock:
     /// NSQL-TASK-001 (a new task is suspended, `RESUME` schedules it),
