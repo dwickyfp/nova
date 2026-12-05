@@ -81,7 +81,7 @@ for the owner of each schema.
 | StarRocks ANTLR grammar and StarRocks binding/capabilities in the Python SQL frontend | `backend/app/sql_dialect/grammar/` (`StarRocks.g4`, generated parser), `sql_frontend/binding/starrocks.py`, `sql_frontend/capabilities/starrocks.py` | Unassigned: depends on whether the app keeps parsing before the gateway (ADR-002) | No: every statement still parses through it |
 | Native StarRocks ingestion: routine load, pipes, stages (`FILES()`) | `modules/routine_load/`, `modules/pipes/`, `modules/stages/`, `sql_frontend/routine_load.py`, `pipes.py`, `stage_parser.py` | Unassigned (M4/M5 ingestion) | No Nova equivalent yet |
 | Stream journal committed with StarRocks data | `modules/streams/`, `sql_frontend/streams.py` | Lane B (transactions and streams) | No: the journal must commit in the same engine transaction |
-| AI functions registered as StarRocks UDFs with a root connection | `modules/llm_functions/` | Lane A (UDF sandbox, M6-001) | No Nova UDF sandbox yet |
+| AI functions registered as StarRocks UDFs with a root connection | `modules/llm_functions/` | Lane A (M6-001, W5 R9) | Yes on the gateway: the seven AI functions call the app's internal API (`llm_functions/engine_api.py`) under the caller ([AI functions](grammar/ai_functions.md)). The StarRocks registration stays until cutover |
 | Engine lifecycle: FE start, time zone check, stop | `main.py`, `proxy/__main__.py`, `worker/__main__.py`, `scheduler/__main__.py` | Lane C audit, "Other callers" | Candidate: a Nova process checks gateway readiness instead (see below) |
 | FE monitoring | `modules/monitoring/repository.py`, `routine_load/reconciler.py` | Lane C audit, "Other callers"; gateway metrics are Lane A | Candidate (see below) |
 

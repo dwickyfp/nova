@@ -35,6 +35,8 @@ log = { workspace = true }
 # S3 stores for stage files, holding a credential issued for one stage.
 object_store = { workspace = true, features = ["aws"] }
 prost = { workspace = true }
+# The AI functions' calls to the app's internal API.
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

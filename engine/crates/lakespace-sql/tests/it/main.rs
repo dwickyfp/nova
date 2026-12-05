@@ -3,6 +3,7 @@
 //! separate `tests/*.rs` file; select one with a name filter, e.g.
 //! `cargo test -p lakespace-sql --test it ddl::`.
 
+mod ai_functions;
 mod analyze;
 mod asof;
 mod conformance_registry;
