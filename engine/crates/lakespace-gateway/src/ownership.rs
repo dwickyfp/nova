@@ -13,8 +13,12 @@ use async_trait::async_trait;
 use lakespace_policy::ownership::{
     CatalogObject, CatalogObjects, OwnershipStore, Reconciler, RepairSink,
 };
-use lakespace_sql::error::{LakeSpaceError, Result};
-use lakespace_sql::plan::policy::{OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy};
+use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
+use lakespace_sql::plan::policy::{
+    Actor, OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy,
+};
+
+use crate::assertion::ImpersonationGrants;
 
 use crate::audit::AuditRecord;
 use crate::config::GatewayConfig;
@@ -176,14 +180,33 @@ impl OwnerLookup for StoreOwners {
             .find(|(owned, _)| *owned == id)
             .map(|(_, role)| role))
     }
+
+    async fn transfer(&self, object: &Securable, role: &str, actor: &Actor) -> Result<()> {
+        let Some(id) = self.catalog.live(object).await? else {
+            return Err(LakeSpaceError::new(
+                ErrorCode::ObjectNotFound,
+                format!("{object} does not exist"),
+            ));
+        };
+        self.store.transfer(&id, role, actor).await
+    }
 }
 
 /// A policy provider whose answers stand, with the policy store's owners
 /// added ([`PolicyProvider::owners`]).
-#[derive(Debug)]
 struct WithOwners {
     inner: Arc<dyn PolicyProvider>,
     owners: Arc<dyn OwnerLookup>,
+    impersonations: Arc<dyn ImpersonationGrants>,
+}
+
+impl std::fmt::Debug for WithOwners {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WithOwners")
+            .field("inner", &self.inner)
+            .field("owners", &self.owners)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PolicyProvider for WithOwners {
@@ -227,6 +250,19 @@ impl PolicyProvider for WithOwners {
         Some(self.owners.clone())
     }
 
+    /// From the policy store's grants as last read: grants that are too old
+    /// to answer fail the statement rather than refuse or allow.
+    fn may_impersonate(&self, role: &str, user: &str) -> Result<bool> {
+        self.impersonations
+            .may_impersonate(role, user)
+            .ok_or_else(|| {
+                LakeSpaceError::new(
+                    ErrorCode::StorageUnavailable,
+                    "the impersonation grants of the policy store are not loaded",
+                )
+            })
+    }
+
     fn bound_columns(&self, table: &datafusion::common::TableReference) -> Result<Vec<String>> {
         self.inner.bound_columns(table)
     }
@@ -239,6 +275,7 @@ impl PolicyProvider for WithOwners {
 pub async fn with_store_owners(
     provider: Arc<dyn PolicyProvider>,
     store: Arc<dyn OwnershipStore>,
+    impersonations: Arc<dyn ImpersonationGrants>,
     config: &GatewayConfig,
 ) -> std::result::Result<Arc<dyn PolicyProvider>, String> {
     // GatewayConfig::check allows one object catalog with a policy store.
@@ -255,6 +292,7 @@ pub async fn with_store_owners(
     Ok(Arc::new(WithOwners {
         inner: provider,
         owners: Arc::new(StoreOwners::new(Arc::new(catalog), store)),
+        impersonations,
     }))
 }
 
@@ -371,9 +409,11 @@ mod tests {
     /// The store's owners are added; every other answer is the policy's.
     #[test]
     fn owners_are_added_to_what_the_policy_answers() {
+        let grants = Arc::new(crate::impersonation::Snapshot::new(Duration::from_secs(60)));
         let wrapped = WithOwners {
             inner: Arc::new(Janitor),
             owners: Arc::new(NoOwners),
+            impersonations: grants.clone(),
         };
         let db = Securable::Database("lake".into());
         assert!(wrapped.may("JANITOR", Privilege::Drop, &db).unwrap());
@@ -382,6 +422,13 @@ mod tests {
         assert_eq!(wrapped.revision().unwrap(), "r7");
         assert!(wrapped.owners().is_some());
         assert!(Janitor.owners().is_none());
+        // Impersonation: the store's grants, and no answer before a read.
+        let unread = wrapped.may_impersonate("JANITOR", "jan").unwrap_err();
+        assert_eq!(unread.code, ErrorCode::StorageUnavailable);
+        grants.replace(vec![("JANITOR".into(), "jan".into())]);
+        assert!(wrapped.may_impersonate("JANITOR", "jan").unwrap());
+        assert!(!wrapped.may_impersonate("JANITOR", "bob").unwrap());
+        assert!(!Janitor.may_impersonate("JANITOR", "jan").unwrap());
     }
 
     #[test]

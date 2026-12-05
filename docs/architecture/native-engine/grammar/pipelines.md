@@ -209,6 +209,16 @@ A pipe runs its `COPY INTO` as files arrive. It runs as its owner role.
   every load. `OPERATE` on the pipe resumes, suspends and refreshes it;
   `MONITOR` or `OPERATE` lists it; its ownership replaces and drops it. A
   task and a pipe of one name are different objects.
+- Owner and run-as user (W5 R8): `GRANT OWNERSHIP ON PIPE p TO ROLE r
+  [KEEP CURRENT GRANTS]` makes `r` the owner in the policy store (needs
+  `OWNERSHIP` of the pipe, or `accountadmin`) and the role its loads run
+  under. `ALTER PIPE p SET RUN_AS_USER = u` makes `u` the user they run
+  as: it needs `OWNERSHIP` of the pipe and `IMPERSONATE` on `u`, or
+  `accountadmin`, and `u` must be able to activate the pipe's role. A new
+  pipe runs as its creator; `RUN_AS_USER` in `CREATE PIPE` is
+  `LAKESPACE_INVALID_PROPERTY`. `SHOW PIPES` and `DESCRIBE PIPE` show both
+  (`owner_role`, `run_as_user`, `run_as_role`). Pending loads of the old
+  identity are cancelled. `DROP CURRENT GRANTS` is not served.
 
 ## 4. Stream `[v1]`
 

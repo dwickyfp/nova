@@ -14,7 +14,9 @@ use datafusion::common::TableReference;
 use lakespace_sql::ErrorCode;
 use lakespace_sql::error::{LakeSpaceError, Result};
 use lakespace_sql::plan::ddl::{Created, NewTable, TableChange, TableDdl};
-use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
+use lakespace_sql::plan::policy::{
+    Actor, OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy,
+};
 use lakespace_sql::plan::schedule::Schedule;
 use lakespace_sql::plan::stages::{NewStage, StageCatalog, StageChange, StageInfo, StageLocation};
 use lakespace_sql::plan::tasks::{
@@ -212,6 +214,14 @@ impl TableDdl for Store {
         entry.2 = match change {
             TaskChange::Resume => TaskState::Started,
             TaskChange::Suspend => TaskState::Suspended,
+            TaskChange::Owner(role) => {
+                entry.1.run_role = role.clone();
+                entry.2
+            }
+            TaskChange::RunAs(user) => {
+                entry.1.owner_principal = user.clone();
+                entry.2
+            }
             other => unreachable!("{other:?}"),
         };
         self.calls
@@ -497,4 +507,214 @@ async fn create_pipe_refuses_what_it_cannot_run() {
         .err()
         .unwrap();
     assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
+}
+
+/// [`Grants`] with the policy store: owners that record each transfer,
+/// who may activate which role, and who holds `IMPERSONATE` on whom.
+/// `bob` may activate `analyst`; `carol` nothing. `loader` and `deputy`
+/// hold `IMPERSONATE` on `bob`, and `deputy` owns no pipe.
+#[derive(Debug, Default)]
+struct PolicyStoreLog {
+    transfers: Mutex<Vec<String>>,
+}
+
+#[derive(Debug)]
+struct PolicyStore(Arc<PolicyStoreLog>);
+
+#[async_trait]
+impl OwnerLookup for PolicyStore {
+    async fn owner(&self, _: &Securable) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    async fn transfer(&self, object: &Securable, role: &str, actor: &Actor) -> Result<()> {
+        self.0.transfers.lock().unwrap().push(format!(
+            "{object} to {role} by {}/{}",
+            actor.user, actor.role
+        ));
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct Governed(Arc<PolicyStoreLog>);
+
+impl PolicyProvider for Governed {
+    fn table_policy(&self, t: &TableReference, role: &str) -> Result<TablePolicy> {
+        Grants.table_policy(t, role)
+    }
+
+    fn may_activate(&self, user: &str, role: &str) -> Result<bool> {
+        Ok(matches!(
+            (user, role),
+            ("bob", "analyst") | ("bob", "loader")
+        ))
+    }
+
+    fn revision(&self) -> Result<String> {
+        Ok("r".into())
+    }
+
+    fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
+        Grants.may(role, privilege, object)
+    }
+
+    fn may_impersonate(&self, role: &str, user: &str) -> Result<bool> {
+        Ok(matches!((role, user), ("loader" | "deputy", "bob")))
+    }
+
+    fn owners(&self) -> Option<Arc<dyn OwnerLookup>> {
+        Some(Arc::new(PolicyStore(self.0.clone())))
+    }
+}
+
+async fn governed(
+    role: &str,
+    store: &Arc<Store>,
+    policy: &Arc<PolicyStoreLog>,
+    sql: &str,
+) -> Result<()> {
+    let mut s = session(role, store);
+    s.set_policy_provider(Arc::new(Governed(policy.clone())));
+    s.execute(sql).await.map(|_| ())
+}
+
+/// The W5 migration of a pipe (W5_CUTOVER_PLAN R8): the cutover operator
+/// creates it, gives its ownership to the original owner role in the
+/// policy store and makes it run as the original owner, so it never runs
+/// as `accountadmin`.
+#[tokio::test]
+async fn grant_ownership_and_run_as_user_move_a_pipe_to_its_owner() {
+    let (store, policy) = (
+        Arc::new(Store::default()),
+        Arc::new(PolicyStoreLog::default()),
+    );
+    run("loader", &store, PIPE).await.unwrap();
+    let p = "sales.public.p";
+    governed(
+        "accountadmin",
+        &store,
+        &policy,
+        &format!("grant ownership on pipe {p} to role Analyst"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        policy.transfers.lock().unwrap().as_slice(),
+        [format!("pipe {p} to analyst by alice/accountadmin")]
+    );
+    assert_eq!(store.pipe(p).1.run_role, "analyst");
+    // The run-as user must be able to activate the pipe's role.
+    let e = governed(
+        "accountadmin",
+        &store,
+        &policy,
+        &format!("alter pipe {p} set run_as_user = carol"),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
+    assert_eq!(store.pipe(p).1.owner_principal, "alice");
+    governed(
+        "accountadmin",
+        &store,
+        &policy,
+        &format!("alter pipe {p} set run_as_user = bob"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(store.pipe(p).1.owner_principal, "bob");
+    let out = session("loader", &store)
+        .execute(&format!("describe pipe {p}"))
+        .await
+        .unwrap();
+    assert!(!out.is_empty());
+}
+
+#[tokio::test]
+async fn changing_a_pipes_owner_or_run_as_user_needs_both_privileges() {
+    let (store, policy) = (
+        Arc::new(Store::default()),
+        Arc::new(PolicyStoreLog::default()),
+    );
+    run("loader", &store, PIPE).await.unwrap();
+    let p = "sales.public.p";
+    for (role, sql, code) in [
+        // Not the owner.
+        (
+            "watcher",
+            format!("grant ownership on pipe {p} to role watcher"),
+            ErrorCode::PermissionDenied,
+        ),
+        // IMPERSONATE on bob, but not OWNERSHIP of the pipe.
+        (
+            "deputy",
+            format!("alter pipe {p} set run_as_user = bob"),
+            ErrorCode::PermissionDenied,
+        ),
+        // OWNERSHIP of the pipe, but not IMPERSONATE on carol.
+        (
+            "loader",
+            format!("alter pipe {p} set run_as_user = carol"),
+            ErrorCode::PermissionDenied,
+        ),
+        (
+            "loader",
+            format!("grant ownership on pipe {p} to role analyst drop current grants"),
+            ErrorCode::FeatureUnsupported,
+        ),
+        (
+            "loader",
+            format!("alter pipe {p} set auto_ingest = false"),
+            ErrorCode::InvalidProperty,
+        ),
+        (
+            "loader",
+            format!("alter pipe {p} set run_as_user = bob comment = 'x'"),
+            ErrorCode::InvalidProperty,
+        ),
+        (
+            "loader",
+            "grant ownership on pipe sales.public.nope to role analyst".to_owned(),
+            ErrorCode::ObjectNotFound,
+        ),
+    ] {
+        let e = governed(role, &store, &policy, &sql).await.unwrap_err();
+        assert_eq!(e.code, code, "{role}: {sql}: {e:?}");
+    }
+    assert!(policy.transfers.lock().unwrap().is_empty());
+    assert_eq!(store.pipe(p).1.owner_principal, "alice");
+    assert_eq!(store.pipe(p).1.run_role, "loader");
+
+    // The owner that holds IMPERSONATE on bob, who may activate its role.
+    governed(
+        "loader",
+        &store,
+        &policy,
+        &format!("alter pipe {p} set run_as_user = bob"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(store.pipe(p).1.owner_principal, "bob");
+
+    // A new pipe runs as its creator; without the policy store nothing transfers.
+    let e = run(
+        "loader",
+        &store,
+        "create pipe sales.public.q run_as_user = bob as copy into sales.public.t \
+         from @sales.public.landing format = (type = csv)",
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(e.code, ErrorCode::InvalidProperty, "{e:?}");
+    let e = run(
+        "loader",
+        &store,
+        &format!("grant ownership on pipe {p} to role analyst"),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{e:?}");
 }

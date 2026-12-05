@@ -308,6 +308,9 @@ impl ObjectCatalog {
                 let mut timeout: Option<i64> = row.get("timeout_seconds");
                 let mut after: Vec<String> = row.get("predecessors");
                 let mut finalizer: Option<String> = row.get("finalizer");
+                let mut run_role: String = row.get("run_role");
+                let mut principal: String = row.get("owner_principal");
+                let mut owner_role = old.owner_role;
                 match change {
                     TaskChange::Resume | TaskChange::Suspend if !after.is_empty() || finalizer.is_some() => return Err(graphs::invalid("RESUME and SUSPEND apply to the graph root")),
                     TaskChange::AddAfter(ids) => {
@@ -331,6 +334,15 @@ impl ObjectCatalog {
                         started = false;
                         next = None;
                     }
+                    // GRANT OWNERSHIP (the policy store changed first) and
+                    // SET RUN_AS_USER: the run identity, checked again
+                    // before every run. Pending runs carry the old one and
+                    // are cancelled below.
+                    TaskChange::Owner(role) => {
+                        run_role = role.clone();
+                        owner_role = Some(role);
+                    }
+                    TaskChange::RunAs(user) => principal = user,
                     TaskChange::Set(s) => {
                         if let Some(parent) = s.finalizer_of { finalizer = parent; }
                         if let Some(v) = s.schedule {
@@ -366,7 +378,7 @@ impl ObjectCatalog {
                 }
                 let f = ScheduleFields::from(timing.as_ref());
                 let sql = format!("UPDATE {tasks} SET state=$2,next_run_at=$3,schedule_kind=$4,every_seconds=$5,cron_expression=$6,cron_timezone=$7,
-                    overlap=$8,retries=$9,timeout_seconds=$10,after_ids=$11::text[]::uuid[],finalizer_of=$12::text::uuid,revision=revision+1 WHERE task_id=$1::text::uuid");
+                    overlap=$8,retries=$9,timeout_seconds=$10,after_ids=$11::text[]::uuid[],finalizer_of=$12::text::uuid,run_role=$13,owner_principal=$14,revision=revision+1 WHERE task_id=$1::text::uuid");
                 tx.execute(
                     &sql,
                     &[
@@ -382,14 +394,16 @@ impl ObjectCatalog {
                         &timeout,
                         &after,
                         &finalizer,
+                        &run_role,
+                        &principal,
                     ],
                 )
                 .await
                 .map_err(pg)?;
                 graphs::validate(tx, &objects, &tasks, id).await?;
                 cancel_pending(tx, &runs, id).await?;
-                let sql = format!("UPDATE {objects} SET revision=revision+1,altered_at=now(),comment=$2 WHERE object_id=$1::text::uuid");
-                tx.execute(&sql, &[id, &comment]).await.map_err(pg)?;
+                let sql = format!("UPDATE {objects} SET revision=revision+1,altered_at=now(),comment=$2,owner_role=$3 WHERE object_id=$1::text::uuid");
+                tx.execute(&sql, &[id, &comment, &owner_role]).await.map_err(pg)?;
                 Ok(())
             })
         })

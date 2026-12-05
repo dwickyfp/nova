@@ -1,5 +1,5 @@
 //! The policy store's ownership client against PostgreSQL 17 with the
-//! LakeSpace metadata schema through migration 0066, activated for one epoch.
+//! LakeSpace metadata schema through migration 0071, activated for one epoch.
 //!
 //! Needs a prepared metadata database:
 //! - `LAKESPACE_POLICY_STORE_TEST_DSN`: libpq settings for the
@@ -21,7 +21,7 @@ use lakespace_policy::ownership::{
     CatalogObject, CatalogObjects, Granted, OwnershipStore, Reconciler, RepairSink, Report, Source,
 };
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
-use lakespace_sql::plan::policy::{OwnerLookup, Securable};
+use lakespace_sql::plan::policy::{Actor, OwnerLookup, Securable};
 
 /// One test at a time: the reconciler retires every owner the test catalog
 /// does not list, which would race another test's grants.
@@ -501,4 +501,83 @@ async fn an_unreachable_policy_store_answers_no_owner_question() {
     );
     let err = owners.owner(&t).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::StorageUnavailable);
+}
+
+/// `GRANT OWNERSHIP ON PIPE` through the maintenance login (0071): as the
+/// signed-in user and active role, which 0066's `transfer_ownership`
+/// checks again, audited and bumping the store revision.
+#[tokio::test]
+#[ignore = "needs a prepared PostgreSQL 17 metadata database (module docs)"]
+async fn a_pipe_is_transferred_as_the_signed_in_user() {
+    let _serial = SERIAL.lock().await;
+    let p = prepared();
+    let db = admin(&p).await;
+    let store = Arc::new(PgOwnership::new(&p.dsn, &p.epoch).unwrap());
+    let catalog = Arc::new(Live::default());
+    let owners = StoreOwners::new(catalog.clone(), store.clone());
+    let pipe = Securable::Pipe(TableReference::full("lake", "sales", "inbox"));
+    let actor = |user: &str, role: &str| Actor {
+        user: user.into(),
+        role: role.into(),
+    };
+
+    // Created by the cutover operator: no owner until its grant lands.
+    let id = catalog.create(&pipe);
+    let e = owners
+        .transfer(&pipe, "analyst", &actor("operator", "accountadmin"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
+    store
+        .grant_if_unowned(&id, "accountadmin", Source::Create)
+        .await
+        .unwrap();
+
+    // Neither another role nor the old owner after the transfer may move it.
+    let e = owners
+        .transfer(&pipe, "eve_role", &actor("eve", "eve_role"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
+    let start = store.revision().await.unwrap();
+    owners
+        .transfer(&pipe, "analyst", &actor("operator", "accountadmin"))
+        .await
+        .unwrap();
+    assert_eq!(store.revision().await.unwrap(), start + 1);
+    assert_eq!(
+        owner(&db, &id).await,
+        Some(("analyst".into(), "transfer".into()))
+    );
+    assert_eq!(
+        owners.owner(&pipe).await.unwrap().as_deref(),
+        Some("analyst")
+    );
+    let audited: i64 = db
+        .query_one(
+            "SELECT count(*) FROM nova_meta.audit_log WHERE metadata_table = \
+             'nova_object_ownership' AND object_name = $1 AND action = \
+             'OWNERSHIP_TRANSFERRED' AND user_name = 'operator'",
+            &[&id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(audited, 1);
+    // The new owner may pass it on.
+    owners
+        .transfer(&pipe, "loader", &actor("bob", "analyst"))
+        .await
+        .unwrap();
+    assert_eq!(
+        owners.owner(&pipe).await.unwrap().as_deref(),
+        Some("loader")
+    );
+    // A pipe the catalog no longer has is not found.
+    catalog.forget(&pipe);
+    let e = owners
+        .transfer(&pipe, "analyst", &actor("operator", "accountadmin"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::ObjectNotFound, "{e:?}");
 }
