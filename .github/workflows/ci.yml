@@ -495,6 +495,32 @@ jobs:
           LAKESPACE_ENGINE_CATALOG_STACK_DIR: ${{ github.workspace }}/engine/catalog-stack
         run: uv run --locked pytest tests/integration/test_mysql_gateway_transactions.py -m gateway -v
 
+      # The W5 pipe migration (W5 R8): GRANT OWNERSHIP ON PIPE writes the
+      # policy store, here the metadata job's disposable PG17 TLS fixture
+      # (its own Compose project, port 55432) beside the catalog stack.
+      - name: Build pinned metadata test runtime and transaction pooler
+        timeout-minutes: 8
+        working-directory: .
+        run: docker build -f docker/metadata-test.Dockerfile -t nova-metadata-test:ci .
+
+      - name: Start the disposable metadata PostgreSQL
+        working-directory: backend
+        run: |
+          uv run --locked python tests/integration/prepare_metadata_fixture.py "$RUNNER_TEMP/nova-metadata-pg"
+          docker compose ls
+          docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" up -d --wait
+
+      - name: Migrate an app pipe to a gateway pipe run by its owner
+        working-directory: backend
+        env:
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
+          LAKESPACE_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
+          LAKESPACE_TEST_METADATA_DISPOSABLE: acknowledged
+        run: |
+          LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
+          export LAKESPACE_TEST_METADATA_ADMIN_DSN
+          uv run --locked pytest tests/integration/test_pipe_migration_stack.py -m gateway -v -rs
+
       - name: Recover the Iceberg warehouse after object store loss
         run: bash scripts/warehouse-service-loss.sh
 
@@ -516,6 +542,14 @@ jobs:
         if: always()
         working-directory: engine/catalog-stack
         run: if [ -f .env ]; then docker compose down -v; fi
+
+      - name: Tear down the metadata PostgreSQL
+        if: always()
+        working-directory: .
+        run: |
+          if [ -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" ]; then
+            docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" down -v
+          fi
 
   engine-policy-store:
     # The gateway's policy store client against PostgreSQL 17 with the Nova
