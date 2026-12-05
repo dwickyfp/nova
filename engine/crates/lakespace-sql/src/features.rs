@@ -70,7 +70,7 @@ features! {
     "dml.merge_not_matched_by_source", P2, "WHEN NOT MATCHED BY SOURCE", None;
     // Pipelines (pipelines.md)
     "pipeline.copy_into", V1, "COPY INTO", None;
-    "pipeline.pipe", V1x, "PIPE", None;
+    "pipeline.pipe", V1, "PIPE", None;
     "pipeline.stream", V1, "STREAM", None;
     "pipeline.task", V1, "TASK", None;
     "pipeline.dynamic_table", V1, "DYNAMIC TABLE", None;

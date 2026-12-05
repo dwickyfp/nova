@@ -181,6 +181,8 @@ pub enum Privilege {
     Write,
     /// Create a stage, on a schema.
     CreateStage,
+    /// Create a pipe, on a schema (grammar/pipelines.md §3).
+    CreatePipe,
     /// Act as a user: the task worker runs a task as its owner
     /// (IDENTITY_ASSERTION.md). Held only by an explicit grant on the user.
     Impersonate,
@@ -207,6 +209,7 @@ impl Privilege {
             Privilege::Read => "READ",
             Privilege::Write => "WRITE",
             Privilege::CreateStage => "CREATE STAGE",
+            Privilege::CreatePipe => "CREATE PIPE",
             Privilege::Impersonate => "IMPERSONATE",
         }
     }
@@ -225,6 +228,8 @@ pub enum Securable {
     /// A table by its full name.
     Table(TableReference),
     Task(TableReference),
+    /// A pipe by its full name.
+    Pipe(TableReference),
     DynamicTable(TableReference),
     /// The account, for account-level privileges (`CREATE CONNECTION`).
     Account,
@@ -244,6 +249,7 @@ impl std::fmt::Display for Securable {
             Securable::Table(t) => write!(f, "table {t}"),
             Securable::DynamicTable(t) => write!(f, "dynamic table {t}"),
             Securable::Task(t) => write!(f, "task {t}"),
+            Securable::Pipe(p) => write!(f, "pipe {p}"),
             Securable::Account => write!(f, "the account"),
             Securable::Connection(c) => write!(f, "connection {c}"),
             Securable::User(u) => write!(f, "user {u}"),
