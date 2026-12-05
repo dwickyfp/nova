@@ -15,6 +15,12 @@
 //!    ([`EXPORT_DIGEST`], [`SOURCE`]). If the second read differs from the
 //!    first, nothing is committed.
 //!
+//! The targets file may list the files a pipe of the app already loaded into
+//! the source table ([`crate::target::LoadedFile`]). Their keys go into the
+//! same snapshot ([`lakespace_iceberg_write::loads::LOADED_FILES`]), so the
+//! migrated pipe's `COPY INTO` never loads them again. An export without
+//! rows then still commits one snapshot, without data files, to hold them.
+//!
 //! A run is safe to repeat. A table whose current snapshot history holds the
 //! digest of this export is already loaded and is not written again, so a
 //! rerun after a failure, or after a commit whose outcome was unknown,
@@ -44,6 +50,7 @@ use iceberg::{Error, ErrorKind, MetadataLocation, TableIdent, TableRequirement, 
 use lakespace_iceberg::catalog::RestCatalogConfig;
 use lakespace_iceberg::{StorageProfile, StorageProfiles};
 use lakespace_iceberg_write::files::{self, TableWriter, WriteOptions};
+use lakespace_iceberg_write::loads;
 use lakespace_iceberg_write::producer::{self, Change, SpecFile};
 use lakespace_iceberg_write::rest::{CommitOutcome, CommitPort, RestCommitPort};
 use lakespace_iceberg_write::txn::parse_ident;
@@ -207,6 +214,7 @@ async fn load_table(
         return Ok(r);
     }
     let marker = exported.content.hex();
+    let keys = target.loaded_keys()?;
 
     // 2. The target: its shape, and what it holds.
     let ident = parse_ident(&target.table).map_err(|e| format!("table {}: {e}", target.table))?;
@@ -219,6 +227,17 @@ async fn load_table(
     }
     if let Some((snapshot_id, digest, source)) = earlier_load(metadata) {
         if digest == marker && source == t.source() {
+            let recorded = loads::history_at(metadata, Some(snapshot_id)).loaded;
+            let missing = keys.difference(&recorded).count();
+            if missing > 0 {
+                return Ok(refuse(
+                    r,
+                    "loaded_files_not_recorded",
+                    format!(
+                        "snapshot {snapshot_id} holds this export without {missing} of the loaded files; they cannot be added to a committed load, so drop and recreate the table and load again"
+                    ),
+                ));
+            }
             r.snapshot_id = Some(snapshot_id);
             r.content_digest = Some(marker);
             r.metadata_location = local_location(writer, &table);
@@ -244,7 +263,7 @@ async fn load_table(
             "the table already holds rows; a load writes only into an empty table".into(),
         ));
     }
-    if exported.rows == 0 {
+    if exported.rows == 0 && keys.is_empty() {
         r.content_digest = Some(marker);
         r.info.push(Finding {
             column: None,
@@ -256,21 +275,36 @@ async fn load_table(
 
     // 3. Write and commit.
     let commit_uuid = Uuid::now_v7();
-    let added = match write(export, t, &m, &table, &exported, commit_uuid, &mut r).await? {
-        Some(added) => added,
-        None => {
-            r.status = Status::Mismatch;
-            return Ok(r);
+    let added = if exported.rows == 0 {
+        vec![]
+    } else {
+        match write(export, t, &m, &table, &exported, commit_uuid, &mut r).await? {
+            Some(added) => added,
+            None => {
+                r.status = Status::Mismatch;
+                return Ok(r);
+            }
         }
     };
     let change = Change {
         added_data: added,
         ..Default::default()
     };
-    let properties = BTreeMap::from([
+    let mut properties = BTreeMap::from([
         (EXPORT_DIGEST.to_owned(), marker.clone()),
         (SOURCE.to_owned(), t.source()),
     ]);
+    if !keys.is_empty() {
+        properties.extend([loads::marker(&keys)]);
+        r.info.push(Finding {
+            column: None,
+            code: "loaded_files",
+            detail: format!(
+                "{} files are recorded as loaded with the rows; the migrated pipe does not load them again",
+                keys.len()
+            ),
+        });
+    }
     let produced = producer::produce(&table, &change, &properties, commit_uuid, 1)
         .await
         .map_err(|e| format!("table {}: {e}", target.table))?;

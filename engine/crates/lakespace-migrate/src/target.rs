@@ -23,7 +23,15 @@
 //! `metadata_location`. `snapshot_id` pins the snapshot to verify (the
 //! current one otherwise). `accept` lists owner decisions for the table
 //! (see [`crate::mapping::ACCEPTABLE`]). Credentials never reach a report.
+//!
+//! `loaded_files` lists the files a pipe of the app already loaded into the
+//! source table (W5 R8, Migrated pipes): each by its gateway stage's object
+//! ID, its path in the stage, its size and its ETag, as checked in object
+//! storage. `load` records their keys (`lakespace.copy.loaded-files`) in the
+//! import commit, so the migrated pipe's `COPY INTO` does not load them
+//! again; `verify` requires them at the verified snapshot.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -35,7 +43,9 @@ use lakespace_gateway::config::DatabaseConfig;
 use lakespace_iceberg::catalog::RestCatalogConfig;
 use lakespace_iceberg::planner::{self, BindOptions};
 use lakespace_iceberg::{LakeSpaceIcebergTableProvider, StorageProfile, StorageProfiles};
+use lakespace_sql::plan::copy::file_key;
 use lakespace_sql::plan::ddl::NewColumn;
+use lakespace_sql::plan::stages::StagedFile;
 use serde::Deserialize;
 
 use crate::digest::{ColumnError, Digester, TableDigest};
@@ -64,6 +74,52 @@ pub struct TargetTable {
     pub snapshot_id: Option<i64>,
     #[serde(default)]
     pub accept: Vec<String>,
+    #[serde(default)]
+    pub loaded_files: Vec<LoadedFile>,
+}
+
+/// A file already loaded into the source table, as a `COPY INTO` of the
+/// gateway names it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoadedFile {
+    /// The object ID of the gateway stage the migrated pipe reads.
+    pub stage: String,
+    /// The path below the stage's location, without a leading `/`.
+    pub path: String,
+    pub size: u64,
+    /// The object store's ETag, exactly as a stage listing reports it.
+    pub etag: String,
+}
+
+impl TargetTable {
+    /// The load-history keys of [`TargetTable::loaded_files`]. A file
+    /// without its stage, path or ETag is refused: its key would not match
+    /// the one `COPY INTO` computes, and the file would load again.
+    pub fn loaded_keys(&self) -> Result<BTreeSet<String>, String> {
+        let mut keys = BTreeSet::new();
+        for f in &self.loaded_files {
+            let refuse =
+                |why: &str| Err(format!("{}: loaded file {:?} {why}", self.source, f.path));
+            if f.stage.trim().is_empty() {
+                return refuse("names no stage");
+            }
+            if f.path.is_empty() || f.path.starts_with('/') {
+                return refuse("needs its path below the stage, without a leading /");
+            }
+            if f.etag.is_empty() {
+                return refuse("needs its ETag");
+            }
+            let staged = StagedFile {
+                path: f.path.clone(),
+                size: f.size,
+                last_modified: None,
+                etag: Some(f.etag.clone()),
+            };
+            keys.insert(file_key(&f.stage, &staged));
+        }
+        Ok(keys)
+    }
 }
 
 const PROFILE: &str = "migrate";
@@ -81,6 +137,8 @@ pub struct TargetRead {
     pub mismatches: Vec<Finding>,
     /// The digest, when the table was read to the end.
     pub digest: Option<TableDigest>,
+    /// The load-history keys of the read snapshot and its ancestors.
+    pub loaded: BTreeSet<String>,
 }
 
 impl Targets {
@@ -152,6 +210,7 @@ impl Targets {
             snapshot_id: None,
             mismatches: vec![],
             digest: None,
+            loaded: BTreeSet::new(),
         };
         let metadata = table.metadata();
         if let Some(f) = format_finding(metadata) {
@@ -175,6 +234,7 @@ impl Targets {
         out.snapshot_id = metadata
             .snapshot_by_id(binding.snapshot_id)
             .map(|s| s.snapshot_id());
+        out.loaded = lakespace_iceberg_write::loads::history_at(metadata, out.snapshot_id).loaded;
         let schema = metadata
             .schema_by_id(binding.schema_id)
             .ok_or_else(|| format!("table {}: the snapshot's schema is missing", t.table))?;
