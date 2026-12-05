@@ -44,9 +44,10 @@ class AuthorizedSQL:
         self.executor = executor
 
     async def capabilities(self):
-        from app.sql_frontend.capabilities.starrocks import resolve_engine_capabilities
+        """The selected engine's capabilities; Nova answers without StarRocks."""
+        from app.sql_frontend.engine import current_engine
 
-        return await resolve_engine_capabilities()
+        return await current_engine().capabilities()
 
     @asynccontextmanager
     async def connection(self, scope: Scope, *, session_id: str | None = None):
