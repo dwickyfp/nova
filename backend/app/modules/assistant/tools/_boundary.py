@@ -212,6 +212,21 @@ def invocation_classification(
     return tool.classification
 
 
+async def classify_invocation(
+    tool: AssistantTool, invocation: ToolInvocation, context: Any
+) -> ToolClassification:
+    """The classification consent is decided on.
+
+    A tool that classifies by asking the engine (``classify``, awaited with
+    the caller's context) answers that way; any other tool answers as
+    :func:`invocation_classification` does.
+    """
+    classify = getattr(tool, "classify", None)
+    if callable(classify):
+        return await classify(invocation, context)
+    return invocation_classification(tool, invocation)
+
+
 def requires_consent(tool: AssistantTool) -> bool:
     """Whether ``tool`` must be approved by the user before it runs.
 
@@ -260,6 +275,4 @@ which registers the Stage C tools. Kept so a Stage B import keeps working."""
 
 #: Signature the loop uses to request a consent decision from the transport.
 #: ``None`` means the client disconnected or the turn was cancelled.
-ConsentResolver = Callable[
-    [ToolInvocation, str], Awaitable[bool | None | ConsentApproval]
-]
+ConsentResolver = Callable[[ToolInvocation, str], Awaitable[bool | None | ConsentApproval]]
