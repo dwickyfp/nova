@@ -1,0 +1,100 @@
+{
+  "sql": "select v from t where v > ?;\ndelete from t",
+  "analysis": {
+    "format": "lakespace-analysis/1",
+    "database": "<database>",
+    "schema": "<schema>",
+    "statements": [
+      {
+        "index": 0,
+        "span": {
+          "start": 0,
+          "end": 27,
+          "line": 1,
+          "column": 1
+        },
+        "kind": "query",
+        "effects": {
+          "reads_data": true,
+          "writes_data": false,
+          "deletes_rows": false,
+          "changes_schema": false,
+          "changes_security": false,
+          "external_io": false,
+          "writes_metadata": false,
+          "updates_rows": false,
+          "replaces_data": false,
+          "drops_objects": false,
+          "exports_data": false
+        },
+        "read_only": true,
+        "transaction_control": false,
+        "session_state": false,
+        "allowed_in_transaction": true,
+        "carries_secret": false,
+        "objects": [
+          {
+            "kind": "relation",
+            "written": "t",
+            "name": [
+              "<database>",
+              "<schema>",
+              "t"
+            ],
+            "access": "read"
+          }
+        ],
+        "target": null,
+        "parameters": {
+          "positional": 1,
+          "named": []
+        }
+      },
+      {
+        "index": 1,
+        "span": {
+          "start": 29,
+          "end": 42,
+          "line": 2,
+          "column": 1
+        },
+        "kind": "delete",
+        "effects": {
+          "reads_data": true,
+          "writes_data": true,
+          "deletes_rows": true,
+          "changes_schema": false,
+          "changes_security": false,
+          "external_io": false,
+          "writes_metadata": false,
+          "updates_rows": false,
+          "replaces_data": false,
+          "drops_objects": false,
+          "exports_data": false
+        },
+        "read_only": false,
+        "transaction_control": false,
+        "session_state": false,
+        "allowed_in_transaction": true,
+        "carries_secret": false,
+        "objects": [
+          {
+            "kind": "table",
+            "written": "t",
+            "name": [
+              "<database>",
+              "<schema>",
+              "t"
+            ],
+            "access": "write"
+          }
+        ],
+        "target": 0,
+        "parameters": {
+          "positional": 0,
+          "named": []
+        }
+      }
+    ]
+  }
+}

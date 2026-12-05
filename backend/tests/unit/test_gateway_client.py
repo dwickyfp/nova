@@ -11,6 +11,7 @@ credentials, as the identity assertion contract requires.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import tempfile
@@ -105,6 +106,8 @@ class FakeGateway(flight.FlightServerBase):
         self.accepted_assertion = "signed.assertion.value"
         self.statements: list[tuple[str, str]] = []
         self.closed: list[str] = []
+        self.analyzed: list[dict] = []
+        self.analysis: dict = {}
         self.results: dict[bytes, pa.Table] = {}
         # Why the gateway is not ready, or None when it serves (``Ready``).
         self.not_ready: str | None = None
@@ -169,6 +172,9 @@ class FakeGateway(flight.FlightServerBase):
             token = self._token(context)
             self.closed.append(token)
             self.sessions.discard(token)
+        if action.type == "AnalyzeStatements":
+            self.analyzed.append(json.loads(action.body.to_pybytes()))
+            return [flight.Result(json.dumps(self.analysis).encode())]
         return []
 
 
@@ -288,3 +294,21 @@ def test_only_a_call_without_a_gateway_answer_is_unreachable(error, unreachable)
     failure = gateway._failure(error, {}, signing_in=False)
     assert type(failure) is gateway.GatewayFailure
     assert failure.unreachable is unreachable
+
+
+def test_analyze_sends_the_request_and_reads_the_analysis(server, client) -> None:
+    from tests.unit.test_gateway_analysis import golden
+
+    sql, server.analysis = golden()
+    with client.open_session(server.accepted_assertion) as session:
+        analysis = session.analyze(sql, bind=True, names={"t": "s.t"})
+    assert server.analyzed == [
+        {
+            "format": "lakespace-analyze-request/1",
+            "sql": sql,
+            "bind": True,
+            "parameters": {"names": {"t": "s.t"}},
+        }
+    ]
+    assert [s.kind for s in analysis.statements] == ["query", "delete"]
+    assert server.statements == [], "nothing ran"

@@ -1227,6 +1227,32 @@ impl FlightSqlService for FlightSqlGateway {
                 })]));
             return Ok(Response::new(output));
         }
+        if request.get_ref().r#type == crate::analyze::ANALYZE_STATEMENTS {
+            let session = self.session(request.metadata())?;
+            let analysed = {
+                let nova = session.nova.lock().await;
+                crate::analyze::analyze_request(&nova, &request.get_ref().body).await
+            };
+            let role = active_role(&session).await;
+            let (result, digest) = match analysed {
+                Ok(done) => done,
+                Err(e) => {
+                    session_record("analyze_statements", "invalid", &session, &role).emit();
+                    return Err(e);
+                }
+            };
+            AuditRecord {
+                text_sha256: Some(&digest.sha256),
+                statements: Some(digest.statements as u64),
+                ..session_record("analyze_statements", "ok", &session, &role)
+            }
+            .emit();
+            let output: <Self as FlightService>::DoActionStream =
+                Box::pin(stream::iter([Ok(arrow_flight::Result {
+                    body: result.to_string().into_bytes().into(),
+                })]));
+            return Ok(Response::new(output));
+        }
         if request.get_ref().r#type == AUTHORIZE_CREATE_MODEL {
             let session = self.session(request.metadata())?;
             let decided = {
@@ -1298,6 +1324,10 @@ impl FlightSqlService for FlightSqlGateway {
             Ok(ActionType {
                 r#type: METRICS.into(),
                 description: "The gateway's Prometheus metrics, for accountadmin".into(),
+            }),
+            Ok(ActionType {
+                r#type: crate::analyze::ANALYZE_STATEMENTS.into(),
+                description: "Parses, validates and classifies a script without running it".into(),
             }),
             Ok(ActionType {
                 r#type: AUTHORIZE_CREATE_MODEL.into(),

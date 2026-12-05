@@ -10,6 +10,9 @@ on that session:
   returned ticket. Rows arrive as Arrow record batches, one at a time, and are
   never collected into one result here.
 * ``update``: ``DoPut`` with a statement update, for statements without rows.
+* ``analyze``: the ``AnalyzeStatements`` action (``lakespace-analysis/1``,
+  ``app.sql_frontend.engine.analysis``): a script parsed, validated and
+  classified without running it.
 * ``close``: the ``CloseSession`` action.
 
 A gateway error becomes ``GatewayFailure`` with the ``lakespace-*`` fields the
@@ -27,6 +30,7 @@ messages, encoded here by hand so no protobuf runtime is needed.
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import threading
 from collections.abc import Iterator, Mapping
@@ -38,6 +42,15 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.flight as flight
 
+from app.sql_frontend.engine.analysis import (
+    ACTION as ANALYZE_ACTION,
+)
+from app.sql_frontend.engine.analysis import (
+    AnalysisFormatError,
+    StatementAnalysis,
+    analysis_request,
+    parse_analysis,
+)
 from app.sql_frontend.engine.assertion import authorization_header
 
 _SQL = "type.googleapis.com/arrow.flight.protocol.sql."
@@ -307,7 +320,7 @@ def _failure(
         if signing_in:
             return GatewaySignInRefused("The gateway refused the identity assertion", fields)
         return GatewaySessionExpired(message, fields, before_statement=before_statement)
-    unreachable = isinstance(error, (flight.FlightUnavailableError, flight.FlightTimedOutError))
+    unreachable = isinstance(error, flight.FlightUnavailableError | flight.FlightTimedOutError)
     return GatewayFailure(message, fields, unreachable=unreachable)
 
 
@@ -499,6 +512,33 @@ class GatewaySession:
             )
 
         self._client._call(ask, first=True)
+
+    def analyze(
+        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
+    ) -> StatementAnalysis:
+        """Parse, validate and classify ``sql`` on the gateway without running it.
+
+        The analysis is the session's own: names resolve in its current
+        database and schema, and ``bind`` reads a query's output columns
+        through its catalog and its active role's policies. ``names`` binds
+        ``IDENTIFIER(:name)``. SQL errors are part of the result; a malformed
+        request or a lost session is a ``GatewayFailure``.
+        """
+        body = json.dumps(analysis_request(sql, bind=bind, names=names)).encode()
+
+        def ask() -> list:
+            return list(
+                self._client._flight.do_action(flight.Action(ANALYZE_ACTION, body), self._options())
+            )
+
+        results = self._client._call(ask, first=True)
+        if len(results) != 1:
+            raise AnalysisFormatError("the gateway answered no analysis")
+        try:
+            payload = json.loads(results[0].body.to_pybytes())
+        except ValueError as exc:
+            raise AnalysisFormatError("the gateway's analysis is not JSON") from exc
+        return parse_analysis(payload)
 
     def close(self) -> None:
         """End the session on the gateway; an open transaction rolls back there."""

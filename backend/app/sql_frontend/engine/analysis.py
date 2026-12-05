@@ -1,0 +1,233 @@
+"""The gateway's statement analysis (R11, ``lakespace-analysis/1``).
+
+``GatewaySession.analyze`` sends a script to the gateway's
+``AnalyzeStatements`` action, which parses, validates and classifies it with
+the engine's own SQL frontend (ADR-002) for the session's principal and
+active role, without running anything. This module reads the result into
+frozen dataclasses. Moving the app's consumers (read-only guard, security
+classification, MySQL proxy, Dataviz, lineage) onto it is separate work;
+nothing here falls back to the ANTLR grammar.
+
+Spans are byte offsets into the UTF-8 text that was sent: slice the encoded
+text, not the Python string, when it holds non-ASCII characters
+(``StatementAnalysis.text``). The gateway never echoes the text.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, fields
+from typing import Any
+
+from app.sql_frontend.analysis.effects import PlanEffects
+
+REQUEST_FORMAT = "lakespace-analyze-request/1"
+FORMAT = "lakespace-analysis/1"
+ACTION = "AnalyzeStatements"
+
+
+class AnalysisFormatError(ValueError):
+    """The gateway answered something that is not a ``lakespace-analysis/1``."""
+
+
+@dataclass(frozen=True)
+class AnalysisError:
+    code: str
+    sqlstate: str
+    message: str
+    line: int | None = None
+    column: int | None = None
+    statement_index: int | None = None
+    hint: str | None = None
+
+
+@dataclass(frozen=True)
+class AnalyzedObject:
+    #: ``relation`` (a table or view a query reads), ``table``, ``view``,
+    #: ``schema``, ``database``, ``stage``, ``role``, ``connection``, ...
+    kind: str
+    #: The name as written in the statement.
+    written: str
+    #: The resolved name: ``(database, schema, name)`` for objects in a
+    #: schema, ``(database, schema)``, ``(database,)`` or, for account-level
+    #: objects, ``(name,)``. Unquoted parts are folded to lower case.
+    name: tuple[str, ...]
+    #: ``read``, ``write``, ``create``, ``alter``, ``drop``, ``grant``,
+    #: ``usage`` or ``execute``.
+    access: str
+
+
+@dataclass(frozen=True)
+class OutputColumn:
+    name: str
+    #: The Nova type name, for example ``INT`` or ``VARCHAR``.
+    type: str
+    nullable: bool
+
+
+@dataclass(frozen=True)
+class AnalyzedStatement:
+    index: int
+    #: Byte offsets into the UTF-8 script, end exclusive, without the ``;``.
+    start: int
+    end: int
+    line: int
+    column: int
+    #: ``query``, ``insert``, ``delete``, ``create table``, ``use``, ...
+    kind: str
+    effects: PlanEffects
+    read_only: bool
+    transaction_control: bool
+    session_state: bool
+    allowed_in_transaction: bool
+    carries_secret: bool
+    objects: tuple[AnalyzedObject, ...]
+    #: The object the statement writes, creates, alters or drops.
+    target: AnalyzedObject | None
+    positional_parameters: int
+    named_parameters: tuple[str, ...]
+    #: A query's output columns, when bound.
+    columns: tuple[OutputColumn, ...] | None
+    error: AnalysisError | None
+
+    def objects_with(self, *access: str) -> tuple[AnalyzedObject, ...]:
+        """The objects used with one of ``access``."""
+        return tuple(o for o in self.objects if o.access in access)
+
+
+@dataclass(frozen=True)
+class StatementAnalysis:
+    database: str
+    schema: str
+    statements: tuple[AnalyzedStatement, ...]
+    #: A parse error, which ends the script: ``statements`` is then empty.
+    error: AnalysisError | None
+
+    def read_only(self) -> bool:
+        """Every statement parsed, passed and only reads."""
+        return (
+            self.error is None
+            and bool(self.statements)
+            and all(s.error is None and s.read_only for s in self.statements)
+        )
+
+    @staticmethod
+    def text(sql: str, statement: AnalyzedStatement) -> str:
+        """The statement's text, sliced from the script it was analysed in."""
+        return sql.encode()[statement.start : statement.end].decode()
+
+
+_EFFECT_NAMES = tuple(f.name for f in fields(PlanEffects))
+
+
+def _require(value: Any, kind: type | tuple[type, ...], what: str) -> Any:
+    if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
+        raise AnalysisFormatError(f"{what} is not valid")
+    return value
+
+
+def _error(value: Any) -> AnalysisError | None:
+    if value is None:
+        return None
+    e = _require(value, Mapping, "error")
+    position = e.get("position") or {}
+    return AnalysisError(
+        code=_require(e.get("code"), str, "error.code"),
+        sqlstate=_require(e.get("sqlstate"), str, "error.sqlstate"),
+        message=_require(e.get("message"), str, "error.message"),
+        line=position.get("line"),
+        column=position.get("column"),
+        statement_index=e.get("statement_index"),
+        hint=e.get("hint"),
+    )
+
+
+def _effects(value: Any) -> PlanEffects:
+    e = _require(value, Mapping, "effects")
+    if set(e) != set(_EFFECT_NAMES):
+        raise AnalysisFormatError("effects do not match PlanEffects")
+    return PlanEffects(
+        **{name: _require(e[name], bool, f"effects.{name}") for name in _EFFECT_NAMES}
+    )
+
+
+def _object(value: Any) -> AnalyzedObject:
+    o = _require(value, Mapping, "object")
+    name = _require(o.get("name"), list, "object.name")
+    return AnalyzedObject(
+        kind=_require(o.get("kind"), str, "object.kind"),
+        written=_require(o.get("written"), str, "object.written"),
+        name=tuple(_require(p, str, "object.name") for p in name),
+        access=_require(o.get("access"), str, "object.access"),
+    )
+
+
+def _statement(value: Any) -> AnalyzedStatement:
+    s = _require(value, Mapping, "statement")
+    span = _require(s.get("span"), Mapping, "span")
+    objects = tuple(_object(o) for o in _require(s.get("objects"), list, "objects"))
+    target = s.get("target")
+    if target is not None:
+        _require(target, int, "target")
+        if not 0 <= target < len(objects):
+            raise AnalysisFormatError("target is not valid")
+    params = _require(s.get("parameters"), Mapping, "parameters")
+    columns = s.get("columns")
+    return AnalyzedStatement(
+        index=_require(s.get("index"), int, "index"),
+        start=_require(span.get("start"), int, "span.start"),
+        end=_require(span.get("end"), int, "span.end"),
+        line=_require(span.get("line"), int, "span.line"),
+        column=_require(span.get("column"), int, "span.column"),
+        kind=_require(s.get("kind"), str, "kind"),
+        effects=_effects(s.get("effects")),
+        read_only=_require(s.get("read_only"), bool, "read_only"),
+        transaction_control=_require(s.get("transaction_control"), bool, "transaction_control"),
+        session_state=_require(s.get("session_state"), bool, "session_state"),
+        allowed_in_transaction=_require(
+            s.get("allowed_in_transaction"), bool, "allowed_in_transaction"
+        ),
+        carries_secret=_require(s.get("carries_secret"), bool, "carries_secret"),
+        objects=objects,
+        target=None if target is None else objects[target],
+        positional_parameters=_require(params.get("positional"), int, "parameters.positional"),
+        named_parameters=tuple(
+            _require(n, str, "parameters.named")
+            for n in _require(params.get("named"), list, "parameters.named")
+        ),
+        columns=None
+        if columns is None
+        else tuple(
+            OutputColumn(
+                name=_require(c.get("name"), str, "column.name"),
+                type=_require(c.get("type"), str, "column.type"),
+                nullable=_require(c.get("nullable"), bool, "column.nullable"),
+            )
+            for c in _require(columns, list, "columns")
+        ),
+        error=_error(s.get("error")),
+    )
+
+
+def parse_analysis(payload: Mapping[str, Any]) -> StatementAnalysis:
+    """Read a ``lakespace-analysis/1`` result; ``AnalysisFormatError`` otherwise."""
+    if not isinstance(payload, Mapping) or payload.get("format") != FORMAT:
+        raise AnalysisFormatError(f"the result is not {FORMAT}")
+    return StatementAnalysis(
+        database=_require(payload.get("database"), str, "database"),
+        schema=_require(payload.get("schema"), str, "schema"),
+        statements=tuple(
+            _statement(s) for s in _require(payload.get("statements"), list, "statements")
+        ),
+        error=_error(payload.get("error")),
+    )
+
+
+def analysis_request(
+    sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    """The ``lakespace-analyze-request/1`` body for ``sql``."""
+    request: dict[str, Any] = {"format": REQUEST_FORMAT, "sql": sql, "bind": bind}
+    if names:
+        request["parameters"] = {"names": dict(names)}
+    return request

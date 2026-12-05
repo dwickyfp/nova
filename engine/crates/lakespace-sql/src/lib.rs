@@ -6,6 +6,7 @@
 //! `backend/app/sql_frontend/` stays the owner of today's SQL until an
 //! approved cutover (ADR-001 Q13).
 
+pub mod analyze;
 pub mod ast;
 pub mod dialect;
 pub mod error;
