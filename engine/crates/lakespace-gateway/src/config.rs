@@ -328,6 +328,8 @@ pub enum PrivilegeKind {
     DynamicTable,
     /// An account-level connection, named with one part.
     Connection,
+    /// A stage (`database.schema.stage`).
+    Stage,
 }
 
 /// Read access to one table, with its policies as SQL expressions over the
@@ -549,6 +551,12 @@ impl GatewayConfig {
                         .is_some_and(|d| databases.contains(d));
                 let fits = if p.kind == Some(PrivilegeKind::Connection) {
                     matches!(p.privilege.as_str(), "usage" | "ownership") && parts == 1
+                } else if p.kind == Some(PrivilegeKind::Stage) {
+                    matches!(
+                        p.privilege.as_str(),
+                        "usage" | "read" | "write" | "ownership"
+                    ) && parts == 3
+                        && in_database
                 } else if p.kind.is_some() {
                     (matches!(p.privilege.as_str(), "operate" | "monitor" | "ownership")
                         || (p.kind == Some(PrivilegeKind::DynamicTable) && p.privilege == "select"))
@@ -556,7 +564,9 @@ impl GatewayConfig {
                         && in_database
                 } else {
                     match p.privilege.as_str() {
-                        "create task" | "create dynamic table" => parts == 2 && in_database,
+                        "create task" | "create dynamic table" | "create stage" => {
+                            parts == 2 && in_database
+                        }
                         // A model is stored by the LakeSpace app, not in the
                         // catalog: its schema is one the gateway serves.
                         "create model" => {

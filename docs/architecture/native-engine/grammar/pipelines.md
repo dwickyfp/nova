@@ -27,6 +27,27 @@ remove_stmt  ::= REMOVE stage_ref [ LIKE string_literal ]
 - `FORMAT` is the only name for the file format property. A named
   `FILE FORMAT` object is `[P2]`.
 
+- Implemented now: `CREATE [OR REPLACE] STAGE [IF NOT
+  EXISTS]` with `PATH`, `FORMAT` and `COMMENT`, `ALTER STAGE [IF EXISTS] ...
+  SET | UNSET` of the same properties, `DROP STAGE [IF EXISTS]`, `SHOW STAGES
+  [LIKE ...] [IN ACCOUNT | DATABASE | SCHEMA]` and `DESCRIBE STAGE`. A stage
+  is an object of its schema, in the same name space as its tables. Creating
+  one needs `CREATE STAGE` on the schema, and the creating role owns it.
+  `USAGE`, `READ` or `WRITE` on a stage lets a role see it; a role without
+  any of them gets `LAKESPACE_OBJECT_NOT_FOUND`, as for a stage that does not
+  exist. Altering, replacing and dropping need its ownership. Each change
+  moves the stage's revision, and `OR REPLACE` makes a new stage, so a
+  statement that resolved the old one finds the change before it commits.
+  `PATH` names folders below the stage; `.`, `..`, empty folders and storage
+  addresses are `LAKESPACE_INVALID_PROPERTY`, and so is a format option of
+  another `TYPE`. `SHOW` and `DESCRIBE` never return a storage location.
+- Not served yet: `LIST`, `REMOVE` and reading a stage's files need storage
+  credentials limited to the stage's folder, issued after the privilege
+  check; until then they are `LAKESPACE_FEATURE_UNSUPPORTED` after that check.
+  A stage on a `CONNECTION` is `LAKESPACE_FEATURE_UNSUPPORTED` until the engine
+  resolves a connection's secret reference. The destructive-action
+  confirmation `REMOVE` requires is the client's, as for `DELETE`.
+
 Reading files as a table (see `table_ref` in [query.md](query.md)):
 
 ```sql

@@ -44,6 +44,8 @@ pub enum Object {
     Account,
     /// An account-level connection.
     Connection(String),
+    /// A stage (grammar/pipelines.md §1).
+    Stage(TableName),
     /// `ALL TABLES IN SCHEMA` or `FUTURE TABLES IN SCHEMA`: every table of the
     /// schema, whenever it was created, as a Ranger table wildcard is.
     TablesIn(String, String),
@@ -414,7 +416,9 @@ impl Governance {
     /// and `OWNERSHIP` are asked on a table and need its ownership: `OPERATE`
     /// is not a grantable table privilege (grammar/governance.md). `INSERT`, `UPDATE`
     /// and `DELETE` are asked on a table and need that privilege on it or on
-    /// all tables of its schema, or its ownership. Anything else is refused.
+    /// all tables of its schema, or its ownership. `CREATE STAGE` is asked
+    /// on a schema; `USAGE`, `READ` and `WRITE` on a stage need that
+    /// privilege or its ownership. Anything else is refused.
     pub fn may_ddl(&self, role: &str, privilege: &str, object: &Object) -> bool {
         // Account-level objects: no database or schema to use.
         match (privilege, object) {
@@ -435,18 +439,31 @@ impl Governance {
             Object::Schema(d, s) => (d, s),
             Object::Table((d, s, _))
             | Object::Task((d, s, _))
-            | Object::DynamicTable((d, s, _)) => (d, s),
+            | Object::DynamicTable((d, s, _))
+            | Object::Stage((d, s, _)) => (d, s),
             _ => return false,
         };
         let usage = self.has_privilege(role, "USAGE", &Object::Database(d.clone()))
             && self.has_privilege(role, "USAGE", &Object::Schema(d.clone(), s.clone()));
         usage
             && match (privilege, object) {
-                ("CREATE TASK" | "CREATE DYNAMIC TABLE" | "CREATE MODEL", Object::Schema(..)) => {
+                (
+                    "CREATE TASK" | "CREATE DYNAMIC TABLE" | "CREATE MODEL" | "CREATE STAGE",
+                    Object::Schema(..),
+                ) => {
                     self.has_privilege(role, privilege, object)
                         || self.has_privilege(role, OWNERSHIP, object)
                 }
                 ("SELECT", Object::DynamicTable(_)) => self.has_privilege(role, privilege, object),
+                // A stage's files: each privilege on its own, or the stage's
+                // ownership.
+                ("USAGE" | "READ" | "WRITE", Object::Stage(_)) => {
+                    self.has_privilege(role, privilege, object)
+                        || self.has_privilege(role, OWNERSHIP, object)
+                }
+                ("ALTER" | "DROP" | OWNERSHIP, Object::Stage(_)) => {
+                    self.has_privilege(role, OWNERSHIP, object)
+                }
                 ("OPERATE" | "MONITOR", Object::Task(_) | Object::DynamicTable(_)) => {
                     self.has_privilege(role, privilege, object)
                         || self.has_privilege(role, OWNERSHIP, object)
@@ -520,6 +537,7 @@ fn object(target: &GrantTarget) -> Result<Object> {
             Ok(Object::DynamicTable(full_table(name)?))
         }
         GrantTarget::Object(ObjectKind::Task, name) => Ok(Object::Task(full_table(name)?)),
+        GrantTarget::Object(ObjectKind::Stage, name) => Ok(Object::Stage(full_table(name)?)),
         GrantTarget::Object(ObjectKind::Connection, name) => match parts(name)?.as_slice() {
             [c] => Ok(Object::Connection(c.clone())),
             _ => Err(refused(format!(

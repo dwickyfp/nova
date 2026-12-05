@@ -160,8 +160,14 @@ pub enum Privilege {
     Delete,
     /// Create a connection, on the account (grammar/governance.md §2).
     CreateConnection,
-    /// Use a connection (grammar/governance.md §2).
+    /// Use a connection, or see a stage (grammar/governance.md §2).
     Usage,
+    /// Read a stage's files (grammar/pipelines.md §1).
+    Read,
+    /// Write or remove a stage's files.
+    Write,
+    /// Create a stage, on a schema.
+    CreateStage,
 }
 
 impl Privilege {
@@ -182,6 +188,9 @@ impl Privilege {
             Privilege::Update => "UPDATE",
             Privilege::CreateConnection => "CREATE CONNECTION",
             Privilege::Usage => "USAGE",
+            Privilege::Read => "READ",
+            Privilege::Write => "WRITE",
+            Privilege::CreateStage => "CREATE STAGE",
         }
     }
 }
@@ -204,6 +213,8 @@ pub enum Securable {
     Account,
     /// An account-level connection, by its one-part name.
     Connection(String),
+    /// A stage by its full name.
+    Stage(TableReference),
 }
 
 impl std::fmt::Display for Securable {
@@ -216,6 +227,7 @@ impl std::fmt::Display for Securable {
             Securable::Task(t) => write!(f, "task {t}"),
             Securable::Account => write!(f, "the account"),
             Securable::Connection(c) => write!(f, "connection {c}"),
+            Securable::Stage(s) => write!(f, "stage {s}"),
         }
     }
 }

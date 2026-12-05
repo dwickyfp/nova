@@ -24,6 +24,7 @@ mod row_change;
 mod schedule;
 mod schemas;
 mod session;
+mod stages;
 mod streams;
 mod support;
 mod travel;

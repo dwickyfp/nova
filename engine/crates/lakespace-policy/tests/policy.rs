@@ -1284,3 +1284,76 @@ fn connections_are_governed_on_the_account() {
     // A connection name has one part.
     assert!(Governance::load("CREATE ROLE r; GRANT USAGE ON CONNECTION a.b TO ROLE r;").is_err());
 }
+
+/// Stages are schema objects (grammar/pipelines.md §1, governance.md §2):
+/// `CREATE STAGE` is granted on a schema; `READ`, `WRITE` and `USAGE` on a
+/// stage, each on its own; its ownership covers all of them and altering
+/// and dropping it. Every one needs `USAGE` on the database and schema.
+#[test]
+fn stages_are_governed_in_their_schema() {
+    let script = "
+        CREATE ROLE maker;
+        CREATE ROLE reader;
+        CREATE ROLE writer;
+        CREATE ROLE owner;
+        CREATE ROLE outsider;
+        GRANT USAGE ON DATABASE sales TO ROLE maker;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE maker;
+        GRANT CREATE STAGE ON SCHEMA sales.public TO ROLE maker;
+        GRANT USAGE ON DATABASE sales TO ROLE reader;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE reader;
+        GRANT READ ON STAGE sales.public.landing TO ROLE reader;
+        GRANT USAGE ON DATABASE sales TO ROLE writer;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE writer;
+        GRANT WRITE ON STAGE sales.public.landing TO ROLE writer;
+        GRANT USAGE ON DATABASE sales TO ROLE owner;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE owner;
+        GRANT OWNERSHIP ON STAGE sales.public.landing TO ROLE owner;
+        GRANT READ ON STAGE sales.public.landing TO ROLE outsider;";
+    let g = Governance::load(script).unwrap();
+    let schema = Object::Schema("sales".into(), "public".into());
+    let landing = Object::Stage(("sales".into(), "public".into(), "landing".into()));
+    assert!(g.may_ddl("maker", "CREATE STAGE", &schema));
+    assert!(!g.may_ddl("maker", "CREATE", &schema));
+    assert!(!g.may_ddl("reader", "CREATE STAGE", &schema));
+    assert!(
+        !g.may_ddl("maker", "READ", &landing),
+        "creating is not reading"
+    );
+    assert!(g.may_ddl("reader", "READ", &landing));
+    assert!(!g.may_ddl("reader", "WRITE", &landing), "read is not write");
+    assert!(g.may_ddl("writer", "WRITE", &landing));
+    assert!(!g.may_ddl("writer", "READ", &landing), "write is not read");
+    assert!(!g.may_ddl("reader", "DROP", &landing));
+    for privilege in ["USAGE", "READ", "WRITE", "ALTER", "DROP", "OWNERSHIP"] {
+        assert!(g.may_ddl("owner", privilege, &landing), "{privilege}");
+    }
+    assert!(
+        !g.may_ddl("outsider", "READ", &landing),
+        "a stage needs USAGE on its database and schema"
+    );
+    // A stage and a table of the same name are different objects.
+    assert!(!g.may_ddl(
+        "reader",
+        "SELECT",
+        &Object::Table(("sales".into(), "public".into(), "landing".into()))
+    ));
+    let policy = block_on(async { compiled(script).await.unwrap() });
+    use datafusion::common::TableReference;
+    use lakespace_sql::plan::policy::{Privilege, Securable};
+    let stage = Securable::Stage(TableReference::full("sales", "public", "landing"));
+    assert!(policy.may("reader", Privilege::Read, &stage).unwrap());
+    assert!(!policy.may("reader", Privilege::Write, &stage).unwrap());
+    assert!(
+        policy
+            .may(
+                "maker",
+                Privilege::CreateStage,
+                &Securable::Schema {
+                    database: "sales".into(),
+                    schema: "public".into()
+                }
+            )
+            .unwrap()
+    );
+}

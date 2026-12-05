@@ -46,6 +46,7 @@ mod sample;
 pub mod schedule;
 pub mod schemas;
 mod semantics;
+pub mod stages;
 pub mod streams;
 pub mod tasks;
 pub mod transactions;
@@ -144,6 +145,9 @@ pub struct LakeSpaceSession {
     table_maintenance: Option<Arc<dyn maintenance::TableMaintenance>>,
     /// Keeps the account's connections.
     connections: Option<Arc<dyn connections::ConnectionCatalog>>,
+    /// Keeps the databases' stages, and reads their files.
+    stages: Option<Arc<dyn stages::StageCatalog>>,
+    stage_storage: Option<Arc<dyn stages::StageStorage>>,
     queries: Option<Arc<dyn queries::QueryInspector>>,
     /// The latest statement's notice, if it left one.
     notice: std::sync::Mutex<Option<String>>,
@@ -230,6 +234,8 @@ impl LakeSpaceSession {
             table_write: None,
             table_maintenance: None,
             connections: None,
+            stages: None,
+            stage_storage: None,
             queries: None,
             notice: std::sync::Mutex::new(None),
         }
@@ -335,6 +341,19 @@ impl LakeSpaceSession {
     /// Without it, they are `LAKESPACE_FEATURE_UNSUPPORTED`.
     pub fn set_connections(&mut self, catalog: Arc<dyn connections::ConnectionCatalog>) {
         self.connections = Some(catalog);
+    }
+
+    /// Serves `CREATE`, `ALTER`, `DROP`, `SHOW` and `DESCRIBE STAGE`, and
+    /// resolves `@stage` references. Without it, they are
+    /// `LAKESPACE_FEATURE_UNSUPPORTED`.
+    pub fn set_stages(&mut self, catalog: Arc<dyn stages::StageCatalog>) {
+        self.stages = Some(catalog);
+    }
+
+    /// Serves `LIST` and `REMOVE` and the files of a resolved stage.
+    /// Without it, they are `LAKESPACE_FEATURE_UNSUPPORTED`.
+    pub fn set_stage_storage(&mut self, storage: Arc<dyn stages::StageStorage>) {
+        self.stage_storage = Some(storage);
     }
 
     /// Serves `SHOW QUERIES`, `DESCRIBE QUERY` and `CANCEL QUERY`. Without
@@ -1193,7 +1212,9 @@ impl LakeSpaceSession {
             },
         )?;
         let position = stmt.position;
-        self.run_parsed(&stmt, params)
+        // The statement dispatch is one large state machine: keep it on the
+        // heap, so a caller's stack does not grow with each statement kind.
+        Box::pin(self.run_parsed(&stmt, params))
             .await
             .map_err(|e| e.at_if_unset(Some(position)))
     }
@@ -1242,37 +1263,10 @@ impl LakeSpaceSession {
                     stream: Box::pin(futures::stream::iter([Ok(batch)])),
                 })
             }
-            Statement::Show(show) if show.kind == ["CONNECTIONS"] => {
-                let batch = self
-                    .show_connections(show)
+            statement if account_or_stage(statement) => {
+                Box::pin(self.run_account_or_stage(statement))
                     .await
-                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
-                Ok(rows_of(batch))
-            }
-            Statement::Describe(Describe::Object(crate::ast::ObjectKind::Connection, name)) => {
-                let batch = self
-                    .describe_connection(name)
-                    .await
-                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
-                Ok(rows_of(batch))
-            }
-            Statement::Create(c) if matches!(c.body, crate::ast::CreateBody::Connection { .. }) => {
-                self.create_connection(c)
-                    .await
-                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
-                Ok(Output::Done)
-            }
-            Statement::Drop(d) if d.kind == crate::ast::ObjectKind::Connection => {
-                self.drop_connection(d)
-                    .await
-                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
-                Ok(Output::Done)
-            }
-            Statement::Alter(a) if a.kind == crate::ast::ObjectKind::Connection => {
-                self.alter_connection(a)
-                    .await
-                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
-                Ok(Output::Done)
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))
             }
             Statement::Show(show) if show.kind == ["STREAMS"] => {
                 let batch = self
@@ -1802,6 +1796,7 @@ impl LakeSpaceSession {
                 | policy::Privilege::CreateDynamicTable
                 | policy::Privilege::CreateModel
                 | policy::Privilege::CreateConnection
+                | policy::Privilege::CreateStage
         );
         if provider.may(role, privilege, object)?
             || (!creating && provider.may(role, policy::Privilege::Ownership, object)?)
@@ -2601,6 +2596,79 @@ fn maintenance_of(a: &crate::ast::Alter) -> Option<&crate::ast::Maintenance> {
     match (&a.kind, &a.action) {
         (crate::ast::ObjectKind::Table, crate::ast::AlterAction::Maintenance(m)) => Some(m),
         _ => None,
+    }
+}
+
+/// Connection and stage statements, which [`LakeSpaceSession::run_account_or_stage`]
+/// runs outside the main dispatch to keep its stack frame small.
+fn account_or_stage(statement: &Statement) -> bool {
+    use crate::ast::{CreateBody, ObjectKind};
+    match statement {
+        Statement::Show(show) => show.kind == ["CONNECTIONS"] || show.kind == ["STAGES"],
+        Statement::Describe(Describe::Object(kind, _)) => {
+            matches!(kind, ObjectKind::Connection | ObjectKind::Stage)
+        }
+        Statement::Create(c) => {
+            matches!(
+                c.body,
+                CreateBody::Connection { .. } | CreateBody::Stage { .. }
+            )
+        }
+        Statement::Drop(d) => matches!(d.kind, ObjectKind::Connection | ObjectKind::Stage),
+        Statement::Alter(a) => matches!(a.kind, ObjectKind::Connection | ObjectKind::Stage),
+        Statement::List(_) | Statement::Remove(_) => true,
+        _ => false,
+    }
+}
+
+impl LakeSpaceSession {
+    /// Runs a statement [`account_or_stage`] selects.
+    async fn run_account_or_stage(&self, statement: &Statement) -> Result<Output> {
+        use crate::ast::{CreateBody, ObjectKind};
+        Ok(match statement {
+            Statement::Show(show) if show.kind == ["CONNECTIONS"] => {
+                rows_of(self.show_connections(show).await?)
+            }
+            Statement::Show(show) => rows_of(self.show_stages(show).await?),
+            Statement::Describe(Describe::Object(ObjectKind::Connection, name)) => {
+                rows_of(self.describe_connection(name).await?)
+            }
+            Statement::Describe(Describe::Object(_, name)) => {
+                rows_of(self.describe_stage(name).await?)
+            }
+            Statement::Create(c) if matches!(c.body, CreateBody::Connection { .. }) => {
+                self.create_connection(c).await?;
+                Output::Done
+            }
+            Statement::Create(c) => {
+                self.create_stage(c).await?;
+                Output::Done
+            }
+            Statement::Drop(d) if d.kind == ObjectKind::Connection => {
+                self.drop_connection(d).await?;
+                Output::Done
+            }
+            Statement::Drop(d) => {
+                self.drop_stage(d).await?;
+                Output::Done
+            }
+            Statement::Alter(a) if a.kind == ObjectKind::Connection => {
+                self.alter_connection(a).await?;
+                Output::Done
+            }
+            Statement::Alter(a) => {
+                self.alter_stage(a).await?;
+                Output::Done
+            }
+            Statement::List(files) => rows_of(self.list_stage(files).await?),
+            Statement::Remove(files) => rows_of(self.remove_stage_files(files).await?),
+            _ => {
+                return Err(LakeSpaceError::new(
+                    ErrorCode::Internal,
+                    "not a connection or stage statement",
+                ));
+            }
+        })
     }
 }
 

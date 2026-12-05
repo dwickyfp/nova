@@ -23,6 +23,7 @@ use tokio_postgres::{Client, IsolationLevel, Row, Transaction};
 
 pub mod dynamic;
 mod graphs;
+pub mod stages;
 pub mod tasks;
 
 /// A transaction that loses a serialization race is run again this often
@@ -40,6 +41,8 @@ pub enum Kind {
     Stream,
     Task,
     DynamicTable,
+    /// A stage (migration `0027_stages.sql`).
+    Stage,
 }
 
 impl Kind {
@@ -51,6 +54,7 @@ impl Kind {
             Kind::Stream => "stream",
             Kind::Task => "task",
             Kind::DynamicTable => "dynamic_table",
+            Kind::Stage => "stage",
         }
     }
 
@@ -62,6 +66,7 @@ impl Kind {
             "stream" => Ok(Kind::Stream),
             "task" => Ok(Kind::Task),
             "dynamic_table" => Ok(Kind::DynamicTable),
+            "stage" => Ok(Kind::Stage),
             _ => Err(unreadable()),
         }
     }
@@ -136,6 +141,7 @@ pub enum NewKind {
     Stream(NewStream),
     Task(Box<lakespace_sql::plan::tasks::NewTask>),
     DynamicTable(Box<dynamic::Definition>),
+    Stage(Box<lakespace_sql::plan::stages::NewStage>),
 }
 
 /// What a stream returns.
@@ -1699,6 +1705,7 @@ async fn insert(
         NewKind::Task(_) => (Kind::Task, None, None, None, vec![]),
         NewKind::DynamicTable(_) => (Kind::DynamicTable, None, None, None, vec![]),
         NewKind::Schema => (Kind::Schema, None, None, None, vec![]),
+        NewKind::Stage(_) => (Kind::Stage, None, None, None, vec![]),
         NewKind::Stream(_) => (Kind::Stream, None, None, None, vec![]),
     };
     if let NewKind::Stream(st) = &new.kind {
@@ -1801,6 +1808,9 @@ async fn insert(
     }
     if let NewKind::Task(task) = &new.kind {
         tasks::insert_definition(tx, objects, &format!("{schema}.engine_tasks"), &id, task).await?;
+    }
+    if let NewKind::Stage(stage) = &new.kind {
+        stages::insert_definition(tx, &format!("{schema}.engine_stages"), &id, stage).await?;
     }
     read(&row)
 }

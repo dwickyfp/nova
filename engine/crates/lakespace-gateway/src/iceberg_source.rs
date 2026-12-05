@@ -42,6 +42,7 @@
 //!   an earlier table of that name and is marked dropped first.
 
 mod dynamic;
+mod stages;
 mod transactions;
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -2581,20 +2582,25 @@ impl TableDdl for IcebergDdl {
             .list(database, None)
             .await?
             .into_iter()
-            .map(|o| ObjectInfo {
-                kind: match o.kind {
+            .filter_map(|o| {
+                let kind = match o.kind {
                     Kind::Table => RecordKind::Table,
                     Kind::View => RecordKind::View,
                     Kind::Schema => RecordKind::Schema,
                     Kind::Stream => RecordKind::Stream,
                     Kind::Task => RecordKind::Task,
                     Kind::DynamicTable => RecordKind::DynamicTable,
-                },
-                schema: o.name.schema,
-                name: o.name.name,
-                owner_role: o.owner_role,
-                created_at: Some(o.created_at),
-                comment: o.comment,
+                    // Listed by SHOW STAGES, never as a table.
+                    Kind::Stage => return None,
+                };
+                Some(ObjectInfo {
+                    kind,
+                    schema: o.name.schema,
+                    name: o.name.name,
+                    owner_role: o.owner_role,
+                    created_at: Some(o.created_at),
+                    comment: o.comment,
+                })
             })
             .collect())
     }

@@ -258,7 +258,10 @@ impl PolicyProvider for StaticPolicy {
         let on = match object {
             Securable::Database(database) => database.clone(),
             Securable::Schema { database, schema } => format!("{database}.{schema}"),
-            Securable::Table(t) | Securable::Task(t) | Securable::DynamicTable(t) => t.to_string(),
+            Securable::Table(t)
+            | Securable::Task(t)
+            | Securable::DynamicTable(t)
+            | Securable::Stage(t) => t.to_string(),
             Securable::Account => "account".to_owned(),
             Securable::Connection(c) => c.clone(),
         };
@@ -266,6 +269,7 @@ impl PolicyProvider for StaticPolicy {
             Securable::Task(_) => Some(PrivilegeKind::Task),
             Securable::DynamicTable(_) => Some(PrivilegeKind::DynamicTable),
             Securable::Connection(_) => Some(PrivilegeKind::Connection),
+            Securable::Stage(_) => Some(PrivilegeKind::Stage),
             _ => None,
         };
         Ok(self
@@ -380,6 +384,9 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                     "delete" => Privilege::Delete,
                     "usage" => Privilege::Usage,
                     "create connection" => Privilege::CreateConnection,
+                    "create stage" => Privilege::CreateStage,
+                    "read" => Privilege::Read,
+                    "write" => Privilege::Write,
                     _ => Privilege::Ownership,
                 };
                 (p.kind, privilege, p.on.clone())
@@ -605,6 +612,9 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         }
         if let Some(c) = &connections {
             session.set_connections(c.clone());
+        }
+        if let Some(ddl) = &ddl {
+            session.set_stages(ddl.clone());
         }
         session
     });
