@@ -54,12 +54,12 @@ fi
 
 [ -d .git ] || [ -f .git ] || { echo "run from the repository root" >&2; exit 1; }
 
-git grep -lzP "\\b$OLD|\\bNOVA_NEVA_SQL_PLANNING_RANGER_ACCEPTANCE\\b" -- . \
+{ git grep -lzP "\\b$OLD|\\bNOVA_NEVA_SQL_PLANNING_RANGER_ACCEPTANCE\\b" -- . \
   ':!docs/reports/**' ':!docs/benchmarks/**' ':!docs/research/**' ':!docs/proposals/**' \
   ':!docs/testing/**' ':!docs/specs/**' ':!docs/architecture/*/source/**' \
   ':!backend/metadata_migrations/**' ':!backend/migrations/**' ':!engine/crates/*/migrations/**' \
   ':!scripts/rebrand/**' ':!.github/rebrand-guard/**' ':!.github/scripts/*rebrand_guard.py' \
-  | xargs -0 -r perl -pi -e '
+  || true; } | xargs -0 -r perl -pi -e '
     next if /rebrand-r(?:1|2|3[a-z]?): keep/;
     s/\bNOVA_NEVA_SQL_PLANNING_RANGER_ACCEPTANCE\b/LAKESPACE_ASTRO_SQL_PLANNING_RANGER_ACCEPTANCE/g;
     s/\b$ENV{OLD}/LAKESPACE_/g;
