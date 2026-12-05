@@ -55,6 +55,7 @@ fn call(name: &str, args: Vec<Expr>) -> Expr {
 pub(crate) fn lower_expressions(
     query: &mut Query,
     refs: &[LakeSpaceType],
+    user_functions: &std::collections::BTreeSet<String>,
 ) -> Result<(), LakeSpaceError> {
     let flow = visit_expressions_mut(query, |e| {
         match e {
@@ -73,9 +74,10 @@ pub(crate) fn lower_expressions(
                     *modifiers = vec![t.to_string()];
                 }
             }
-            // Only canonical functions reach DataFusion (functions.rs).
+            // Only canonical and the session's user functions reach
+            // DataFusion (functions.rs).
             Expr::Function(_) => {
-                if let Err(err) = super::functions::lower_call(e) {
+                if let Err(err) = super::functions::lower_call(e, user_functions) {
                     return ControlFlow::Break(err);
                 }
             }

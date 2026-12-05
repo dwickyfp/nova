@@ -26,6 +26,7 @@ pub mod dml;
 pub mod dynamic;
 mod explain;
 mod flatten;
+pub mod function_calls;
 mod functions;
 mod joined_change;
 mod keyed_rows;
@@ -136,6 +137,9 @@ pub struct LakeSpaceSession {
     query_history: Option<Arc<dyn travel::QueryHistory>>,
     /// Receives each query's plan, for its progress and statistics.
     statement_observer: Option<Arc<dyn progress::StatementObserver>>,
+    /// Names (folded) of the user functions registered with
+    /// [`LakeSpaceSession::register_user_function`].
+    user_functions: std::collections::BTreeSet<String>,
     time_travel: Option<Arc<dyn travel::TimeTravel>>,
     /// The most rows `SHOW` returns.
     show_limit: usize,
@@ -228,6 +232,7 @@ impl LakeSpaceSession {
             transaction: None,
             query_history: None,
             statement_observer: None,
+            user_functions: std::collections::BTreeSet::new(),
             time_travel: None,
             show_limit: discovery::SERVER_LIMIT,
             table_ddl: None,
@@ -286,8 +291,23 @@ impl LakeSpaceSession {
         self.statement_observer = Some(observer);
     }
 
+    /// Registers `inner` as a user function (a SQL UDF or an AI function)
+    /// whose calls are counted as `qualified` (`database.function`;
+    /// [`function_calls`]). Queries call it by its own name; a canonical
+    /// function of the same name still wins.
+    pub fn register_user_function(
+        &mut self,
+        qualified: impl Into<String>,
+        inner: datafusion::logical_expr::ScalarUDF,
+    ) {
+        let udf = function_calls::user_function(qualified, inner);
+        self.user_functions.insert(udf.name().to_lowercase());
+        self.ctx.register_udf(udf);
+    }
+
     /// Runs a query's frame. With an observer, the query runs on its own
-    /// view of the session's memory pool and the observer gets its plan.
+    /// view of the session's memory pool, counts its user functions'
+    /// evaluations ([`function_calls`]) and the observer gets its plan.
     async fn observed_stream(
         &self,
         frame: datafusion::dataframe::DataFrame,
@@ -295,6 +315,12 @@ impl LakeSpaceSession {
         let (Some(observer), Some(query_id)) = (&self.statement_observer, self.query_id()) else {
             return frame.execute_stream().await;
         };
+        let calls = Arc::new(function_calls::FunctionCalls::default());
+        let (state, logical) = frame.into_parts();
+        let frame = datafusion::dataframe::DataFrame::new(
+            state,
+            function_calls::count_calls(logical, &calls)?,
+        );
         let task = frame.task_ctx();
         let plan = frame.create_physical_plan().await?;
         let memory = Arc::new(progress::TrackedMemory::new(
@@ -307,7 +333,7 @@ impl LakeSpaceSession {
         .build_arc()?;
         observer.planned(
             &query_id,
-            progress::StatementPlan::new(plan.clone(), memory),
+            progress::StatementPlan::new(plan.clone(), memory).with_calls(calls),
         );
         datafusion::physical_plan::execute_stream(plan, Arc::new(task.with_runtime(runtime)))
     }
@@ -867,7 +893,7 @@ impl LakeSpaceSession {
         let samples = sample::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         let flattens =
             flatten::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
-        lower::lower_expressions(&mut query, &stmt.type_refs)
+        lower::lower_expressions(&mut query, &stmt.type_refs, &self.user_functions)
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         if pivot::find(&query).is_some() {
             // Boxed: most queries have no pivot and keep a small future.
@@ -2142,7 +2168,7 @@ impl LakeSpaceSession {
             .as_ref()
             .ok_or_else(|| queries::unsupported("DESCRIBE QUERY"))?;
         let id = queries::query_id(id)?;
-        queries::batch(vec![self.visible_query(hook.as_ref(), &id).await?])
+        queries::described(self.visible_query(hook.as_ref(), &id).await?)
     }
 
     async fn visible_query(

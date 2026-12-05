@@ -11,7 +11,9 @@ use async_trait::async_trait;
 use lakespace_sql::ErrorCode;
 use lakespace_sql::error::Result;
 use lakespace_sql::plan::LakeSpaceSession;
-use lakespace_sql::plan::queries::{COLUMNS, QueryInspector, QueryRow, Statistics, Whose};
+use lakespace_sql::plan::queries::{
+    COLUMNS, FUNCTION_CALLS, QueryInspector, QueryRow, Statistics, Whose,
+};
 
 const ALICE_1: &str = "0193a3c0-0000-7000-8000-000000000001";
 const BOB_1: &str = "0193a3c0-0000-7000-8000-000000000002";
@@ -35,6 +37,16 @@ fn row(id: &str, user: &str, state: &str, started: i64) -> QueryRow {
             bytes_read: 1024,
             estimated_rows: None,
             peak_memory_bytes: 2048,
+        }),
+        // A failed statement keeps the calls it reached; a running one's are
+        // live (gateway).
+        function_calls: (state != "running").then(|| {
+            [
+                ("sales.classify".to_owned(), 2),
+                ("sales.mask".to_owned(), 3),
+            ]
+            .into_iter()
+            .collect()
         }),
     }
 }
@@ -224,6 +236,27 @@ fn describe_query_shows_one_visible_statement() {
     }
     let (out, _) = run("root", "accountadmin", &format!("describe query '{BOB_1}'"));
     assert_eq!(ids(&out.unwrap()), [BOB_1]);
+}
+
+/// NSQL-SHOW-008: `DESCRIBE QUERY` adds `function_calls`, a JSON object
+/// of the rows each user function was evaluated for; `SHOW QUERIES` keeps
+/// its columns.
+#[test]
+fn describe_query_adds_the_function_calls() {
+    let (out, _) = run("alice", "analyst", &format!("describe query '{ALICE_1}'"));
+    let out = out.unwrap();
+    let fields: Vec<&str> = out[0].split('|').collect();
+    assert_eq!(fields.len(), COLUMNS.len() + 1);
+    assert_eq!(
+        fields[COLUMNS.len()],
+        r#"{"sales.classify":2,"sales.mask":3}"#
+    );
+    assert_eq!(FUNCTION_CALLS, "function_calls");
+    // Not known for a running statement of the hook: NULL.
+    let (out, _) = run("alice", "analyst", &format!("describe query '{ALICE_2}'"));
+    assert!(out.unwrap()[0].ends_with("|NULL"));
+    let (out, _) = run("alice", "analyst", "show queries limit 5");
+    assert_eq!(out.unwrap()[1].split('|').count(), COLUMNS.len());
 }
 
 #[test]

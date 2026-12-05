@@ -374,7 +374,19 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   `ACCOUNTADMIN`. `IN USER user_name` names one user (another user only
   for `ACCOUNTADMIN`), `IN ACCOUNT` every user (`ACCOUNTADMIN` only); other
   scopes and `LIKE` are `LAKESPACE_FEATURE_UNSUPPORTED`. `DESCRIBE QUERY` returns
-  the same columns for one statement. `CANCEL QUERY` stops a statement
+  the same columns for one statement and one more, `function_calls`: a JSON
+  object that maps each user function's qualified name
+  (`database.function`) to the rows the statement evaluated it for, for
+  example `{"sales.classify":120}`. User functions are SQL UDFs and the
+  registered AI functions; built-in functions are not counted. It is `{}`
+  for a query that ran no user function and `NULL` for a statement without
+  a query plan (DDL, DML without one) or a running statement of another
+  instance. Like the counts, it is so far while the statement runs on the
+  instance asked and final once it ended; a cancelled or failed statement
+  keeps the count it reached, and a result served from the result cache
+  evaluated nothing. It is kept with the record for the records' retention
+  (`retain_days`); it holds names and counts, never an argument or a
+  result. `CANCEL QUERY` stops a statement
   that has not ended, whether it waits for its pool, plans, runs without
   rows or has rows kept or being read, with `LAKESPACE_QUERY_CANCELLED`, frees
   its place and returns one row,

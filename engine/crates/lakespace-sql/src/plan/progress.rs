@@ -8,6 +8,7 @@
 //! end its statistics. Only counts leave the plan; never its text, a
 //! literal or a value it read.
 
+use std::collections::BTreeMap;
 use std::fmt::{self, Debug};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -18,6 +19,8 @@ use datafusion::execution::memory_pool::{
     MemoryConsumer, MemoryLimit, MemoryPool, MemoryReservation,
 };
 use datafusion::physical_plan::{ExecutionPlan, StatisticsArgs, StatisticsContext};
+
+use super::function_calls::FunctionCalls;
 
 /// The name of the counter scans add the bytes they read to.
 pub const BYTES_SCANNED: &str = "bytes_scanned";
@@ -47,6 +50,7 @@ pub trait StatementObserver: Debug + Send + Sync {
 pub struct StatementPlan {
     plan: Arc<dyn ExecutionPlan>,
     memory: Arc<TrackedMemory>,
+    calls: Option<Arc<FunctionCalls>>,
 }
 
 impl Debug for StatementPlan {
@@ -59,7 +63,23 @@ impl Debug for StatementPlan {
 
 impl StatementPlan {
     pub fn new(plan: Arc<dyn ExecutionPlan>, memory: Arc<TrackedMemory>) -> Self {
-        StatementPlan { plan, memory }
+        StatementPlan {
+            plan,
+            memory,
+            calls: None,
+        }
+    }
+
+    /// The plan counting its user functions' evaluations in `calls`.
+    pub fn with_calls(mut self, calls: Arc<FunctionCalls>) -> Self {
+        self.calls = Some(calls);
+        self
+    }
+
+    /// The rows each user function was evaluated for so far, by qualified
+    /// name; empty when none ran, `None` for a plan that does not count.
+    pub fn function_calls(&self) -> Option<BTreeMap<String, u64>> {
+        self.calls.as_ref().map(|c| c.counts())
     }
 
     /// The query's counts now. Scans are the plan's leaves: their output

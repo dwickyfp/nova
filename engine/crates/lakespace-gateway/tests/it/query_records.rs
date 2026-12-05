@@ -16,7 +16,8 @@
 //! - a statement recorded while its instance is being fenced never stays
 //!   open;
 //! - a stop closes what is open; old records and instances are purged;
-//! - statements run through the gateway are recorded with their outcome;
+//! - statements run through the gateway are recorded with their outcome,
+//!   their counts and the rows each user function evaluated;
 //! - the application login cannot change the schema; the migration
 //!   reverses and applies again.
 //!
@@ -42,9 +43,13 @@ const UP: &str = concat!(
     "\n",
     include_str!("../../migrations/0024_merge_query_receipts.sql"),
     "\n",
-    include_str!("../../migrations/0026_query_statistics.sql")
+    include_str!("../../migrations/0026_query_statistics.sql"),
+    "\n",
+    include_str!("../../migrations/0028_query_function_calls.sql")
 );
 const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0028_query_function_calls.sql"),
+    "\n",
     include_str!("../../migrations/down/0026_query_statistics.sql"),
     "\n",
     include_str!("../../migrations/down/0024_merge_query_receipts.sql"),
@@ -821,6 +826,96 @@ fn a_querys_counts_are_recorded_and_shown() {
                 .find(|f| f[0] == id.to_string())
                 .expect("the query's record");
             assert_eq!(&row[10..13], ["0", "0", "3"], "{shown:?}");
+            c.stop().await.unwrap();
+        })
+    });
+}
+
+/// A session of [`crate::flight_sql::factory`] with the user function
+/// `sales.double`.
+fn with_user_function(p: &lakespace_gateway::Principal) -> lakespace_sql::plan::LakeSpaceSession {
+    use arrow::datatypes::DataType;
+    use datafusion::logical_expr::{ColumnarValue, Volatility, create_udf};
+    let mut s = crate::flight_sql::factory(p);
+    let double = create_udf(
+        "double",
+        vec![DataType::Int32],
+        DataType::Int32,
+        Volatility::Immutable,
+        Arc::new(
+            |args: &[ColumnarValue]| -> datafusion::error::Result<ColumnarValue> {
+                let a = ColumnarValue::values_to_arrays(args)?;
+                Ok(ColumnarValue::Array(arrow::compute::kernels::numeric::add(
+                    &a[0], &a[0],
+                )?))
+            },
+        ),
+    );
+    s.register_user_function("sales.double", double);
+    s
+}
+
+/// NSQL-SHOW-008: a query's record keeps the rows each user function
+/// evaluated; `DESCRIBE QUERY` shows them as `function_calls` (golden:
+/// `tests/fixtures/describe-query-function-calls.txt`), `{}` when only
+/// built-in functions ran and `NULL` for a statement without a query plan.
+#[test]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+fn a_querys_function_calls_are_recorded_and_described() {
+    use crate::flight_sql::{on_large_stack, query, read, rows, serve, signed_in};
+    use lakespace_gateway::Sessions;
+
+    on_large_stack(|| {
+        with_schema(|stack, schema| async move {
+            let (log, _) = start(&stack, &schema, "gw").await;
+            let c = Coordinator::new(
+                Some(log),
+                Duration::from_secs(60),
+                Duration::from_secs(3600),
+            );
+            let channel = serve(
+                Arc::new(Sessions::new(Duration::from_secs(60))),
+                with_user_function,
+                c.clone(),
+            )
+            .await;
+            let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+
+            let mut ids = vec![];
+            for (sql, want) in [
+                (
+                    "select double(v) from t where v > 1 order by v",
+                    vec!["4", "6"],
+                ),
+                ("select abs(v) from t where v = 1", vec!["1"]),
+            ] {
+                let info = alice.execute(sql.into(), None).await.unwrap();
+                assert_eq!(rows(&read(&mut alice, &info).await), want, "{sql}");
+                ids.push(query_id_of(&info));
+            }
+            let (udf, builtin) = (ids[0], ids[1]);
+            settled(&stack, &schema, &c, &[udf, builtin]).await;
+
+            // ...|peak_memory_bytes|function_calls
+            let described = query(&mut alice, &format!("describe query '{udf}'")).await;
+            let fields: Vec<&str> = described[0].split('|').collect();
+            let golden = include_str!("../fixtures/describe-query-function-calls.txt");
+            let expected: Vec<&str> = golden.trim_end().split('|').collect();
+            assert_eq!(fields.len(), expected.len(), "{described:?}");
+            for (i, (got, want)) in fields.iter().zip(&expected).enumerate() {
+                if !want.starts_with('<') {
+                    assert_eq!(got, want, "column {i}: {described:?}");
+                }
+            }
+            assert_eq!(fields[0], udf.to_string());
+
+            let described = query(&mut alice, &format!("describe query '{builtin}'")).await;
+            assert!(described[0].ends_with("|{}"), "{described:?}");
+            let shown = query(&mut alice, "show queries").await;
+            assert!(
+                shown.iter().all(|l| l.split('|').count() == 14),
+                "SHOW QUERIES keeps its columns: {shown:?}"
+            );
             c.stop().await.unwrap();
         })
     });

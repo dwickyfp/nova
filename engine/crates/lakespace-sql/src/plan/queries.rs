@@ -6,6 +6,7 @@
 //! hook ([`QueryInspector`]) reads the statements' records and stops
 //! running ones; it is given only what the session already allowed.
 
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::sync::Arc;
 
@@ -17,6 +18,10 @@ use crate::error::{ErrorCode, LakeSpaceError, Result};
 
 /// The role that sees and stops every statement (folded name).
 pub const ACCOUNTADMIN: &str = "accountadmin";
+
+/// The column `DESCRIBE QUERY` adds after [`COLUMNS`]: a JSON object of
+/// [`QueryRow::function_calls`], or `NULL`.
+pub const FUNCTION_CALLS: &str = "function_calls";
 
 /// The columns of `SHOW QUERIES` and `DESCRIBE QUERY`.
 pub const COLUMNS: [&str; 14] = [
@@ -56,6 +61,12 @@ pub struct QueryRow {
     /// it runs, final once it ended; `None` for a statement without rows or
     /// whose counts are not known (another instance's running statement).
     pub statistics: Option<Statistics>,
+    /// Rows each user function (SQL UDF or registered AI function) was
+    /// evaluated for, by qualified name (`database.function`); empty when
+    /// none ran, `None` for a statement without a query plan or whose
+    /// counts are not known. Counted like `statistics`: final once the
+    /// statement ended (a cancelled or failed one keeps what it reached).
+    pub function_calls: Option<BTreeMap<String, u64>>,
 }
 
 /// A statement's counts as `SHOW QUERIES` shows them.
@@ -203,4 +214,43 @@ pub(crate) fn batch(rows: Vec<QueryRow>) -> Result<RecordBatch> {
         count(&|s| Some(s.peak_memory_bytes)),
     ];
     RecordBatch::try_new(Arc::new(schema), columns).map_err(|e| super::engine_error(e.into()))
+}
+
+/// `DESCRIBE QUERY`'s row: [`batch`] and [`FUNCTION_CALLS`].
+pub(crate) fn described(row: QueryRow) -> Result<RecordBatch> {
+    let calls = row.function_calls.as_ref().map(json_object);
+    let base = batch(vec![row])?;
+    let mut fields: Vec<Field> = base
+        .schema()
+        .fields()
+        .iter()
+        .map(|f| f.as_ref().clone())
+        .collect();
+    fields.push(Field::new(FUNCTION_CALLS, DataType::Utf8, true));
+    let mut columns = base.columns().to_vec();
+    columns.push(Arc::new(StringArray::from(vec![calls])));
+    RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)
+        .map_err(|e| super::engine_error(e.into()))
+}
+
+/// `calls` as a JSON object, keys in order.
+fn json_object(calls: &BTreeMap<String, u64>) -> String {
+    let mut out = String::from("{");
+    for (i, (name, n)) in calls.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        for c in name.chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+                c => out.push(c),
+            }
+        }
+        out.push_str(&format!("\":{n}"));
+    }
+    out.push('}');
+    out
 }
