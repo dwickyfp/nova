@@ -17,11 +17,13 @@ The differences are Nova's rules, not gaps:
   ``ALTER SESSION SET TIMEZONE`` when it opens, as StarRocks connections pin
   ``time_zone``; a session that cannot take it is closed, not used.
 
-Under ``NOVA_ENGINE=nova`` the ``engine_lifecycle`` administration also asks
-the gateway whether it serves (``NovaLifecycleAdmin``): a process does not
-start, and readiness fails, while the gateway is not ready or refuses the
-configured time zone. The StarRocks system pool still starts, as
-``NOVA_SYSTEM`` stays on StarRocks until its cutover.
+Under ``NOVA_ENGINE=nova`` the ``engine_lifecycle`` administration asks the
+gateway whether it serves (``NovaLifecycleAdmin``): a process does not start,
+and readiness fails, while the gateway is not ready or refuses the configured
+time zone. Neither needs StarRocks: a process starts and serves user data
+with no StarRocks at all, as it must once W5 removes it. The StarRocks
+administrative pool opens only when a StarRocks administration surface is
+first used, and fails that use while StarRocks cannot be reached.
 
 A deployment selects this engine with ``NOVA_ENGINE=nova``
 (``selection.py``); StarRocks stays the default until the W5 cutover
@@ -603,26 +605,31 @@ class GatewayNotReady(RuntimeError):
         self.waiting = waiting
 
 
+#: The readiness probe the lifecycle answers from the gateway.
+READINESS_PROBE = "SELECT 1"
+
 #: How long a starting process waits for the gateway, and how often it asks.
 GATEWAY_READY_WAIT_SECONDS = 60.0
 GATEWAY_READY_INTERVAL_SECONDS = 1.0
 
 
 class NovaLifecycleAdmin:
-    """``engine_lifecycle`` on Nova: StarRocks administration plus the gateway.
+    """``engine_lifecycle`` on Nova: the gateway, and no StarRocks.
 
-    ``NOVA_SYSTEM`` stays on StarRocks until its cutover, so the system pool
-    still opens and closes here. What used to align the StarRocks frontend
-    for user data is asked of the gateway instead, failing closed:
+    What aligned the StarRocks frontend is asked of the gateway, failing
+    closed. StarRocks is not needed to start or to be ready:
 
     * ``start`` waits a bounded time for the gateway to serve and to accept
       the configured time zone, else raises ``GatewayNotReady`` and the
-      process does not start;
+      process does not start. It opens no StarRocks pool; that pool opens on
+      first use (``StarRocksConnectionFactory.system_conn``);
     * ``apply_global_time_zone`` checks the configured zone with the gateway
       (each session takes it when it opens) instead of setting the
       frontend's global ``time_zone``;
-    * ``execute`` (the readiness probe's ``SELECT 1``) first asks the
-      gateway, so readiness fails while it does not serve.
+    * ``execute`` answers only the readiness probe's ``SELECT 1``, from the
+      gateway, so readiness fails while it does not serve. Any other
+      statement is refused: lifecycle administration runs nothing else.
+    * ``stop`` closes the StarRocks pool if a surface opened it.
     """
 
     __slots__ = ("_client", "_system")
@@ -662,8 +669,10 @@ class NovaLifecycleAdmin:
         return self._system.connection()
 
     async def execute(self, sql: str, params: list | tuple | None = None) -> dict:
+        if " ".join(sql.split()).upper() != READINESS_PROBE or params:
+            raise StarRocksError("Nova lifecycle administration answers only the readiness probe")
         await self._ready()
-        return await self._system.execute(sql, params)
+        return {"columns": ["1"], "rows": [[1]], "row_count": 1}
 
     async def change(
         self, sql: str, *, action: str, object_type: str, object_name: str,
@@ -677,12 +686,7 @@ class NovaLifecycleAdmin:
         return await self._system.open_root_connection(**options)
 
     async def start(self) -> None:
-        await self._system.start()
-        try:
-            await self._wait_ready()
-        except BaseException:
-            await self._system.stop()
-            raise
+        await self._wait_ready()
 
     async def apply_global_time_zone(self) -> None:
         await self._ready()
