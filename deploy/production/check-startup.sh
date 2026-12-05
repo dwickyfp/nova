@@ -88,9 +88,11 @@ loose=$(sudo find "$work/secrets" -type f -perm /077 ! -name metadata_tls_ca ! -
 [ -z "$loose" ] && pass "secret files are private" || fail "readable by others: $loose"
 [ "$(sudo stat -c %u "$work/secrets/metadata_login_web")" = 10001 ] \
   && pass "metadata login belongs to the app user" || fail "metadata_login_web owner"
-before=$(sudo sha256sum "$work"/secrets/* | sha256sum)
+# The directory is root's: list and hash it as root.
+digest() { sudo sh -c 'cd "$1" && sha256sum *' sh "$work/secrets" | sha256sum; }
+before=$(digest)
 sudo sh "$here/init-secrets.sh" "$work" >/dev/null
-[ "$before" = "$(sudo sha256sum "$work"/secrets/* | sha256sum)" ] \
+[ "$before" = "$(digest)" ] \
   && pass "init-secrets.sh keeps existing files" || fail "init-secrets.sh changed a file"
 
 if compose up -d --wait --wait-timeout 300 \
