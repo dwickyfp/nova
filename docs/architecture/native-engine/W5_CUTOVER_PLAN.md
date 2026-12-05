@@ -72,8 +72,8 @@ of W5.
 | R12 | Production Compose with the gateway, Polaris, object storage and the engine database | Lane A with the deployment owner | `docker compose config` on the credential-free template. Startup is fail-closed when the gateway is not ready (#499) | Development topology only |
 | R13 | Recovery on the new engine | Lane A (`nova-dr`), Owner (RPO/RTO) | Checkpoint, scratch restore and verify drills pass. Off-host copy tested. RPO/RTO recorded | Drills on the catalog stack. Off-host retention open |
 | R14 | Signed benchmark (M6-006) | Owner and Lane A | Signed Tracks A–D report | Needs an approved window |
-| R16 | VARIANT write path for migrated `JSON` columns | Lane B (NSQL-TYPE-009), then Lane A (`nova-migrate` load and verify of VARIANT) | The gateway creates and writes VARIANT columns. `nova-migrate` loads and verifies a `JSON` export as VARIANT, with tests, and drops the `variant_write_pending` hold | Owner decision 2026-12-05: `JSON` maps to `VARIANT`. Until this lands, `plan` holds each `JSON` table as `variant_write_pending` (#507) |
 | R15 | Migration rehearsal | Lane A | Offline: `nova-migrate` `tests/it/rehearsal.rs` in CI (#507). On a copy: the full runbook on an export of production into a scratch catalog, with every table `VERIFIED` or decided | Offline rehearsal in review. The copy rehearsal has not been run |
+| R16 | VARIANT write path for migrated `JSON` columns | Lane B (NSQL-TYPE-009), then Lane A (`nova-migrate` load and verify of VARIANT) | The gateway creates and writes VARIANT columns. `nova-migrate` loads and verifies a `JSON` export as VARIANT, with tests, and drops the `variant_write_pending` hold | Owner decision 2026-12-05: `JSON` maps to `VARIANT`. Until this lands, `plan` holds each `JSON` table as `variant_write_pending` (#507) |
 
 R1–R13 and R16 are independent and run in parallel across lanes. R15 on a copy
 runs last, once R12 gives a target deployment.
