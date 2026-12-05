@@ -330,7 +330,7 @@ docker compose -f docker/docker-compose-engine.yml \
 HTTPS di gateway bersifat opsional: salin `docker/gateway/tls.conf.example` ke
 `docker/gateway/tls/tls.conf`, taruh `tls.crt` dan `tls.key` di
 `NOVA_TLS_CERT_DIR` (default `docker/gateway/tls`, tidak ikut git), lalu restart
-`nova-gateway`. Listener tersedia di `NOVA_API_TLS_PORT` (default 8443).
+`lakespace-edge`. Listener tersedia di `NOVA_API_TLS_PORT` (default 8443).
 
 Pengaturan beban, semuanya per proses:
 
