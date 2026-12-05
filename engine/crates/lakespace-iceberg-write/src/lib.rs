@@ -43,6 +43,7 @@ pub mod expire;
 pub mod files;
 pub mod health;
 pub mod intent;
+pub mod loads;
 pub mod maintenance;
 pub mod manifests;
 pub mod merge;

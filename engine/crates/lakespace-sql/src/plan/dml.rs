@@ -161,6 +161,33 @@ pub trait TableWrite: Debug + Send + Sync {
         Err(unsupported("UPDATE and DELETE for this database"))
     }
 
+    /// The target of a `COPY INTO`: its columns, the version it is read
+    /// at, and the files that version's history records as loaded. `None`
+    /// when there is no table of that name; a view, stream or dynamic table
+    /// is `LAKESPACE_FEATURE_UNSUPPORTED`.
+    async fn copy_target(
+        &self,
+        _table: &TableReference,
+    ) -> Result<Option<super::copy::CopyTarget>> {
+        Err(unsupported("COPY INTO for this database"))
+    }
+
+    /// Adds `rows` to `table` in one commit on `base`, the version
+    /// [`TableWrite::copy_target`] returned, recording `files` as loaded in
+    /// the same commit (their keys are complete once `rows` ends); returns
+    /// how many rows were written. A
+    /// table that changed since is `LAKESPACE_SERIALIZATION_CONFLICT`; an error
+    /// in `rows` commits nothing.
+    async fn copy(
+        &self,
+        _table: &TableReference,
+        _base: &super::merge::MergeBase,
+        _rows: SendableRecordBatchStream,
+        _files: &super::copy::LoadedFiles,
+    ) -> Result<u64> {
+        Err(unsupported("COPY INTO for this database"))
+    }
+
     /// The columns of `table`, or `None` when there is no table of that
     /// name. A view or stream of the name is `LAKESPACE_FEATURE_UNSUPPORTED`.
     async fn insert_target(&self, table: &TableReference) -> Result<Option<Vec<InsertColumn>>>;
