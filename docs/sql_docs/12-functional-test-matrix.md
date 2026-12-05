@@ -124,7 +124,7 @@ uv sync --locked
 uv run python -m tests.integration.functional_sql.run --target local --suite all --strict
 ```
 
-Provide `NOVA_SQL_TEST_PASSWORD` through a private environment or use the
+Provide `LAKESPACE_SQL_TEST_PASSWORD` through a private environment or use the
 interactive password prompt. The runner never places the password in process
 arguments. The real mysql:8.0 client reads a temporary private option file.
 
@@ -158,11 +158,11 @@ including when another mode can train successfully.
 The pytest adapter can run the same matrix:
 
 ```bash
-NOVA_SQL_TEST_SUITE=core uv run pytest tests/integration/functional_sql/test_acceptance.py -v
+LAKESPACE_SQL_TEST_SUITE=core uv run pytest tests/integration/functional_sql/test_acceptance.py -v
 ```
 
-The adapter requires `NOVA_SQL_TEST_PORT`, `NOVA_SQL_TEST_API_URL`, and
-`NOVA_SQL_TEST_PASSWORD`. Its `functional_sql` marker keeps it separate from the
+The adapter requires `LAKESPACE_SQL_TEST_PORT`, `LAKESPACE_SQL_TEST_API_URL`, and
+`LAKESPACE_SQL_TEST_PASSWORD`. Its `functional_sql` marker keeps it separate from the
 ordinary seeded `engine` CI selection. Missing explicit configuration fails.
 
 All outcomes must pass for exit zero. `--strict` documents that intent; omitting it

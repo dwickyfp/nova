@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-DATABASE = "NOVA_INTELLIGENCE_BENCH"
+DATABASE = "LAKESPACE_INTELLIGENCE_BENCH"
 
 
 def recognized_revenue(

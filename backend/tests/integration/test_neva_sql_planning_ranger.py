@@ -35,7 +35,7 @@ from tests.benchmark.business_intelligence.client import StudioClient
 pytestmark = [
     pytest.mark.engine,
     pytest.mark.skipif(
-        os.getenv("NOVA_NEVA_SQL_PLANNING_RANGER_ACCEPTANCE") != "1",
+        os.getenv("LAKESPACE_ASTRO_SQL_PLANNING_RANGER_ACCEPTANCE") != "1",
         reason="Creates a user, a role and a Ranger policy on a patched FE; opt in explicitly",
     ),
 ]

@@ -1,6 +1,6 @@
 """Verify pinned-FE source identity using temporary roles and a synthetic database.
 
-Use an existing QA principal, whose password is NOVA_QA_OWNER_PASSWORD. Its
+Use an existing QA principal, whose password is LAKESPACE_QA_OWNER_PASSWORD. Its
 existing roles, default role, Ranger attributes and policies are preserved.
 Control credentials only provision and remove the uniquely named fixture;
 all source metadata, DDL and data checks use the QA principal and one role.
@@ -56,7 +56,7 @@ async def run(
 ) -> dict:
     if not principal.isascii() or not principal.replace("_", "").isalnum():
         raise ValueError("Expected an existing QA principal")
-    password = os.environ["NOVA_QA_OWNER_PASSWORD"]
+    password = os.environ["LAKESPACE_QA_OWNER_PASSWORD"]
     suffix = uuid4().hex[:12]
     database, role, inactive = ("ndv_src_" + suffix, "ndv_read_" + suffix, "ndv_none_" + suffix)
     report = {

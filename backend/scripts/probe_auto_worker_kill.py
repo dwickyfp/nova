@@ -25,12 +25,12 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
 import httpx
+from app.modules.agents.capabilities import CapabilityManifest, capability_repository
 
 from app.core.database import db
 from app.core.redis import session_store
 from app.core.security import create_access_token, encrypt_password
 from app.modules.agents.access import access_fingerprint
-from app.modules.agents.capabilities import CapabilityManifest, capability_repository
 from app.modules.agents.harness_repository import TERMINAL, harness_repository
 from app.modules.agents.repository import agent_repository
 from app.modules.assistant.repository import assistant_repository
@@ -102,9 +102,9 @@ async def _start_worker(
     if kind:
         assert root_id and marker
         worker_env.update({
-            "NOVA_KILL_PROBE_KIND": kind,
-            "NOVA_KILL_PROBE_ROOT_ID": root_id,
-            "NOVA_KILL_PROBE_MARKER": str(marker),
+            "LAKESPACE_KILL_PROBE_KIND": kind,
+            "LAKESPACE_KILL_PROBE_ROOT_ID": root_id,
+            "LAKESPACE_KILL_PROBE_MARKER": str(marker),
         })
         command = [sys.executable, "-m", "scripts.agent_worker_kill_gate"]
     return await asyncio.create_subprocess_exec(

@@ -9,7 +9,7 @@ rubric, catalog and batch size as a judge run. Protocol:
 docs/testing/supernova/judge-agreement-protocol.md.
 
 It calls the configured model and stores nothing. It signs in like the benchmark
-report (``NOVA_BENCH_URL``, ``NOVA_BENCH_USER``, ``NOVA_BENCH_PASSWORD``; nothing is
+report (``LAKESPACE_BENCH_URL``, ``LAKESPACE_BENCH_USER``, ``LAKESPACE_BENCH_PASSWORD``; nothing is
 printed) and reads the session with the engine settings the backend uses:
 
     python -m tests.benchmark.supernova_ontology.judge_challenge out.json
@@ -178,11 +178,11 @@ async def session_user() -> dict:  # pragma: no cover - needs a deployment
     await db.init_system_pool()
     await session_store.init()
     await init_nova_system()
-    base = os.environ.get("NOVA_BENCH_URL", "http://localhost:8000").rstrip("/")
+    base = os.environ.get("LAKESPACE_BENCH_URL", "http://localhost:8000").rstrip("/")
     async with httpx.AsyncClient(base_url=f"{base}/api/v1", timeout=60) as http:
         login = await http.post("/auth/login", json={
-            "username": os.environ.get("NOVA_BENCH_USER", "nova_admin"),
-            "password": os.environ["NOVA_BENCH_PASSWORD"]})
+            "username": os.environ.get("LAKESPACE_BENCH_USER", "nova_admin"),
+            "password": os.environ["LAKESPACE_BENCH_PASSWORD"]})
         login.raise_for_status()
     sid = decode_token(login.json()["access_token"])["sid"]
     return {**(await session_store.get(sid) or {}), "session_id": sid}

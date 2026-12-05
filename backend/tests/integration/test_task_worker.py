@@ -18,7 +18,7 @@ proves the acceptance criteria that only a real engine can:
 Both services are optional: when the engine or Redis is unreachable the module
 skips rather than fails. Point at an already-running engine via::
 
-    NOVA_ORCH_SR_PORT=9030 NOVA_ORCH_REDIS_URL=redis://localhost:6379/0 \\
+    LAKESPACE_ORCH_SR_PORT=9030 LAKESPACE_ORCH_REDIS_URL=redis://localhost:6379/0 \\
         uv run pytest tests/integration/test_task_worker.py -v
 """
 
@@ -56,16 +56,16 @@ from tests.integration._stack import (
 )
 from tests.integration._task_runs import create_graph_run, create_task_run, latest_node
 
-_EXPLICIT_PORT = os.getenv("NOVA_ORCH_SR_PORT")
-SR_HOST = os.getenv("NOVA_ORCH_SR_HOST", "127.0.0.1")
-SR_PORT = engine_port(_EXPLICIT_PORT, "NOVA_TEST_FE_MYSQL_PORT", 29030)
-SR_USER = os.getenv("NOVA_ORCH_SR_USER", "root")
-SR_PASSWORD = os.getenv("NOVA_ORCH_SR_PASSWORD") or root_password()
+_EXPLICIT_PORT = os.getenv("LAKESPACE_ORCH_SR_PORT")
+SR_HOST = os.getenv("LAKESPACE_ORCH_SR_HOST", "127.0.0.1")
+SR_PORT = engine_port(_EXPLICIT_PORT, "LAKESPACE_TEST_FE_MYSQL_PORT", 29030)
+SR_USER = os.getenv("LAKESPACE_ORCH_SR_USER", "root")
+SR_PASSWORD = os.getenv("LAKESPACE_ORCH_SR_PASSWORD") or root_password()
 _USE_SHARED_STACK = _EXPLICIT_PORT is None
 
 REDIS_URL = os.getenv(
-    "NOVA_ORCH_REDIS_URL",
-    redis_url(shared_stack_host_port("NOVA_TEST_REDIS_PORT", 26379)),
+    "LAKESPACE_ORCH_REDIS_URL",
+    redis_url(shared_stack_host_port("LAKESPACE_TEST_REDIS_PORT", 26379)),
 )
 
 pytestmark = pytest.mark.engine

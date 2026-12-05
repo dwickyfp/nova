@@ -13,8 +13,8 @@ from app.modules.agents.run_journal import run_journal
 
 @pytest.mark.asyncio
 async def test_run_journal_replays_once_and_scopes_role() -> None:
-    if os.getenv("NOVA_RUN_LIVE_AGENT_JOURNAL") != "1":
-        pytest.skip("Set NOVA_RUN_LIVE_AGENT_JOURNAL=1 for live StarRocks check")
+    if os.getenv("LAKESPACE_RUN_LIVE_AGENT_JOURNAL") != "1":
+        pytest.skip("Set LAKESPACE_RUN_LIVE_AGENT_JOURNAL=1 for live StarRocks check")
     await db.init_system_pool()
     run_id = str(uuid4())
     owner = f"run-test-{uuid4().hex}"

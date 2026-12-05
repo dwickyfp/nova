@@ -17,7 +17,7 @@ sees nothing, the granted user sees the task.
 Runs against a real StarRocks. By default the suite brings up
 ``docker-compose.test.yml``; to point at an already-running engine::
 
-    NOVA_ORCH_SR_PORT=9030 uv run pytest tests/integration/test_tasks_rbac_connection.py
+    LAKESPACE_ORCH_SR_PORT=9030 uv run pytest tests/integration/test_tasks_rbac_connection.py
 
 When StarRocks is unreachable the module skips rather than fails.
 """
@@ -40,11 +40,11 @@ from tests.integration._stack import (
     require_shared_stack,
 )
 
-_EXPLICIT_PORT = os.getenv("NOVA_ORCH_SR_PORT")
-SR_HOST = os.getenv("NOVA_ORCH_SR_HOST", "127.0.0.1")
-SR_PORT = engine_port(_EXPLICIT_PORT, "NOVA_TEST_FE_MYSQL_PORT", 29030)
-SR_USER = os.getenv("NOVA_ORCH_SR_USER", "root")
-SR_PASSWORD = os.getenv("NOVA_ORCH_SR_PASSWORD") or root_password()
+_EXPLICIT_PORT = os.getenv("LAKESPACE_ORCH_SR_PORT")
+SR_HOST = os.getenv("LAKESPACE_ORCH_SR_HOST", "127.0.0.1")
+SR_PORT = engine_port(_EXPLICIT_PORT, "LAKESPACE_TEST_FE_MYSQL_PORT", 29030)
+SR_USER = os.getenv("LAKESPACE_ORCH_SR_USER", "root")
+SR_PASSWORD = os.getenv("LAKESPACE_ORCH_SR_PASSWORD") or root_password()
 _USE_SHARED_STACK = _EXPLICIT_PORT is None
 
 PRIVILEGED_PASSWORD = "privpass"
@@ -181,7 +181,7 @@ async def rbac_client(rbac_users):
     settings.STARROCKS_FE_MYSQL_PORT = SR_PORT
     settings.STARROCKS_ROOT_USER = SR_USER
     settings.STARROCKS_ROOT_PASSWORD = SR_PASSWORD
-    settings.REDIS_URL = os.getenv("NOVA_TEST_REDIS_URL") or redis_url()
+    settings.REDIS_URL = os.getenv("LAKESPACE_TEST_REDIS_URL") or redis_url()
     settings.SECRET_KEY = "test-secret-key-for-testing-only-32chars!"
     settings.FERNET_KEY = "8f3Q1sVx0m2pR7tY5uW9zB4cD6eF1gH3jK5lM7nO9pQ="
 

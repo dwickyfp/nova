@@ -21,10 +21,10 @@ from tests.conftest import engine_host_ports, root_password
 pytestmark = [
     pytest.mark.engine,
     pytest.mark.skipif(
-        os.getenv("NOVA_CUSTOM_SQL_LLM_LIVE") != "1"
-        or not os.getenv("NOVA_CUSTOM_SQL_LLM_PORT"),
+        os.getenv("LAKESPACE_CUSTOM_SQL_LLM_LIVE") != "1"
+        or not os.getenv("LAKESPACE_CUSTOM_SQL_LLM_PORT"),
         reason=(
-            "Set NOVA_CUSTOM_SQL_LLM_LIVE=1 and NOVA_CUSTOM_SQL_LLM_PORT "
+            "Set LAKESPACE_CUSTOM_SQL_LLM_LIVE=1 and LAKESPACE_CUSTOM_SQL_LLM_PORT "
             "for the live provider probe"
         ),
     ),
@@ -50,7 +50,7 @@ async def test_real_provider_uses_two_temporary_custom_sql_tools(app, monkeypatc
     test_fernet_key = settings.FERNET_KEY
     monkeypatch.setattr(settings, "STARROCKS_HOST", host)
     monkeypatch.setattr(
-        settings, "STARROCKS_FE_MYSQL_PORT", int(os.environ["NOVA_CUSTOM_SQL_LLM_PORT"])
+        settings, "STARROCKS_FE_MYSQL_PORT", int(os.environ["LAKESPACE_CUSTOM_SQL_LLM_PORT"])
     )
     monkeypatch.setattr(settings, "FERNET_KEY", Settings().FERNET_KEY)
     monkeypatch.setattr(provider_crypto, "_fernet", None)

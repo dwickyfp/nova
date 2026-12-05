@@ -115,15 +115,15 @@ Prerequisites:
 
 ```sh
 cd backend
-NOVA_BENCH_USER=<user> NOVA_BENCH_PASSWORD=<password> \
+LAKESPACE_BENCH_USER=<user> LAKESPACE_BENCH_PASSWORD=<password> \
 uv run python -m tests.benchmark.engine.run_baseline \
     --role <active role> --concurrency 1,8,32,64 --duration-seconds 120 \
     --open-loop-rates 5,20 --out <output directory>
 ```
 
-Without `NOVA_BENCH_USER`, the `docker/.env` test principals are used
+Without `LAKESPACE_BENCH_USER`, the `docker/.env` test principals are used
 (`--principal steward`, the default, or `admin`). The password is never
-printed or written. `NOVA_API` (or `--api`) sets the API base URL.
+printed or written. `LAKESPACE_API` (or `--api`) sets the API base URL.
 
 The run has four phases: a serial reference pass, which is also the
 best-effort cold sample; a warm-up pass; closed-loop runs at each concurrency;

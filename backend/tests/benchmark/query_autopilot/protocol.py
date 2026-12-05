@@ -24,12 +24,13 @@ from tests.benchmark.query_autopilot.personas import workloads
 
 
 async def run(database: str, output: Path, *, repeats: int = 30) -> dict:
-    if os.getenv("NOVA_AUTOPILOT_FIXTURE_STACK") != "1" or not database.startswith("autopilot_"):
+    fixture = os.getenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK") == "1"
+    if not fixture or not database.startswith("autopilot_"):
         raise ValueError("Explicit isolated fixture stack required")
     check_identifier(database, field="benchmark database")
     if repeats < 30:
         raise ValueError("At least 30 measured repetitions required")
-    password = os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
     await db.init_system_pool()
     await ensure_schema()
     server = MySQLProxyServer(host="0.0.0.0", port=0)

@@ -10,7 +10,7 @@ Run against the development stack as a QA user (no administrator):
   either answers or is refused with 429; none fails with a server error, the
   engine stays up, and a query afterwards answers normally.
 
-Credentials come from NOVA_QA_OWNER_PASSWORD (alice). Everything created is
+Credentials come from LAKESPACE_QA_OWNER_PASSWORD (alice). Everything created is
 removed afterwards. Server-side process figures are read with ``ps`` on this host.
 """
 
@@ -73,7 +73,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     async with httpx.AsyncClient(base_url=args.base_url, timeout=180) as client:
         probe = Probe(client)
         try:
-            token = await login(probe, "alice", "NOVA_QA_OWNER_PASSWORD")
+            token = await login(probe, "alice", "LAKESPACE_QA_OWNER_PASSWORD")
             await use_role(probe, token, "regional_manager", "author")
             space = (await probe.call("workspace", "POST", "/api/v1/workspaces/spaces", token,
                                       status=201, body={"name": f"QA load {uuid4().hex[:8]}"}

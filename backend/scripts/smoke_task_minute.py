@@ -55,7 +55,7 @@ class _FixtureRepository:
 
 
 async def _count_rows(database: str) -> int:
-    target = "generated" if os.environ.get("NOVA_SMOKE_BODY") == "ctas" else "sink"
+    target = "generated" if os.environ.get("LAKESPACE_SMOKE_BODY") == "ctas" else "sink"
     if target == "generated":
         exists = await db.execute_system(
             "SELECT COUNT(*) FROM information_schema.tables "
@@ -80,9 +80,9 @@ async def main() -> None:
     owner_password = secrets.token_hex(16)
     worker_password = secrets.token_hex(16)
     stream_key = f"nova:smoke:minute:{suffix}"
-    schedule_name = os.environ.get("NOVA_SMOKE_SCHEDULE", "interval")
-    body_name = os.environ.get("NOVA_SMOKE_BODY", "insert")
-    target_runs = int(os.environ.get("NOVA_SMOKE_TARGET_RUNS", "1"))
+    schedule_name = os.environ.get("LAKESPACE_SMOKE_SCHEDULE", "interval")
+    body_name = os.environ.get("LAKESPACE_SMOKE_BODY", "insert")
+    target_runs = int(os.environ.get("LAKESPACE_SMOKE_TARGET_RUNS", "1"))
     schedules = {
         "interval": "SCHEDULE EVERY(INTERVAL 1 MINUTE)",
         "interval_30s": "SCHEDULE EVERY(INTERVAL 30 SECOND)",
@@ -97,12 +97,12 @@ async def main() -> None:
     print(json.dumps({"phase": "starting", "database": database,
                       "task": task_name}), flush=True)
 
-    settings.STARROCKS_HOST = os.environ.get("NOVA_SMOKE_SR_HOST", "nova-starrocks-fe")
-    settings.STARROCKS_FE_MYSQL_PORT = int(os.environ.get("NOVA_SMOKE_SR_PORT", "9030"))
+    settings.STARROCKS_HOST = os.environ.get("LAKESPACE_SMOKE_SR_HOST", "nova-starrocks-fe")
+    settings.STARROCKS_FE_MYSQL_PORT = int(os.environ.get("LAKESPACE_SMOKE_SR_PORT", "9030"))
     settings.STARROCKS_ROOT_USER = "root"
-    settings.STARROCKS_ROOT_PASSWORD = os.environ.get("NOVA_SMOKE_SR_PASSWORD", "")
+    settings.STARROCKS_ROOT_PASSWORD = os.environ.get("LAKESPACE_SMOKE_SR_PASSWORD", "")
     existing_redis = urlsplit(settings.REDIS_URL)
-    settings.REDIS_URL = os.environ.get("NOVA_SMOKE_REDIS_URL", "redis://nova-redis:6379/15")
+    settings.REDIS_URL = os.environ.get("LAKESPACE_SMOKE_REDIS_URL", "redis://nova-redis:6379/15")
     settings.NOVA_TIMEZONE = "UTC"
     settings.TASK_STREAM_KEY = stream_key
     settings.TASK_STREAM_GROUP = f"nova-smoke-{suffix}"

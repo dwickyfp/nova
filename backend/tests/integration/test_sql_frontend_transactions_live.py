@@ -82,7 +82,7 @@ async def execute(service, database, role):
     return await service.execute_statements(
         "SELECT 1",
         "nova_admin",
-        encrypt_password(os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")),
+        encrypt_password(os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")),
         database=database,
         role=role,
         confirm_destructive=True,
@@ -129,7 +129,7 @@ async def test_http_script_confirmation_and_native_regressions(
         "/api/v1/auth/login",
         json={
             "username": "nova_admin",
-            "password": os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!"),
+            "password": os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!"),
         },
     )
     assert login.status_code == 200
@@ -190,7 +190,7 @@ async def test_live_stage_rewrite_and_authorized_schema_helper(client, admin_tok
     rules.register(StageReferenceRule())
     rules.register(Rewrite())
     service = QueryService(planner=SQLPlanner(rules=rules))
-    encrypted = encrypt_password(os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!"))
+    encrypted = encrypt_password(os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!"))
     result = await service.execute(
         "SELECT * FROM @products.products_new.csv",
         "nova_admin",

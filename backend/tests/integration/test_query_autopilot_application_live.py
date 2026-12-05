@@ -45,7 +45,7 @@ async def test_approved_statistics_application_is_durable_and_verification_waits
 
     scope: Scope = autopilot_engine
     prefix = "application-fixture-" + uuid4().hex
-    password = os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
     runtime = AuthorizedSQL(DelegateExecutor(StaticCredentialProvider({"nova_admin": password})))
     service = AutopilotService(sql=runtime)
     session_id = await session_store.create(

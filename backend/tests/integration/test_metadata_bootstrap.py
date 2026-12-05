@@ -97,10 +97,12 @@ class Environment:
 
 @asynccontextmanager
 async def disposable_environment():
-    dsn = os.environ.get("NOVA_TEST_METADATA_ADMIN_DSN")
+    dsn = os.environ.get("LAKESPACE_TEST_METADATA_ADMIN_DSN")
     if not dsn:
-        pytest.skip("Existing dedicated PG17 TLS fixture requires NOVA_TEST_METADATA_ADMIN_DSN")
-    if os.environ.get("NOVA_TEST_METADATA_DISPOSABLE") != "acknowledged":
+        pytest.skip(
+            "Existing dedicated PG17 TLS fixture requires LAKESPACE_TEST_METADATA_ADMIN_DSN"
+        )
+    if os.environ.get("LAKESPACE_TEST_METADATA_DISPOSABLE") != "acknowledged":
         pytest.fail("Disposable database acknowledgement is required")
     assert conninfo_to_dict(dsn).get("dbname") == "nova_control"
     deployment_id = uuid4()

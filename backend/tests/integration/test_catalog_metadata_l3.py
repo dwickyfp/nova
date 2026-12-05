@@ -54,7 +54,7 @@ async def _login(client, username: str, password: str) -> dict:
 
 async def _nova_admin_headers(client) -> dict[str, str]:
     body = await _login(
-        client, "nova_admin", os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+        client, "nova_admin", os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
     )
     # A fresh stack answers SETUP_REQUIRED with a usable session token, as the
     # shared ``admin_token`` fixture relies on; no token is a failure, not a skip.

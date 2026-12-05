@@ -25,16 +25,17 @@ pytestmark = pytest.mark.engine
 
 @pytest.fixture
 async def shared_data():
-    port = os.getenv("NOVA_SHARED_DATA_PORT")
+    port = os.getenv("LAKESPACE_SHARED_DATA_PORT")
     if not port:
-        pytest.skip("Start docker-compose.shared-data.test.yml and set NOVA_SHARED_DATA_PORT")
+        pytest.skip("Start docker-compose.shared-data.test.yml and set LAKESPACE_SHARED_DATA_PORT")
     root = await asyncmy.connect(host="127.0.0.1", port=int(port), user="root", autocommit=True)
     name = "hardening_" + uuid4().hex[:12]
     password = "hardening-test-only"
     try:
         client = boto3.client(
             "s3",
-            endpoint_url="http://127.0.0.1:" + os.getenv("NOVA_SHARED_DATA_STORAGE_PORT", "49000"),
+            endpoint_url="http://127.0.0.1:"
+            + os.getenv("LAKESPACE_SHARED_DATA_STORAGE_PORT", "49000"),
             aws_access_key_id="hardening",
             aws_secret_access_key=password,
         )

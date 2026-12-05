@@ -31,7 +31,7 @@ from app.modules.intelligence.semantic_views import (
 )
 
 pytestmark = pytest.mark.skipif(
-    os.environ.get("NOVA_LIVE_STARROCKS_TEST") != "1",
+    os.environ.get("LAKESPACE_LIVE_STARROCKS_TEST") != "1",
     reason="Live StarRocks permission test is opt-in",
 )
 

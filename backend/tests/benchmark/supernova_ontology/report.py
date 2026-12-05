@@ -12,9 +12,9 @@ The report reads the completed evaluation runs the caller may see and states, wi
 It runs no model and changes nothing. Credentials come from the environment and are
 never printed:
 
-    NOVA_BENCH_PASSWORD=... python -m tests.benchmark.supernova_ontology.report > report.md
+    LAKESPACE_BENCH_PASSWORD=... python -m tests.benchmark.supernova_ontology.report > report.md
 
-``NOVA_BENCH_URL`` (default ``http://localhost:8000``) and ``NOVA_BENCH_USER``
+``LAKESPACE_BENCH_URL`` (default ``http://localhost:8000``) and ``LAKESPACE_BENCH_USER``
 (default ``nova_admin``) select the deployment and the evaluating ACCOUNTADMIN.
 """
 
@@ -190,11 +190,11 @@ def collect(get: Callable[[str], Any]) -> dict[str, Any]:
 def main() -> None:  # pragma: no cover - needs a running deployment
     import httpx
 
-    base = os.environ.get("NOVA_BENCH_URL", "http://localhost:8000").rstrip("/")
+    base = os.environ.get("LAKESPACE_BENCH_URL", "http://localhost:8000").rstrip("/")
     with httpx.Client(base_url=f"{base}/api/v1", timeout=300) as http:
         login = http.post("/auth/login", json={
-            "username": os.environ.get("NOVA_BENCH_USER", "nova_admin"),
-            "password": os.environ["NOVA_BENCH_PASSWORD"]})
+            "username": os.environ.get("LAKESPACE_BENCH_USER", "nova_admin"),
+            "password": os.environ["LAKESPACE_BENCH_PASSWORD"]})
         login.raise_for_status()
         http.headers["Authorization"] = "Bearer " + login.json()["access_token"]
 

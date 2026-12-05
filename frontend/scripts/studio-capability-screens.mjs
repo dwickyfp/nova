@@ -1,6 +1,6 @@
 // Screenshot recorded Studio turns for the capability benchmark.
 //
-//   NOVA_BENCH_UI=http://127.0.0.1:5173 NOVA_BENCH_USER=alice NOVA_BENCH_PASSWORD=... \
+//   LAKESPACE_BENCH_UI=http://127.0.0.1:5173 LAKESPACE_BENCH_USER=alice LAKESPACE_BENCH_PASSWORD=... \
 //     node scripts/studio-capability-screens.mjs <plan.json>
 //
 // The plan (written by `tests.benchmark.studio_capability.screens plan`) lists
@@ -14,12 +14,12 @@ import { dirname } from "node:path";
 
 const planPath = process.argv[2];
 if (!planPath) throw new Error("Usage: node scripts/studio-capability-screens.mjs <plan.json>");
-const base = (process.env.NOVA_BENCH_UI ?? "http://127.0.0.1:5173").replace(/\/$/, "");
-const username = process.env.NOVA_BENCH_USER ?? "alice";
-const password = process.env.NOVA_BENCH_PASSWORD;
-if (!password) throw new Error("Set NOVA_BENCH_PASSWORD.");
+const base = (process.env.LAKESPACE_BENCH_UI ?? "http://127.0.0.1:5173").replace(/\/$/, "");
+const username = process.env.LAKESPACE_BENCH_USER ?? "alice";
+const password = process.env.LAKESPACE_BENCH_PASSWORD;
+if (!password) throw new Error("Set LAKESPACE_BENCH_PASSWORD.");
 const plan = JSON.parse(readFileSync(planPath, "utf8"));
-const settleMs = Number(process.env.NOVA_BENCH_SETTLE_MS ?? 3500);
+const settleMs = Number(process.env.LAKESPACE_BENCH_SETTLE_MS ?? 3500);
 
 const browser = await chromium.launch({ headless: true });
 const results = [];

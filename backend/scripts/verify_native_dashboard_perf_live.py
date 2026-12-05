@@ -26,7 +26,7 @@ client through the normal gateway (the browser's own path):
 
 This is development hardware (one host, Docker StarRocks, dev servers with
 reload), recorded in the report; it is not a production capacity claim.
-Credentials come from NOVA_QA_OWNER_PASSWORD (alice) and the administrator's
+Credentials come from LAKESPACE_QA_OWNER_PASSWORD (alice) and the administrator's
 test password used by the StarRocks compatibility scripts; none is printed.
 Everything created is removed afterwards.
 """
@@ -155,7 +155,7 @@ class Session:
 
 async def sign_in(client: httpx.AsyncClient) -> Session:
     response = await client.post("/api/v1/auth/login", json={
-        "username": "alice", "password": os.environ["NOVA_QA_OWNER_PASSWORD"]})
+        "username": "alice", "password": os.environ["LAKESPACE_QA_OWNER_PASSWORD"]})
     response.raise_for_status()
     session = Session(client, str(response.json()["access_token"]))
     await session.call("POST", "/api/v1/auth/switch-role", body={"role": ROLE})

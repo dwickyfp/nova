@@ -4,7 +4,7 @@ Signs in as an administrator, publishes the four demo Semantic Views, switches N
 on for each view and for the demo readers, waits for the scheduled execution account
 to press an edition, then reads the newspaper as every demo user.
 
-    NOVA_ADMIN_PASSWORD=... uv run python scripts/verify_news_demo.py
+    LAKESPACE_ADMIN_PASSWORD=... uv run python scripts/verify_news_demo.py
 
 Requires ``seed_news_demo.py`` and a running API, scheduler and worker. This is
 not a read-only probe: it creates a Semantic View and changes News settings.
@@ -22,8 +22,8 @@ from pathlib import Path
 
 import httpx
 
-BASE_URL = os.environ.get("NOVA_API_URL", "http://127.0.0.1:8000")
-ADMIN = os.environ.get("NOVA_ADMIN_USER", "nova_admin")
+BASE_URL = os.environ.get("LAKESPACE_API_URL", "http://127.0.0.1:8000")
+ADMIN = os.environ.get("LAKESPACE_ADMIN_USER", "nova_admin")
 CREDENTIAL_PATH = Path(os.environ.get("NEWS_DEMO_CREDENTIAL_FILE", "/tmp/nova-news-demo.env"))
 MODELS = Path(__file__).resolve().parents[2] / "workspace/news_demo"
 #: view name -> (model file, database, News configuration)
@@ -100,9 +100,9 @@ def subjects(paper: dict) -> list[dict]:
 
 
 async def run(wait_minutes: int) -> int:
-    password = os.environ.get("NOVA_ADMIN_PASSWORD")
+    password = os.environ.get("LAKESPACE_ADMIN_PASSWORD")
     if not password:
-        print("Set NOVA_ADMIN_PASSWORD for the administrator sign-in.", file=sys.stderr)
+        print("Set LAKESPACE_ADMIN_PASSWORD for the administrator sign-in.", file=sys.stderr)
         return 2
     users = dict(
         line.split("=", 1) for line in CREDENTIAL_PATH.read_text().splitlines() if "=" in line
