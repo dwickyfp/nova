@@ -77,6 +77,38 @@ copy_property ::= PATTERN '=' string_literal          -- regular expression on f
   unless `FORCE = TRUE`.
 - One `COPY INTO` table commits one snapshot. `ON_ERROR = CONTINUE` reports
   skipped rows in the result; nothing is skipped silently.
+- Implemented now in the session (NSQL-STG-004, `frontend`): `COPY INTO
+  table [(columns)] FROM @stage[/path]` with `PATTERN`, `FORMAT`,
+  `ON_ERROR = ABORT | SKIP_FILE`, `MATCH_BY_NAME` and `FORCE`. It needs
+  `INSERT` on the table and `READ` on the stage. The statement's `FORMAT`
+  applies, else the stage's; without either it is
+  `LAKESPACE_INVALID_PROPERTY`. CSV (`HEADER`, `DELIMITER`, `QUOTE`,
+  `NULL_IF`; values read as text and cast to the column), Parquet and JSON
+  (one record per line) are read. `PATTERN` must match the whole path
+  below the stage. At most 1000 files load per statement
+  (`LAKESPACE_RESOURCE_EXHAUSTED` otherwise). Columns go by position onto
+  the listed columns (all without a list; another count is
+  `LAKESPACE_TYPE_MISMATCH`), or by name ignoring case with
+  `MATCH_BY_NAME = TRUE`. A column the files do not fill is `NULL`.
+- The loaded files are recorded in the snapshot summary of the commit that
+  adds their rows (`lakespace.copy.loaded-files`), keyed by the stage's object
+  ID, the path, the size and the ETag, so a file written again under its
+  path loads again. The commit is pinned to the table version whose history
+  was read; a concurrent commit is `LAKESPACE_SERIALIZATION_CONFLICT`, and
+  running the `COPY` again skips what loaded. Once older snapshots expire,
+  a file older than the oldest kept snapshot (or without a modification
+  time) is skipped as of unknown status unless `FORCE = TRUE`. A stage
+  changed while its files load is `LAKESPACE_CATALOG_CONFLICT`, before the
+  commit. A load with no rows commits nothing.
+- The result has one row per file: `file`, `status` (`LOADED`,
+  `LOAD_FAILED` under `SKIP_FILE`, `SKIPPED`), `rows_loaded` and `note`.
+- Not served yet (`LAKESPACE_FEATURE_UNSUPPORTED`): `ON_ERROR = CONTINUE`
+  (NSQL-STG-005), loading from a query over a stage, unloading
+  (NSQL-STG-006), `AVRO` and `ORC`, and `SKIP_ROWS`, a non-UTF8 `ENCODING`
+  and `STRIP_OUTER_ARRAY = TRUE`. The gateway reads a stage's files only
+  once its stage storage issues credentials scoped to the stage (§1); until
+  then `COPY INTO` is `LAKESPACE_FEATURE_UNSUPPORTED` there after the
+  privilege checks.
 
 ## 3. Pipe `[v1.x]`
 

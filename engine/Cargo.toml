@@ -76,6 +76,7 @@ arrow = { version = "=60.2.0", default-features = false }
 arrow-schema = { version = "=60.2.0", default-features = false, features = ["canonical_extension_types"] }
 parquet-variant = "=60.2.0"
 parquet-variant-compute = "=60.2.0"
+regex = "=1.13.2"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 chrono-tz = { version = "0.10.4", default-features = false, features = ["std"] }
 uuid = { version = "1.29", default-features = false, features = ["v4", "v7", "std"] }
