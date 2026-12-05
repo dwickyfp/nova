@@ -16,6 +16,9 @@ Identity follows the SQL task rules:
   The worker first proves it may impersonate that account with that role
   (the same check a scheduled SQL task makes), then hands the sandbox a token
   for a delegated session the proxy opens through the same impersonation.
+  On the gateway engine there is no impersonation: the app signs a grant for
+  this owner, role and run (``run_delegation``) and proves the gateway accepts
+  the owner under that role before any token exists.
 
 The sandbox gets a task data token (purpose ``task``) bound to that session
 and to this run's sandbox: it stops working when the run ends. Egress is the
@@ -43,6 +46,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.core.config import settings
+from app.core.exceptions import StarRocksError
 from app.modules.access_control import data_tokens
 from app.modules.notebooks.runtime import kernel_calls, rpc
 from app.modules.notebooks.runtime.outputs import payload_of, strip_ansi
@@ -172,7 +176,7 @@ async def run_python_task(
     sandboxes = provider or default_provider()
     runtime_id = f"{TASK_RUNTIME_PREFIX}{uuid.uuid4().hex}"
     output = _Output()
-    async with _run_identity(owner, spec, executor) as identity:
+    async with _run_identity(owner, spec, executor, runtime_id) as identity:
         return await _run_in_sandbox(
             sandboxes,
             runtime_id,
@@ -197,7 +201,7 @@ class _Identity:
 
 @asynccontextmanager
 async def _run_identity(
-    owner: str, spec: TaskSpec, executor: DelegateExecutor
+    owner: str, spec: TaskSpec, executor: DelegateExecutor, run: str
 ) -> AsyncIterator[_Identity]:
     ttl = settings.TASK_PYTHON_TIMEOUT_SECONDS + 600
     role = spec.active_role
@@ -219,6 +223,12 @@ async def _run_identity(
             )
         yield _Identity(session=session)
         return
+    from app.sql_frontend.engine import current_engine
+
+    if current_engine().signs_in_by_identity:
+        async with _granted_run(owner, role, run, ttl) as session:
+            yield _Identity(session=session)
+        return
     # Scheduled: prove the worker may act as the bound account with the owner
     # role before any token exists, and keep that connection for write requests.
     async with executor._owner_conn(owner) as connection:
@@ -231,6 +241,55 @@ async def _run_identity(
         finally:
             with contextlib.suppress(Exception):
                 await data_tokens.end_delegated_session(session_id)
+
+
+@asynccontextmanager
+async def _granted_run(
+    owner: str, role: str, run: str, ttl: int
+) -> AsyncIterator[data_tokens.TokenSession]:
+    """A scheduled run's delegated session on the gateway engine.
+
+    The app signs a grant for this owner, role and run only
+    (``run_delegation``), then proves the gateway accepts the owner under the
+    role by opening one session as them before any data token exists. A
+    disabled owner or a role no longer granted fails the run here. The
+    session ends with the run, and its tokens with it.
+    """
+    from app.modules.access_control.security_context import (
+        SecurityContext,
+        SecurityContextError,
+    )
+    from app.modules.task_orchestration.delegation import DelegationError, check_principal
+    from app.sql_frontend.engine import current_engine
+    from app.sql_frontend.engine.nova import EngineIdentityRefused
+
+    try:
+        check_principal(owner)
+    except DelegationError as exc:
+        raise NodeExecutionError(str(exc)) from None
+    try:
+        session_id = await data_tokens.create_delegated_session(owner, role, ttl, run=run)
+    except data_tokens.DataTokenError as exc:
+        raise NodeExecutionError(str(exc)) from None
+    try:
+        try:
+            session = await data_tokens.resolve_session(session_id)
+            identity = SecurityContext(
+                owner, role, session_id=session_id,
+                security_context_version=session.security_context_version,
+            )
+            async with current_engine().connect_as_caller(owner, "", identity=identity):
+                pass
+        except (data_tokens.DataTokenError, SecurityContextError, EngineIdentityRefused):
+            raise NodeExecutionError(
+                f"The task owner {owner!r} cannot run it as role {role!r} on the data engine"
+            ) from None
+        except StarRocksError:
+            raise NodeExecutionError("The data engine is unavailable") from None
+        yield session
+    finally:
+        with contextlib.suppress(Exception):
+            await data_tokens.end_delegated_session(session_id)
 
 
 async def _run_in_sandbox(

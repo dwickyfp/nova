@@ -215,3 +215,45 @@ async def test_a_notebook_token_reads_through_the_gateway_over_tls(
         assert code != 0 and "1045" in output, output  # the runtime stopped
     finally:
         await redis.aclose()
+
+
+async def test_a_scheduled_runs_token_reads_as_its_owner_only_while_its_run_lasts(
+    proxy, store, nova, monkeypatch  # noqa: F811
+) -> None:
+    """A scheduled run's grant opens the owner's session for that run only.
+
+    The run proves the gateway accepts its owner under its role, its task
+    token reads through the proxy as that owner, and nothing works once the
+    run ends. A role the gateway does not grant the owner fails the run
+    before any session exists.
+    """
+    import fakeredis.aioredis
+
+    from app.core.config import settings
+    from app.core.redis import session_store
+    from app.modules.access_control import data_tokens
+    from app.modules.task_orchestration.execution import NodeExecutionError
+    from app.modules.task_orchestration.python_task import _granted_run
+
+    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr(session_store, "_redis", redis)
+    monkeypatch.setattr(settings, "NOTEBOOK_SANDBOX_NETWORKS", "127.0.0.0/8")
+    run = "task-run-e2e"
+    try:
+        with pytest.raises(NodeExecutionError, match="cannot run it as role"):
+            async with _granted_run("alice", "reader", run, 300):
+                pytest.fail("the gateway accepted a role alice does not hold")
+
+        async with _granted_run("alice", "analyst", run, 300) as session:
+            await redis.set(f"{data_tokens.TASK.subject_key_prefix}{run}", "live")
+            issued = await data_tokens.mint(
+                session, purpose=data_tokens.TASK, ttl=300, max_per_principal=4, subject=run,
+            )
+            code, output = await proxy.mysql("alice", issued.token, QUERY)
+            assert code == 0, output
+            assert output.splitlines() == EXPECTED
+            assert [opened[:2] for opened in nova.opened][-1] == ("alice", "analyst")
+        code, output = await proxy.mysql("alice", issued.token, QUERY)
+        assert code != 0 and "1045" in output, output  # the run ended
+    finally:
+        await redis.aclose()

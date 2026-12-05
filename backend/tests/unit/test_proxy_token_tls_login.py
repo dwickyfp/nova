@@ -148,18 +148,6 @@ async def test_a_token_of_a_stopped_runtime_is_refused(
     assert engine.opened == []
 
 
-async def test_a_background_runs_token_is_refused_on_the_gateway_engine(
-    redis, proxy, certificate, store, engine, audit  # noqa: F811
-):
-    delegated = await data_tokens.create_delegated_session("alice", "finance", 300)
-    token = await _token(redis, delegated, purpose=data_tokens.TASK)
-    with pytest.raises(Refused) as refused:
-        await _sign_in(proxy, certificate, "alice", token)
-    assert refused.value.code == 1045
-    assert engine.opened == [] and store.attempts == []
-    assert "Background runs" in audit.await_args.kwargs["error_message"]
-
-
 async def test_a_role_the_gateway_refuses_ends_the_token_login(
     redis, proxy, certificate, store, engine, audit  # noqa: F811
 ):

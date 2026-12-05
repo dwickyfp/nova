@@ -97,9 +97,12 @@ class TokenSession:
     active_role: str
     security_context_version: int
     encrypted_password: str
-    #: A background run's session: the owner under their default role, reached
-    #: through the worker account's impersonation rather than a password.
+    #: A background run's session: the owner under the run's role, with no
+    #: password. StarRocks reaches it through the worker account's
+    #: impersonation; the gateway engine through a signed run grant.
     delegated: bool = False
+    #: The run a delegated session belongs to (its sandbox runtime), if named.
+    run: str = ""
 
 
 @dataclass(frozen=True)
@@ -170,11 +173,42 @@ async def resolve_session(session_id: str) -> TokenSession:
     )
 
 
+def _grants_required() -> bool:
+    """On the gateway engine a delegated session holds only with a run grant."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().signs_in_by_identity
+
+
+def _grant_key():
+    from app.common.secret_keys import MissingSecretError
+    from app.sql_frontend.engine.assertion import configured_assertion_key
+
+    try:
+        return configured_assertion_key()
+    except MissingSecretError:
+        raise DataTokenError("Background runs cannot be authorized on this deployment") from None
+
+
 async def _delegated_session(session_id: str) -> TokenSession:
+    from app.modules.access_control.run_delegation import GrantRefused, verify_grant
+
     stored = await _redis().hgetall(DELEGATED_PREFIX + session_id[len(DELEGATED) :])
     fields = {_text(k): _text(v) for k, v in stored.items()}
     if not fields.get("username") or not fields.get("active_role"):
         raise DataTokenError("The delegated session has ended")
+    if _grants_required():
+        try:
+            verify_grant(
+                _grant_key(),
+                fields.get("grant", ""),
+                owner=fields["username"],
+                role=fields["active_role"],
+                session=session_id,
+                run=fields.get("run", ""),
+            )
+        except GrantRefused as exc:
+            raise DataTokenError(str(exc)) from None
     return TokenSession(
         session_id=session_id,
         username=fields["username"],
@@ -182,21 +216,37 @@ async def _delegated_session(session_id: str) -> TokenSession:
         security_context_version=int(fields.get("version") or 1),
         encrypted_password="",
         delegated=True,
+        run=fields.get("run", ""),
     )
 
 
-async def create_delegated_session(username: str, active_role: str, ttl: int) -> str:
+async def create_delegated_session(
+    username: str, active_role: str, ttl: int, *, run: str = ""
+) -> str:
     """Record a background run's session as ``username`` under ``active_role``.
 
     Returns its session id (``delegated:<id>``). The proxy opens such a session
-    through the worker account's impersonation, never with a password; the
+    without a password: on StarRocks through the worker account's
+    impersonation, on the gateway engine through a run grant signed here for
+    ``run`` (the run's sandbox runtime), which expires after ``ttl``. The
     caller has already established that the run may act as this principal.
     """
+    from app.modules.access_control.run_delegation import GrantRefused, sign_grant
+
     delegated_id = uuid.uuid4().hex
     key = DELEGATED_PREFIX + delegated_id
-    await _redis().hset(
-        key, mapping={"username": username, "active_role": active_role, "version": "1"}
-    )
+    mapping = {"username": username, "active_role": active_role, "version": "1"}
+    if run:
+        mapping["run"] = run
+    if _grants_required():
+        try:
+            mapping["grant"] = sign_grant(
+                _grant_key(), owner=username, role=active_role,
+                session=DELEGATED + delegated_id, run=run, lifetime=ttl,
+            )
+        except GrantRefused as exc:
+            raise DataTokenError(str(exc)) from None
+    await _redis().hset(key, mapping=mapping)
     await _redis().expire(key, ttl)
     return DELEGATED + delegated_id
 
@@ -369,6 +419,8 @@ async def verify_binding(binding: TokenBinding) -> TokenSession:
     ):
         raise DataTokenError("The notebook runtime this connection belonged to has stopped")
     session = await resolve_session(binding.session_id)
+    if session.delegated and session.run and session.run != binding.subject:
+        raise DataTokenError("This token belongs to another run")
     if (
         session.username != binding.username
         or session.active_role != binding.active_role
