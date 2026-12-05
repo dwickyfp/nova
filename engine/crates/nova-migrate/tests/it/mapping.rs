@@ -83,7 +83,7 @@ fn reports_types_without_an_exact_mapping() {
             (Some("li"), "no_exact_type"),
             (Some("c"), "no_exact_type"),
             (Some("wide"), "no_exact_type"),
-            (Some("j"), "no_exact_type"),
+            (Some("j"), "variant_write_pending"),
             (Some("h"), "aggregate_state_type"),
             (Some("bm"), "aggregate_state_type"),
             (Some("p"), "aggregate_state_type"),
@@ -92,6 +92,10 @@ fn reports_types_without_an_exact_mapping() {
         ]
     );
     assert!(m.decisions[9].detail.ends_with("(in [])"));
+    assert_eq!(
+        m.decisions[4].detail,
+        "JSON maps to VARIANT; the table waits for the VARIANT write path (NSQL-TYPE-009)"
+    );
     // SMALLINT maps exactly; the table declares it.
     assert_eq!(m.columns.len(), 1);
     assert_eq!(m.columns[0].column.data_type, NovaType::SmallInt);
@@ -160,4 +164,29 @@ fn folds_names_and_refuses_collisions() {
     assert_eq!(names, ["id", "name"]);
     assert_eq!(m.columns[0].source, "ID");
     assert_eq!(m.columns[0].column.data_type, NovaType::BigInt);
+}
+
+#[test]
+fn json_maps_to_variant_and_holds_the_table_until_variant_writes() {
+    let m = map(
+        "CREATE TABLE `t` (`id` bigint(20) NOT NULL, `doc` json NULL, \
+         `docs` array<json> NULL, `ok` varchar(5) NULL) ENGINE=OLAP DUPLICATE KEY(`id`)",
+    );
+    // Both JSON columns, nested or not, wait; nothing is dropped or guessed.
+    assert_eq!(
+        codes(&m),
+        vec![
+            (Some("doc"), "variant_write_pending"),
+            (Some("docs"), "variant_write_pending"),
+        ]
+    );
+    assert!(
+        m.decisions[1]
+            .detail
+            .starts_with("JSON maps to ARRAY(VARIANT)")
+    );
+    let mapped: Vec<_> = m.columns.iter().map(|c| c.column.name.as_str()).collect();
+    assert_eq!(mapped, ["id", "ok"]);
+    // The hold is not an owner decision a targets file can accept.
+    assert!(!nova_migrate::mapping::ACCEPTABLE.contains(&"variant_write_pending"));
 }

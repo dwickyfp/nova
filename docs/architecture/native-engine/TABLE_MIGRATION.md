@@ -55,8 +55,9 @@ approximated, and a reported type has no mapping to verify.
 | `BINARY`, `VARBINARY` | `BINARY` | Info `binary_length` when `VARBINARY(n)` has a length |
 | `DATE` | `DATE` | |
 | `DATETIME` | `TIMESTAMP` | Wall-clock time, microseconds |
+| `JSON` | `VARIANT` | Owner decision, 2026-12-05. Held as `variant_write_pending` until the VARIANT write path exists (below) |
 | `ARRAY<T>`, `MAP<K,V>`, `STRUCT<...>` | `ARRAY(T)`, `MAP(K, V)`, `STRUCT(...)` | Element types map by the same rules |
-| `TINYINT`, `LARGEINT`, `CHAR(n)`, `DECIMAL` with p > 38, `JSON` | — | `no_exact_type` |
+| `TINYINT`, `LARGEINT`, `CHAR(n)`, `DECIMAL` with p > 38 | — | `no_exact_type` |
 | `HLL`, `BITMAP`, `PERCENTILE` | — | `aggregate_state_type` |
 | any other type | — | `unknown_type` |
 
@@ -81,6 +82,14 @@ These need an owner decision before the table moves:
 | `external_table` | The data lives outside StarRocks | no |
 | `not_a_table` | A view or materialized view is SQL (ADR-001 consequence 7) | no |
 | type codes above, `name_collision`, `no_columns` | No exact mapping | no |
+| `variant_write_pending` | A column maps to `VARIANT` (a `JSON` column, nested or not), and neither the gateway nor `load` writes VARIANT yet (NSQL-TYPE-009, Lane B) | no: the table waits |
+
+A table with `variant_write_pending` is held at every step. `plan` names
+the column and gives no `columns_sql`. `load` and `verify` report the table
+as `decision_needed` before they read its target. A targets file that
+accepts the code refuses the run. When the VARIANT write path lands, the
+hold is replaced by the load and verification of VARIANT values in the
+same change, with tests.
 
 An accepted code leaves every stored value unchanged, so the copy is still
 verified value for value. A targets file lists accepted codes per table in
@@ -197,17 +206,24 @@ again at any point with the same result.
    and dropping its target, and nothing on StarRocks has to be restored.
 
 Offline rehearsal: the same steps run against a copy of the warehouse with
-`local_root` and each table's `metadata_location` instead of `catalog`. The
-tests in `tests/it/load.rs` run steps 3 to 7 on local files in CI: load,
-verify, rerun without a second write, and refusal of a target that holds
-rows or another export.
+`local_root` and each table's `metadata_location` instead of `catalog`.
+`tests/it/rehearsal.rs` runs the runbook end to end on local files in CI,
+every `nova-migrate` step through the binary: a sample export of a
+duplicate key table and a primary key table, `plan`, `CREATE TABLE` with
+each plan's `columns_sql` (declared `VARCHAR(n)` lengths included) through
+a Nova session as the owning role (its DDL hook creates the table in a
+local warehouse with the gateway's schema builder), `load`, a rerun that
+writes nothing, and `verify` at the loaded snapshots, with the primary key
+decision accepted. It also holds a `JSON` table at every step.
+`tests/it/load.rs` covers the refusals: a target that holds rows or another
+export.
 
 ## Not covered yet
 
 - The export itself is not automated: the operator runs the StarRocks
   statements of step 2.
 - Partition layout and sort order of the target: physical, not verified.
-- Owner decisions for the non-acceptable codes, for example a `JSON` to
-  `VARIANT` rule, once the gateway serves `VARIANT`.
+- Loading and verifying `JSON` as `VARIANT`: waits for the VARIANT write
+  path (NSQL-TYPE-009, Lane B).
 - Canary, shadow reads and the read/write switch of M6-007 belong to the
   cutover of the proxy and the app path, not to this tool.

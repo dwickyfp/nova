@@ -7,5 +7,6 @@ mod ddl;
 mod digest;
 mod load;
 mod mapping;
+mod rehearsal;
 mod support;
 mod verify;
