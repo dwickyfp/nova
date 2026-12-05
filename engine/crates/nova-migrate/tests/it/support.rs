@@ -103,7 +103,7 @@ impl Warehouse {
             .name(name.into())
             .schema(schema)
             .format_version(version)
-            .properties(properties.into_iter().collect())
+            .properties(properties)
             .build();
         self.catalog
             .create_table(&NamespaceIdent::new("sales".into()), creation)
