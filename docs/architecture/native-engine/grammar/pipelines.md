@@ -56,7 +56,7 @@ remove_stmt  ::= REMOVE stage_ref [ LIKE string_literal ]
   is read from an environment variable or a file, never from the
   configuration. A database without `stage_vendor` answers
   `LAKESPACE_FEATURE_UNSUPPORTED` after the privilege check.
-- Not served yet: `SELECT` from `@stage` (NSQL-STG-001). A stage on a
+- Not served yet: a stage on a
   `CONNECTION` is `LAKESPACE_FEATURE_UNSUPPORTED` until the engine resolves a
   connection's secret reference. The destructive-action confirmation
   `REMOVE` requires is the client's, as for `DELETE` (NSQL-STG-003).
@@ -68,6 +68,24 @@ SELECT $1, $2 FROM @landing/orders.csv (FORMAT => (TYPE = CSV HEADER = TRUE));
 ```
 
 `$n` addresses columns by position for formats without a schema.
+
+- Implemented (NSQL-STG-001): `@stage[/path] [(FORMAT => (...))] [alias]`
+  after `FROM` or `JOIN` in a query, and in the statements that run one
+  (DML, `CREATE TABLE ... AS`, `COPY INTO @stage FROM (query)`, `EXPLAIN`).
+  It needs `READ` on the stage (or its ownership), checked when the
+  statement is planned; the files are the stage's, so no table grant, row
+  filter or mask applies to them. The path names one file or a folder (every
+  file below it); without one, the stage's `PATH` or the whole stage. At
+  most 1000 files are read (`LAKESPACE_RESOURCE_EXHAUSTED` otherwise), and a
+  path without files is `LAKESPACE_OBJECT_NOT_FOUND`. The read's `FORMAT`
+  applies, else the stage's (`LAKESPACE_INVALID_PROPERTY` without either),
+  with the options `COPY INTO` reads (§2). CSV columns are text named `$1`,
+  `$2`, ... by position (the header line is skipped with `HEADER = TRUE`);
+  Parquet and JSON columns keep their names. In a statement that reads a
+  stage, `$n` is a column, never a parameter, and the statement analysis
+  reports the stage as read. A view, task or dynamic table that reads a
+  stage is `LAKESPACE_FEATURE_UNSUPPORTED`. On the gateway the files are
+  read with a `READ` key issued for that one stage.
 
 ## 2. COPY INTO `[v1.x]`
 
