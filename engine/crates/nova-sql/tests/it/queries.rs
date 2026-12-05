@@ -25,7 +25,7 @@ fn row(id: &str, user: &str, state: &str, started: i64) -> QueryRow {
         pool: "default".into(),
         kind: "read".into(),
         state: state.into(),
-        error_code: (state == "failed").then(|| "NOVA_DIVISION_BY_ZERO".into()),
+        error_code: (state == "failed").then(|| "LAKESPACE_DIVISION_BY_ZERO".into()),
         reason: None,
         started_at_ms: started,
         finished_at_ms: (state != "running").then_some(started + 5),
@@ -158,7 +158,7 @@ fn show_queries_columns_and_values() {
     assert_eq!(
         out.unwrap()[1],
         format!(
-            "{ALICE_1}|alice|analyst|default|read|failed|NOVA_DIVISION_BY_ZERO|NULL|\
+            "{ALICE_1}|alice|analyst|default|read|failed|LAKESPACE_DIVISION_BY_ZERO|NULL|\
              1970-01-01T00:00:01Z|1970-01-01T00:00:01.005Z|3|1024|NULL|2048"
         )
     );

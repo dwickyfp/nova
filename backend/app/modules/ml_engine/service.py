@@ -681,7 +681,7 @@ class MLEngineService:
         """On the gateway engine, ask its policy engine whether the caller may
         create this model: ``CREATE MODEL`` on the schema, granted or through
         the schema's ownership. The gateway audits the answer; a refusal
-        raises ``StarRocksError`` with ``NOVA_PERMISSION_DENIED`` before any
+        raises ``StarRocksError`` with ``LAKESPACE_PERMISSION_DENIED`` before any
         data is read or any job or model record exists. StarRocks has no
         model privilege; there nothing is asked.
         """

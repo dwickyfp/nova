@@ -481,7 +481,7 @@ fn nsql_type_004_decimal_without_precision() {
 }
 
 /// NSQL-TYPE-012: every rejected type spelling in ADR-002 §3, in DDL and in
-/// casts, returns `NOVA_SYNONYM_NOT_ALLOWED` with the canonical name.
+/// casts, returns `LAKESPACE_SYNONYM_NOT_ALLOWED` with the canonical name.
 #[test]
 fn nsql_type_012_rejected_type_spellings() {
     let adr = support::read_doc("ADR-002-nova-sql-dialect.md");
@@ -575,7 +575,7 @@ fn nsql_dml_012_truncate() {
 }
 
 /// NSQL-TXN-003 (frontend half): DDL in an open transaction is
-/// `NOVA_DDL_IN_TRANSACTION`. Aborting the transaction is the session's half.
+/// `LAKESPACE_DDL_IN_TRANSACTION`. Aborting the transaction is the session's half.
 #[test]
 fn nsql_txn_003_ddl_in_transaction() {
     for sql in [
@@ -1125,7 +1125,7 @@ fn nsql_err_005_statement_index() {
 // FN
 
 /// NSQL-FN-002: every rejected spelling in ADR-002 §4 returns
-/// `NOVA_SYNONYM_NOT_ALLOWED` and names a canonical call of its row.
+/// `LAKESPACE_SYNONYM_NOT_ALLOWED` and names a canonical call of its row.
 #[test]
 fn nsql_fn_002_rejected_function_spellings() {
     let adr = support::read_doc("ADR-002-nova-sql-dialect.md");

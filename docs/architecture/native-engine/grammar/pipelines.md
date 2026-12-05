@@ -90,13 +90,13 @@ Semantics:
   (NSQL-STRM-002): once its write is verified committed, the offset moves
   to the snapshot the statement read up to. A failed `INSERT` moves
   nothing, and one whose commit outcome is unknown holds the stream until
-  that outcome is resolved (`NOVA_COMMIT_OUTCOME_UNKNOWN`); the next
+  that outcome is resolved (`LAKESPACE_COMMIT_OUTCOME_UNKNOWN`); the next
   statement on the stream resolves it from the write's transaction, never
   writing it twice and never skipping its range. The whole range read is
   consumed, also events a filter or the source's row policy left out, and
   an `INSERT` whose query returns no rows still consumes it. Two
   statements never consume the same range: the second is refused
-  (`NOVA_CATALOG_CONFLICT`) and, run again, reads after the new offset. A
+  (`LAKESPACE_CATALOG_CONFLICT`) and, run again, reads after the new offset. A
   stream read twice in one statement is one range. Not yet: `INSERT
   OVERWRITE` that reads a stream, `UPDATE`, `DELETE` and `MERGE` that read
   one, and an `INSERT` into a table of another database than the stream.
@@ -129,23 +129,23 @@ Semantics:
 - Access: reading needs a grant on the stream and on its source. The
   source's row filters and masks apply to every event, the before image of a
   delete included. A row filter or mask on the stream itself is refused
-  (`NOVA_FEATURE_UNSUPPORTED`); put it on the source. `CREATE STREAM` needs
+  (`LAKESPACE_FEATURE_UNSUPPORTED`); put it on the source. `CREATE STREAM` needs
   `CREATE` on the schema and read access to the source; `ALTER` and `DROP`
   need those privileges on the stream.
 - A stream is bound to its source by object ID and Iceberg table UUID, never
   by name. When the source is dropped, reading fails with
-  `NOVA_STREAM_STALE` and `SHOW STREAMS` reports `BROKEN_SOURCE`; a new
+  `LAKESPACE_STREAM_STALE` and `SHOW STREAMS` reports `BROKEN_SOURCE`; a new
   table of the same name is never read instead. `UNDROP` of the same table
   (under any name) binds it again.
 - Snapshot expiry run by Nova keeps each live stream's offset snapshot and
   every later snapshot of the source's main branch. If that history is
   removed anyway (for example by maintenance outside Nova), the stream is
-  stale: reading fails with `NOVA_STREAM_STALE` and it is never reset
+  stale: reading fails with `LAKESPACE_STREAM_STALE` and it is never reset
   silently. A stream created `AT` an old snapshot while an expiry removes it
   fails the `CREATE` or becomes stale; it never starts elsewhere.
 - Not supported: reading a stream `AT` or `BEFORE` a point, a view that reads
   a stream, a stream on a table of another database. Each is
-  `NOVA_FEATURE_UNSUPPORTED`.
+  `LAKESPACE_FEATURE_UNSUPPORTED`.
 - `SHOW STREAMS` (and `information_schema.streams`) returns one row per
   stream the role holds a grant on; `DESCRIBE STREAM` returns that row as
   one row per property ([ddl.md §7](ddl.md)). The columns are `name`, `database_name`, `schema_name`, `table_name` (the

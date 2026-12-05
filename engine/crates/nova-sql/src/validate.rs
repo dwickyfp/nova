@@ -46,7 +46,7 @@ use crate::types::{NovaType, classify_data_type};
 /// What the validator admits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ValidationContext {
-    /// Forms from a later phase than this are `NOVA_FEATURE_UNSUPPORTED`.
+    /// Forms from a later phase than this are `LAKESPACE_FEATURE_UNSUPPORTED`.
     pub release: Phase,
     /// A transaction is open on the session (ADR-002 Q4).
     pub in_transaction: bool,

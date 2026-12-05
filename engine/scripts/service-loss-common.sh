@@ -6,7 +6,7 @@ if [[ ${GITHUB_ACTIONS:-} != true || ${GITHUB_JOB:-} != engine-stack || ${RUNNER
 fi
 cd "$GITHUB_WORKSPACE/engine"
 stack=$PWD/catalog-stack
-unset NOVA_ENGINE_CATALOG_STACK_DIR NOVA_ENGINE_DB_NAME
+unset LAKESPACE_ENGINE_CATALOG_STACK_DIR LAKESPACE_ENGINE_DB_NAME
 compose=(docker compose --project-directory "$stack" -f "$stack/compose.yaml")
 
 docker compose ls

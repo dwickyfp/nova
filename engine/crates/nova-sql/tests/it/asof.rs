@@ -1,7 +1,7 @@
 //! NSQL-QRY-016: `ASOF JOIN` with each `MATCH_CONDITION` operator, against
 //! results computed by hand; NULL keys and match values never match; the
 //! join holds its right input in the session's memory pool, fails with
-//! `NOVA_RESOURCE_EXHAUSTED` past the pool's cap, and gives the memory back
+//! `LAKESPACE_RESOURCE_EXHAUSTED` past the pool's cap, and gives the memory back
 //! when its rows are dropped unread (cancellation).
 
 use std::sync::Arc;

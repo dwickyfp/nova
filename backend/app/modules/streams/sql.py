@@ -6,8 +6,8 @@ For each native statement Nova is about to send to the engine:
   Streams goes to the capture coordinator; other changes to such a table
   (INSERT OVERWRITE, ALTER) are refused while it has Streams;
 * a reference to a Stream (``FROM db.my_stream``) is replaced by the stream's
-  rows as a typed derived table, and ``SYSTEM$STREAM_HAS_DATA('db.s')`` (or the
-  older ``NOVA_STREAM_HAS_DATA``) by TRUE or FALSE;
+  rows as a typed derived table, and ``SYSTEM$STREAM_HAS_DATA('db.s')`` by TRUE
+  or FALSE;
 * an ``INSERT INTO target … SELECT … FROM <stream>`` *consumes*: it runs with a
   label derived from the stream offset and advances the offset only after the
   engine shows the insert visible. Other statements only read (peek).

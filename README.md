@@ -243,7 +243,7 @@ flowchart LR
     Web["Nova Console / Nova Studio<br/>React + TypeScript"]
     Client["MySQL clients<br/>:4406"]
     API["Nova API<br/>FastAPI :8000"]
-    Proxy["Nova MySQL proxy"]
+    Proxy["LakeSpace MySQL proxy"]
     SQL["SQL frontend<br/>guard · parse · analyze · plan · execute"]
     Agent["Bounded assistant engine<br/>agents · tools · consent"]
     ML["ML worker<br/>Arrow batches · model runtime"]

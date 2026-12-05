@@ -74,7 +74,7 @@ pub const CHANGES_PROPERTY: &str = "nova.changes";
 pub const CHANGE_DIR: &str = "_changes";
 
 /// Marker: the stream's range starts before the retained history.
-pub const STREAM_STALE: &str = "NOVA_STREAM_STALE";
+pub const STREAM_STALE: &str = "LAKESPACE_STREAM_STALE";
 /// Marker: a snapshot in the range has no verifiable change record.
 pub const BROKEN_SOURCE: &str = "NOVA_STREAM_BROKEN_SOURCE";
 /// Marker: a commit to a tracked table came without its change record.

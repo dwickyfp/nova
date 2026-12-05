@@ -65,7 +65,7 @@ class FixtureLogin:
 
 @pytest.fixture
 def lake(tmp_path, monkeypatch):
-    directory = os.environ.get("NOVA_ENGINE_CATALOG_STACK_DIR")
+    directory = os.environ.get("LAKESPACE_ENGINE_CATALOG_STACK_DIR")
     if not directory:
         pytest.skip("requires the disposable native catalog stack")
     values = dict(
@@ -79,12 +79,12 @@ def lake(tmp_path, monkeypatch):
         return values[f"NOVA_{role}_CLIENT_ID"] + ":" + values[f"NOVA_{role}_CLIENT_SECRET"]
 
     database = (
-        f"host={values['NOVA_ENGINE_DB_HOST']} port={values['NOVA_ENGINE_DB_PORT']} "
+        f"host={values['LAKESPACE_ENGINE_DB_HOST']} port={values['LAKESPACE_ENGINE_DB_PORT']} "
         "dbname=nova_engine user=nova_engine_app "
-        f"password={values['NOVA_ENGINE_DB_APP_PASSWORD']}"
+        f"password={values['LAKESPACE_ENGINE_DB_APP_PASSWORD']}"
     )
-    uri = values["NOVA_CATALOG_POLARIS_URI"]
-    catalog = values["NOVA_CATALOG_NAME"]
+    uri = values["LAKESPACE_CATALOG_POLARIS_URI"]
+    catalog = values["LAKESPACE_CATALOG_NAME"]
     namespace = "mysql_" + uuid4().hex
     schema = f"lake.{namespace}"
     table = f"{schema}.items"
@@ -251,7 +251,7 @@ async def test_mysql_socket_loss_discards_staged_values(lake, monkeypatch, tmp_p
                 except GatewayFailure as error:
                     # The socket's close can cancel a probe already running;
                     # only a refused session proves the close finished.
-                    if error.code != "NOVA_QUERY_CANCELLED":
+                    if error.code != "LAKESPACE_QUERY_CANCELLED":
                         raise
                 await asyncio.sleep(0.02)
 

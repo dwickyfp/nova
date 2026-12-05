@@ -91,7 +91,7 @@ table_function_call ::= identifier '(' [ list(named_arg) ] ')'
 named_arg    ::= identifier '=>' expr
 ```
 
-- `NATURAL JOIN` is rejected (`NOVA_FEATURE_UNSUPPORTED`, hint: use `USING`):
+- `NATURAL JOIN` is rejected (`LAKESPACE_FEATURE_UNSUPPORTED`, hint: use `USING`):
   it changes meaning silently when a column is added.
 - `INNER` is the default join type; writing `INNER JOIN` or `JOIN` is the same
   join, because the keyword is optional, not a second spelling.
@@ -109,7 +109,7 @@ on the keys and match value, any one of them can supply the result.
 Both inputs use the active role's filtered and masked rows. The single-node
 operator charges its retained right input to the session memory pool and
 releases it when the stream ends or is cancelled. Distributed sessions
-reject the query with `NOVA_FEATURE_UNSUPPORTED` before submission.
+reject the query with `LAKESPACE_FEATURE_UNSUPPORTED` before submission.
 
 ### 2.1 Time travel and change queries
 
@@ -128,9 +128,9 @@ changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
   reads the snapshot immediately before it. `QUERY` resolves to the snapshot
   a past Nova query read or wrote.
 - A `TIMESTAMP` point must be a `TIMESTAMPTZ` value. A wall-clock
-  `TIMESTAMP` is `NOVA_TYPE_MISMATCH` with the hint
+  `TIMESTAMP` is `LAKESPACE_TYPE_MISMATCH` with the hint
   `write TIMESTAMPTZ '... +07:00'`. A point outside retention is
-  `NOVA_SNAPSHOT_EXPIRED`; Nova never substitutes the nearest newer snapshot.
+  `LAKESPACE_SNAPSHOT_EXPIRED`; Nova never substitutes the nearest newer snapshot.
 - `CHANGES` returns the row-level changes between two snapshots, with the
   same metadata columns as a stream ([pipelines.md](pipelines.md)). `END`
   defaults to the current snapshot.
@@ -140,7 +140,7 @@ changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
   and applies the role's policies to it as to the current table. A role
   that cannot read the table is refused before query history lookup.
 - A published dynamic table exposes its current authorized publication. Historical
-  reads, including `QUERY` points, return `NOVA_FEATURE_UNSUPPORTED` after
+  reads, including `QUERY` points, return `LAKESPACE_FEATURE_UNSUPPORTED` after
   the gateway verifies the reader’s current publication access.
 - With gateway query records, `QUERY` accepts a successful statement's ID.
   A user can reference their own queries. The active `accountadmin` role can
@@ -150,10 +150,10 @@ changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
   Iceberg table UUID, including for tables read by a dynamic PIVOT value
   query. Restoring a dropped table under another name keeps its receipts.
   A replacement table gets its own UUID and query history.
-  A hidden, missing or unfinished query returns `NOVA_OBJECT_NOT_FOUND`.
+  A hidden, missing or unfinished query returns `LAKESPACE_OBJECT_NOT_FOUND`.
   A visible query without a retained snapshot for that table returns
-  `NOVA_SNAPSHOT_EXPIRED`. Multiple read snapshots for the same table
-  return `NOVA_AMBIGUOUS_NAME`. Query records predating migration 0023
+  `LAKESPACE_SNAPSHOT_EXPIRED`. Multiple read snapshots for the same table
+  return `LAKESPACE_AMBIGUOUS_NAME`. Query records predating migration 0023
   contain no snapshots. SQL `CHANGES` remains held at admission.
 
 ### 2.2 Sampling `[v1]`
@@ -212,15 +212,15 @@ is invalidated instead of changing shape.
   values, in its `ORDER BY` or else ascending, without `NULL`s or
   duplicates. Both read under the active role's row filters and masks, so a
   value the role cannot see never names a column. They take at most 1000
-  values and cannot read query parameters (`NOVA_FEATURE_UNSUPPORTED`).
+  values and cannot read query parameters (`LAKESPACE_FEATURE_UNSUPPORTED`).
 - `UNPIVOT (v FOR k IN (c1 [AS a1], ...))` keeps the input's other
   columns, then `k`, the column's name or alias as a string, then `v`, its
   value in the columns' common type. Rows whose value is `NULL` are left
   out unless `INCLUDE NULLS` is given; `EXCLUDE NULLS` is the default.
-- A column the clause names that its input lacks is `NOVA_COLUMN_NOT_FOUND`;
-  two output columns with one name are `NOVA_AMBIGUOUS_NAME`. More than one
+- A column the clause names that its input lacks is `LAKESPACE_COLUMN_NOT_FOUND`;
+  two output columns with one name are `LAKESPACE_AMBIGUOUS_NAME`. More than one
   aggregate, an expression as the pivot column or an unpivoted column, and
-  `DEFAULT ON NULL` are `NOVA_SYNTAX_ERROR`.
+  `DEFAULT ON NULL` are `LAKESPACE_SYNTAX_ERROR`.
 
 ### 2.5 Window specification `[v1]`
 
@@ -294,7 +294,7 @@ From highest to lowest:
 - `-x::INT` casts `x` first, then negates.
 - Integer `/` integer returns `DECIMAL`, never a truncated integer; the result
   scale follows the arithmetic table in the type contract. Division by zero
-  is `NOVA_DIVISION_BY_ZERO`.
+  is `LAKESPACE_DIVISION_BY_ZERO`.
 - Comparison chains (`a < b < c`) are a syntax error.
 
 ### 3.2 Variant paths `[v1]`

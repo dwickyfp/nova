@@ -232,7 +232,7 @@ pub async fn with_store_owners(
 }
 
 /// Reports each reconciler repair as an `ownership_repair` audit record
-/// and in `nova_gateway_ownership_repairs_total`.
+/// and in `lakespace_gateway_ownership_repairs_total`.
 pub struct AuditedRepairs {
     metrics: Arc<Metrics>,
     /// Told whether each pass reached the policy store, for readiness.
@@ -366,7 +366,8 @@ mod tests {
         sink.failed(&NovaError::new(ErrorCode::Internal, "store down"));
         let text = metrics.render(0);
         for action in ["granted", "retired", "failed"] {
-            let line = format!("nova_gateway_ownership_repairs_total{{action=\"{action}\"}} 1");
+            let line =
+                format!("lakespace_gateway_ownership_repairs_total{{action=\"{action}\"}} 1");
             assert!(text.lines().any(|l| l == line), "missing {line}");
         }
     }

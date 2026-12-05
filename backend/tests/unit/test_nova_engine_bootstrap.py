@@ -71,7 +71,7 @@ def test_certificates_are_issued_once_per_volume(bootstrap, tmp_path) -> None:
 
 
 def test_without_a_policy_file_the_gateway_knows_no_user(bootstrap, monkeypatch) -> None:
-    monkeypatch.setenv("NOVA_ENGINE_POLICY", "/nonexistent/policy.json")
+    monkeypatch.setenv("LAKESPACE_ENGINE_POLICY", "/nonexistent/policy.json")
     assert bootstrap.policy() == {"users": [], "roles": []}
 
 
@@ -80,7 +80,7 @@ def test_a_policy_file_may_hold_only_users_roles_and_governance(
 ) -> None:
     policy = tmp_path / "policy.json"
     policy.write_text(json.dumps({"users": [], "assertion_keys": {"x": "y"}}))
-    monkeypatch.setenv("NOVA_ENGINE_POLICY", str(policy))
+    monkeypatch.setenv("LAKESPACE_ENGINE_POLICY", str(policy))
     with pytest.raises(SystemExit):
         bootstrap.policy()
 
@@ -92,7 +92,7 @@ def test_the_gateway_configuration_carries_the_apps_public_key(
     monkeypatch.setenv("NOVA_ASSERTION_SIGNING_KEY", private)
     monkeypatch.setenv("NOVA_ASSERTION_KEY_ID", "compose-1")
     monkeypatch.setenv("LAKE_BUCKET", "nova-lake")
-    monkeypatch.delenv("NOVA_ENGINE_POLICY", raising=False)
+    monkeypatch.delenv("LAKESPACE_ENGINE_POLICY", raising=False)
     principals = {name: f"{name}-id:{name}-secret" for name in bootstrap.PRINCIPALS}
     config = bootstrap.gateway_config(principals, "host=nova-catalog-db dbname=nova_engine")
     assert config["assertion_keys"] == {"compose-1": base64.b64encode(public).decode()}
@@ -111,3 +111,13 @@ def test_a_missing_secret_stops_the_bootstrap(bootstrap, monkeypatch) -> None:
     with pytest.raises(SystemExit) as stopped:
         bootstrap.assertion_keys()
     assert "NOVA_ASSERTION_SIGNING_KEY" in str(stopped.value)
+
+
+def test_an_old_engine_setting_stops_the_bootstrap(bootstrap, monkeypatch) -> None:
+    old = "_".join(("NOVA", "ENGINE", "POLICY"))  # built, so the rename script leaves it
+    monkeypatch.setenv(old, "/run/secret-policy.json")
+    with pytest.raises(SystemExit, match=f"^{old} renamed") as refused:
+        bootstrap.main()
+    assert "secret-policy" not in str(refused.value)
+    monkeypatch.delenv(old)
+    bootstrap.refuse_renamed_settings()

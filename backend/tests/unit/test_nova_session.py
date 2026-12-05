@@ -100,10 +100,10 @@ class Gateway(FakeGateway):
             self.statements.append(("CommandStatementQuery", query))
             context.get_middleware("calls").reply.update(
                 {
-                    "nova-code": "NOVA_OBJECT_NOT_FOUND",
-                    "nova-sqlstate": "42P01",
-                    "nova-query-id": "q-err",
-                    "nova-retryable": "yes",
+                    "lakespace-code": "LAKESPACE_OBJECT_NOT_FOUND",
+                    "lakespace-sqlstate": "42P01",
+                    "lakespace-query-id": "q-err",
+                    "lakespace-retryable": "yes",
                 }
             )
             raise flight.FlightServerError("table missing does not exist")
@@ -209,9 +209,9 @@ async def test_a_gateway_error_keeps_its_nova_code_and_sqlstate(session) -> None
     with pytest.raises(StarRocksError) as failed:
         await session.execute("SELECT * FROM missing", role="ANALYST")
     assert failed.value.message == (
-        "SQL error: table missing does not exist (NOVA_OBJECT_NOT_FOUND, SQLSTATE 42P01)"
+        "SQL error: table missing does not exist (LAKESPACE_OBJECT_NOT_FOUND, SQLSTATE 42P01)"
     )
-    assert failed.value.overloaded is True  # nova-retryable: yes
+    assert failed.value.overloaded is True  # lakespace-retryable: yes
 
 
 async def test_cursors_fetch_tuples_or_dicts_batch_by_batch(session) -> None:
@@ -263,10 +263,13 @@ async def test_create_model_without_a_schema_asks_about_the_current_one(server, 
 
 
 async def test_a_refused_create_model_keeps_the_permission_code(server, session) -> None:
-    server.action_reply = {"nova-code": "NOVA_PERMISSION_DENIED", "nova-sqlstate": "42501"}
+    server.action_reply = {
+        "lakespace-code": "LAKESPACE_PERMISSION_DENIED",
+        "lakespace-sqlstate": "42501",
+    }
     with pytest.raises(StarRocksError) as refused:
         await session.authorize_create_model("sales", None)
-    assert "NOVA_PERMISSION_DENIED" in refused.value.message
+    assert "LAKESPACE_PERMISSION_DENIED" in refused.value.message
 
 
 async def test_create_model_refuses_a_schema_that_is_not_a_name(server, session) -> None:
@@ -316,7 +319,7 @@ async def test_open_nova_session_signs_one_identity_and_opens_its_session(
         session="sid-1",
     )
     header, claims = _claims(signed[0])
-    assert header["kid"] == "k1" and header["typ"] == "nova-assertion+jwt"
+    assert header["kid"] == "k1" and header["typ"] == "lakespace-assertion+jwt"
     # The asserted role is folded to lowercase, as Nova stores role names.
     assert (claims["sub"], claims["role"], claims["scv"], claims["sid"], claims["kind"]) == (
         "alice",
@@ -670,7 +673,7 @@ def test_a_gateway_failure_leaves_a_with_block_intact() -> None:
     [
         (gateway.GatewayFailure("failed to connect", unreachable=True), True),
         (gateway.GatewayFailure("busy", {"retryable": "yes"}), True),
-        (gateway.GatewayFailure("denied", {"code": "NOVA_PERMISSION_DENIED"}), False),
+        (gateway.GatewayFailure("denied", {"code": "LAKESPACE_PERMISSION_DENIED"}), False),
     ],
 )
 def test_an_outage_is_unavailable_and_a_refusal_is_not(failure, unavailable) -> None:

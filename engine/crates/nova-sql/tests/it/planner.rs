@@ -449,7 +449,7 @@ fn error(sql: &str) -> nova_sql::NovaError {
     }
 }
 
-/// NSQL-EXPR-004: `'1' + 1` is `NOVA_TYPE_MISMATCH`; strings never convert
+/// NSQL-EXPR-004: `'1' + 1` is `LAKESPACE_TYPE_MISMATCH`; strings never convert
 /// implicitly to numbers, dates or timestamps.
 #[test]
 fn nsql_expr_004_no_implicit_string_conversion() {
@@ -472,7 +472,7 @@ fn nsql_expr_004_no_implicit_string_conversion() {
 }
 
 /// NSQL-EXPR-009: integer division returns DECIMAL; division by zero is
-/// `NOVA_DIVISION_BY_ZERO`.
+/// `LAKESPACE_DIVISION_BY_ZERO`.
 #[test]
 fn nsql_expr_009_integer_division_is_decimal() {
     let batches = execute("select 7 / 2 as q, 1::smallint / 3::int as r").unwrap();
@@ -525,7 +525,7 @@ fn nsql_expr_010_distinct_from_and_equal_null_agree() {
 }
 
 /// NSQL-TYPE-002: `INT`, `BIGINT` and `SMALLINT` overflow is
-/// `NOVA_NUMERIC_OUT_OF_RANGE` and never wraps.
+/// `LAKESPACE_NUMERIC_OUT_OF_RANGE` and never wraps.
 #[test]
 fn nsql_type_002_integer_overflow_fails() {
     for sql in [
@@ -685,7 +685,7 @@ fn integer_average_and_grouping() {
     );
 }
 
-/// A name outside the registry is `NOVA_OBJECT_NOT_FOUND` with a hint.
+/// A name outside the registry is `LAKESPACE_OBJECT_NOT_FOUND` with a hint.
 #[test]
 fn unknown_functions() {
     let e = error("select uper(name) from emp");

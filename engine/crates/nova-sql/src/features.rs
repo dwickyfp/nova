@@ -1,7 +1,7 @@
 //! Feature registry (ADR-002 §6.5): the phase of each grammar form.
 //!
 //! The admission validator rejects a form whose phase is later than the
-//! release it validates for, with `NOVA_FEATURE_UNSUPPORTED` and the feature
+//! release it validates for, with `LAKESPACE_FEATURE_UNSUPPORTED` and the feature
 //! ID. Execution support is tracked separately by the conformance registry;
 //! a parsed and validated form is not an executable one.
 

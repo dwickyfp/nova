@@ -58,7 +58,7 @@ invalid-role rejection, the public `root` guard, and Nova Studio's
 
 The stack contains Ranger Admin 2.9.0, its PostgreSQL database, a health-checked
 Solr service, the idempotent Ranger bootstrap, patched StarRocks 4.1.4 FE,
-StarRocks BE, Redis, object storage, Nova API, and the Nova MySQL proxy. Ranger
+StarRocks BE, Redis, object storage, Nova API, and the LakeSpace MySQL proxy. Ranger
 Admin is bound to loopback on port 6080. Raw StarRocks SQL port 9030 is not
 published.
 

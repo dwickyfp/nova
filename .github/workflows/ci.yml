@@ -479,15 +479,15 @@ jobs:
       - name: Inspect governed Iceberg tables through the Dataviz HTTP endpoint
         working-directory: backend
         env:
-          NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
           NOVA_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
         run: uv run --locked pytest tests/integration/test_nova_dataset_inspection.py -m gateway -v
 
       - name: MySQL client disconnect rollback through Flight SQL
         working-directory: backend
         env:
-          NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
-          NOVA_ENGINE_CATALOG_STACK_DIR: ${{ github.workspace }}/engine/catalog-stack
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_ENGINE_CATALOG_STACK_DIR: ${{ github.workspace }}/engine/catalog-stack
         run: uv run --locked pytest tests/integration/test_mysql_gateway_transactions.py -m gateway -v
 
       - name: Recover the Iceberg warehouse after object store loss
@@ -732,9 +732,9 @@ jobs:
         id: gateway-e2e
         working-directory: backend
         env:
-          NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
           # Each test's gateway log: timestamped audit records, no secrets.
-          NOVA_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
+          LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
         run: uv run pytest tests/integration/test_nova_gateway_e2e.py -m gateway -v -rs
 
       # Sign-in on the Nova engine: the user store on the metadata job's
@@ -757,8 +757,8 @@ jobs:
         id: sign-in-e2e
         working-directory: backend
         env:
-          NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
-          NOVA_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
         run: |
           NOVA_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
           export NOVA_TEST_METADATA_ADMIN_DSN NOVA_TEST_METADATA_DISPOSABLE=acknowledged
@@ -770,8 +770,8 @@ jobs:
         id: proxy-e2e
         working-directory: backend
         env:
-          NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
-          NOVA_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
           MYSQL_CONNECTOR_J_JAR: ${{ runner.temp }}/mysql-connector-j-8.4.0.jar
         run: |
           mysql --version
@@ -845,7 +845,7 @@ jobs:
           {
             for name in NOVA_CATALOG_DB_ADMIN_PASSWORD NOVA_POLARIS_OWNER_PASSWORD \
                 NOVA_POLARIS_APP_PASSWORD NOVA_LAKE_ROOT_PASSWORD NOVA_POLARIS_S3_SECRET_KEY \
-                NOVA_ENGINE_DB_OWNER_PASSWORD NOVA_ENGINE_DB_APP_PASSWORD; do
+                LAKESPACE_ENGINE_DB_OWNER_PASSWORD LAKESPACE_ENGINE_DB_APP_PASSWORD; do
               value=$(r 16); echo "::add-mask::$value" >&2; echo "$name=$value"
             done
             value=$(r 20); echo "::add-mask::$value" >&2; echo "NOVA_POLARIS_ROOT_SECRET=$value"
@@ -862,7 +862,7 @@ jobs:
           # One user and role, no grants: enough to sign in and run SELECT 1.
           printf '{"users":[{"name":"compose_check","roles":["checker"]}],"roles":[{"name":"checker","grants":[]}]}' \
             > "$RUNNER_TEMP/policy.json"
-          echo "NOVA_ENGINE_POLICY_FILE=$RUNNER_TEMP/policy.json" >> "$GITHUB_ENV"
+          echo "LAKESPACE_ENGINE_POLICY_FILE=$RUNNER_TEMP/policy.json" >> "$GITHUB_ENV"
 
       - name: Start the profile from fresh volumes
         run: |
@@ -1032,8 +1032,8 @@ jobs:
           # 127.0.0.1:<ephemeral>, so no compose network name and no
           # host.docker.internal (injected by Docker Desktop, absent on the
           # runner's Engine) has to be involved.
-          NOVA_PROXY_E2E_NETWORK: host
-          NOVA_PROXY_E2E_HOST: 127.0.0.1
+          LAKESPACE_PROXY_E2E_NETWORK: host
+          LAKESPACE_PROXY_E2E_HOST: 127.0.0.1
         run: |
           # Three distinct states, and only one of them is a pass:
           #

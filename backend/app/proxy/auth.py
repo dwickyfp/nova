@@ -335,7 +335,7 @@ def parse_starrocks_handshake(body: bytes) -> StarRocksChallenge:
         # Fail closed rather than relay a challenge under the wrong plugin.
         raise AuthenticationError(
             "StarRocks offers authentication plugin "
-            f"{plugin.decode('ascii', errors='replace')!r}, which the Nova MySQL proxy "
+            f"{plugin.decode('ascii', errors='replace')!r}, which the LakeSpace MySQL proxy "
             "cannot relay. Configure StarRocks with mysql_native_password."
         )
 

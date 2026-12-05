@@ -40,7 +40,7 @@
 //! - The `AuthorizeCreateModel` action asks the policy engine whether the
 //!   session's active role may create an ML model in its current schema
 //!   (`CREATE MODEL`, granted or through the schema's ownership). An empty
-//!   result allows it; `NOVA_PERMISSION_DENIED` refuses it. Each answer is
+//!   result allows it; `LAKESPACE_PERMISSION_DENIED` refuses it. Each answer is
 //!   audited (`authorize_create_model`).
 //!
 //! Transactions are not served yet and fail as unimplemented.
@@ -522,7 +522,7 @@ pub const METRICS: &str = "Metrics";
 
 /// Asks whether the session's active role may create an ML model in its
 /// current schema (`CREATE MODEL`), before the Nova app trains one. An empty
-/// result allows it; `NOVA_PERMISSION_DENIED` refuses it. Audited either way.
+/// result allows it; `LAKESPACE_PERMISSION_DENIED` refuses it. Audited either way.
 pub const AUTHORIZE_CREATE_MODEL: &str = "AuthorizeCreateModel";
 
 /// Flight's `CloseSessionResult` with status `CLOSED` (field 1, value 1),

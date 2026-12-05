@@ -6,7 +6,7 @@
 //! The databases are dumped whole; the drill scopes its storage walk to its
 //! own table because other work shares the stack. Run with
 //! `cargo test -p nova-dr --test it -- --ignored drill::` after setting up
-//! `engine/catalog-stack/` (or pointing NOVA_ENGINE_CATALOG_STACK_DIR at it).
+//! `engine/catalog-stack/` (or pointing LAKESPACE_ENGINE_CATALOG_STACK_DIR at it).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -191,7 +191,7 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
     assert_eq!(r["status"], "VERIFIED", "{r:#}");
     assert_eq!(
         r["databases"]["engine"],
-        format!("nova_dr_{drill}_engine").as_str()
+        format!("lakespace_dr_{drill}_engine").as_str()
     );
     for name in [
         "engine migrations",

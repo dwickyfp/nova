@@ -4,7 +4,7 @@
 //! type grammar from a token stream (used for column definitions, policy
 //! arguments and complex types inside casts), and [`classify_data_type`] maps
 //! a type the upstream parser produced to a [`NovaType`] or rejects it with
-//! `NOVA_SYNONYM_NOT_ALLOWED` and the canonical spelling.
+//! `LAKESPACE_SYNONYM_NOT_ALLOWED` and the canonical spelling.
 
 use std::fmt;
 

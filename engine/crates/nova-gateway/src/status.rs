@@ -1,19 +1,20 @@
-//! Nova errors as gRPC statuses (ADR-002 §5, NSQL-ERR-004).
+//! Engine errors as gRPC statuses (ADR-002 §5, NSQL-ERR-004).
 //!
-//! The status message is the Nova message. The structured fields travel as
-//! `nova-*` metadata: `nova-code`, `nova-sqlstate`, `nova-line`,
-//! `nova-column`, `nova-statement-index`, `nova-query-id`, `nova-retryable`,
-//! `nova-commit-outcome` and `nova-hint`, so a client reads the same code
-//! and SQLSTATE as on every other protocol. A value that is not printable
+//! The status message is the error message. The structured fields travel as
+//! `lakespace-*` metadata: `lakespace-code`, `lakespace-sqlstate`,
+//! `lakespace-line`, `lakespace-column`, `lakespace-statement-index`,
+//! `lakespace-query-id`, `lakespace-retryable`, `lakespace-commit-outcome`,
+//! `lakespace-feature-id` and `lakespace-hint`, so a client reads the same
+//! code and SQLSTATE as on every other protocol. A value that is not printable
 //! ASCII (a hint that quotes a name such as `café`) goes as binary metadata
-//! under the same key with `-bin` (`nova-hint-bin`), in UTF-8, as gRPC
+//! under the same key with `-bin` (`lakespace-hint-bin`), in UTF-8, as gRPC
 //! requires; the code and SQLSTATE are always ASCII.
 
 use nova_sql::error::{ErrorCode, NovaError, Retry};
 use tonic::metadata::{MetadataKey, MetadataValue};
 use tonic::{Code, Status};
 
-/// The gRPC code a Nova error is reported with.
+/// The gRPC code an engine error is reported with.
 pub fn code(e: &NovaError) -> Code {
     match e.code {
         ErrorCode::ObjectNotFound => Code::NotFound,
@@ -25,19 +26,15 @@ pub fn code(e: &NovaError) -> Code {
     }
 }
 
-/// A Nova error as a status with its fields in metadata.
+/// An engine error as a status with its fields in metadata.
 pub fn status(e: &NovaError) -> Status {
     let mut s = Status::new(code(e), e.message.clone());
     let metadata = s.metadata_mut();
-    let mut fields = e.fields();
-    if let Some(h) = &e.hint {
-        fields.push(("hint", h.clone()));
-    }
-    for (name, value) in fields {
+    for (name, value) in e.fields() {
         if name == "message" {
             continue;
         }
-        let key = format!("nova-{}", name.replace('_', "-"));
+        let key = format!("lakespace-{}", name.replace('_', "-"));
         if value.bytes().all(|b| (0x20..0x7f).contains(&b)) {
             if let (Ok(key), Ok(value)) = (
                 key.parse::<MetadataKey<_>>(),
@@ -52,8 +49,8 @@ pub fn status(e: &NovaError) -> Status {
     s
 }
 
-/// A sign-in that failed, without saying why. Sign-in has no Nova error code
-/// yet (the user store is ADR-003 D3), so no `nova-*` fields are sent.
+/// A sign-in that failed, without saying why. Sign-in has no engine error code
+/// yet (the user store is ADR-003 D3), so no `lakespace-*` fields are sent.
 pub fn unauthenticated() -> Status {
     Status::unauthenticated("invalid user name or password")
 }
@@ -85,10 +82,10 @@ mod tests {
                     .unwrap()
                     .to_owned()
             };
-            assert_eq!(get("nova-code"), c.as_str());
-            assert_eq!(get("nova-sqlstate"), c.sqlstate());
-            assert_eq!(get("nova-retryable"), c.retry().as_str());
-            assert_eq!(get("nova-hint"), "try this");
+            assert_eq!(get("lakespace-code"), c.as_str());
+            assert_eq!(get("lakespace-sqlstate"), c.sqlstate());
+            assert_eq!(get("lakespace-retryable"), c.retry().as_str());
+            assert_eq!(get("lakespace-hint"), "try this");
             assert_eq!(s.message(), "the statement failed");
             let grpc = match c {
                 ErrorCode::ObjectNotFound => Code::NotFound,
@@ -102,6 +99,50 @@ mod tests {
         }
     }
 
+    /// Every structured field travels under the `lakespace-` prefix, once,
+    /// with no `nova-` alias (rebrand R1: the contract was not live yet).
+    #[test]
+    fn fields_use_only_the_lakespace_prefix() {
+        let e = NovaError::new(
+            ErrorCode::CommitOutcomeUnknown,
+            "the commit outcome is unknown",
+        )
+        .at(nova_sql::error::Position::new(2, 5))
+        .with_statement_index(1)
+        .with_query_id("q-1")
+        .with_feature("NSQL-TXN-001")
+        .with_hint("verify the commit");
+        let s = status(&e);
+        let mut keys: Vec<String> = s
+            .metadata()
+            .keys()
+            .map(|k| match k {
+                tonic::metadata::KeyRef::Ascii(k) => k.as_str().to_owned(),
+                tonic::metadata::KeyRef::Binary(k) => k.as_str().to_owned(),
+            })
+            .collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "lakespace-code",
+                "lakespace-column",
+                "lakespace-commit-outcome",
+                "lakespace-feature-id",
+                "lakespace-hint",
+                "lakespace-line",
+                "lakespace-query-id",
+                "lakespace-retryable",
+                "lakespace-sqlstate",
+                "lakespace-statement-index",
+            ]
+        );
+        assert_eq!(
+            s.metadata().get("lakespace-code").unwrap(),
+            "LAKESPACE_COMMIT_OUTCOME_UNKNOWN"
+        );
+    }
+
     /// Text that is not printable ASCII goes as binary metadata, never as
     /// bytes a client cannot read as text; the code and SQLSTATE always go
     /// as text.
@@ -111,14 +152,18 @@ mod tests {
             &NovaError::new(ErrorCode::ObjectNotFound, "table café does not exist")
                 .with_hint("did you mean café_2?"),
         );
-        assert!(s.metadata().get("nova-hint").is_none());
-        let hint = s.metadata().get_bin("nova-hint-bin").unwrap();
+        assert!(s.metadata().get("lakespace-hint").is_none());
+        let hint = s.metadata().get_bin("lakespace-hint-bin").unwrap();
         assert_eq!(
             hint.to_bytes().unwrap().as_ref(),
             "did you mean café_2?".as_bytes()
         );
         assert_eq!(
-            s.metadata().get("nova-sqlstate").unwrap().to_str().unwrap(),
+            s.metadata()
+                .get("lakespace-sqlstate")
+                .unwrap()
+                .to_str()
+                .unwrap(),
             ErrorCode::ObjectNotFound.sqlstate()
         );
         assert_eq!(s.message(), "table café does not exist");

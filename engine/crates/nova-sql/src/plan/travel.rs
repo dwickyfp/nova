@@ -8,10 +8,10 @@
 //! back, so the role's policy applies to it as to the current table.
 //!
 //! - A `TIMESTAMP` point must be `TIMESTAMPTZ`: a wall-clock `TIMESTAMP` is
-//!   `NOVA_TYPE_MISMATCH`. `OFFSET` is relative to the statement's start.
+//!   `LAKESPACE_TYPE_MISMATCH`. `OFFSET` is relative to the statement's start.
 //! - `AT` reads the snapshot current at the point, `BEFORE` the one before.
 //! - The provider resolves the snapshot. A point it no longer holds is
-//!   `NOVA_SNAPSHOT_EXPIRED`; it never substitutes a newer snapshot.
+//!   `LAKESPACE_SNAPSHOT_EXPIRED`; it never substitutes a newer snapshot.
 //! - `QUERY => id` uses the snapshot recorded for the table by that query.
 
 use std::fmt::Debug;
@@ -81,7 +81,7 @@ pub trait TimeTravel: Send + Sync + Debug {
     /// `table` (its full name, as `provider` is registered under it) as of
     /// `point`: the snapshot current at it, or with `before` the one
     /// before. A point the table no longer holds is
-    /// `NOVA_SNAPSHOT_EXPIRED`.
+    /// `LAKESPACE_SNAPSHOT_EXPIRED`.
     async fn at(
         &self,
         table: &TableReference,

@@ -4,7 +4,7 @@
 //! waits for a place in its workload pool. Once it is cancelled, a
 //! statement still waiting leaves the queue, one planning or running
 //! without rows (DML, DDL) stops there, and one with rows stops at their
-//! next read. Each ends with `NOVA_QUERY_CANCELLED` and frees its place. A
+//! next read. Each ends with `LAKESPACE_QUERY_CANCELLED` and frees its place. A
 //! result not being read yet is dropped at once.
 //!
 //! Reasons, as audited and counted: [`CLIENT`] (Flight SQL

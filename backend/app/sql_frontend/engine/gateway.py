@@ -12,9 +12,9 @@ on that session:
 * ``update``: ``DoPut`` with a statement update, for statements without rows.
 * ``close``: the ``CloseSession`` action.
 
-A gateway error becomes ``GatewayFailure`` with the ``nova-*`` fields the
+A gateway error becomes ``GatewayFailure`` with the ``lakespace-*`` fields the
 gateway sends (code, SQLSTATE, position, query ID, retry class, hint), read
-from ``nova-<name>-bin`` (UTF-8) when a value is not ASCII. An
+from ``lakespace-<name>-bin`` (UTF-8) when a value is not ASCII. An
 expired session raises ``GatewaySessionExpired``: the caller signs a fresh
 assertion and opens a new session, and never replays a statement whose
 outcome is unknown.
@@ -41,8 +41,8 @@ import pyarrow.flight as flight
 from app.sql_frontend.engine.assertion import authorization_header
 
 _SQL = "type.googleapis.com/arrow.flight.protocol.sql."
-#: The ``nova-*`` metadata the gateway sets on an error status.
-NOVA_FIELDS = (
+#: The ``lakespace-*`` metadata the gateway sets on an error status.
+ERROR_FIELDS = (
     "code",
     "sqlstate",
     "line",
@@ -151,7 +151,7 @@ def _update_count(data: bytes) -> int:
 class GatewayFailure(Exception):
     """A statement or sign-in the gateway refused or failed.
 
-    ``message`` is the Nova message; ``fields`` holds the ``nova-*`` metadata
+    ``message`` is the Nova message; ``fields`` holds the ``lakespace-*`` metadata
     by name without the prefix (``code``, ``sqlstate``, ``query-id``, …).
     A plain exception with read-only properties: Python sets
     ``__traceback__`` and ``__context__`` as an exception propagates, which a
@@ -243,7 +243,7 @@ class _Received(flight.ClientMiddleware):
 
 
 class _Recorder(flight.ClientMiddlewareFactory):
-    """Keeps each thread's latest call metadata so its error can read ``nova-*``.
+    """Keeps each thread's latest call metadata so its error can read ``lakespace-*``.
 
     Flight calls block their thread, so a thread's latest call is the one
     whose error it is handling.
@@ -293,11 +293,11 @@ def _failure(
     before_statement: bool = False,
 ) -> GatewayFailure:
     fields: dict[str, str] = {}
-    for name in NOVA_FIELDS:
+    for name in ERROR_FIELDS:
         # A non-ASCII value (a hint quoting a name such as ``café``) travels as
-        # gRPC binary metadata under ``nova-<name>-bin``, UTF-8 encoded.
-        binary = metadata.get(f"nova-{name}-bin")
-        text = metadata.get(f"nova-{name}")
+        # gRPC binary metadata under ``lakespace-<name>-bin``, UTF-8 encoded.
+        binary = metadata.get(f"lakespace-{name}-bin")
+        text = metadata.get(f"lakespace-{name}")
         if binary:
             fields[name] = _text(binary[0])
         elif text:
@@ -488,7 +488,7 @@ class GatewaySession:
 
         The gateway's policy engine decides (``CREATE MODEL`` on the schema,
         granted or through its ownership) and audits the answer; a refusal is
-        a ``GatewayFailure`` with ``NOVA_PERMISSION_DENIED``.
+        a ``GatewayFailure`` with ``LAKESPACE_PERMISSION_DENIED``.
         """
 
         def ask() -> list:

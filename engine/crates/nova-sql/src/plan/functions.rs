@@ -10,8 +10,8 @@
 //!   example `IFF` to `CASE`, `COUNT_IF` to a filtered `COUNT`);
 //! - one Nova implements itself is a Nova UDF of the same name;
 //! - a canonical function not yet available fails with
-//!   `NOVA_FEATURE_UNSUPPORTED`, and a name outside the registry fails with
-//!   `NOVA_OBJECT_NOT_FOUND` and a `did you mean` hint.
+//!   `LAKESPACE_FEATURE_UNSUPPORTED`, and a name outside the registry fails with
+//!   `LAKESPACE_OBJECT_NOT_FOUND` and a `did you mean` hint.
 
 use sqlparser::ast::helpers::attached_token::AttachedToken;
 use sqlparser::ast::{

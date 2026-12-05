@@ -3,11 +3,11 @@
 //!
 //! - A pair whose key or value is SQL `NULL` is left out of the object; a
 //!   JSON `null` value is kept.
-//! - A key given twice is `NOVA_CONSTRAINT_VIOLATION`, as is inserting a key
+//! - A key given twice is `LAKESPACE_CONSTRAINT_VIOLATION`, as is inserting a key
 //!   that exists unless the fourth argument of `OBJECT_INSERT` is `TRUE`.
 //! - `OBJECT_KEYS` of a variant that is not an object is `NULL`;
 //!   `OBJECT_INSERT` and `OBJECT_DELETE` on one fail with
-//!   `NOVA_TYPE_MISMATCH`.
+//!   `LAKESPACE_TYPE_MISMATCH`.
 
 use std::collections::HashSet;
 use std::sync::Arc;

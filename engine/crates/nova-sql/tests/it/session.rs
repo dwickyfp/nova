@@ -637,7 +637,7 @@ fn outcomes(statements: &[&str]) -> Vec<Result<(), ErrorCode>> {
 }
 
 /// NSQL-TXN-003 (session half): DDL in an open transaction is
-/// `NOVA_DDL_IN_TRANSACTION` and aborts the transaction.
+/// `LAKESPACE_DDL_IN_TRANSACTION` and aborts the transaction.
 #[test]
 fn nsql_txn_003_ddl_aborts_the_transaction() {
     use ErrorCode::{DdlInTransaction, TransactionAborted};

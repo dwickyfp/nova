@@ -46,7 +46,7 @@ Each top-level production carries a phase tag:
 
 A production tagged later than the running release is **reserved**: the
 parser recognizes it and the admission validator rejects it with
-`NOVA_FEATURE_UNSUPPORTED` and a hint. It is never ignored and never
+`LAKESPACE_FEATURE_UNSUPPORTED` and a hint. It is never ignored and never
 partially executed.
 
 ## Lexical structure `[v1]`
@@ -146,8 +146,8 @@ literal       ::= string_literal | integer_literal | decimal_literal | float_lit
   `PARTITION BY`, `CLUSTER BY`) never take `=`. Properties always take `=`.
 - `SECONDS` after `1` and `SECOND` after `5` are both accepted, because the
   pair is one keyword with a number agreement rule, not a synonym.
-- An unknown property key is `NOVA_INVALID_PROPERTY`. A property given twice is
-  `NOVA_PROPERTY_CONFLICT`.
+- An unknown property key is `LAKESPACE_INVALID_PROPERTY`. A property given twice is
+  `LAKESPACE_PROPERTY_CONFLICT`.
 
 ## Reserved words
 

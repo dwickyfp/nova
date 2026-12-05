@@ -41,7 +41,7 @@ async fn checkpoints_orders_before_postgres_loss() {
 #[ignore = "second phase of the disposable GitHub CI PostgreSQL service-loss drill"]
 async fn verifies_backup_and_reads_orders_through_the_restored_catalog() {
     let dir = checkpoint_dir();
-    let container = env::var("NOVA_DR_RECOVERY_CONTAINER").unwrap();
+    let container = env::var("LAKESPACE_DR_RECOVERY_CONTAINER").unwrap();
     let dr = Stack::load(&CatalogStack::dir(), Some(container))
         .await
         .unwrap();

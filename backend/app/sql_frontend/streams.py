@@ -9,8 +9,8 @@ from app.sql_frontend.ast.statements import Statement, StreamStatement
 from app.sql_frontend.errors import SQLSyntaxError, SyntaxDiagnostic
 from app.sql_frontend.parser import _Diagnostics, new_parser, tokenize_sql
 
-#: Snowflake's spelling and Nova's original alias.
-HAS_DATA_FUNCTIONS = frozenset({"SYSTEM$STREAM_HAS_DATA", "NOVA_STREAM_HAS_DATA"})
+#: Snowflake's spelling, the only one.
+HAS_DATA_FUNCTIONS = frozenset({"SYSTEM$STREAM_HAS_DATA"})
 
 
 def name_parts(node) -> tuple[str, ...]:

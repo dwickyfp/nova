@@ -410,12 +410,12 @@ fn errors_carry_nova_fields() {
                     .unwrap()
                     .to_owned()
             };
-            assert_eq!(get("nova-code"), code.as_str(), "{sql}");
-            assert_eq!(get("nova-sqlstate"), code.sqlstate(), "{sql}");
-            assert_eq!(get("nova-query-id").len(), 36, "{sql}");
-            assert_eq!(get("nova-retryable"), code.retry().as_str(), "{sql}");
-            get("nova-line");
-            get("nova-column");
+            assert_eq!(get("lakespace-code"), code.as_str(), "{sql}");
+            assert_eq!(get("lakespace-sqlstate"), code.sqlstate(), "{sql}");
+            assert_eq!(get("lakespace-query-id").len(), 36, "{sql}");
+            assert_eq!(get("lakespace-retryable"), code.retry().as_str(), "{sql}");
+            get("lakespace-line");
+            get("lakespace-column");
         }
     });
 }
@@ -499,9 +499,9 @@ fn insert_surfaces_writer_outcome_and_retry_metadata() {
                     .await
                     .unwrap_err();
                 for (key, expected) in [
-                    ("nova-sqlstate", sqlstate),
-                    ("nova-commit-outcome", outcome),
-                    ("nova-retryable", retry),
+                    ("lakespace-sqlstate", sqlstate),
+                    ("lakespace-commit-outcome", outcome),
+                    ("lakespace-retryable", retry),
                 ] {
                     assert_eq!(
                         status.metadata().get(key).unwrap().to_str().unwrap(),
@@ -536,11 +536,14 @@ fn an_error_while_rows_run_ends_the_stream_with_nova_fields() {
         };
         let m = status.metadata();
         assert_eq!(
-            m.get("nova-code").unwrap().to_str().unwrap(),
+            m.get("lakespace-code").unwrap().to_str().unwrap(),
             ErrorCode::DivisionByZero.as_str()
         );
-        assert_eq!(m.get("nova-query-id").unwrap().to_str().unwrap(), query_id);
-        assert!(m.get("nova-line").is_some());
+        assert_eq!(
+            m.get("lakespace-query-id").unwrap().to_str().unwrap(),
+            query_id
+        );
+        assert!(m.get("lakespace-line").is_some());
     });
 }
 
@@ -775,7 +778,7 @@ fn pool(max_concurrent: u32, queue_len: u32, queue_timeout_ms: u64) -> PoolConfi
 }
 
 fn nova_code(status: &tonic::Status) -> String {
-    let code = status.metadata().get("nova-code");
+    let code = status.metadata().get("lakespace-code");
     code.map(|c| c.to_str().unwrap().to_owned())
         .unwrap_or_default()
 }
@@ -798,7 +801,7 @@ fn a_full_pool_queues_then_refuses_as_retryable() {
         assert_eq!(nova_code(&e), ErrorCode::ResourceExhausted.as_str());
         assert_eq!(
             e.metadata()
-                .get("nova-retryable")
+                .get("lakespace-retryable")
                 .unwrap()
                 .to_str()
                 .unwrap(),
@@ -833,7 +836,7 @@ fn a_full_pool_queues_then_refuses_as_retryable() {
 }
 
 /// Rows not read by the statement timeout stop with
-/// `NOVA_QUERY_CANCELLED`, and free the place.
+/// `LAKESPACE_QUERY_CANCELLED`, and free the place.
 #[test]
 fn the_statement_timeout_cancels_and_frees_the_place() {
     let p = PoolConfig {
@@ -897,7 +900,7 @@ async fn run_to_end(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> Resul
 
 /// A sort larger than the pool's memory spills within the spill cap and
 /// finishes; without spill space, or past the cap, it fails as
-/// `NOVA_RESOURCE_EXHAUSTED` and the gateway keeps serving.
+/// `LAKESPACE_RESOURCE_EXHAUSTED` and the gateway keeps serving.
 #[test]
 fn memory_spills_within_the_cap_or_fails_structured() {
     for (spill_bytes, expected) in [
@@ -974,12 +977,15 @@ fn metrics_action_is_for_accountadmin_only() {
             .unwrap();
         let text = String::from_utf8(results[0].body.to_vec()).unwrap();
         assert!(
-            text.contains("nova_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 1"),
+            text.contains("lakespace_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 1"),
             "{text}"
         );
-        assert!(text.contains("nova_gateway_sessions_active 2"), "{text}");
         assert!(
-            text.contains("nova_gateway_result_cache_hits_total"),
+            text.contains("lakespace_gateway_sessions_active 2"),
+            "{text}"
+        );
+        assert!(
+            text.contains("lakespace_gateway_result_cache_hits_total"),
             "{text}"
         );
     });
@@ -1056,7 +1062,7 @@ fn cancel_flight_info_drops_a_kept_result() {
     });
 }
 
-/// Rows being read stop with `NOVA_QUERY_CANCELLED` when another session
+/// Rows being read stop with `LAKESPACE_QUERY_CANCELLED` when another session
 /// of the same principal cancels them, by `CancelFlightInfo` or the older
 /// `CancelQuery`, or when their session closes.
 #[test]
@@ -1128,7 +1134,7 @@ fn a_client_that_gives_up_in_the_queue_leaves_it() {
             let mut out = String::new();
             gauges.pools().render(&mut out);
             out.lines()
-                .any(|l| l == format!("nova_gateway_pool_queued{{pool=\"p\"}} {n}"))
+                .any(|l| l == format!("lakespace_gateway_pool_queued{{pool=\"p\"}} {n}"))
         };
         let gave_up = tokio::time::timeout(
             Duration::from_millis(200),
@@ -1180,7 +1186,7 @@ fn cancel_query_by_sql_runs_beside_a_full_pool() {
             .await
             .unwrap_err();
         assert_eq!(e.code(), Code::NotFound);
-        assert_eq!(nova_code(&e), "NOVA_OBJECT_NOT_FOUND");
+        assert_eq!(nova_code(&e), "LAKESPACE_OBJECT_NOT_FOUND");
         assert_eq!(query(&mut alice_too, &cancel(&kept)).await, ["cancelled"]);
         let ticket = kept.endpoint[0].ticket.clone().unwrap();
         assert!(alice.do_get(ticket).await.is_err());
@@ -1197,7 +1203,7 @@ fn cancel_query_by_sql_runs_beside_a_full_pool() {
         let e = raw_info(&channel, bob.token().map(String::as_str), "show queries")
             .await
             .unwrap_err();
-        assert_eq!(nova_code(&e), "NOVA_FEATURE_UNSUPPORTED");
+        assert_eq!(nova_code(&e), "LAKESPACE_FEATURE_UNSUPPORTED");
     });
 }
 
@@ -1258,11 +1264,11 @@ fn queued(sessions: &Sessions, n: usize) -> bool {
     let mut out = String::new();
     sessions.pools().render(&mut out);
     out.lines()
-        .any(|l| l == format!("nova_gateway_pool_queued{{pool=\"p\"}} {n}"))
+        .any(|l| l == format!("lakespace_gateway_pool_queued{{pool=\"p\"}} {n}"))
 }
 
 /// A statement waiting in its pool's queue leaves it with
-/// `NOVA_QUERY_CANCELLED` when its session closes or the gateway shuts
+/// `LAKESPACE_QUERY_CANCELLED` when its session closes or the gateway shuts
 /// down, without waiting for a place; the statement holding the place is
 /// untouched when only the waiting session closes.
 #[test]
@@ -1474,7 +1480,7 @@ fn modeling(p: &Principal) -> NovaSession {
 
 /// `AuthorizeCreateModel` answers for the caller's own session: an empty
 /// result when its role holds `CREATE MODEL` on its current schema,
-/// `NOVA_PERMISSION_DENIED` otherwise, and nothing without a session.
+/// `LAKESPACE_PERMISSION_DENIED` otherwise, and nothing without a session.
 #[test]
 fn authorize_create_model_answers_for_the_active_role() {
     with_gateway_on(
@@ -1502,7 +1508,7 @@ fn authorize_create_model_answers_for_the_active_role() {
             .await
             .unwrap_err();
             assert_eq!(refused.code(), Code::PermissionDenied);
-            assert_eq!(nova_code(&refused), "NOVA_PERMISSION_DENIED");
+            assert_eq!(nova_code(&refused), "LAKESPACE_PERMISSION_DENIED");
 
             let nobody = raw_action(&channel, "not-a-token", "AuthorizeCreateModel", vec![])
                 .await

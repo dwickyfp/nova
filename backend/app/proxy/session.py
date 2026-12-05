@@ -23,6 +23,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.common.nova_system import SYSTEM_DATABASE
 from app.common.sql_guard import split_sql_statements, strip_sql_comments
 from app.modules.access_control.role_activation import (
     RoleActivationError,
@@ -239,12 +240,14 @@ def handle_set_statement(statement: str, session: SessionState) -> SetStatementR
             return SetStatementResult(True)
         return SetStatementResult(
             False,
-            "The Nova MySQL proxy supports UTF-8 client encodings without collation overrides",
+            "The LakeSpace MySQL proxy supports UTF-8 client encodings without collation overrides",
             error_code=1235,
         )
 
     if _GLOBAL_SETTING.match(text):
-        return SetStatementResult(False, "SET GLOBAL is not supported through the Nova MySQL proxy")
+        return SetStatementResult(
+            False, "SET GLOBAL is not supported through the LakeSpace MySQL proxy"
+        )
 
     role_match = _SET_ROLE.match(text)
     if role_match:
@@ -263,7 +266,7 @@ def handle_set_statement(statement: str, session: SessionState) -> SetStatementR
         if assignment.group("scope").lower().startswith("@@global"):
             return SetStatementResult(
                 False,
-                "SET GLOBAL is not supported through the Nova MySQL proxy",
+                "SET GLOBAL is not supported through the LakeSpace MySQL proxy",
             )
         name = assignment.group("name").lower()
         if assignment.group("scope").startswith("@@"):
@@ -648,10 +651,10 @@ def is_show_databases(statement: str) -> bool:
     return bool(_SHOW_DATABASES.match(strip_sql_comments(statement)))
 
 
-#: Database names the client must never see. ``NOVA_SYSTEM`` holds Nova's own
-#: configuration and audit tables; ``information_schema``, ``sys`` and
-#: ``_statistics_`` are engine internals the HTTP API already hides.
-HIDDEN_DATABASES = frozenset({"NOVA_SYSTEM", "information_schema", "sys", "_statistics_"})
+#: Database names the client must never see. The system database holds the
+#: product's own configuration and audit tables; ``information_schema``,
+#: ``sys`` and ``_statistics_`` are engine internals the HTTP API already hides.
+HIDDEN_DATABASES = frozenset({SYSTEM_DATABASE, "information_schema", "sys", "_statistics_"})
 
 
 # ── Prepared statements ────────────────────────────────────────────────────

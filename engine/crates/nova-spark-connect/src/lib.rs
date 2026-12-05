@@ -15,7 +15,7 @@
 //! - [`config`]: the session settings the client reads.
 //! - [`error`]: Nova errors as the client's exceptions.
 //!
-//! What is not served is `NOVA_FEATURE_UNSUPPORTED`, never an empty or
+//! What is not served is `LAKESPACE_FEATURE_UNSUPPORTED`, never an empty or
 //! approximate result.
 
 pub mod config;

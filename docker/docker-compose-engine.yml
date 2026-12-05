@@ -23,7 +23,7 @@
 #   docker compose -f docker-compose-engine.yml up -d
 #
 # Access:
-#   StarRocks FE:    not published; clients use the Nova MySQL proxy or API
+#   StarRocks FE:    not published; clients use the LakeSpace MySQL proxy or API
 #   StarRocks BE:    http://localhost:8040
 #   MinIO Console:   http://localhost:9001  (see MINIO_ROOT_USER / MINIO_ROOT_PASSWORD)
 #   MinIO API:       http://localhost:9000
@@ -868,20 +868,20 @@ services:
     entrypoint: ["python", "-I", "/opt/nova-engine/bootstrap.py"]
     environment:
       CATALOG_DB_ADMIN_PASSWORD: ${NOVA_CATALOG_DB_ADMIN_PASSWORD:-}
-      NOVA_ENGINE_DB_OWNER_PASSWORD: ${NOVA_ENGINE_DB_OWNER_PASSWORD:-}
-      NOVA_ENGINE_DB_APP_PASSWORD: ${NOVA_ENGINE_DB_APP_PASSWORD:-}
+      LAKESPACE_ENGINE_DB_OWNER_PASSWORD: ${LAKESPACE_ENGINE_DB_OWNER_PASSWORD:-}
+      LAKESPACE_ENGINE_DB_APP_PASSWORD: ${LAKESPACE_ENGINE_DB_APP_PASSWORD:-}
       POLARIS_ROOT_SECRET: ${NOVA_POLARIS_ROOT_SECRET:-}
       LAKE_BUCKET: ${NOVA_LAKE_BUCKET:-nova-lake}
       NOVA_ASSERTION_SIGNING_KEY: ${NOVA_ASSERTION_SIGNING_KEY:-}
       NOVA_ASSERTION_KEY_ID: ${NOVA_ASSERTION_KEY_ID:-}
-      NOVA_ENGINE_POLICY: /opt/nova-engine/policy.json
+      LAKESPACE_ENGINE_POLICY: /opt/nova-engine/policy.json
     volumes:
       - ./nova-engine/bootstrap.py:/opt/nova-engine/bootstrap.py:ro
       - ../engine/crates:/engine/crates:ro
       - nova_engine_state:/nova-engine
       # Optional operator policy (users, roles or a governance script);
       # without it the gateway refuses every identity.
-      - ${NOVA_ENGINE_POLICY_FILE:-./nova-engine/policy.example.json}:/opt/nova-engine/policy.json:ro
+      - ${LAKESPACE_ENGINE_POLICY_FILE:-./nova-engine/policy.example.json}:/opt/nova-engine/policy.json:ro
     networks:
       - nova
 

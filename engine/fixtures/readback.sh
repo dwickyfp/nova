@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Write gate: Iceberg Java 1.12 reads back tables Nova wrote into the test
 # stack's Polaris catalog (see ReadBack.java). Credentials are loaded from
-# $NOVA_ENGINE_TEST_STACK_ENV (default engine/test-stack/.env) into this
+# $LAKESPACE_ENGINE_TEST_STACK_ENV (default engine/test-stack/.env) into this
 # process only and never printed.
 #
 # Usage: engine/fixtures/readback.sh out-dir [--interop-append ns.table] ns.table...
 set -euo pipefail
 engine="$(cd "$(dirname "$0")/.." && pwd)"
-set -a; . "${NOVA_ENGINE_TEST_STACK_ENV:-$engine/test-stack/.env}"; set +a
+set -a; . "${LAKESPACE_ENGINE_TEST_STACK_ENV:-$engine/test-stack/.env}"; set +a
 tools="$engine/.tools"
 mvn="$tools/apache-maven-3.9.11/bin/mvn"
 [ -x "$mvn" ] || { echo "run engine/fixtures/generate.sh once to install Maven" >&2; exit 1; }

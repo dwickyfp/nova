@@ -26,7 +26,7 @@ use nova_iceberg::descriptor::TableBinding;
 use tokio::task::JoinHandle;
 
 /// Marker: the snapshot is expired or being expired; it cannot be pinned.
-pub const SNAPSHOT_EXPIRED: &str = "NOVA_SNAPSHOT_EXPIRED";
+pub const SNAPSHOT_EXPIRED: &str = "LAKESPACE_SNAPSHOT_EXPIRED";
 /// Marker: the pin was released or reclaimed; its owner must stop reading.
 pub const PIN_FENCED: &str = "snapshot pin fenced";
 /// Marker: another expiry superseded this one.

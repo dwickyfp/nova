@@ -44,7 +44,7 @@ async fn insert(ctx: &SessionContext, binding: WriteBinding) -> datafusion::erro
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-#[ignore = "needs the Polaris + MinIO test stack (NOVA_ENGINE_TEST_STACK_ENV)"]
+#[ignore = "needs the Polaris + MinIO test stack (LAKESPACE_ENGINE_TEST_STACK_ENV)"]
 async fn insert_select_runs_on_executors_and_commits_once() {
     let stack = TestStack::load();
     let polaris = catalog::connect(&stack.catalog_config()).await.unwrap();

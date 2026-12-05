@@ -168,7 +168,7 @@ async fn append(c: &Coordinator, table: &str, ids: std::ops::Range<i64>) -> Comm
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs the Polaris + MinIO test stack (NOVA_ENGINE_TEST_STACK_ENV) and a JDK 17"]
+#[ignore = "needs the Polaris + MinIO test stack (LAKESPACE_ENGINE_TEST_STACK_ENV) and a JDK 17"]
 async fn nova_writes_read_back_identically_in_iceberg_java() {
     let stack = TestStack::load();
     let polaris = catalog::connect(&stack.catalog_config()).await.unwrap();

@@ -50,7 +50,7 @@ the schema the model goes in, in the caller's own gateway session, before
 any training data is read. The role needs that privilege or ownership of the
 schema, and `USAGE` on the database and schema. The gateway audits each
 answer (`authorize_create_model`, `ok` or `denied`) and a refusal is
-`NOVA_PERMISSION_DENIED`.
+`LAKESPACE_PERMISSION_DENIED`.
 
 Ranger has no model privilege, and StarRocks lets any role that can read the
 training data train a model. To keep table creators able to train after

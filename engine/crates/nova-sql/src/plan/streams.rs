@@ -5,7 +5,7 @@
 //!   ID and an offset, the last snapshot it has returned. The session's
 //!   [`TableDdl`](super::ddl::TableDdl) hook keeps both and reads the
 //!   changes. A stream whose source was dropped, or whose history after the
-//!   offset expired, is `NOVA_STREAM_STALE`; it never reads a new table of
+//!   offset expired, is `LAKESPACE_STREAM_STALE`; it never reads a new table of
 //!   the same name and is never reset silently.
 //! - **Reading does not consume.** `SELECT ... FROM s` returns the change
 //!   events after the offset (the source's columns, then `nova$action`,
@@ -18,7 +18,7 @@
 //!   named as the source, so the source's row filters and masks apply to
 //!   every event, the before image of a delete included.
 //! - **Not in other objects.** A stream cannot be read at a point in time
-//!   (`AT`, `BEFORE`) or by a view; both are `NOVA_FEATURE_UNSUPPORTED`.
+//!   (`AT`, `BEFORE`) or by a view; both are `LAKESPACE_FEATURE_UNSUPPORTED`.
 
 use std::collections::HashMap;
 use std::ops::ControlFlow;

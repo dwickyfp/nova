@@ -81,8 +81,8 @@ def b64(b: bytes) -> str:
 
 def assertion(role: str) -> str:
     now = int(time.time())
-    header = {"alg": "EdDSA", "typ": "nova-assertion+jwt", "kid": "k1"}
-    claims = {"iss": "nova-app", "aud": "nova-gateway", "sub": "alice",
+    header = {"alg": "EdDSA", "typ": "lakespace-assertion+jwt", "kid": "k1"}
+    claims = {"iss": "lakespace-app", "aud": "lakespace-gateway", "sub": "alice",
               "kind": "user", "role": role, "scv": 7, "sid": "s-1",
               "iat": now, "exp": now + 30, "jti": str(uuid.uuid4())}
     signing = b64(json.dumps(header).encode()) + "." + b64(json.dumps(claims).encode())
@@ -101,7 +101,6 @@ assert port, "the gateway did not listen"
 
 from pyspark.sql import SparkSession  # noqa: E402
 from pyspark.sql import functions as F  # noqa: E402
-from pyspark.errors import PySparkException  # noqa: E402
 
 failures = 0
 
@@ -158,9 +157,9 @@ try:
     r = refusal(lambda: spark.table("nova.hr.pay").collect())
     check("policy refusal is AnalysisException", r is not None and "Analysis" in r[0], str(r))
     r = refusal(lambda: spark.sql("select 1").collect())
-    check("spark.sql refused NOVA_FEATURE_UNSUPPORTED", r is not None and "NOVA_FEATURE_UNSUPPORTED" in (r[1] + r[2]), str(r))
+    check("spark.sql refused LAKESPACE_FEATURE_UNSUPPORTED", r is not None and "LAKESPACE_FEATURE_UNSUPPORTED" in (r[1] + r[2]), str(r))
     r = refusal(lambda: spark.table("emp").groupBy("dept").count().collect())
-    check("groupBy refused NOVA_FEATURE_UNSUPPORTED", r is not None and "NOVA_FEATURE_UNSUPPORTED" in (r[1] + r[2]), str(r))
+    check("groupBy refused LAKESPACE_FEATURE_UNSUPPORTED", r is not None and "LAKESPACE_FEATURE_UNSUPPORTED" in (r[1] + r[2]), str(r))
     r = refusal(lambda: spark.table("emp").selectExpr("salary + 1").collect())
     check("selectExpr refused", r is not None, str(r))
     r = refusal(lambda: spark.range(3).collect())
@@ -182,7 +181,7 @@ finally:
     audit_log.close()
 
 audit = open(os.path.join(workdir, "audit.log")).read()
-records = [json.loads(l.split("nova-gateway audit: ", 1)[1]) for l in audit.splitlines() if "nova-gateway audit: " in l]
+records = [json.loads(line.split("nova-gateway audit: ", 1)[1]) for line in audit.splitlines() if "nova-gateway audit: " in line]
 spark_ops = [r for r in records if r.get("protocol") == "spark_connect"]
 check("audit: spark_connect records", len(spark_ops) > 0, f"{len(spark_ops)} records, events={sorted({r['event'] for r in spark_ops})}")
 check("audit: no JWS", "eyJ" not in audit)

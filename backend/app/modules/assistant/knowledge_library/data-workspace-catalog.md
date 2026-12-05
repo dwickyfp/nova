@@ -4,7 +4,7 @@ Keywords: home, workspace, workspaces, SQL worksheet, editor, query, database ex
 
 Home at `/` is the Nova console dashboard and starting point for warehouse work. It is separate from user-created Dashboards.
 
-Workspaces (Data Management → Workspaces) is Nova's SQL editing and result surface. Users write SQL, run it through Nova's dialect pipeline, inspect results and history, and work with saved queries. The Nova MySQL proxy exposes the same SQL translation to MySQL clients. `@stage` references are rewritten before StarRocks runs the query. Neva can draft SQL without executing; a read-only query needs the authorized `query_execute` tool.
+Workspaces (Data Management → Workspaces) is Nova's SQL editing and result surface. Users write SQL, run it through Nova's dialect pipeline, inspect results and history, and work with saved queries. The LakeSpace MySQL proxy exposes the same SQL translation to MySQL clients. `@stage` references are rewritten before StarRocks runs the query. Neva can draft SQL without executing; a read-only query needs the authorized `query_execute` tool.
 
 Database Explorer (Data Management → Database Explorer) is the object browser. It navigates catalogs, databases, tables, columns, views, materialized views, stages, functions, and supported Nova Intelligence metadata. Tables hold data and have key, partition, distribution, and index choices. A standard view stores a query; a materialized view stores precomputed query results and has refresh behavior. Functions extend SQL, including Nova's AI wrappers. External Catalogs expose external systems through StarRocks; they are administered from Explorer rather than a separate top-level sidebar entry.
 

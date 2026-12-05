@@ -5,7 +5,7 @@
 //! migration there, grants the engine's application login as
 //! `catalog-stack/bootstrap.sh` grants it, runs the log as that login and
 //! removes the schema. The shared `nova_engine` schema is never touched; a
-//! branch whose migration is not on main sets `NOVA_ENGINE_DB_NAME` to its
+//! branch whose migration is not on main sets `LAKESPACE_ENGINE_DB_NAME` to its
 //! own database.
 //!
 //! - a restart (a new instance of the name) fences the old one: its open
@@ -317,7 +317,11 @@ async fn a_stop_closes_what_is_open_and_old_records_are_purged() {
         assert_eq!(r[&write], ("interrupted".into(), None, stopped));
         assert_eq!(
             r[&done],
-            ("failed".into(), Some("NOVA_DIVISION_BY_ZERO".into()), None)
+            (
+                "failed".into(),
+                Some("LAKESPACE_DIVISION_BY_ZERO".into()),
+                None
+            )
         );
         assert!(live(&stack, &schema, "gw").await.is_empty());
         // A second stop finds nothing more.
@@ -386,7 +390,7 @@ async fn the_coordinator_records_and_stops() {
             r[&b],
             (
                 "failed".into(),
-                Some("NOVA_CONSTRAINT_VIOLATION".into()),
+                Some("LAKESPACE_CONSTRAINT_VIOLATION".into()),
                 None
             )
         );
@@ -572,7 +576,7 @@ fn statements_through_the_gateway_are_recorded() {
                 .unwrap_err();
             let unplanned: Uuid = e
                 .metadata()
-                .get("nova-query-id")
+                .get("lakespace-query-id")
                 .unwrap()
                 .to_str()
                 .unwrap()
@@ -589,11 +593,19 @@ fn statements_through_the_gateway_are_recorded() {
             assert_eq!(r[&ids[0]], ("succeeded".into(), None, None));
             assert_eq!(
                 r[&ids[1]],
-                ("failed".into(), Some("NOVA_DIVISION_BY_ZERO".into()), None)
+                (
+                    "failed".into(),
+                    Some("LAKESPACE_DIVISION_BY_ZERO".into()),
+                    None
+                )
             );
             assert_eq!(
                 r[&ids[2]],
-                ("failed".into(), Some("NOVA_OBJECT_NOT_FOUND".into()), None)
+                (
+                    "failed".into(),
+                    Some("LAKESPACE_OBJECT_NOT_FOUND".into()),
+                    None
+                )
             );
             assert_eq!(
                 who(&stack, &schema, ids[0]).await,
@@ -701,7 +713,7 @@ fn the_inspector_reads_the_records_through_the_gateway() {
             .unwrap_err();
             let failed = e
                 .metadata()
-                .get("nova-query-id")
+                .get("lakespace-query-id")
                 .unwrap()
                 .to_str()
                 .unwrap()
@@ -723,7 +735,7 @@ fn the_inspector_reads_the_records_through_the_gateway() {
                     "default",
                     "read",
                     "failed",
-                    "NOVA_OBJECT_NOT_FOUND"
+                    "LAKESPACE_OBJECT_NOT_FOUND"
                 ]
             );
             assert_eq!(fields[2][0], ok);

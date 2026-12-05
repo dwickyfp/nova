@@ -4,7 +4,7 @@
 //! A listing shows what a read would allow and nothing more: a table is
 //! listed when the policy provider grants the active role a policy on it,
 //! with the schema a `SELECT *` of it would return under that policy.
-//! A table the provider refuses (`NOVA_PERMISSION_DENIED`) is left out;
+//! A table the provider refuses (`LAKESPACE_PERMISSION_DENIED`) is left out;
 //! any other provider error, or a provider without an active role, fails
 //! the whole listing. A database or schema is listed only when it holds a
 //! listed table.

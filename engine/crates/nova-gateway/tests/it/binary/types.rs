@@ -379,10 +379,10 @@ async fn declared(catalog: &impl Catalog, table: &TableIdent) -> Option<String> 
 ///
 /// - NSQL-TYPE-003: a `SMALLINT` column is stored as Iceberg `int`, and a
 ///   write of a value outside -32768..32767 fails with
-///   `NOVA_NUMERIC_OUT_OF_RANGE`;
+///   `LAKESPACE_NUMERIC_OUT_OF_RANGE`;
 /// - NSQL-TYPE-011: a `VARCHAR(n)` column is stored as `string`, and a
 ///   write of a value longer than `n` characters fails with
-///   `NOVA_VALUE_TOO_LONG`.
+///   `LAKESPACE_VALUE_TOO_LONG`.
 ///
 /// Inserts and updates are refused whole. The declared type follows the
 /// column by field ID through a rename, `ADD COLUMN` declares one in the

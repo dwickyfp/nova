@@ -154,13 +154,13 @@ async fn commit_and_rollback_a_stream_range_and_verify_an_unknown_commit() {
     query(&mut writer, &copy).await.unwrap();
     let duplicate = sql_status(&mut writer, &copy).await;
     assert_eq!(
-        duplicate.metadata().get("nova-code").unwrap(),
-        "NOVA_FEATURE_UNSUPPORTED"
+        duplicate.metadata().get("lakespace-code").unwrap(),
+        "LAKESPACE_FEATURE_UNSUPPORTED"
     );
     let aborted = sql_status(&mut writer, "COMMIT").await;
     assert_eq!(
-        aborted.metadata().get("nova-code").unwrap(),
-        "NOVA_TRANSACTION_ABORTED"
+        aborted.metadata().get("lakespace-code").unwrap(),
+        "LAKESPACE_TRANSACTION_ABORTED"
     );
     assert_eq!(head().await, initial);
     assert_eq!(cursor(&mut observer, &feed).await.0, before);
@@ -188,7 +188,10 @@ async fn commit_and_rollback_a_stream_range_and_verify_an_unknown_commit() {
     .await
     .unwrap();
     let conflict = sql_status(&mut writer, "COMMIT").await;
-    assert_eq!(conflict.metadata().get("nova-sqlstate").unwrap(), "40001");
+    assert_eq!(
+        conflict.metadata().get("lakespace-sqlstate").unwrap(),
+        "40001"
+    );
     assert_eq!(head().await, committed);
     assert_eq!(cursor(&mut observer, &feed).await.0, latest);
     assert_eq!(
@@ -205,14 +208,17 @@ async fn commit_and_rollback_a_stream_range_and_verify_an_unknown_commit() {
     query(&mut writer, &copy).await.unwrap();
     relay.arm("POST", &sink_name);
     let (status, ()) = tokio::join!(sql_status(&mut writer, "COMMIT"), relay.reached());
-    assert_eq!(status.metadata().get("nova-sqlstate").unwrap(), "08007");
     assert_eq!(
-        status.metadata().get("nova-commit-outcome").unwrap(),
+        status.metadata().get("lakespace-sqlstate").unwrap(),
+        "08007"
+    );
+    assert_eq!(
+        status.metadata().get("lakespace-commit-outcome").unwrap(),
         "unknown"
     );
     let id = status
         .metadata()
-        .get("nova-query-id")
+        .get("lakespace-query-id")
         .unwrap()
         .to_str()
         .unwrap();

@@ -23,10 +23,10 @@
 | S1 | Where Spark Connect runs | **A protocol of `nova-gateway`, on the Flight SQL address.** The `nova-spark-connect` crate owns the protocol and translation; the gateway owns sessions, admission, records and audit. No second engine, sign-in, catalog or policy path. |
 | S2 | Who may connect | **Internal notebooks only (K1),** signed in by an identity assertion per Spark session. No password and no external Spark clients. Without assertion keys every call is refused. |
 | S3 | Plan form | **A typed Nova statement, never SQL text.** Each Spark relation becomes a node of the Nova AST, validated by the ADR-002 admission validator. Values are bound parameters with their Spark type. M7a extends this into a typed IR with plan-id binding before joins. |
-| S4 | Semantics | **Nova semantics, with a Spark function profile only where proven.** `spark.sql()` is the Nova dialect (K1). A DataFrame function is served only once it matches the Spark golden oracle (scheduled job, K5); every other function, relation and command is `NOVA_FEATURE_UNSUPPORTED`. No silent approximation. |
+| S4 | Semantics | **Nova semantics, with a Spark function profile only where proven.** `spark.sql()` is the Nova dialect (K1). A DataFrame function is served only once it matches the Spark golden oracle (scheduled job, K5); every other function, relation and command is `LAKESPACE_FEATURE_UNSUPPORTED`. No silent approximation. |
 | S5 | Names | **Spark `catalog.database.table` is Nova `database.schema.table`.** Unquoted parts fold to lowercase; quoted parts are exact (NFC). |
 | S6 | Compatibility | **One pinned Spark client line per Nova release** (4.3 now). Protocol files are vendored with digests; an upgrade is its own PR with SP-025. Clients of another line are refused. |
-| S7 | Results and errors | **Arrow IPC batches of at most 4 MiB; Spark error details over the `nova-*` metadata.** The Spark exception class is derived from the Nova code; no stack trace, plan or value is sent. |
+| S7 | Results and errors | **Arrow IPC batches of at most 4 MiB; Spark error details over the `lakespace-*` metadata.** The Spark exception class is derived from the Nova code; no stack trace, plan or value is sent. |
 | S8 | Operations | **Operation IDs are unique per Spark session and audited with a plan digest.** M7a records them in the operation map (`gateway_queries`), M7b maps a write's operation ID to its intent so a lost response attaches instead of writing twice. |
 | S9 | Overhead | **Set after the first SNB run** (SNB-01..04, native SQL vs Spark Connect on one host), as the roadmap requires. |
 
@@ -37,7 +37,7 @@
 2. Policies apply to DataFrames exactly as to SQL: the same role, row filters,
    masks, privileges and audit, because both are the same Nova statement.
 3. Explain output is Nova's plan, without policy expressions (SP-026).
-4. Users see `NOVA_FEATURE_UNSUPPORTED` for most of the DataFrame API until
+4. Users see `LAKESPACE_FEATURE_UNSUPPORTED` for most of the DataFrame API until
    M7a; the capability matrix in the S0 report is the reference until M7a
    generates one (M10).
 5. CI per PR stays JVM-free: the official Python client

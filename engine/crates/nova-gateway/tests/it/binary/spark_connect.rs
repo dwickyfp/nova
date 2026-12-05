@@ -240,7 +240,7 @@ fn spark_connect_reads_under_the_asserted_role() {
         )
         .await
         .unwrap_err();
-        assert_eq!(spark_code(&again).0, "NOVA_OBJECT_EXISTS");
+        assert_eq!(spark_code(&again).0, "LAKESPACE_OBJECT_EXISTS");
 
         // An operation that failed before its rows releases its ID, so the
         // client's retry with the same ID runs.
@@ -254,7 +254,7 @@ fn spark_connect_reads_under_the_asserted_role() {
         )
         .await
         .unwrap_err();
-        assert_eq!(spark_code(&denied).0, "NOVA_PERMISSION_DENIED");
+        assert_eq!(spark_code(&denied).0, "LAKESPACE_PERMISSION_DENIED");
         let out = responses(
             &mut c,
             authorized(execute(&session, emp_plan(), Some(&retried)), t),
@@ -368,7 +368,7 @@ fn spark_connect_reads_under_the_asserted_role() {
             ))
             .await
             .unwrap_err();
-        assert_eq!(spark_code(&set).0, "NOVA_FEATURE_UNSUPPORTED");
+        assert_eq!(spark_code(&set).0, "LAKESPACE_FEATURE_UNSUPPORTED");
 
         // SP-002 / SP-024: malformed, oversized and unserved plans are
         // refused with the Nova code and the exception the client raises.
@@ -412,27 +412,27 @@ fn spark_connect_reads_under_the_asserted_role() {
         for (bad, class, exception) in [
             (
                 sc::Plan { op_type: None },
-                "NOVA_SYNTAX_ERROR",
+                "LAKESPACE_SYNTAX_ERROR",
                 "org.apache.spark.sql.connect.common.InvalidPlanInput",
             ),
             (
                 nested(40),
-                "NOVA_SYNTAX_ERROR",
+                "LAKESPACE_SYNTAX_ERROR",
                 "org.apache.spark.sql.connect.common.InvalidPlanInput",
             ),
             (
                 sql,
-                "NOVA_FEATURE_UNSUPPORTED",
+                "LAKESPACE_FEATURE_UNSUPPORTED",
                 "java.lang.UnsupportedOperationException",
             ),
             (
                 range,
-                "NOVA_FEATURE_UNSUPPORTED",
+                "LAKESPACE_FEATURE_UNSUPPORTED",
                 "java.lang.UnsupportedOperationException",
             ),
             (
                 plan(table("nova.hr.pay", 4)),
-                "NOVA_PERMISSION_DENIED",
+                "LAKESPACE_PERMISSION_DENIED",
                 "org.apache.spark.sql.AnalysisException",
             ),
         ] {
@@ -440,7 +440,7 @@ fn spark_connect_reads_under_the_asserted_role() {
                 .await
                 .unwrap_err();
             assert_eq!(spark_code(&e), (class.into(), exception.into()), "{e:?}");
-            assert!(e.metadata().get("nova-code").is_some());
+            assert!(e.metadata().get("lakespace-code").is_some());
         }
 
         // SP-019: no token, another assertion on this session, another
@@ -472,7 +472,7 @@ fn spark_connect_reads_under_the_asserted_role() {
         let mut old = execute(&session, emp_plan(), None);
         old.client_type = Some("_SPARK_CONNECT_PYTHON spark/3.5.3".into());
         let e = responses(&mut c, authorized(old, t)).await.unwrap_err();
-        assert_eq!(spark_code(&e).0, "NOVA_FEATURE_UNSUPPORTED");
+        assert_eq!(spark_code(&e).0, "LAKESPACE_FEATURE_UNSUPPORTED");
         let elsewhere = uuid::Uuid::new_v4().to_string();
         let e = responses(&mut c, authorized(execute(&elsewhere, emp_plan(), None), t))
             .await

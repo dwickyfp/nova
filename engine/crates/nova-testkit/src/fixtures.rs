@@ -44,18 +44,19 @@ fn default_namespace() -> String {
 }
 
 impl Manifest {
-    /// Loads `$NOVA_ENGINE_FIXTURES/fixtures.json` (default `engine/target/fixtures`).
+    /// Loads `$LAKESPACE_ENGINE_FIXTURES/fixtures.json` (default `engine/target/fixtures`).
     pub fn load() -> Manifest {
-        Self::load_from("NOVA_ENGINE_FIXTURES", "fixtures")
+        Self::load_from("LAKESPACE_ENGINE_FIXTURES", "fixtures")
     }
 
     /// The same tables written into the test stack's Polaris catalog
-    /// (`$NOVA_ENGINE_POLARIS_FIXTURES`, default `engine/target/fixtures-polaris`).
+    /// (`$LAKESPACE_ENGINE_POLARIS_FIXTURES`, default `engine/target/fixtures-polaris`).
     pub fn load_polaris() -> Manifest {
-        Self::load_from("NOVA_ENGINE_POLARIS_FIXTURES", "fixtures-polaris")
+        Self::load_from("LAKESPACE_ENGINE_POLARIS_FIXTURES", "fixtures-polaris")
     }
 
     fn load_from(var: &str, default_dir: &str) -> Manifest {
+        crate::refuse_renamed_engine_env([]);
         let root = std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| {
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../target")

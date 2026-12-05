@@ -18,7 +18,7 @@ from app.core.exceptions import StarRocksError
 from app.modules.ml_engine.service import MLEngineService
 from app.sql_frontend.engine.nova import ModelCreationRefused, NovaSession
 
-REFUSAL = "SQL error: role analyst lacks CREATE MODEL (NOVA_PERMISSION_DENIED, SQLSTATE 42501)"
+REFUSAL = "SQL error: role analyst lacks CREATE MODEL (LAKESPACE_PERMISSION_DENIED, SQLSTATE 42501)"
 
 
 class Stop(Exception):
@@ -109,7 +109,7 @@ async def test_a_refused_role_reads_no_data_and_creates_nothing(service, monkeyp
     with pytest.raises(ModelCreationRefused) as refused:
         await _train(service)
     assert refused.value.status_code == 403
-    assert "NOVA_PERMISSION_DENIED" in refused.value.message
+    assert "LAKESPACE_PERMISSION_DENIED" in refused.value.message
     service._check_named_columns.assert_not_awaited()
     assert engine.session.asked == [("sales", "public")]
 
@@ -194,4 +194,4 @@ def test_the_train_endpoint_answers_a_refusal_with_403(monkeypatch):
             },
         )
     assert response.status_code == 403
-    assert "NOVA_PERMISSION_DENIED" in response.json()["detail"]
+    assert "LAKESPACE_PERMISSION_DENIED" in response.json()["detail"]

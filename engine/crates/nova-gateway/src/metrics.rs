@@ -1,25 +1,25 @@
 //! Gateway metrics in the Prometheus text format (version 0.0.4), served on
 //! the configured management address at `GET /metrics`.
 //!
-//! - `nova_gateway_statements_total{role,outcome}`: statements run, with
+//! - `lakespace_gateway_statements_total{role,outcome}`: statements run, with
 //!   `outcome` `ok` or `error`;
-//! - `nova_gateway_statement_errors_total{role,code}`: failed statements by
+//! - `lakespace_gateway_statement_errors_total{role,code}`: failed statements by
 //!   Nova error code;
-//! - `nova_gateway_statement_seconds{role}`: a histogram of the time from a
+//! - `lakespace_gateway_statement_seconds{role}`: a histogram of the time from a
 //!   statement's arrival to its result being ready to read (planning and
 //!   start; the rows stream afterwards);
-//! - `nova_gateway_sign_ins_total{method,outcome}`: sign-ins by `basic` or
+//! - `lakespace_gateway_sign_ins_total{method,outcome}`: sign-ins by `basic` or
 //!   `assertion`, `ok` or `refused`;
-//! - `nova_gateway_ownership_repairs_total{action}`: ownership reconciler
+//! - `lakespace_gateway_ownership_repairs_total{action}`: ownership reconciler
 //!   repairs, `granted`, `retired` or a `failed` pass;
-//! - `nova_gateway_statements_cancelled_total{reason}`: statements stopped
+//! - `lakespace_gateway_statements_cancelled_total{reason}`: statements stopped
 //!   before their rows were read (reasons in [`crate::cancel`]);
-//! - `nova_gateway_sessions_active`: sessions that have not expired;
-//! - `nova_gateway_pool_{running,queued}{pool}`: statements running and
-//!   waiting, by workload pool; `nova_gateway_pool_rejected_total{pool,reason}`
+//! - `lakespace_gateway_sessions_active`: sessions that have not expired;
+//! - `lakespace_gateway_pool_{running,queued}{pool}`: statements running and
+//!   waiting, by workload pool; `lakespace_gateway_pool_rejected_total{pool,reason}`
 //!   (`queue_full` or `queue_timeout`) and
-//!   `nova_gateway_pool_timeouts_total{pool}`: refusals and statement
-//!   timeouts; `nova_gateway_pool_{memory,spill}_bytes{pool}`: memory
+//!   `lakespace_gateway_pool_timeouts_total{pool}`: refusals and statement
+//!   timeouts; `lakespace_gateway_pool_{memory,spill}_bytes{pool}`: memory
 //!   reserved and spill space in use.
 //!
 //! Labels are bounded: roles, error codes, methods, outcomes and pools. A user name,
@@ -120,31 +120,31 @@ impl Metrics {
             return out;
         };
         out.push_str(
-            "# HELP nova_gateway_statements_total Statements run, by active role and outcome.\n\
-             # TYPE nova_gateway_statements_total counter\n",
+            "# HELP lakespace_gateway_statements_total Statements run, by active role and outcome.\n\
+             # TYPE lakespace_gateway_statements_total counter\n",
         );
         for ((role, outcome), n) in &c.statements {
             let _ = writeln!(
                 out,
-                "nova_gateway_statements_total{{role=\"{}\",outcome=\"{outcome}\"}} {n}",
+                "lakespace_gateway_statements_total{{role=\"{}\",outcome=\"{outcome}\"}} {n}",
                 escape(role)
             );
         }
         out.push_str(
-            "# HELP nova_gateway_statement_errors_total Failed statements, by active role and Nova error code.\n\
-             # TYPE nova_gateway_statement_errors_total counter\n",
+            "# HELP lakespace_gateway_statement_errors_total Failed statements, by active role and Nova error code.\n\
+             # TYPE lakespace_gateway_statement_errors_total counter\n",
         );
         for ((role, code), n) in &c.errors {
             let _ = writeln!(
                 out,
-                "nova_gateway_statement_errors_total{{role=\"{}\",code=\"{}\"}} {n}",
+                "lakespace_gateway_statement_errors_total{{role=\"{}\",code=\"{}\"}} {n}",
                 escape(role),
                 escape(code)
             );
         }
         out.push_str(
-            "# HELP nova_gateway_statement_seconds Time until a statement's result is ready, by active role.\n\
-             # TYPE nova_gateway_statement_seconds histogram\n",
+            "# HELP lakespace_gateway_statement_seconds Time until a statement's result is ready, by active role.\n\
+             # TYPE lakespace_gateway_statement_seconds histogram\n",
         );
         for (role, h) in &c.latency {
             let role = escape(role);
@@ -153,52 +153,52 @@ impl Metrics {
                 cumulative += n;
                 let _ = writeln!(
                     out,
-                    "nova_gateway_statement_seconds_bucket{{role=\"{role}\",le=\"{bound}\"}} {cumulative}"
+                    "lakespace_gateway_statement_seconds_bucket{{role=\"{role}\",le=\"{bound}\"}} {cumulative}"
                 );
             }
             let _ = writeln!(
                 out,
-                "nova_gateway_statement_seconds_bucket{{role=\"{role}\",le=\"+Inf\"}} {}\n\
-                 nova_gateway_statement_seconds_sum{{role=\"{role}\"}} {}\n\
-                 nova_gateway_statement_seconds_count{{role=\"{role}\"}} {}",
+                "lakespace_gateway_statement_seconds_bucket{{role=\"{role}\",le=\"+Inf\"}} {}\n\
+                 lakespace_gateway_statement_seconds_sum{{role=\"{role}\"}} {}\n\
+                 lakespace_gateway_statement_seconds_count{{role=\"{role}\"}} {}",
                 h.count, h.sum, h.count
             );
         }
         out.push_str(
-            "# HELP nova_gateway_sign_ins_total Sign-ins, by method and outcome.\n\
-             # TYPE nova_gateway_sign_ins_total counter\n",
+            "# HELP lakespace_gateway_sign_ins_total Sign-ins, by method and outcome.\n\
+             # TYPE lakespace_gateway_sign_ins_total counter\n",
         );
         for ((method, outcome), n) in &c.sign_ins {
             let _ = writeln!(
                 out,
-                "nova_gateway_sign_ins_total{{method=\"{method}\",outcome=\"{outcome}\"}} {n}"
+                "lakespace_gateway_sign_ins_total{{method=\"{method}\",outcome=\"{outcome}\"}} {n}"
             );
         }
         out.push_str(
-            "# HELP nova_gateway_ownership_repairs_total Ownership reconciler repairs, by action.\n\
-             # TYPE nova_gateway_ownership_repairs_total counter\n",
+            "# HELP lakespace_gateway_ownership_repairs_total Ownership reconciler repairs, by action.\n\
+             # TYPE lakespace_gateway_ownership_repairs_total counter\n",
         );
         for (action, n) in &c.ownership_repairs {
             let _ = writeln!(
                 out,
-                "nova_gateway_ownership_repairs_total{{action=\"{action}\"}} {n}"
+                "lakespace_gateway_ownership_repairs_total{{action=\"{action}\"}} {n}"
             );
         }
         out.push_str(
-            "# HELP nova_gateway_statements_cancelled_total Statements stopped before their rows were read, by reason.\n\
-             # TYPE nova_gateway_statements_cancelled_total counter\n",
+            "# HELP lakespace_gateway_statements_cancelled_total Statements stopped before their rows were read, by reason.\n\
+             # TYPE lakespace_gateway_statements_cancelled_total counter\n",
         );
         for (reason, n) in &c.cancelled {
             let _ = writeln!(
                 out,
-                "nova_gateway_statements_cancelled_total{{reason=\"{reason}\"}} {n}"
+                "lakespace_gateway_statements_cancelled_total{{reason=\"{reason}\"}} {n}"
             );
         }
         let _ = writeln!(
             out,
-            "# HELP nova_gateway_sessions_active Signed-in sessions that have not expired.\n\
-             # TYPE nova_gateway_sessions_active gauge\n\
-             nova_gateway_sessions_active {active_sessions}"
+            "# HELP lakespace_gateway_sessions_active Signed-in sessions that have not expired.\n\
+             # TYPE lakespace_gateway_sessions_active gauge\n\
+             lakespace_gateway_sessions_active {active_sessions}"
         );
         out
     }
@@ -225,7 +225,7 @@ pub fn exposition(metrics: &Metrics, sessions: &Sessions) -> String {
     }
     let _ = writeln!(
         body,
-        "# TYPE nova_gateway_result_cache_hits_total counter\nnova_gateway_result_cache_hits_total {}",
+        "# TYPE lakespace_gateway_result_cache_hits_total counter\nlakespace_gateway_result_cache_hits_total {}",
         sessions.result_cache_hits()
     );
     sessions.pools().render(&mut body);
@@ -302,7 +302,11 @@ mod tests {
         let m = Metrics::default();
         m.statement("analyst", Duration::from_millis(3), None);
         m.statement("analyst", Duration::from_millis(30), None);
-        m.statement("analyst", Duration::from_secs(90), Some("NOVA_TIMEOUT"));
+        m.statement(
+            "analyst",
+            Duration::from_secs(90),
+            Some("LAKESPACE_TIMEOUT"),
+        );
         m.statement("we\"ird\\\n", Duration::ZERO, None);
         m.sign_in("basic", true);
         m.sign_in("assertion", false);
@@ -311,20 +315,22 @@ mod tests {
         m.cancelled("client");
         let text = m.render(4);
         let has = |line: &str| assert!(text.lines().any(|l| l == line), "{line} in\n{text}");
-        has("nova_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 2");
-        has("nova_gateway_statements_total{role=\"analyst\",outcome=\"error\"} 1");
-        has("nova_gateway_statement_errors_total{role=\"analyst\",code=\"NOVA_TIMEOUT\"} 1");
-        has("nova_gateway_statement_seconds_bucket{role=\"analyst\",le=\"0.005\"} 1");
-        has("nova_gateway_statement_seconds_bucket{role=\"analyst\",le=\"0.05\"} 2");
-        has("nova_gateway_statement_seconds_bucket{role=\"analyst\",le=\"60\"} 2");
-        has("nova_gateway_statement_seconds_bucket{role=\"analyst\",le=\"+Inf\"} 3");
-        has("nova_gateway_statement_seconds_count{role=\"analyst\"} 3");
-        has("nova_gateway_sign_ins_total{method=\"assertion\",outcome=\"refused\"} 1");
-        has("nova_gateway_ownership_repairs_total{action=\"granted\"} 2");
-        has("nova_gateway_statements_cancelled_total{reason=\"client\"} 1");
-        has("nova_gateway_sessions_active 4");
+        has("lakespace_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 2");
+        has("lakespace_gateway_statements_total{role=\"analyst\",outcome=\"error\"} 1");
+        has(
+            "lakespace_gateway_statement_errors_total{role=\"analyst\",code=\"LAKESPACE_TIMEOUT\"} 1",
+        );
+        has("lakespace_gateway_statement_seconds_bucket{role=\"analyst\",le=\"0.005\"} 1");
+        has("lakespace_gateway_statement_seconds_bucket{role=\"analyst\",le=\"0.05\"} 2");
+        has("lakespace_gateway_statement_seconds_bucket{role=\"analyst\",le=\"60\"} 2");
+        has("lakespace_gateway_statement_seconds_bucket{role=\"analyst\",le=\"+Inf\"} 3");
+        has("lakespace_gateway_statement_seconds_count{role=\"analyst\"} 3");
+        has("lakespace_gateway_sign_ins_total{method=\"assertion\",outcome=\"refused\"} 1");
+        has("lakespace_gateway_ownership_repairs_total{action=\"granted\"} 2");
+        has("lakespace_gateway_statements_cancelled_total{reason=\"client\"} 1");
+        has("lakespace_gateway_sessions_active 4");
         // Label values are escaped as the text format requires.
-        has("nova_gateway_statements_total{role=\"we\\\"ird\\\\\\n\",outcome=\"ok\"} 1");
+        has("lakespace_gateway_statements_total{role=\"we\\\"ird\\\\\\n\",outcome=\"ok\"} 1");
         // Every metric has its HELP and TYPE.
         for name in [
             "statements_total",
@@ -336,7 +342,7 @@ mod tests {
             "sessions_active",
         ] {
             assert!(
-                text.contains(&format!("# TYPE nova_gateway_{name} ")),
+                text.contains(&format!("# TYPE lakespace_gateway_{name} ")),
                 "{name}"
             );
         }

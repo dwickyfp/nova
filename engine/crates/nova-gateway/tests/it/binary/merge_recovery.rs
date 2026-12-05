@@ -99,14 +99,18 @@ async fn refused_merge(
     };
     let metadata = e.metadata();
     assert_eq!(
-        metadata.get("nova-sqlstate").unwrap().to_str().unwrap(),
+        metadata
+            .get("lakespace-sqlstate")
+            .unwrap()
+            .to_str()
+            .unwrap(),
         state,
         "gRPC code {:?}",
         e.code()
     );
     assert_eq!(
         metadata
-            .get("nova-commit-outcome")
+            .get("lakespace-commit-outcome")
             .unwrap()
             .to_str()
             .unwrap(),
@@ -115,7 +119,7 @@ async fn refused_merge(
         e.code()
     );
     metadata
-        .get("nova-query-id")
+        .get("lakespace-query-id")
         .unwrap()
         .to_str()
         .unwrap()

@@ -1,4 +1,4 @@
-"""TCP listener for the Nova MySQL proxy.
+"""TCP listener for the LakeSpace MySQL proxy.
 
 The server is a thin shell: it owns the accept loop, the per-connection task
 set and the bounded-concurrency limit, and hands each accepted socket to
@@ -92,7 +92,7 @@ class MySQLProxyServer:
         )
         PROXY_LISTENER_UP.set(1)
         logger.info(
-            "Nova MySQL proxy listening on %s:%s (max_connections=%d)",
+            "LakeSpace MySQL proxy listening on %s:%s (max_connections=%d)",
             self._host,
             self.bound_port,
             self._max_connections,
@@ -114,7 +114,7 @@ class MySQLProxyServer:
         if self._connections:
             await asyncio.gather(*tuple(self._connections), return_exceptions=True)
         self._connections.clear()
-        logger.info("Nova MySQL proxy stopped")
+        logger.info("LakeSpace MySQL proxy stopped")
 
     async def serve_forever(self) -> None:
         await self.start()

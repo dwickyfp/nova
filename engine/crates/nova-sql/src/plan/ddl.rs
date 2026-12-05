@@ -7,11 +7,11 @@
 //!   `ALTER TABLE` needs `ALTER` or `OWNERSHIP` on the table, and `DROP
 //!   TABLE` needs `DROP` or `OWNERSHIP`
 //!   ([`PolicyProvider::may`](super::policy::PolicyProvider::may), which
-//!   denies by default). A refused role gets `NOVA_PERMISSION_DENIED` and
+//!   denies by default). A refused role gets `LAKESPACE_PERMISSION_DENIED` and
 //!   learns nothing about whether the object exists.
 //! - **Only what the hook can keep.** A clause it does not serve yet (`OR
 //!   REPLACE`, `AS query`, `DEFAULT`, `PRIMARY KEY`, `CLUSTER BY`,
-//!   `VARCHAR(n)`, `VARIANT`) is `NOVA_FEATURE_UNSUPPORTED`; nothing is
+//!   `VARCHAR(n)`, `VARIANT`) is `LAKESPACE_FEATURE_UNSUPPORTED`; nothing is
 //!   dropped silently.
 //! - **Object properties.** `COMMENT` and `RETENTION` (whole days) on
 //!   `CREATE TABLE`, and `ALTER TABLE ... SET | UNSET` of them, go to the
@@ -20,7 +20,7 @@
 //!   to discovery.
 //! - **Type changes.** `SET DATA TYPE` accepts `INT` to `BIGINT`, `REAL` to
 //!   `DOUBLE` and wider `DECIMAL` precision at the same scale; any other
-//!   change is `NOVA_TYPE_MISMATCH` with a `CREATE TABLE ... AS SELECT` hint.
+//!   change is `LAKESPACE_TYPE_MISMATCH` with a `CREATE TABLE ... AS SELECT` hint.
 //!
 //! `IF NOT EXISTS` on an existing table and `IF EXISTS` on a missing one do
 //! nothing and leave a notice ([`NovaSession::notice`](super::NovaSession::notice)).
@@ -157,26 +157,26 @@ pub struct Created {
 /// has authorized the statement and checked its form.
 #[async_trait]
 pub trait TableDdl: Debug + Send + Sync {
-    /// Creates `table`; `NOVA_OBJECT_EXISTS` if it exists.
+    /// Creates `table`; `LAKESPACE_OBJECT_EXISTS` if it exists.
     async fn create_table(&self, table: &TableReference, definition: &NewTable) -> Result<Created>;
 
-    /// Changes `table`; `NOVA_OBJECT_NOT_FOUND` if it does not exist, and
-    /// `NOVA_COLUMN_NOT_FOUND` for a column it does not have.
+    /// Changes `table`; `LAKESPACE_OBJECT_NOT_FOUND` if it does not exist, and
+    /// `LAKESPACE_COLUMN_NOT_FOUND` for a column it does not have.
     async fn alter_table(&self, table: &TableReference, change: &TableChange) -> Result<()>;
 
-    /// Drops `table`; `NOVA_OBJECT_NOT_FOUND` if it does not exist. Views
-    /// that read it are `NOVA_DEPENDENT_OBJECTS` unless `cascade`, which
+    /// Drops `table`; `LAKESPACE_OBJECT_NOT_FOUND` if it does not exist. Views
+    /// that read it are `LAKESPACE_DEPENDENT_OBJECTS` unless `cascade`, which
     /// drops them in the same metadata commit.
     async fn drop_table(&self, table: &TableReference, cascade: bool) -> Result<()>;
 
     /// The object IDs of `objects` (tables or views), recording a table that
-    /// has no record yet. `NOVA_OBJECT_NOT_FOUND` for one that does not exist.
+    /// has no record yet. `LAKESPACE_OBJECT_NOT_FOUND` for one that does not exist.
     async fn object_ids(&self, objects: &[TableReference]) -> Result<Vec<String>> {
         let _ = objects;
         Err(unsupported("CREATE VIEW"))
     }
 
-    /// Records the view `view`; `NOVA_OBJECT_EXISTS` if the name is taken.
+    /// Records the view `view`; `LAKESPACE_OBJECT_EXISTS` if the name is taken.
     async fn create_view(&self, view: &TableReference, new: &super::views::NewView) -> Result<()> {
         let _ = (view, new);
         Err(unsupported("CREATE VIEW"))
@@ -187,7 +187,7 @@ pub trait TableDdl: Debug + Send + Sync {
     /// object ID and location, and the old one is dropped (restorable with
     /// `UNDROP TABLE ... RENAME TO` within its retention). A reader sees the
     /// old or the new table. Views that read the old table are
-    /// `NOVA_DEPENDENT_OBJECTS`; `NOVA_OBJECT_NOT_FOUND` if there is no
+    /// `LAKESPACE_DEPENDENT_OBJECTS`; `LAKESPACE_OBJECT_NOT_FOUND` if there is no
     /// table of the name.
     async fn replace_table(
         &self,
@@ -200,7 +200,7 @@ pub trait TableDdl: Debug + Send + Sync {
 
     /// Replaces the live view `view` with `new` in one metadata commit: it
     /// keeps its object ID, so its grants, owner and the views that read
-    /// it stay bound. `NOVA_OBJECT_NOT_FOUND` if no view has the name.
+    /// it stay bound. `LAKESPACE_OBJECT_NOT_FOUND` if no view has the name.
     async fn replace_view(&self, view: &TableReference, new: &super::views::NewView) -> Result<()> {
         let _ = (view, new);
         Err(unsupported("CREATE OR REPLACE VIEW"))
@@ -226,14 +226,14 @@ pub trait TableDdl: Debug + Send + Sync {
 
     /// Restores the most recently dropped table named `table` as `target`
     /// (`table` itself without `RENAME TO`) while it is inside its retention
-    /// window. `NOVA_OBJECT_NOT_FOUND` when no dropped table of that name
-    /// can be restored; `NOVA_OBJECT_EXISTS` when `target` is taken.
+    /// window. `LAKESPACE_OBJECT_NOT_FOUND` when no dropped table of that name
+    /// can be restored; `LAKESPACE_OBJECT_EXISTS` when `target` is taken.
     async fn undrop_table(&self, table: &TableReference, target: &TableReference) -> Result<()> {
         let _ = (table, target);
         Err(unsupported("UNDROP TABLE"))
     }
 
-    /// Creates schema `schema` of `database`; `NOVA_OBJECT_EXISTS` if it
+    /// Creates schema `schema` of `database`; `LAKESPACE_OBJECT_EXISTS` if it
     /// exists.
     async fn create_schema(
         &self,
@@ -245,9 +245,9 @@ pub trait TableDdl: Debug + Send + Sync {
         Err(unsupported("CREATE SCHEMA"))
     }
 
-    /// Drops schema `schema` of `database`; `NOVA_OBJECT_NOT_FOUND` if it
+    /// Drops schema `schema` of `database`; `LAKESPACE_OBJECT_NOT_FOUND` if it
     /// does not exist. While it holds a table or view that is
-    /// `NOVA_DEPENDENT_OBJECTS`, unless `cascade`, which drops them (and the
+    /// `LAKESPACE_DEPENDENT_OBJECTS`, unless `cascade`, which drops them (and the
     /// views elsewhere that read them) as `DROP TABLE` and `DROP VIEW` do.
     async fn drop_schema(&self, database: &str, schema: &str, cascade: bool) -> Result<()> {
         let _ = (database, schema, cascade);
@@ -264,7 +264,7 @@ pub trait TableDdl: Debug + Send + Sync {
     /// Records the stream `stream` on `new.source`, starting after the
     /// source's current snapshot or the one `new.at` names. With `replace`
     /// the live stream of the name is dropped in the same metadata commit.
-    /// `NOVA_OBJECT_EXISTS` if the name is taken (without `replace`).
+    /// `LAKESPACE_OBJECT_EXISTS` if the name is taken (without `replace`).
     async fn create_stream(
         &self,
         stream: &TableReference,
@@ -287,7 +287,7 @@ pub trait TableDdl: Debug + Send + Sync {
     /// The changes `stream` returns now, after its offset, with the source's
     /// columns then the `nova$` event columns, and the snapshot they run
     /// through. Reading never moves the offset. A stream whose history is
-    /// gone or whose source was dropped is `NOVA_STREAM_STALE`.
+    /// gone or whose source was dropped is `LAKESPACE_STREAM_STALE`.
     async fn stream_rows(
         &self,
         stream: &super::streams::StreamDefinition,
@@ -307,7 +307,7 @@ pub trait TableDdl: Debug + Send + Sync {
         Ok(vec![])
     }
 
-    /// Drops `stream`; `NOVA_OBJECT_NOT_FOUND` if no stream has the name.
+    /// Drops `stream`; `LAKESPACE_OBJECT_NOT_FOUND` if no stream has the name.
     async fn drop_stream(&self, stream: &TableReference) -> Result<()> {
         let _ = stream;
         Err(unsupported("DROP STREAM"))
@@ -350,7 +350,7 @@ pub trait TableDdl: Debug + Send + Sync {
     /// Records the task `task`, suspended. With `replace`, the live task of
     /// the name is replaced in place: suspended, its pending runs
     /// cancelled. A live object of the name otherwise is
-    /// `NOVA_OBJECT_EXISTS`.
+    /// `LAKESPACE_OBJECT_EXISTS`.
     async fn create_task(
         &self,
         task: &TableReference,

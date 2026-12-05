@@ -15,7 +15,7 @@
 //! `Project`, `Filter` and `Limit`; column references by one name, `*`,
 //! aliases, literals, comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`,
 //! `<=>`), `and`, `or`, `not`, `isnull`, `isnotnull` and `in`. Anything
-//! else is `NOVA_FEATURE_UNSUPPORTED`, naming what was refused, before any
+//! else is `LAKESPACE_FEATURE_UNSUPPORTED`, naming what was refused, before any
 //! object is resolved. Plans larger than [`Limits`] are refused as invalid.
 //!
 //! A column reference that names its DataFrame (`df.v`, a Spark plan ID) is

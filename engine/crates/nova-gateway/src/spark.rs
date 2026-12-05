@@ -26,9 +26,9 @@
 //!   operations. `ReleaseExecute` succeeds (no responses are kept), and
 //!   `ReleaseSession` closes the gateway session. Reattach, artifacts,
 //!   error details, session clones and status are
-//!   `NOVA_FEATURE_UNSUPPORTED`, as is every plan Nova does not translate.
+//!   `LAKESPACE_FEATURE_UNSUPPORTED`, as is every plan Nova does not translate.
 //!
-//! Errors carry the gateway's `nova-*` metadata and the Spark error detail
+//! Errors carry the gateway's `lakespace-*` metadata and the Spark error detail
 //! the client raises as an exception ([`nova_spark_connect::error`]).
 
 use std::collections::{HashMap, VecDeque};

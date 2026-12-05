@@ -3,7 +3,7 @@
 //! Nova answers a fixed set of Spark keys with the values its own
 //! behaviour has; the official client reads them before it converts
 //! results or shows errors. No key can be set or unset: changing Spark
-//! settings is `NOVA_FEATURE_UNSUPPORTED`, so a client never believes a
+//! settings is `LAKESPACE_FEATURE_UNSUPPORTED`, so a client never believes a
 //! setting took effect that Nova does not apply. `get` of a key Nova does
 //! not answer fails like Spark's unknown key; `get_with_default` and
 //! `get_option` of such a key return the client's default and no value,

@@ -28,7 +28,7 @@ async fn sql_error(client: &mut FlightSqlServiceClient<Channel>, sql: &str) -> S
     sql_status(client, sql)
         .await
         .metadata()
-        .get("nova-code")
+        .get("lakespace-code")
         .unwrap()
         .to_str()
         .unwrap()
@@ -42,8 +42,8 @@ async fn assert_prepare_aborted(client: &mut FlightSqlServiceClient<Channel>, qu
         panic!("preparing a query in an aborted transaction must fail");
     };
     assert_eq!(
-        status.metadata().get("nova-code").unwrap(),
-        "NOVA_TRANSACTION_ABORTED"
+        status.metadata().get("lakespace-code").unwrap(),
+        "LAKESPACE_TRANSACTION_ABORTED"
     );
 }
 
@@ -200,11 +200,11 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     query(&mut writer, &insert(3)).await.unwrap();
     assert_eq!(
         sql_error(&mut writer, &format!("INSERT INTO {other} VALUES (1,1)")).await,
-        "NOVA_FEATURE_UNSUPPORTED"
+        "LAKESPACE_FEATURE_UNSUPPORTED"
     );
     assert_eq!(
         sql_error(&mut writer, "COMMIT").await,
-        "NOVA_TRANSACTION_ABORTED"
+        "LAKESPACE_TRANSACTION_ABORTED"
     );
     assert_eq!(snapshot().await, Some(after));
     query(&mut writer, "BEGIN").await.unwrap();
@@ -216,7 +216,7 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     }
     assert_eq!(
         sql_error(&mut writer, &insert(4)).await,
-        "NOVA_RESOURCE_EXHAUSTED"
+        "LAKESPACE_RESOURCE_EXHAUSTED"
     );
     for ticket in occupied {
         let _: Vec<RecordBatch> = observer
@@ -229,7 +229,7 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     }
     assert_eq!(
         sql_error(&mut writer, "COMMIT").await,
-        "NOVA_TRANSACTION_ABORTED"
+        "LAKESPACE_TRANSACTION_ABORTED"
     );
     assert_eq!(snapshot().await, Some(after));
     query(&mut writer, "BEGIN").await.unwrap();
@@ -246,7 +246,7 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     );
     assert_eq!(
         sql_error(&mut writer, "COMMIT").await,
-        "NOVA_TRANSACTION_ABORTED"
+        "LAKESPACE_TRANSACTION_ABORTED"
     );
     assert_eq!(snapshot().await, Some(after));
     assert_eq!(
@@ -292,10 +292,13 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     query(&mut observer, &insert(6)).await.unwrap();
     let conflict = sql_status(&mut resumed, "COMMIT").await;
     assert_eq!(
-        conflict.metadata().get("nova-code").unwrap(),
-        "NOVA_SERIALIZATION_CONFLICT"
+        conflict.metadata().get("lakespace-code").unwrap(),
+        "LAKESPACE_SERIALIZATION_CONFLICT"
     );
-    assert_eq!(conflict.metadata().get("nova-sqlstate").unwrap(), "40001");
+    assert_eq!(
+        conflict.metadata().get("lakespace-sqlstate").unwrap(),
+        "40001"
+    );
     assert_eq!(
         query(&mut observer, &read).await.unwrap(),
         ["1|-9", "2|-9", "6|-9"]
@@ -312,12 +315,12 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     };
     let info = status.metadata();
     assert_eq!(
-        info.get("nova-code").unwrap(),
-        "NOVA_COMMIT_OUTCOME_UNKNOWN"
+        info.get("lakespace-code").unwrap(),
+        "LAKESPACE_COMMIT_OUTCOME_UNKNOWN"
     );
-    assert_eq!(info.get("nova-sqlstate").unwrap(), "08007");
-    assert_eq!(info.get("nova-commit-outcome").unwrap(), "unknown");
-    let id = info.get("nova-query-id").unwrap().to_str().unwrap();
+    assert_eq!(info.get("lakespace-sqlstate").unwrap(), "08007");
+    assert_eq!(info.get("lakespace-commit-outcome").unwrap(), "unknown");
+    let id = info.get("lakespace-query-id").unwrap().to_str().unwrap();
     relay.release();
     let verified = query(&mut observer, &format!("DESCRIBE QUERY '{id}'"))
         .await
@@ -391,7 +394,7 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     assert_prepare_aborted(&mut resumed, &pivot).await;
     assert_eq!(
         sql_error(&mut resumed, "COMMIT").await,
-        "NOVA_TRANSACTION_ABORTED"
+        "LAKESPACE_TRANSACTION_ABORTED"
     );
     assert_eq!(snapshot().await, settled);
     bad.close().await.unwrap();
@@ -400,7 +403,7 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     reject_update_batch(&mut resumed, insert(10), batch).await;
     assert_eq!(
         sql_error(&mut resumed, "COMMIT").await,
-        "NOVA_TRANSACTION_ABORTED"
+        "LAKESPACE_TRANSACTION_ABORTED"
     );
     assert_eq!(snapshot().await, settled);
 
@@ -469,12 +472,12 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     let before_posts = posts();
     let refused = sql_status(&mut resumed, "COMMIT").await;
     assert_eq!(
-        refused.metadata().get("nova-code").unwrap(),
-        "NOVA_STORAGE_UNAVAILABLE"
+        refused.metadata().get("lakespace-code").unwrap(),
+        "LAKESPACE_STORAGE_UNAVAILABLE"
     );
     let id = refused
         .metadata()
-        .get("nova-query-id")
+        .get("lakespace-query-id")
         .unwrap()
         .to_str()
         .unwrap();

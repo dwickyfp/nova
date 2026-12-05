@@ -28,7 +28,7 @@ user_action ::= SET property+ | UNSET list(property_key)
   valid default role fails closed.
 - `CREATE OR REPLACE ROLE accountadmin`, `DROP ROLE accountadmin`,
   `ALTER ROLE accountadmin ...` and any `REVOKE ... FROM ROLE accountadmin`
-  fail with `NOVA_PERMISSION_DENIED` and the reason `protected role`.
+  fail with `LAKESPACE_PERMISSION_DENIED` and the reason `protected role`.
 
 ## 2. Grants `[v1]`
 
@@ -54,7 +54,7 @@ show_grants  ::= SHOW GRANTS ( ON grant_target | TO ROLE role_name | TO USER use
 ```
 
 - A privilege that does not apply to the target kind (table below) is
-  `NOVA_INVALID_PROPERTY`.
+  `LAKESPACE_INVALID_PROPERTY`.
 - `ROLE` is always written after `TO` and `FROM`; the grantee kind is never
   implied.
 - `ALL ... IN` and `FUTURE ... IN` compile to one Ranger policy with a
@@ -122,22 +122,22 @@ Decision Q5: a policy body is one top-level `CASE` whose branches test only
   functions, or session parameters.
 - Anything else, including `IS_ROLE_IN_SESSION`, mapping tables, nested `CASE`
   on roles or a body that is not a `CASE`, fails with
-  `NOVA_FEATURE_UNSUPPORTED` and a hint naming the allowed form.
+  `LAKESPACE_FEATURE_UNSUPPORTED` and a hint naming the allowed form.
 - Roles are identifiers, bound and checked at `CREATE`. A missing role is
-  `NOVA_OBJECT_NOT_FOUND`.
+  `LAKESPACE_OBJECT_NOT_FOUND`.
 - One row access policy per table in v1.x.
 - A policy stays on the columns it was attached to. Applies to row access
   and masking policies:
   - `ALTER TABLE ... RENAME COLUMN`, `DROP COLUMN` or `ALTER COLUMN ... SET
-    DATA TYPE` on an attached column fails with `NOVA_DEPENDENT_OBJECTS`.
+    DATA TYPE` on an attached column fails with `LAKESPACE_DEPENDENT_OBJECTS`.
     Detach the policy first. Other column changes (`NOT NULL`, `DEFAULT`,
     `COMMENT`, setting or unsetting the masking policy) are not affected.
   - A time-travel read (`AT` or `BEFORE`) of a snapshot that predates an
-    attached column is refused with `NOVA_PERMISSION_DENIED`.
+    attached column is refused with `LAKESPACE_PERMISSION_DENIED`.
   - The Nova policy engine records each attached column with its Iceberg
     field ID. If another writer changes the table so that the name no longer
     holds that column, reads of the table fail with
-    `NOVA_PERMISSION_DENIED`. A table without field IDs is matched by name.
+    `LAKESPACE_PERMISSION_DENIED`. A table without field IDs is matched by name.
   - A policy never applies to a different column that took the attached
     column's name.
   - A table re-created or undropped under a policed table's name has new
@@ -186,7 +186,7 @@ tag_mask   ::= ALTER TAG object_name SET MASKING POLICY object_name
 Decision Q6: tags and tag-based masking arrive in phase 2, together with the
 Ranger tag service and tag synchronization. In v1 and v1.x the parser
 recognizes these forms and the `TAGS` property, and the validator rejects
-them with `NOVA_FEATURE_UNSUPPORTED`.
+them with `LAKESPACE_FEATURE_UNSUPPORTED`.
 
 ## 6. Secure view `[P2]`
 

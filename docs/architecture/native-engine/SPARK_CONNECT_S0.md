@@ -8,7 +8,7 @@ Owner decisions this follows (2026-12-04, roadmap delta spec v2.1): K1
 (internal notebooks only; `spark.sql()` is the Nova dialect, no Spark SQL
 parser), K4 (the spike takes no W5 capacity), K5 (a Spark JVM only in a
 scheduled or manual CI job). No feature flag: what is not served is
-`NOVA_FEATURE_UNSUPPORTED`.
+`LAKESPACE_FEATURE_UNSUPPORTED`.
 
 ## What S0 built
 
@@ -25,7 +25,7 @@ engine, sign-in, catalog or policy path.
 | Execution | `nova-gateway/src/spark.rs` | The statement runs through `NovaSession::execute_statement_stream`: the admission validator, the active role's row filters and masks, the workload pool, the query record, cancellation and audit, as a Flight SQL statement. |
 | Session binding | `spark.rs` | The first call of a Spark session verifies the identity assertion once (its `jti` is spent) and opens a gateway session with the asserted principal and fixed role. Later calls of that Spark session are bound by the token's SHA-256 under one lock, so two first calls cannot both spend it. The gateway session ID is the server-side session ID. |
 | Results | `types`, `results` | Schema first, then Arrow IPC batches of at most 4 MiB with `start_offset`, then `ResultComplete`. Types map only where Spark has the same type; anything else is refused before a row is sent, naming the column. |
-| Errors | `error` | Each status keeps the `nova-*` metadata and adds the `google.rpc.ErrorInfo` the client raises: `errorClass` is the Nova code, `classes` the Spark exception (`AnalysisException`, `UnsupportedOperationException`, `InvalidPlanInput`, `ArithmeticException`). No stack trace, plan or value is added. |
+| Errors | `error` | Each status keeps the `lakespace-*` metadata and adds the `google.rpc.ErrorInfo` the client raises: `errorClass` is the Nova code, `classes` the Spark exception (`AnalysisException`, `UnsupportedOperationException`, `InvalidPlanInput`, `ArithmeticException`). No stack trace, plan or value is added. |
 | Audit | `audit.rs` | A `spark_operation` record per operation with `protocol`, `operation_id`, `plan_digest` (SHA-256 of the plan) and `query_id`; a refused plan is a `statement` record with outcome `refused`. No token, plan text or value. |
 
 `NovaSession::execute_statement_stream` is the one change to `nova-sql`: the
@@ -36,7 +36,7 @@ same path as `execute_stream_with`, after parsing.
 The pinned protocol has about 60 relation kinds, 22 expression kinds, 18
 commands and the Catalog API. S0 serves:
 
-| RPC | Served | Refused (`NOVA_FEATURE_UNSUPPORTED` unless noted) |
+| RPC | Served | Refused (`LAKESPACE_FEATURE_UNSUPPORTED` unless noted) |
 |---|---|---|
 | `ExecutePlan` | Relations `Read` (named table), `Project`, `Filter`, `Limit` | Every other relation (`Aggregate`, `Sort`, `Join`, `SetOp`, `ShowString`, `ToDF`, `WithColumns`, `LocalRelation`, `Range`, `SQL`, `SubqueryAlias`, ...), every command (`SqlCommand` for `spark.sql()`, writes, streaming, ML), compressed plans, table options, streaming reads |
 | Expressions | Column (one part, own DataFrame), typed literals (boolean, short, int, long, float, double, exact decimal, string, binary, date, timestamp, timestamp_ntz, null), `==`, `!=`, `<`, `<=`, `>`, `>=`, `<=>`, `and`, `or`, `not`, `isNull`, `isNotNull`, `isin`, `alias`, `*` in a select | Arithmetic and every other function, `expr()`/`selectExpr` text, casts, UDFs, `DISTINCT` aggregates, struct fields, metadata columns, a column of another DataFrame (refused, never bound by name) |
@@ -64,7 +64,7 @@ All on commit of this change, macOS arm64, toolchain from
 | `cargo test -p nova-sql typed_statements_pass_the_same_validator` | passed | a typed statement with a clause Nova refuses in text is refused before planning |
 | `cargo test -p nova-gateway --test it -- spark_connect` (binary, generated Rust client) | passed | SP-001 (schema, rows under row filter and mask, `ResultComplete`, empty result), SP-002 (no plan, 40-deep plan, 64-deep plan stopped by the decoder, unserved relation and command), SP-019 (no token, another token on the session, another `user_id`, another Spark line, spent assertion on a new session, stale server-side session ID, released session), duplicate operation ID refused and a failed operation's ID reusable, Config, AnalyzePlan, Interrupt, audit fields, no JWS in audit |
 | `... --ignored spark_connect_reads_iceberg_v3_under_the_policy` (catalog stack: Polaris, MinIO, PostgreSQL) | passed | SP-001 over an Iceberg v3 table read with vended credentials as the planner principal, filter and mask applied |
-| `engine/scripts/spark-connect-client-check.py` (official PySpark, Parquet) | 20/20 checks | `spark.version`, `df.columns`, `collect`, 3-part names, `toPandas`, `printSchema`, `explain` without policy, `or`/`isin`, `limit`, empty result, `AnalysisException` for a denied table, `UnsupportedOperationException` with `NOVA_FEATURE_UNSUPPORTED` for `spark.sql`, `groupBy`, `selectExpr`, `range`, `conf.set`; wrong `user_id`; audit |
+| `engine/scripts/spark-connect-client-check.py` (official PySpark, Parquet) | 20/20 checks | `spark.version`, `df.columns`, `collect`, 3-part names, `toPandas`, `printSchema`, `explain` without policy, `or`/`isin`, `limit`, empty result, `AnalysisException` for a denied table, `UnsupportedOperationException` with `LAKESPACE_FEATURE_UNSUPPORTED` for `spark.sql`, `groupBy`, `selectExpr`, `range`, `conf.set`; wrong `user_id`; audit |
 | Official PySpark over Iceberg v3 (same table as above) | passed | `struct<id:bigint,region:string,qty:int>`, rows `[(4, 'north', None)]`, `toPandas` 2 rows all `north`, `qty` all null, 3 audit records |
 
 Defects found and fixed during the spike, each with a regression test:
@@ -81,7 +81,7 @@ Defects found and fixed during the spike, each with a regression test:
    now run on the gateway's 16 MiB runtime stack, as the process does.
 5. An operation that failed before its rows kept its ID, so the client's
    retry of a retryable refusal (a full pool) with the same operation ID got
-   `NOVA_OBJECT_EXISTS`. A failed operation now releases its ID.
+   `LAKESPACE_OBJECT_EXISTS`. A failed operation now releases its ID.
 6. Another token presented on a bound Spark session was refused without an
    audit record. It is now audited (`sign_in`, `refused`,
    `spark_session_bound`) without being verified or spent.

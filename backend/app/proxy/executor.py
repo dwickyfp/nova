@@ -362,7 +362,7 @@ def _visible_database(row: list) -> bool:
 def _row_limit_error(limit: int) -> WireResult:
     return WireResult(
         error=(
-            f"Result set exceeds the Nova MySQL proxy limit of {limit} rows; "
+            f"Result set exceeds the LakeSpace MySQL proxy limit of {limit} rows; "
             "add a LIMIT clause or raise PROXY_MAX_ROWS"
         ),
         error_code=1235,
@@ -1216,7 +1216,7 @@ class ProxyQueryExecutor:
         if row_limit is not None and result.truncated:
             return WireResult(
                 error=(
-                    f"Result set exceeds the Nova MySQL proxy limit of {row_limit} rows; "
+                    f"Result set exceeds the LakeSpace MySQL proxy limit of {row_limit} rows; "
                     "add a LIMIT clause or raise PROXY_MAX_ROWS"
                 ),
                 error_code=1235,

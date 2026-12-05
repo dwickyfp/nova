@@ -59,12 +59,16 @@ KEY = AssertionKey("e2e-test", Ed25519PrivateKey.generate())  # test-only, per r
 
 
 def _binary() -> Path:
-    """The gateway binary; CI names it in ``NOVA_GATEWAY_BIN`` and never skips."""
-    configured = os.environ.get("NOVA_GATEWAY_BIN")
+    """The gateway binary; CI names it in ``LAKESPACE_GATEWAY_BIN`` and never skips."""
+    prefix = "NOVA_GATEWAY_"  # rebrand-r1: keep
+    old = sorted(name for name in os.environ if name.startswith(prefix))
+    if old:  # renamed in rebrand R1, without a fallback
+        pytest.fail(f"{', '.join(old)} renamed to LAKESPACE_GATEWAY_*")
+    configured = os.environ.get("LAKESPACE_GATEWAY_BIN")
     if configured:
         path = Path(configured)
         if not (path.is_file() and os.access(path, os.X_OK)):
-            pytest.fail(f"NOVA_GATEWAY_BIN is not an executable: {path}")
+            pytest.fail(f"LAKESPACE_GATEWAY_BIN is not an executable: {path}")
         return path
     for candidate in (
         ROOT / "engine/target/release/nova-gateway",
@@ -72,7 +76,7 @@ def _binary() -> Path:
     ):
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate
-    pytest.skip("nova-gateway is not built (cargo build -p nova-gateway, or NOVA_GATEWAY_BIN)")
+    pytest.skip("nova-gateway is not built (cargo build -p nova-gateway, or LAKESPACE_GATEWAY_BIN)")
 
 
 @pytest.fixture
@@ -120,7 +124,7 @@ def gateway(
         with running_gateway(settings, tmp_path, gateway_audit) as address:
             yield address
     finally:
-        kept = os.environ.get("NOVA_GATEWAY_LOG_DIR")
+        kept = os.environ.get("LAKESPACE_GATEWAY_LOG_DIR")
         if kept and gateway_audit.exists():
             Path(kept).mkdir(parents=True, exist_ok=True)
             (Path(kept) / f"{request.node.name}.log").write_text(gateway_audit.read_text())
@@ -163,8 +167,8 @@ def nova(gateway: str, monkeypatch) -> Iterator[NovaEngine]:
 
     raw = KEY.private_key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
     monkeypatch.setattr(settings, "NOVA_ENGINE", "nova")
-    monkeypatch.setattr(settings, "NOVA_GATEWAY_LOCATION", f"grpc://{gateway}")
-    monkeypatch.setattr(settings, "NOVA_GATEWAY_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_LOCATION", f"grpc://{gateway}")
+    monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_TIMEOUT_SECONDS", 10.0)
     monkeypatch.setattr(settings, "NOVA_ASSERTION_KEY_ID", KEY.kid)
     monkeypatch.setattr(
         settings, "NOVA_ASSERTION_SIGNING_KEY", SecretStr(base64.b64encode(raw).decode())
@@ -295,7 +299,7 @@ async def test_dataviz_holds_a_session_without_a_stored_password(nova, audited) 
 async def test_a_role_without_a_grant_is_refused_and_audited(nova, audited) -> None:
     with pytest.raises(StarRocksError) as refused:
         await _run(_studio_user("bob", "reader"), "SELECT name FROM nova.public.emp")
-    assert "NOVA_PERMISSION_DENIED" in str(refused.value)
+    assert "LAKESPACE_PERMISSION_DENIED" in str(refused.value)
     assert "SQLSTATE 42501" in str(refused.value)
     actor, event, success = audited[-1]
     assert (actor.principal, actor.active_role, success, event.status) == (
@@ -513,7 +517,7 @@ async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
     await authorize(_studio_user("alice", "analyst"), None)  # the session's current schema
     with pytest.raises(ModelCreationRefused) as refused:
         await authorize(_studio_user("bob", "reader"), "public")
-    assert "NOVA_PERMISSION_DENIED" in refused.value.message
+    assert "LAKESPACE_PERMISSION_DENIED" in refused.value.message
     assert refused.value.status_code == 403
     # Each answer is the caller's own session, never a service principal's.
     assert nova.opened == [("alice", "analyst", 3), ("alice", "analyst", 3), ("bob", "reader", 3)]
