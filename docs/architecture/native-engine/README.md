@@ -41,6 +41,9 @@ product behavior unless it says so.
 - [W5 cutover execution plan](W5_CUTOVER_PLAN.md): readiness gates by
   lane, the window's ordered steps with a gate and rollback each, the point
   of no return and the rehearsals.
+- [LakeSpace hybrid backend roadmap](../../roadmap/BACKEND_RUST.md) covers
+  the post-W5 Rust front door, Python service boundary and route-by-route
+  migration alongside the engine v2.1 waves.
 - [StarRocks → Iceberg v3 table migration](TABLE_MIGRATION.md): cutover
   tooling that maps tables exactly or reports them, and verifies each copy
   by row count and content digest (ADR-003 D4).

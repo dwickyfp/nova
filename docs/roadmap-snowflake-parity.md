@@ -12,6 +12,9 @@
 ---
 
 For the native engine, use the [ADR-002 dialect backlog](architecture/production-refactor/DELIVERY_STATUS_AND_QA_BACKLOG.md#native-sql-dialect-delivery-order).
+After the W5 cutover, the [LakeSpace hybrid backend track](roadmap/BACKEND_RUST.md)
+moves the HTTP and data plane to Rust and retains Python for AI/ML and notebooks.
+Its BR0–BR5 milestones run alongside engine v2.1 waves W6–W8.
 The phases below cover the StarRocks-based roadmap.
 
 ## 0. What this document decides
