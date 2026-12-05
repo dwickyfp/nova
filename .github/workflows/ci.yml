@@ -137,6 +137,7 @@ jobs:
               "tests/integration/test_metadata_viz.py",
               "tests/integration/test_metadata_viz_assets.py",
               "tests/integration/test_metadata_nova_users.py",
+              "tests/integration/test_metadata_user_import.py",
               "tests/integration/test_metadata_policy_ownership.py",
               "tests/integration/test_metadata_workspace_objects.py",
               "tests/integration/test_metadata_workspace_files.py",
