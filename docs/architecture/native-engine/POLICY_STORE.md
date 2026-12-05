@@ -1,4 +1,4 @@
-# LakeSpace policy store: ownership, roles, the role hierarchy and privileges
+# LakeSpace policy store: ownership, roles, the role hierarchy, privileges and impersonation
 
 Status: **prepared, not active.** Ranger and the patched StarRocks FE keep
 governing the product until the W5 cutover (ADR-003 D1.8). Nothing in the
@@ -9,7 +9,9 @@ PostgreSQL (`nova_control.nova_meta`). Migration **0066** adds which role owns
 each engine object, migration **0068** adds the roles and the role
 hierarchy, and migration **0069** adds privileges: on one object keyed by the
 engine object ID as ownership is (decided 2026-12-05), and on the account, a
-database and the `ALL` and `FUTURE` scopes keyed by name. Until the engine
+database and the `ALL` and `FUTURE` scopes keyed by name. Migration **0070**
+adds who may act as which user (`IMPERSONATE`), which the gateway reads for
+the task worker's assertions. Until the engine
 reads this store, `lakespace-policy` answers roles and privileges from a loaded
 governance script.
 
@@ -116,6 +118,35 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
 - Tests: `backend/tests/integration/test_metadata_policy_privileges.py` on
   PG17 in CI's metadata job.
 
+## Impersonation (0070)
+
+`GRANT IMPERSONATE ON USER <user> TO ROLE <role>` lets the role act as that
+user. The task worker's role needs it on a task's owner before the gateway
+opens a session as the owner (IDENTITY_ASSERTION.md, step 8). This store is
+the only place the grant lives: a governance script that grants anything on
+a user is refused, and the static configuration has no user privileges.
+
+- `nova_impersonation_grants(grantee_role, user_name, granted_by,
+  granted_at)`: one row per grant. The role references `nova_roles` and the
+  user references `nova_users`; dropping either drops its grants, each one
+  audited. Row security is forced; only the functions below touch the rows.
+- `grant_impersonation(user, role)` returns `granted` or `already_granted`;
+  `revoke_impersonation(user, role)` returns `revoked` or `not_granted`.
+  Administrators call them on the web login, as for roles (0068). Acting as
+  a user who holds `accountadmin` is granted and revoked by an
+  `accountadmin` actor only. A change takes the role-change lock, bumps the
+  store revision and writes a `GRANT_IMPERSONATION` or
+  `REVOKE_IMPERSONATION` audit record in the same transaction.
+- `policy_store_impersonations()` lists every grant with the store revision,
+  for administrators and the policy reader (`nova-policy` on the
+  `nova_meta_maintenance` login).
+- The grant names one role exactly: it is not inherited through the role
+  hierarchy, and `ALL` on a user does not exist.
+- Reverse with `rollback/0070_nova_policy_impersonation.sql` (`--revert 70`).
+  The audit history and the store revision stay.
+- Tests: `backend/tests/integration/test_metadata_policy_impersonation.py`
+  on PG17 in CI's metadata job.
+
 ## Why object IDs, and why no shared transaction
 
 - **Object IDs, not names.** An object that takes a dropped object's name
@@ -186,6 +217,15 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   and schema still required. A granted table is not looked up, and a store
   that cannot be answered fails the statement. In a governance script,
   `GRANT OWNERSHIP` gives the same.
+- **Impersonation.** `lakespace_gateway::policy_store::PgImpersonations`
+  reads `policy_store_impersonations()` as the policy reader `nova-policy`,
+  under the same transaction protocol, and needs schema version 70 or later.
+  A sign-in cannot wait on PostgreSQL, so `lakespace_gateway::impersonation`
+  keeps a snapshot that a background task reads at start and every 5
+  seconds. The snapshot answers for 30 seconds after its last successful
+  read; before the first read, after that, and without `policy_store`,
+  every task worker assertion is refused (`impersonation_not_granted`). A
+  revoked grant therefore stops being honoured within 30 seconds.
 - The gateway runs the reconciler when `policy_store` is configured
   (engine README), at start and on an interval. Each repair is an
   `ownership_repair` audit record and a
@@ -218,5 +258,8 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   - The Ranger plan's apply resolves object names to IDs and writes the
     grants here, and the D1.7 check runs after apply.
   - The ownership reconciler also calls `retire_object_privileges`.
+  - Granting the task worker's role `IMPERSONATE` on each task owner: no
+    caller writes these grants yet; an administrator calls
+    `grant_impersonation`. The task worker's Engine Port (W5 R7) adds it.
   - Row access and masking policies are not in this store yet, so they still
     come from the governance script.

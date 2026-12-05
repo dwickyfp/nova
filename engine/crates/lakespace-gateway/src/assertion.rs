@@ -43,7 +43,7 @@ use std::sync::{Arc, Mutex};
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable};
+use lakespace_sql::plan::policy::PolicyProvider;
 use serde_json::Value;
 
 use crate::auth::Principal;
@@ -137,6 +137,13 @@ pub trait PrincipalStore: Send + Sync {
     fn principal(&self, name: &str) -> Option<PrincipalRecord>;
 }
 
+/// Which role may act as which user: the policy store's `IMPERSONATE`
+/// grants (metadata 0070). `None` when the grants cannot be answered now,
+/// which refuses the impersonation.
+pub trait ImpersonationGrants: Send + Sync {
+    fn may_impersonate(&self, role: &str, user: &str) -> Option<bool>;
+}
+
 /// The service that acts as a task's owner, and for which task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delegation {
@@ -177,6 +184,7 @@ pub struct AssertionVerifier {
     started_at: u64,
     principals: Arc<dyn PrincipalStore>,
     policy: Arc<dyn PolicyProvider>,
+    impersonations: Arc<dyn ImpersonationGrants>,
     /// Spent `jti`s and their `exp`.
     used: Mutex<HashMap<String, u64>>,
 }
@@ -189,6 +197,7 @@ impl AssertionVerifier {
         started_at: u64,
         principals: Arc<dyn PrincipalStore>,
         policy: Arc<dyn PolicyProvider>,
+        impersonations: Arc<dyn ImpersonationGrants>,
     ) -> Result<Self, String> {
         let keys = keys
             .iter()
@@ -202,6 +211,7 @@ impl AssertionVerifier {
             started_at,
             principals,
             policy,
+            impersonations,
             used: Mutex::new(HashMap::new()),
         })
     }
@@ -331,12 +341,7 @@ impl AssertionVerifier {
             Some(p) if p.enabled && p.kind == Kind::User => {}
             _ => return refuse(Refusal::OwnerUnavailable, &context),
         }
-        let owner = Securable::User(act.sub.clone());
-        if !self
-            .policy
-            .may(&c.role, Privilege::Impersonate, &owner)
-            .unwrap_or(false)
-        {
+        if self.impersonations.may_impersonate(&c.role, &act.sub) != Some(true) {
             return refuse(Refusal::ImpersonationNotGranted, &context);
         }
         if !self

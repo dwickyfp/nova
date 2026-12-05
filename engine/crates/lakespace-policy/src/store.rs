@@ -53,8 +53,6 @@ pub enum Object {
     /// `ALL TABLES IN SCHEMA` or `FUTURE TABLES IN SCHEMA`: every table of the
     /// schema, whenever it was created, as a Ranger table wildcard is.
     TablesIn(String, String),
-    /// A user, for `IMPERSONATE` (IDENTITY_ASSERTION.md).
-    User(String),
 }
 
 /// A row access or masking policy: `CASE WHEN CURRENT_ROLE() ...`.
@@ -266,11 +264,6 @@ impl Governance {
             } => {
                 let role = self.role(role)?;
                 let object = object(target)?;
-                if privileges.is_none() && matches!(object, Object::User(_)) {
-                    return Err(refused(
-                        "impersonation is granted by name: GRANT IMPERSONATE ON USER",
-                    ));
-                }
                 let names: Vec<String> = match privileges {
                     None => vec!["ALL".to_owned()],
                     Some(list) => list
@@ -296,9 +289,6 @@ impl Governance {
                 let object = object(target)?;
                 if matches!(object, Object::TablesIn(..)) {
                     return Err(refused("ownership is granted on one object at a time"));
-                }
-                if matches!(object, Object::User(_)) {
-                    return Err(refused("a user has no owner"));
                 }
                 if *current_grants == Some(false) {
                     return Err(refused(
@@ -438,26 +428,14 @@ impl Governance {
     /// database (`CREATE SCHEMA`) needs `USAGE` on the database and
     /// `CREATE SCHEMA` (or `ALL`) on it, or its ownership. `CREATE STAGE`
     /// and `CREATE PIPE` are asked on a schema; `OPERATE` and `MONITOR` on a
-    /// pipe need that privilege or its ownership; `USAGE`, `READ` and `WRITE` on a stage need
-    /// that privilege or its ownership. `CREATE FUNCTION` is asked on a
-    /// schema; `USAGE` on a function (calling it) needs that privilege or
-    /// its ownership. `IMPERSONATE` on a user needs
-    /// exactly that grant, held by the role or one it inherits. Anything
-    /// else is refused.
+    /// pipe need that privilege or its ownership; `USAGE`, `READ` and `WRITE`
+    /// on a stage need that privilege or its ownership. `CREATE FUNCTION` is
+    /// asked on a schema; `USAGE` on a function (calling it) needs that
+    /// privilege or its ownership. Anything else is refused; `IMPERSONATE`
+    /// lives in the policy store (metadata 0070).
     pub fn may_ddl(&self, role: &str, privilege: &str, object: &Object) -> bool {
         // Account-level objects: no database or schema to use.
         match (privilege, object) {
-            // Acting as a user needs that exact grant: not `ALL`, and no
-            // ownership of a user exists.
-            ("IMPERSONATE", Object::User(_)) => {
-                return self.role_exists(role)
-                    && self.closure([role.to_owned()]).iter().any(|r| {
-                        self.privileges.get(r).is_some_and(|held| {
-                            held.contains(&(privilege.to_owned(), object.clone()))
-                        })
-                    });
-            }
-            (_, Object::User(_)) => return false,
             ("CREATE CONNECTION", Object::Account) => {
                 return self.has_privilege(role, privilege, object);
             }
@@ -607,10 +585,11 @@ fn object(target: &GrantTarget) -> Result<Object> {
             ))),
         },
         GrantTarget::Account => Ok(Object::Account),
-        GrantTarget::Object(ObjectKind::User, name) => match parts(name)?.as_slice() {
-            [u] => Ok(Object::User(u.clone())),
-            _ => Err(refused(format!("user name {name} has more than one part"))),
-        },
+        // Who may act as a user is kept in the policy store (metadata 0070),
+        // where the gateway reads it.
+        GrantTarget::Object(ObjectKind::User, _) => Err(refused(
+            "IMPERSONATE is granted in the policy store, not in a governance script",
+        )),
         GrantTarget::Object(ObjectKind::Table | ObjectKind::View, name) => {
             Ok(Object::Table(full_table(name)?))
         }
@@ -624,7 +603,7 @@ fn object(target: &GrantTarget) -> Result<Object> {
         }
         _ => Err(refused(
             "privileges are loaded on the account, databases, schemas, tables, views, \
-             connections, users and all tables in a schema",
+             connections and all tables in a schema",
         )),
     }
 }

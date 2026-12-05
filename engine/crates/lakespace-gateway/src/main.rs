@@ -100,6 +100,9 @@ async fn run() -> Result<(), String> {
             .start(built.task_catalogs.clone());
     let mut service = FlightSqlGateway::new(built.auth, built.factory, sessions.clone())
         .with_coordinator(coordinator.clone());
+    // Kept for the life of the process; the task ends with the runtime.
+    let (impersonations, _impersonation_refresh) =
+        lakespace_gateway::impersonation::start(&config)?;
     if !config.assertion_keys.is_empty() {
         // Assertions issued before this start are refused, so the replay
         // cache need not survive a restart.
@@ -112,6 +115,7 @@ async fn run() -> Result<(), String> {
             started_at,
             built.principals.clone(),
             built.policy.clone(),
+            impersonations,
         )?;
         service = service.with_assertions(Arc::new(verifier));
     }

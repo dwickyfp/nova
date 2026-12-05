@@ -1504,54 +1504,23 @@ fn functions_are_governed_in_their_schema() {
     );
 }
 
-/// The task worker acts as a task's owner only through `IMPERSONATE` on that
-/// user (IDENTITY_ASSERTION.md): granted by name to the worker's role or one
-/// it inherits. `ALL` on a user and a user's ownership are not loaded, and
-/// owning anything else gives nothing on a user.
+/// Who may act as a user is kept in the policy store (metadata 0070), where
+/// the gateway reads it (IDENTITY_ASSERTION.md): a governance script that
+/// grants anything on a user is refused, so no second source can answer.
 #[test]
-fn acting_as_a_user_needs_impersonate_on_that_user() {
-    let script = "
-        CREATE ROLE task_role;
-        CREATE ROLE worker;
-        CREATE ROLE admin;
-        GRANT IMPERSONATE ON USER alice TO ROLE task_role;
-        GRANT ROLE task_role TO ROLE worker;
-        GRANT OWNERSHIP ON CONNECTION shared TO ROLE admin;";
-    let g = Governance::load(script).unwrap();
-    let alice = Object::User("alice".into());
-    assert!(g.may_ddl("task_role", "IMPERSONATE", &alice));
-    assert!(g.may_ddl("worker", "IMPERSONATE", &alice), "inherited");
-    assert!(!g.may_ddl("task_role", "IMPERSONATE", &Object::User("bob".into())));
-    assert!(!g.may_ddl("admin", "IMPERSONATE", &alice));
-    assert!(!g.may_ddl("task_role", "USAGE", &alice));
-    assert!(!g.may_ddl("missing", "IMPERSONATE", &alice));
+fn a_governance_script_grants_nothing_on_a_user() {
     for refused in [
+        "CREATE ROLE r; GRANT IMPERSONATE ON USER alice TO ROLE r;",
         "CREATE ROLE r; GRANT ALL ON USER alice TO ROLE r;",
         "CREATE ROLE r; GRANT OWNERSHIP ON USER alice TO ROLE r;",
-        "CREATE ROLE r; GRANT IMPERSONATE ON TABLE d.s.t TO ROLE r;",
-        "CREATE ROLE r; GRANT IMPERSONATE ON USER a.b TO ROLE r;",
     ] {
-        assert!(Governance::load(refused).is_err(), "{refused}");
+        let e = Governance::load(refused).unwrap_err();
+        assert!(
+            e.message.contains("policy store"),
+            "{refused}: {}",
+            e.message
+        );
     }
-    // The provider asks the same question.
-    use lakespace_sql::plan::policy::{Privilege, Securable};
-    let policy = block_on(async { compiled(script).await.unwrap() });
-    let user = |u: &str| Securable::User(u.into());
-    assert!(
-        policy
-            .may("worker", Privilege::Impersonate, &user("alice"))
-            .unwrap()
-    );
-    assert!(
-        !policy
-            .may("worker", Privilege::Impersonate, &user("bob"))
-            .unwrap()
-    );
-    assert!(
-        !policy
-            .may("worker", Privilege::Ownership, &user("alice"))
-            .unwrap()
-    );
 }
 
 /// Pipes have their own privileges: `CREATE PIPE` on the schema, `OPERATE`

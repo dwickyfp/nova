@@ -564,7 +564,6 @@ impl PolicyProvider for LakeSpacePolicy {
             },
             Securable::Account => Object::Account,
             Securable::Connection(c) => Object::Connection(c.clone()),
-            Securable::User(u) => Object::User(u.clone()),
             Securable::Stage(stage) => match full_name(stage) {
                 Some(name) => Object::Stage(name),
                 None => return Ok(false),
