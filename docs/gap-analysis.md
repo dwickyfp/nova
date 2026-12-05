@@ -1,7 +1,7 @@
 # Gap Analysis — Missing Features
 
 > Cross-check against StarRocks 4.1 capabilities + Snowflake-like features.
-> 32 features identified as missing from current Nova docs.
+> 32 features identified as missing from current LakeSpace docs.
 
 ---
 
@@ -31,7 +31,7 @@ RECOVER DATABASE db_name;
 RECOVER TABLE db.table_name PARTITION(p1);
 ```
 
-**Nova features:**
+**LakeSpace features:**
 - Backup scheduler (daily/weekly snapshots)
 - One-click restore from snapshot
 - Recover deleted tables/partitions (within retention period)
@@ -59,7 +59,7 @@ CREATE MASKING POLICY email_mask AS (val STRING) ->
 ALTER TABLE customers MODIFY COLUMN email SET MASKING POLICY email_mask;
 ```
 
-**Nova features:**
+**LakeSpace features:**
 - Masking policy CRUD (create/edit/delete)
 - Column-level binding (drag & drop)
 - Preview masked vs unmasked data
@@ -86,7 +86,7 @@ CREATE ROW ACCESS POLICY region_policy AS (region_col VARCHAR) ->
 ALTER TABLE sales ADD ROW ACCESS POLICY region_policy ON (region);
 ```
 
-**Nova features:**
+**LakeSpace features:**
 - Policy CRUD
 - Table-level binding
 - Test-as-user preview (see what different users see)
@@ -110,7 +110,7 @@ SET GLOBAL password_lock_time = 30;
 SET GLOBAL validate_password = ON;
 ```
 
-**Nova features:**
+**LakeSpace features:**
 - Password policy configuration UI
 - Expiration, complexity, history, lockout settings
 - Per-user or global policies
@@ -123,7 +123,7 @@ SET GLOBAL validate_password = ON;
 ### 5. Network Policies — ⛔ DEFER (engine does not support the object)
 
 > **Status: DEFER (as of 2026-09-18, engine 4.1.4-4a9848e).** Not shipped, and deliberately
-> **not** emulated in Nova. See "Why deferred" below.
+> **not** emulated in LakeSpace. See "Why deferred" below.
 
 **StarRocks:** FE config / system variables
 **Snowflake:** Network Policy objects
@@ -133,7 +133,7 @@ SET GLOBAL validate_password = ON;
 -- fe.conf: enable_ip_based_authentication = true
 ```
 
-**Nova features:**
+**LakeSpace features:**
 - IP allowlist/blocklist configuration
 - Per-user network restrictions
 - Connection source tracking
@@ -149,19 +149,19 @@ SET GLOBAL validate_password = ON;
 | `ADMIN SHOW FRONTEND CONFIG` grep for IP-auth keys | no `enable_ip_based_authentication` / whitelist / blacklist config in this build |
 
 The engine has **no NETWORK POLICY object**, and the FE config this gap originally assumed
-(`enable_ip_based_authentication = true`) is **not present in this build**. A Nova-side policy
+(`enable_ip_based_authentication = true`) is **not present in this build**. A LakeSpace-side policy
 table that StarRocks never enforces would be **false security** — worse than no feature, because
-the UI would advertise enforcement that does not happen. So Nova does **not** create a
+the UI would advertise enforcement that does not happen. So LakeSpace does **not** create a
 `CONFIG_NETWORK_POLICIES` table or any policy module for this gap.
 
 **What IS supported today (real surface, already live):** host-scoped user identities —
-`'user'@'host'`. StarRocks restricts a MySQL account by the client host it connects from, and Nova
+`'user'@'host'`. StarRocks restricts a MySQL account by the client host it connects from, and LakeSpace
 already exposes it end-to-end: `backend/app/modules/users/service.py:87-107`
 (`_user_identity` / `_parse_identity`) and `create_user(..., host=...)` at
 `backend/app/modules/users/service.py:522-541` (router: `backend/app/modules/users/router.py:76-89`).
 `ALTER USER`, `DROP USER`, grant/revoke, `SHOW GRANTS`, and user detail all take `host` too. This is
 **not a new feature** — it is documented here as the honest equivalent of per-user network
-restriction on this engine. Broad IP allow/block policy has no Nova UI; operators use the engine's
+restriction on this engine. Broad IP allow/block policy has no LakeSpace UI; operators use the engine's
 account host scoping directly.
 
 **Reopen trigger:** re-evaluate if the pinned engine gains a `NETWORK POLICY` object (or the
@@ -201,7 +201,7 @@ WHERE content MATCH_ANY 'machine learning';
 `replicated_storage=false`; and `ADD`/`DROP INDEX` is asynchronous (the index
 appears only after the schema change reaches `FINISHED`).
 
-**Nova surface (v1.0):**
+**LakeSpace surface (v1.0):**
 - ✅ Inverted / bitmap / n-gram-BF index create, drop, list — `/api/v1/indexes`
 - ✅ Parser / analyzer / `imp_lib` / `dict_gram_num` configuration
 - ✅ `MATCH` / `MATCH_ANY` / `MATCH_ALL` predicate-shape validation
@@ -231,7 +231,7 @@ SET SESSION query_timeout = 300;
 SET GLOBAL enable_pipeline_engine = true;
 ```
 
-**Nova features:**
+**LakeSpace features:**
 - Variable browser (search, filter, paginate)
 - Session vs Global toggle
 - Set variable UI (with validation)
@@ -255,7 +255,7 @@ CREATE TABLE order_items (...) PROPERTIES("colocate_with" = "order_group");
 SHOW PROCEDURE STATUS;  -- shows colocate group status
 ```
 
-**Nova features:**
+**LakeSpace features:**
 - Colocate group list + status
 - Create/manage groups
 - Balance status visualization
@@ -275,7 +275,7 @@ ALTER TABLE tbl COMPACT SEGMENT;   -- segment compaction
 SHOW PROCEDURE STATUS;              -- compaction progress
 ```
 
-**Nova features:**
+**LakeSpace features:**
 - Compaction trigger per table
 - Compaction status dashboard
 - Compaction score monitoring
@@ -303,7 +303,7 @@ ALTER STORAGE VOLUME my_volume SET ("enabled" = "true");
 SET my_volume AS DEFAULT STORAGE VOLUME;
 ```
 
-**Nova features:**
+**LakeSpace features:**
 - Storage volume CRUD
 - Volume-to-database binding
 - Default volume management
@@ -324,7 +324,7 @@ ALTER TABLE tbl SET ("tablet_split_size_threshold_bytes" = "1073741824");
 SHOW TABLET FROM tbl;  -- shows tablet distribution
 ```
 
-**Nova features:**
+**LakeSpace features:**
 - Enable/disable per table
 - Split/merge event visualization
 - Threshold configuration
@@ -345,7 +345,7 @@ ALTER TABLE tbl ADD COLUMN new_col INT;
 ALTER TABLE tbl DROP COLUMN old_col;
 ```
 
-**Nova features:**
+**LakeSpace features:**
 - Enable/disable per table
 - Visual indicator for instant DDL tables
 - Schema change history
@@ -361,7 +361,7 @@ ALTER TABLE tbl DROP COLUMN old_col;
 SELECT * FROM information_schema.be_metrics WHERE name LIKE '%cache%';
 ```
 
-**Nova features:**
+**LakeSpace features:**
 - Cache hit/miss ratio dashboard
 - Cache size per BE
 - Eviction rate monitoring
@@ -384,7 +384,7 @@ RECOVER TABLE db.table_name;
 SET enable_binlog = true;
 ```
 
-**Nova features:**
+**LakeSpace features:**
 - Recycle bin browser (deleted tables, partitions)
 - Recovery countdown timer
 - Binlog status monitoring
@@ -399,7 +399,7 @@ SET enable_binlog = true;
 **StarRocks:** No native tagging
 **Snowflake:** Object Tagging
 
-**Nova features (custom implementation):**
+**LakeSpace features (custom implementation):**
 - Tag tables/columns/schemas with key-value pairs
 - Tag-based search ("find all PII columns")
 - Tag inheritance (schema → table → column)
@@ -414,7 +414,7 @@ SET enable_binlog = true;
 **StarRocks:** No native lineage
 **Snowflake:** ACCESS_HISTORY + lineage
 
-**Nova features:**
+**LakeSpace features:**
 - Parse query history to build table→table dependency graph
 - Visual DAG (directed acyclic graph)
 - Column-level lineage (basic)
@@ -428,7 +428,7 @@ SET enable_binlog = true;
 
 **Snowflake:** Snowsight Worksheets sharing
 
-**Nova features:**
+**LakeSpace features:**
 - Share worksheet via link (read-only or edit)
 - Comment threads on queries
 - Worksheet folders/organization
@@ -442,7 +442,7 @@ SET enable_binlog = true;
 
 **Snowflake:** Snowsight Dashboards
 
-**Nova features:**
+**LakeSpace features:**
 - Save query results as charts (bar, line, pie, table)
 - Pin charts to dashboard
 - Auto-refresh intervals

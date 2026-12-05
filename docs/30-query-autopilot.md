@@ -1,6 +1,6 @@
 # Query Autopilot operations
 
-Use [HOW_TO_RUN](../HOW_TO_RUN.md) for Nova's authenticated engine, Redis,
+Use [HOW_TO_RUN](../HOW_TO_RUN.md) for LakeSpace's authenticated engine, Redis,
 managed storage, scheduler and worker setup. The feature requires the normal
 QueryService path and named active roles. It does not need another database or
 inference loop. Review [the architecture](arch-14-query-autopilot.md) and current
@@ -10,7 +10,7 @@ production applications.
 ## Configure DeepSeek
 
 Kenari must already contain the active registered LLM `deepseek-v4-1-flash` and
-its encrypted credential. Use an existing Nova session with active ACCOUNTADMIN.
+its encrypted credential. Use an existing LakeSpace session with active ACCOUNTADMIN.
 Keep its token in the shell environment, never in a command argument or report:
 
 ```bash
@@ -213,7 +213,7 @@ approval cannot authorize the new scope. The revision check does not replace FE
 propagation checks.
 
 A measured review uses the existing registry and shared provider interface. Run
-it explicitly against retained reports and the configured Nova control plane:
+it explicitly against retained reports and the configured LakeSpace control plane:
 
 ```bash
 cd backend
@@ -235,7 +235,7 @@ historical clocks are excluded. Provider/schema errors fail the run. Its report
 states case counts, average score and critical hallucinations; it cannot apply
 an action.
 
-The projection distinguishes selectively sampled engine profiles from Nova
+The projection distinguishes selectively sampled engine profiles from LakeSpace
 elapsed wall-clock summaries. It retains at most 100 finite query-correlated
 queue/execution pairs, explains mean differences against their uncertainty,
 and discloses unassessed stages. A governed review checks candidate and durable

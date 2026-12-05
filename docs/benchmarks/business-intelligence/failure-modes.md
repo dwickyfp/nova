@@ -27,7 +27,7 @@ engine test. Passing one layer does not establish the other layers. The
 
 The patched-FE lifecycle test is
 `tests/integration/test_intelligence_ranger_engine.py`. It requires an isolated
-Ranger installation and `NOVA_INTELLIGENCE_RANGER_ACCEPTANCE=1`; ordinary
+Ranger installation and `LAKESPACE_INTELLIGENCE_RANGER_ACCEPTANCE=1`; ordinary
 integration leaves it skipped. It exercises same-role principals with different
 row filters, persisted decisions, shared listings, graph endpoints, role
 switching, masking changes and revocation. Its execution result must be recorded

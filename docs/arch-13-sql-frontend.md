@@ -1,6 +1,6 @@
 # Architecture 13: SQL Frontend and Planner
 
-> Nova owns SQL syntax, meaning, policy and execution routing; StarRocks owns physical planning and distributed execution.
+> LakeSpace owns SQL syntax, meaning, policy and execution routing; StarRocks owns physical planning and distributed execution.
 
 ## Architecture
 
@@ -18,7 +18,7 @@ flowchart TD
     Rules --> Plan[Credential-free execution plan]
     Plan --> Executor[Central executor and confirmation check]
     Executor --> Engine[Late stage authorization, secrets and StarRocks SQL]
-    Executor --> Service[Existing Nova services]
+    Executor --> Service[Existing LakeSpace services]
     Executor --> Composite[Explicit best effort or engine transaction]
     Engine --> Result[Redacted QueryResult and audit]
     Service --> Result
@@ -39,7 +39,7 @@ asynchronous `SQLPlanner.plan(statement, context)`, and asynchronous
 | --- | --- |
 | `parser.py`, `source.py`, `errors.py` | Case-insensitive ANTLR input, hidden tokens, source spans and sanitized diagnostics |
 | `ast/` | Native, stage, task, model, prediction, forecast, security and password-policy nodes |
-| `analysis/` | Logical effects and pure validation of supported Nova clauses |
+| `analysis/` | Logical effects and pure validation of supported LakeSpace clauses |
 | `binding/` | Injectable catalog protocol and request-local lazy caches |
 | `capabilities/` | Conservative engine profiles and optional detection by target |
 | `planning/` | Logical intent, exact-type planner registry and execution plan types |
@@ -88,7 +88,7 @@ normalized statement gets a new tree for its changed source. The cache is
 discarded at request exit and has no process-wide source retention.
 
 AST builders and planners reject duplicate registration. Native context fallback
-is restricted to engine statement contexts. Unregistered Nova contexts and
+is restricted to engine statement contexts. Unregistered LakeSpace contexts and
 statement types fail closed. An engine statement whose grammar context has no
 explicit effect mapping is treated as writing metadata, so an unclassified
 administrative form is never reported as read-only. Classification checks task creation before native
@@ -99,7 +99,7 @@ uses labelled alternatives produce the alternative's context
 `...StatementContext`; such forms are registered explicitly as native
 statements with read-only effects.
 
-Nova accepts the standard `TIMESTAMP '...'` literal alongside the engine's
+LakeSpace accepts the standard `TIMESTAMP '...'` literal alongside the engine's
 `DATE '...'` and `DATETIME '...'` (a marked region of `dateLiteral`).
 `NativePlanner` replaces only that keyword's source span with `DATETIME`
 (`app/sql_frontend/literals.py`), the same span mechanism stage and private
@@ -113,7 +113,7 @@ written.
 `updates_rows`, `replaces_data` and `drops_objects`. Destructive confirmation
 is a separate `requires_confirmation` property. An INSERT can write data without
 acquiring UPDATE/DELETE confirmation behavior. INSERT OVERWRITE replaces data
-without requiring additional confirmation. CREATE TASK writes Nova metadata;
+without requiring additional confirmation. CREATE TASK writes LakeSpace metadata;
 its deferred body does not contribute execution effects.
 
 `StatementSemanticsRegistry` owns exact-type analyzer, validator, effects resolver
@@ -137,13 +137,13 @@ agent artifacts and custom SQL tools use it through
 `app/modules/assistant/tools/policy.py`, and so do the MySQL proxy's emulated
 `START TRANSACTION READ ONLY` and prepare-time column description. The policy's
 keyword rules are an extra deny layer only: they still refuse `EXPLAIN` over a
-mutation, Nova DDL and statements the assistant has no use for, but a keyword
+mutation, LakeSpace DDL and statements the assistant has no use for, but a keyword
 scan never makes a statement read-only. `WITH ... DELETE` is a delete however
 its CTE bodies quote or comment their text, and a statement that does not
 parse is not read-only. `tests/unit/test_read_only_differential.py` compares
 both classifiers over the grammar corpus and the functional SQL scenarios.
 
-Nova statements declare their real effects. `CREATE STREAM` declares
+LakeSpace statements declare their real effects. `CREATE STREAM` declares
 `changes_schema` and `changes_security` besides `writes_metadata`, because the
 first Stream on a table creates journal tables and Ranger policies and changes
 how every write to that table runs; it is never read-only. Its executor proves
@@ -174,7 +174,7 @@ the first error result or exception and reports completed indices, failed index,
 outcome and possible partial effects. It never claims rollback.
 
 `SINGLE_ENGINE_TRANSACTION` admits proven internal-engine DML in one database.
-It rejects DDL, Nova actions, INSERT OVERWRITE, unknown dependencies, reads of
+It rejects DDL, LakeSpace actions, INSERT OVERWRITE, unknown dependencies, reads of
 previously modified tables and unsupported partial-column writes. UPDATE/DELETE
 require primary-key tables and a known shared-data release supporting them;
 repeated INSERT also requires shared-data support. Version overrides cannot
@@ -281,7 +281,7 @@ before any secret is resolved. Pipes keep their validated
 `FILES("path" = "@stage/...")` source (the pipe validator and planner, not
 this check), and `INSERT INTO FILES` remains an unload validated as below.
 The `FILES()` calls the translator generates at execution are not re-parsed.
-One Nova-generated statement is parsed with a `FILES()` read: a database
+One LakeSpace-generated statement is parsed with a `FILES()` read: a database
 migration with data imports the rows it exported to its own per-run transfer
 folder (`app/modules/migration/data_mover.py`). The migration service runs that
 import inside `internal_file_read(folder, root=..., properties=...)`, a grant
@@ -291,7 +291,7 @@ create or widen it. The folder must lie inside the configured transfer location
 (same scheme and bucket), with no `.`/`..`/empty segments or globs. Inside the
 grant, a `FILES()` relation is accepted only when its single `path` is a file
 name or one `*` pattern directly inside that folder and its other properties
-are exactly the format and storage settings Nova injected, so a user-supplied
+are exactly the format and storage settings LakeSpace injected, so a user-supplied
 endpoint, region or instance-profile property is refused. A second `FILES()`
 relation, `DESC FILES(...)` and every statement outside the context are still
 refused. The grant is reset in `finally` and, as a context variable, is copied
@@ -355,7 +355,7 @@ connection credential. This matches the existing engine-side retention of
 load and export job credentials, which are also kept in FE metadata for the
 job's lifetime. A dedicated stage-scoped storage identity per repository would
 limit the stored credential to the repository folder; it needs a storage
-administration integration Nova does not have and is recorded as open. `BACKUP`
+administration integration LakeSpace does not have and is recorded as open. `BACKUP`
 has the `exports_data` effect (confirmation), `DROP REPOSITORY` drops objects
 (confirmation), and `RESTORE` replaces data like `INSERT OVERWRITE`.
 `SHOW REPOSITORIES` locations are shown as `@stage` paths.
@@ -370,7 +370,7 @@ AS <CTAS|INSERT|CACHE SELECT>` builds the same `CreateTaskStatement` as
 (`submit_task_<time>_<hex>`) when none is given, `db.task` read as database and
 task, session properties (and a `SUBMIT /*+ SET_VAR(...) */ TASK` hint) written
 as a `SET_VAR` hint into the body. Without a schedule it runs once
-(`run_once`): the executor checks the caller's Nova session first, persists the
+(`run_once`): the executor checks the caller's LakeSpace session first, persists the
 task, then queues one manual run as `EXECUTE TASK` does, and returns the task
 and run identity; follow-up is `DESCRIBE TASK`/`SHOW TASKS`. The engine never
 stores the task, so it never runs without the caller's role.
@@ -414,7 +414,7 @@ Unknown mode never enables shared-data transaction features.
 
 Capabilities resolve in order: conservative defaults, detected release profile,
 operator overrides. Unknown override names and non-boolean values are rejected.
-Native MERGE remains disabled in upstream 4.1.4 (`native_merge`); Nova's own
+Native MERGE remains disabled in upstream 4.1.4 (`native_merge`); LakeSpace's own
 `MERGE INTO` does not depend on it. Cache keys contain host/port, deployment
 configuration identity, deployment mode and overrides, never credentials. A
 single-flight lock per target/configuration prevents concurrent duplicate probes;
@@ -446,7 +446,7 @@ native grants. Native user-account operations retain their prior routing.
 The ACCOUNTADMIN/root/UDF/egress guard runs before parsing and Ranger actions.
 Native `SET sql_dialect` to anything other than StarRocks is refused with
 `capability_unsupported`: the engine would parse later statements with another
-grammar while Nova classified them with the pinned StarRocks grammar.
+grammar while LakeSpace classified them with the pinned StarRocks grammar.
 A block comment glued to the end of an `@stage` path (`@stage/*.csv /* ... */`)
 is refused: the comment would swallow the glob and the reference would name the
 whole stage.
@@ -486,7 +486,7 @@ sql_frontend:
 
 ## Developer Extension Workflow
 
-1. Add syntax inside a marked Nova grammar region, then run
+1. Add syntax inside a marked LakeSpace grammar region, then run
    `bash backend/scripts/generate_grammar.sh`. Add parser corpus cases for
    comments, literals, spans and rejected forms.
 2. Add a typed Statement subclass and register an AST builder for its context.
@@ -515,7 +515,7 @@ runs that extension through QueryService without adding a branch to its SQL flow
 effects, planner, relation binding, rule and payload handler, proves confirmation
 for a SELECT-prefixed mutation, and executes through the production adapters.
 
-`MERGE INTO` (`novaMergeStatement`, `app/sql_frontend/merge.py`) is a Nova
+`MERGE INTO` (`novaMergeStatement`, `app/sql_frontend/merge.py`) is a LakeSpace
 statement on these interfaces: a typed `MergeStatement`, a metadata-free
 validator, effects that follow its clauses, and a planner that binds the target's
 key, columns and defaults and lowers to a partial-update Primary Key
@@ -527,10 +527,10 @@ have no syntax or implementation here; their future planners can use the same
 registration, binding, capability and composite interfaces. Physical optimization remains StarRocks's responsibility.
 
 Pipe statements (`CREATE`/`ALTER`/`DROP PIPE`, `SHOW PIPES`, `DESC PIPE`) use
-the pinned engine grammar with no Nova region: typed `PipeStatement` builders, a
-metadata-free validator and a `PipePlanner` lower them to a Nova action executed
+the pinned engine grammar with no LakeSpace region: typed `PipeStatement` builders, a
+metadata-free validator and a `PipePlanner` lower them to a LakeSpace action executed
 by `app/modules/pipes`; queries over `information_schema.pipes`/`pipe_files`
-are answered from Nova rows. A pipe statement never reaches the engine. Pipes
+are answered from LakeSpace rows. A pipe statement never reaches the engine. Pipes
 are the one background path that reads `@stage` without the caller: each run of
 the task worker checks the owner role's table and stage access first and
 resolves the stage secret only for that run. See

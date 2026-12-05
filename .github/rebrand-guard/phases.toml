@@ -68,3 +68,12 @@ paths = ["docs/architecture/**.md"]
 names = [
   '(?<![\w$./`-])Nova(?![\w$`]|[-.][A-Za-z0-9_]*[A-Z_])(?!\.(?:md|py|rs)\b)',
 ]
+
+[[phases]]
+id = "R6f"
+done = true
+scope = "The product name in the prose of the remaining docs: Markdown directly under docs/ and under docs/sql_docs and docs/roadmap, and the READMEs of the benchmark runs (scripts/rebrand/r6f-docs-prose.py, with the R6e rules). The benchmark run instructions use the test settings renamed in R3d. Dated reviews are history."
+paths = ["docs/*.md", "docs/sql_docs/**.md", "docs/roadmap/*.md"]
+names = [
+  '(?<![\w$./`-])Nova(?![\w$`]|[-.][A-Za-z0-9_]*[A-Z_])(?!\.(?:md|py|rs)\b)',
+]

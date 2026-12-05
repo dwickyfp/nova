@@ -1,4 +1,4 @@
-# Nova Streams
+# LakeSpace Streams
 
 A Stream records the row changes of one table (its *source*) so a query or a
 task can read what changed since it last consumed them. It is Snowflake's
@@ -33,7 +33,7 @@ How capture works, and the engine evidence behind it, is in
 | Statement | Behavior |
 | --- | --- |
 | `CREATE [OR REPLACE] STREAM [IF NOT EXISTS] name ON TABLE source [APPEND_ONLY = TRUE \| FALSE] [SHOW_INITIAL_ROWS = TRUE \| FALSE]` | Registers the source (first Stream on it) and starts the Stream at the source's current state. Standard unless `APPEND_ONLY = TRUE`. `IF NOT EXISTS` returns the existing Stream only when its source and mode match. `OR REPLACE` (owner role only) replaces an existing or stale Stream with a new one at a fresh offset; it cannot be combined with `IF NOT EXISTS`. |
-| `DROP STREAM [IF EXISTS] name` | Destructive confirmation as usual. Owner role only. Works on stale Streams too. When a table's last Stream is dropped, Nova stops capturing it. |
+| `DROP STREAM [IF EXISTS] name` | Destructive confirmation as usual. Owner role only. Works on stale Streams too. When a table's last Stream is dropped, LakeSpace stops capturing it. |
 | `SHOW STREAMS` | Streams of the session database whose source your role may read, with their status (`READY` or `STALE`). |
 | `DESCRIBE STREAM name`, `SHOW STREAM STATUS name` | Source, mode, owner, status, offset, head, pending commits, `show_initial_rows`, `retention_days` and `stale_after`. |
 | `SHOW STREAM BACKLOG name` | Pending commits and row changes (before reduction), oldest pending commit time, `stale_after`. |
@@ -47,13 +47,13 @@ table or view, compared case-insensitively, in either direction:
 
 * `CREATE STREAM` refuses a name a table, view or materialized view already
   has (`STREAM_NAME_COLLISION`).
-* Through Nova, `CREATE [TEMPORARY] TABLE` (also `… AS SELECT` and `… LIKE`),
+* Through LakeSpace, `CREATE [TEMPORARY] TABLE` (also `… AS SELECT` and `… LIKE`),
   `CREATE [OR REPLACE] VIEW`, `CREATE MATERIALIZED VIEW`, `RECOVER TABLE` and
   `ALTER TABLE | MATERIALIZED VIEW … RENAME` onto a Stream's name are refused
   with `STREAM_NAME_COLLISION` before they reach the engine.
-* An object created outside Nova (a direct engine login, a native task) can
+* An object created outside LakeSpace (a direct engine login, a native task) can
   still take a Stream's name. A statement that names it is then refused with
-  `STREAM_NAME_AMBIGUOUS` until one of the two is renamed or dropped. Nova does
+  `STREAM_NAME_AMBIGUOUS` until one of the two is renamed or dropped. LakeSpace does
   not prefer either: preferring the Stream would let an `INSERT … SELECT`
   written for the table consume the Stream, and preferring the table would
   feed a consuming task the whole table on every run.
@@ -89,7 +89,7 @@ The Stream's first read returns every row the table held when the Stream was
 created, as `INSERT` rows, netted with what changed since (a row updated after
 creation comes back once, with its new values; a row deleted since does not
 come back). After the first consumption the Stream returns changes only, as
-usual. Nova takes the snapshot when the Stream is created, under the source's
+usual. LakeSpace takes the snapshot when the Stream is created, under the source's
 lock, as a journal commit only this Stream reads; the table itself is not
 written. The snapshot holds at most `STREAM_READ_MAX_ROWS` rows (100,000).
 
@@ -119,7 +119,7 @@ never goes stale. `stale_after` in `DESCRIBE STREAM` says when it would.
 
 ## Writing to a table that has Streams
 
-Nova captures every write to a source that goes through Nova (worksheets,
+LakeSpace captures every write to a source that goes through LakeSpace (worksheets,
 Neva, the MySQL proxy, tasks, notebooks over the proxy): the change and its
 before/after images are committed in one engine transaction by the stream
 writer account, after your role's permission for that write is checked.
@@ -154,7 +154,7 @@ pattern other than `*` or an exclusion, the write is refused with
   under a mask an `UPDATE` would store the masked values. A policy added
   after the Stream was created is caught here; drop the table's Streams or
   remove the policy to write again.
-* A write that reaches the table **without** Nova (a direct engine client,
+* A write that reaches the table **without** LakeSpace (a direct engine client,
   Stream Load, an external job) is detected from the engine's own version: the
   Stream becomes `BLOCKED` and every read or `HAS_DATA` call fails until the
   Stream is recreated. Dropping and recreating the table makes it
@@ -166,11 +166,11 @@ An internal, **unpartitioned Primary Key** table whose columns are integer,
 `LARGEINT`, `DECIMAL`, `FLOAT`/`DOUBLE`, `BOOLEAN`, `CHAR`/`VARCHAR`/`STRING`,
 `DATE` or `DATETIME`, with **no Ranger row filter or masking policy**. A Stream
 shows historical (deleted, overwritten) values, which such policies cannot be
-shown to govern, so Nova refuses rather than guess. The check fails closed: a
+shown to govern, so LakeSpace refuses rather than guess. The check fails closed: a
 filter or mask counts when its resources *could* cover the table, including
 wildcards (`ord*`, `sal?s`), exclusions, a name differing only in case, and
 recursive or unknown resource kinds. Any enabled mask in a linked Ranger tag
-service also counts, because Nova cannot resolve tags to tables. Without
+service also counts, because LakeSpace cannot resolve tags to tables. Without
 Ranger, or when its policies cannot be read, `CREATE STREAM` and stream reads
 fail with `STREAM_GOVERNANCE_UNSUPPORTED`. Reading a Stream is checked again
 each time, and the engine checks your `SELECT` in the same statement that
@@ -184,7 +184,7 @@ reads it.
 | --- | --- |
 | `SELECT` on the source | The Stream shows the source's rows. |
 | `CREATE TABLE` in the Stream's database | A Stream is a new name in that database, like a table. |
-| `ALTER` on the source, for the **first** Stream on a table only | Registering a source changes every writer of that table: writes go through capture (row and lock limits), `ALTER TABLE` and `INSERT OVERWRITE` are refused, and loads that bypass Nova block the source. That is an owner's change, the same class as `ALTER TABLE`. A Stream on a table that already has one changes nothing for its writers and needs only `SELECT`. |
+| `ALTER` on the source, for the **first** Stream on a table only | Registering a source changes every writer of that table: writes go through capture (row and lock limits), `ALTER TABLE` and `INSERT OVERWRITE` are refused, and loads that bypass LakeSpace block the source. That is an owner's change, the same class as `ALTER TABLE`. A Stream on a table that already has one changes nothing for its writers and needs only `SELECT`. |
 
 `ALTER` is the narrowest engine privilege that means "may change how this
 table works": `INSERT` would let any writer impose capture on a table it only
@@ -192,7 +192,7 @@ loads, and `DROP` or database-level privileges are broader than needed.
 
 The engine decides both checks, as you with your active role, because Ranger
 evaluates them inside the patched FE. StarRocks has no privilege-test
-function, so Nova runs a statement the engine authorizes before it fails
+function, so LakeSpace runs a statement the engine authorizes before it fails
 harmlessly: `ALTER TABLE <source> DROP ROLLUP <random name>` for `ALTER` (no
 such rollup), and `CREATE TABLE <db>.<random name> … replication_num = 0` for
 `CREATE TABLE` (zero replicas are refused). The random names start with
@@ -221,7 +221,7 @@ Not supported: Streams on views, external catalogs or partitioned tables, and
 `AT`/`BEFORE`. Partitioned tables stay out because a captured commit can move
 several partitions' versions at once and the engine cannot say which ones a
 commit touched, so a direct write to another partition at the same moment could
-be absorbed unnoticed; Nova refuses rather than weaken "nothing is missed".
+be absorbed unnoticed; LakeSpace refuses rather than weaken "nothing is missed".
 
 ## Tasks
 
@@ -264,7 +264,7 @@ cd backend && uv run python scripts/provision_stream_writer.py --write-env .env
 ```
 
 It sets `STREAM_WRITER_USER`, `STREAM_WRITER_PASSWORD` and
-`STREAM_WRITER_ROLE`. Nova then grants the writer role each source and its
+`STREAM_WRITER_ROLE`. LakeSpace then grants the writer role each source and its
 journal through a Ranger policy (`nova-managed/stream-writer/<source>`) when
 a Stream is created. Without the account, `CREATE STREAM` fails with
 `STREAM_CHANGE_TRACKING_UNAVAILABLE`.
@@ -275,14 +275,14 @@ Each source keeps its change journal and lineage in two tables beside it,
 `__nova_stream_changes_<id>` and `__nova_stream_lineage_<id>`. They hold every
 historical row image of the source, so only the writer may use them:
 
-* Before the first journal is created, Nova creates the Ranger policy
+* Before the first journal is created, LakeSpace creates the Ranger policy
   `nova-managed/stream-journals`. It denies **every access type** of the
   StarRocks Ranger service definition (read from Ranger, not a fixed list) on
   `__nova_stream_*` in every database to the `public` group, with exceptions
   for the writer role and `ACCOUNTADMIN`. A wildcard grant such as `sales.*`
   therefore reaches neither the journals' rows nor their names: they are left
   out of `SHOW TABLES`, `SHOW FULL TABLES` and the `information_schema` views,
-  through Nova SQL and on a direct engine login alike. (The FE lists a table
+  through LakeSpace SQL and on a direct engine login alike. (The FE lists a table
   when Ranger allows `_any` access to it, and Ranger applies a deny to `_any`
   only when it covers every access type; denying only `SELECT`, `INSERT`,
   `UPDATE` and `DELETE` hid the rows but not the names.) `ACCOUNTADMIN` and the
@@ -299,4 +299,4 @@ historical row image of the source, so only the writer may use them:
   its two journal tables are dropped and its writer policy is removed. The
   maintenance pass does the same for sources dropped before this existed.
 
-`SHOW STREAM LOAD` is StarRocks' own statement and unrelated to Nova Streams.
+`SHOW STREAM LOAD` is StarRocks' own statement and unrelated to LakeSpace Streams.

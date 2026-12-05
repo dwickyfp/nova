@@ -124,10 +124,10 @@ StarRocks executes rewritten SQL → returns results to UI
 
 ## Supported Statements
 
-Nova SQL Worksheet supports ALL StarRocks SQL statements:
+LakeSpace SQL Worksheet supports ALL StarRocks SQL statements:
 
 - **DDL:** CREATE/ALTER/DROP (TABLE, VIEW, MV, DATABASE, FUNCTION, PIPE, TASK, CATALOG, etc.)
-- **DML:** SELECT, INSERT, UPDATE, DELETE, TRUNCATE, and Nova `MERGE INTO`
+- **DML:** SELECT, INSERT, UPDATE, DELETE, TRUNCATE, and LakeSpace `MERGE INTO`
   (see [MERGE INTO](#merge-into))
 - **LOAD:** INSERT INTO ... SELECT FROM FILES(), INSERT INTO FILES() (unload)
 - **ADMIN:** SHOW, DESCRIBE, EXPLAIN, SET, USE, KILL
@@ -135,8 +135,8 @@ Nova SQL Worksheet supports ALL StarRocks SQL statements:
 
 ## MERGE INTO
 
-StarRocks 4.1.4 has no `MERGE`; Nova lowers it (`backend/app/sql_frontend/merge.py`)
-so a Nova Primary Key table can be synchronised from any relation the caller can
+StarRocks 4.1.4 has no `MERGE`; LakeSpace lowers it (`backend/app/sql_frontend/merge.py`)
+so a LakeSpace Primary Key table can be synchronised from any relation the caller can
 read, including a Snowflake, PostgreSQL or remote StarRocks catalog:
 
 ```sql
@@ -148,7 +148,7 @@ WHEN MATCHED AND s.CANCELLED THEN DELETE
 WHEN NOT MATCHED THEN INSERT (order_id, region, amount) VALUES (s.ORDER_ID, s.REGION, s.AMOUNT)
 ```
 
-- **Target.** A Nova Primary Key table (`default_catalog`). External catalogs
+- **Target.** A LakeSpace Primary Key table (`default_catalog`). External catalogs
   are read-only sources.
 - **ON.** Equalities joined by `AND` that compare every primary key column of
   the target with a source value. Other conditions go in `WHEN ... AND`.

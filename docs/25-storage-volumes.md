@@ -6,11 +6,11 @@
 
 ## Concept
 
-Storage Volumes are StarRocks-native objects that define storage backends for **shared-data mode** (cloud-native tables). Unlike Nova Stages (UI-level abstraction), Storage Volumes are actual StarRocks catalog objects.
+Storage Volumes are StarRocks-native objects that define storage backends for **shared-data mode** (cloud-native tables). Unlike LakeSpace Stages (UI-level abstraction), Storage Volumes are actual StarRocks catalog objects.
 
 ```
 Storage Volume (StarRocks native)  →  cloud-native table storage
-Nova Stage (Nova custom)           →  user file staging area
+LakeSpace Stage (LakeSpace custom) →  user file staging area
 ```
 
 ---
@@ -65,7 +65,7 @@ CREATE DATABASE analytics PROPERTIES("storage_volume" = "my_volume");
 
 ---
 
-## Nova UI
+## LakeSpace UI
 
 ```
 ┌─ Storage Volumes ───────────────────────────────────────┐

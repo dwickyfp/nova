@@ -8,7 +8,7 @@
 ## Table of Contents
 
 1. [Object Hierarchy](#object-hierarchy)
-2. [Nova Object Hierarchy (Reference Guide)](#nova-object-hierarchy-reference-guide)
+2. [LakeSpace Object Hierarchy (Reference Guide)](#lakespace-object-hierarchy-reference-guide)
 3. [Catalog](#catalog)
 4. [Database](#database)
 5. [Table](#table)
@@ -77,13 +77,13 @@ StarRocks Cluster
 | **Session Context** | `SET CATALOG x` + `USE db` sets the working context |
 | **information_schema** | Uses `def` as catalog name (MySQL compat), NOT `default_catalog` |
 
-### Nova Object Hierarchy (Reference Guide)
+### LakeSpace Object Hierarchy (Reference Guide)
 
-> This is the **target state** for Nova — not all objects exist yet.
+> This is the **target state** for LakeSpace — not all objects exist yet.
 > Use this as a blueprint when implementing new features.
 >
-> **Nova Custom Layer**: Stages and Workspace Entries are Nova-specific
-> abstractions NOT native to StarRocks. They are implemented via Nova backend
+> **LakeSpace Custom Layer**: Stages and Workspace Entries are LakeSpace-specific
+> abstractions NOT native to StarRocks. They are implemented via LakeSpace backend
 > (metadata in `NOVA_SYSTEM` tables + object storage + SQL rewrite to `FILES()`).
 > They appear in the hierarchy as virtual objects alongside native StarRocks objects.
 
@@ -111,9 +111,9 @@ default_catalog (Internal Catalog)
 │   │   ├── QUALITY_TABLE_STATS        ← Duplicate Key — table health snapshots
 │   │   └── USAGE_QUERY_STATS          ← Duplicate Key, range partitioned — query analytics
 │   │
-│   ├── 📁 NOVA CUSTOM LAYER (not native StarRocks — 🔧 Nova backend managed)
+│   ├── 📁 NOVA CUSTOM LAYER (not native StarRocks — 🔧 LakeSpace backend managed)
 │   │   │
-│   │   │  These are virtual objects implemented by Nova backend.
+│   │   │  These are virtual objects implemented by LakeSpace backend.
 │   │   │  Metadata lives in NOVA_SYSTEM tables, data lives in object storage.
 │   │   │  SQL `@stage` syntax is rewritten to StarRocks `FILES()` by backend.
 │   │   │
@@ -136,7 +136,7 @@ default_catalog (Internal Catalog)
 │   │   │   ├── Access Control: Schema-bound (SELECT=read, INSERT=write, ALL=delete)
 │   │   │   └── Providers: MinIO, S3, Azure Blob, GCS, OSS, Ceph (pluggable)
 │   │   │
-│   │   └── 🗂️ WORKSPACE ENTRY        ← User's virtual file tree in Nova UI
+│   │   └── 🗂️ WORKSPACE ENTRY        ← User's virtual file tree in LakeSpace UI
 │   │       │  Metadata: CONFIG_WORKSPACE_ENTRIES (id, user_name, parent_path, name,
 │   │       │            entry_type, object_key, size_bytes, etag, is_deleted)
 │   │       │  Storage: Object storage (same provider as stages)
@@ -179,7 +179,7 @@ default_catalog (Internal Catalog)
 │   │   ├── customers                  ← PK table — 10 rows
 │   │   ├── orders                     ← PK table — 15 rows
 │   │   └── order_items                ← PK table — 16 rows
-│   ├── 📁 STAGES (planned — 🔲 via Nova custom layer)
+│   ├── 📁 STAGES (planned — 🔲 via LakeSpace custom layer)
 │   │   └── @demo_stage/               ← Stage for demo data uploads
 │   ├── 👁️ VIEWS (planned — 🔲)
 │   │   ├── v_customer_order_summary   ← JOIN customers + orders + order_items
@@ -192,7 +192,7 @@ default_catalog (Internal Catalog)
 │   │   ├── products                   ← PK table — 12 rows
 │   │   ├── categories                 ← PK table — 7 rows (hierarchical)
 │   │   └── warehouses                 ← PK table — 4 rows
-│   ├── 📁 STAGES (planned — 🔲 via Nova custom layer)
+│   ├── 📁 STAGES (planned — 🔲 via LakeSpace custom layer)
 │   │   └── @catalog_stage/            ← Stage for product catalog file imports
 │   ├── 👁️ VIEWS (planned — 🔲)
 │   │   ├── v_product_catalog          ← JOIN products + categories
@@ -206,7 +206,7 @@ default_catalog (Internal Catalog)
 │   │   ├── channel_performance        ← PK table — 12 rows
 │   │   ├── invoices                   ← PK table — 10 rows
 │   │   └── monthly_revenue            ← PK table — 7 rows
-│   ├── 📁 STAGES (planned — 🔲 via Nova custom layer)
+│   ├── 📁 STAGES (planned — 🔲 via LakeSpace custom layer)
 │   │   └── @analytics_stage/          ← Stage for analytics data imports
 │   ├── 👁️ VIEWS (planned — 🔲)
 │   │   ├── v_campaign_roi             ← JOIN campaigns + channel_performance
@@ -223,7 +223,7 @@ default_catalog (Internal Catalog)
 Instance-Level Objects:
 ├── 👤 USER: nova_admin (ACCOUNTADMIN)
 ├── 🎭 ROLE: ACCOUNTADMIN
-├── 🔧 Nova Backend (custom — not StarRocks native)
+├── 🔧 LakeSpace Backend (custom — not StarRocks native)
 │   ├── 📦 Storage Connections         ← Configured in nova.yaml (MinIO/S3/Azure/GCS/OSS)
 │   │   ├── production                 ← minio://nova-stages/
 │   │   └── backup                     ← s3://nova-backup/
@@ -239,20 +239,20 @@ Instance-Level Objects:
 
 | Symbol | Meaning |
 |--------|---------|
-| ✅ | Exists in current Nova deployment |
+| ✅ | Exists in current LakeSpace deployment |
 | 🔲 | Planned — not yet created (blueprint for future implementation) |
-| 🔧 | Nova custom layer — NOT native StarRocks, implemented via Nova backend |
+| 🔧 | LakeSpace custom layer — NOT native StarRocks, implemented via LakeSpace backend |
 
 ### Native vs Custom Layer
 
 | Layer | Objects | StarRocks Native? | Storage |
 |-------|---------|-------------------|---------|
 | **Native** | Table, View, MV, Function, Pipe | ✅ Yes | StarRocks BE (local disk) |
-| **Nova Custom** | Stage, Workspace Entry | ❌ No | Object storage (MinIO/S3/Azure/GCS/OSS) |
+| **LakeSpace Custom** | Stage, Workspace Entry | ❌ No | Object storage (MinIO/S3/Azure/GCS/OSS) |
 | **Hybrid** | STAGE_FILE_MANIFEST (table) | ✅ Table is native | Metadata in StarRocks, files in object storage |
 
 > Stages appear in the hierarchy as virtual objects. They are NOT created via
-> `CREATE STAGE` DDL (that doesn't exist in StarRocks). Instead, Nova backend
+> `CREATE STAGE` DDL (that doesn't exist in StarRocks). Instead, LakeSpace backend
 > manages stage metadata in `CONFIG_STAGES` + files in `STAGE_FILE_MANIFEST` +
 > actual files in object storage, and rewrites `@stage` SQL to `FILES()`.
 
@@ -260,8 +260,8 @@ Instance-Level Objects:
 
 | Priority | Object Type | Target | Purpose |
 |----------|-------------|--------|---------|
-| **P1** | Nova Custom: Stages | All databases | File upload/download/query via `@stage` syntax |
-| **P1** | Nova Custom: Workspace | NOVA_SYSTEM | Per-user virtual file tree |
+| **P1** | LakeSpace Custom: Stages | All databases | File upload/download/query via `@stage` syntax |
+| **P1** | LakeSpace Custom: Workspace | NOVA_SYSTEM | Per-user virtual file tree |
 | **P1** | Views | NOVA_SYSTEM | Simplify admin dashboard queries (audit, usage, lineage) |
 | **P1** | MVs | NOVA_SYSTEM | Accelerate dashboard charts (async refresh, pre-aggregated) |
 | **P2** | UDFs (AI) | NOVA_SYSTEM | `ai_complete`, `ai_sentiment`, `ai_embed` wrappers |
@@ -271,7 +271,7 @@ Instance-Level Objects:
 | **P4** | Global Functions | Instance | Instance-level AI defaults |
 | **P4** | Repository | Instance | Backup/restore capability |
 
-### Cross-Check: StarRocks Native Objects vs Nova Usage
+### Cross-Check: StarRocks Native Objects vs LakeSpace Usage
 
 > Reference target: the pinned StarRocks 4.1.4 engine.
 > Cross-checked against a running StarRocks cluster on 2026-06-20.
@@ -279,7 +279,7 @@ Instance-Level Objects:
 
 #### Database-Level Objects (inside a database)
 
-| Object | StarRocks Native? | SQL DDL | Nova Status | Nova Usage |
+| Object | StarRocks Native? | SQL DDL | LakeSpace Status | LakeSpace Usage |
 |--------|-------------------|---------|-------------|------------|
 | **Table** | ✅ Native | `CREATE TABLE` | ✅ 27 tables exist | Core storage (CONFIG_*, ML_*, AUDIT_LOG, demo data) |
 | **View** | ✅ Native | `CREATE VIEW` | 🔲 Planned | Saved queries for dashboards (v_audit_summary, etc.) |
@@ -288,25 +288,25 @@ Instance-Level Objects:
 | **Pipe** | ✅ Native | `CREATE PIPE` | 🔲 Potential | Auto-ingest stage files into tables (watches S3/MinIO) |
 | **Routine Load** | ✅ Native | `CREATE ROUTINE LOAD` | 🔲 Potential | Kafka streaming ingestion (real-time data pipelines) |
 | **Load Job** | ✅ Native | `INSERT INTO ... SELECT * FROM FILES(...)` | 🔲 Potential | Batch file loads from stages (tracked in info_schema.loads) |
-| **Stage** | ❌ Nova Custom | N/A (no DDL) | 🔲 Planned | Virtual folder on object storage (Nova backend managed) |
-| **Workspace Entry** | ❌ Nova Custom | N/A (no DDL) | 🔲 Planned | Per-user file tree (Nova backend managed) |
+| **Stage** | ❌ LakeSpace Custom | N/A (no DDL) | 🔲 Planned | Virtual folder on object storage (LakeSpace backend managed) |
+| **Workspace Entry** | ❌ LakeSpace Custom | N/A (no DDL) | 🔲 Planned | Per-user file tree (LakeSpace backend managed) |
 
 #### Instance-Level Objects (outside catalogs)
 
-| Object | StarRocks Native? | SQL DDL | Nova Status | Nova Usage |
+| Object | StarRocks Native? | SQL DDL | LakeSpace Status | LakeSpace Usage |
 |--------|-------------------|---------|-------------|------------|
 | **User** | ✅ Native | `CREATE USER` | ✅ nova_admin exists | Authentication + RBAC |
 | **Role** | ✅ Native | `CREATE ROLE` | ✅ ACCOUNTADMIN exists | Privilege container |
 | **Global Function** | ✅ Native | `CREATE GLOBAL FUNCTION` | 🔲 Planned | Instance-level AI defaults |
 | **Resource** | ✅ Native | `CREATE EXTERNAL RESOURCE` | 🔲 Potential | Spark/broker for ETL (legacy, prefer External Catalog) |
 | **Resource Group** | ✅ Native | `CREATE RESOURCE GROUP` | 🔲 Potential | Workload isolation (CPU/memory quotas per user/role) |
-| **Storage Volume** | ✅ Native | `CREATE STORAGE VOLUME` | ❌ N/A | Shared-data mode only (Nova uses shared-nothing) |
+| **Storage Volume** | ✅ Native | `CREATE STORAGE VOLUME` | ❌ N/A | Shared-data mode only (LakeSpace uses shared-nothing) |
 | **Warehouse** | ✅ Native | `CREATE WAREHOUSE` | ❌ N/A | Shared-data mode only (`SHOW WAREHOUSES` → unsupported) |
 | **Repository** | ✅ Native | `CREATE REPOSITORY` | 🔲 Planned | Backup destination for snapshot-based recovery |
 | **Security Integration** | ✅ Native | `CREATE SECURITY INTEGRATION` | 🔲 Potential | SSO/SAML/LDAP auth (empty currently) |
-| **Storage Connection** | ❌ Nova Custom | N/A | ✅ In nova.yaml | Object storage credentials (MinIO/S3/Azure/GCS/OSS) |
-| **SQL Rewriter** | ❌ Nova Custom | N/A | 🔲 Planned | @stage → FILES() rewrite engine |
-| **Access Checker** | ❌ Nova Custom | N/A | 🔲 Planned | Schema-bound RBAC for stages/workspace |
+| **Storage Connection** | ❌ LakeSpace Custom | N/A | ✅ In nova.yaml | Object storage credentials (MinIO/S3/Azure/GCS/OSS) |
+| **SQL Rewriter** | ❌ LakeSpace Custom | N/A | 🔲 Planned | @stage → FILES() rewrite engine |
+| **Access Checker** | ❌ LakeSpace Custom | N/A | 🔲 Planned | Schema-bound RBAC for stages/workspace |
 
 #### Built-in AI Functions (StarRocks 4.1.4)
 
@@ -315,7 +315,7 @@ SHOW BUILTIN FUNCTIONS LIKE 'ai%';
 → ai_query
 ```
 
-| Function | Native? | Nova Plan |
+| Function | Native? | LakeSpace Plan |
 |----------|---------|-----------|
 | `ai_query(prompt, config_json)` | ✅ Built-in | Use directly for SQL-native LLM calls |
 | `ai_complete` | ❌ Not built-in | Implement as UDF wrapper around ai_query |
@@ -324,15 +324,15 @@ SHOW BUILTIN FUNCTIONS LIKE 'ai%';
 | `ai_embed` | ❌ Not built-in | Implement as UDF wrapper |
 
 > Only `ai_query` is built-in. All other AI functions (ai_complete, ai_sentiment, etc.)
-> need to be implemented as Nova UDFs that wrap `ai_query()` with provider config
+> need to be implemented as LakeSpace UDFs that wrap `ai_query()` with provider config
 > from `CONFIG_AI_PROVIDERS` + `CONFIG_AI_MODELS`.
 
-#### How Nova Custom Objects Relate to StarRocks Native
+#### How LakeSpace Custom Objects Relate to StarRocks Native
 
 ```
-┌─ Nova Custom Layer ─────────────────────────────────┐
+┌─ LakeSpace Custom Layer ────────────────────────────┐
 │                                                       │
-│  Stage (Nova) ──rewrite──→ FILES() (StarRocks)       │
+│  Stage (LakeSpace) ──rewrite──→ FILES() (StarRocks)  │
 │       │                        │                      │
 │       │ metadata               │ loads data           │
 │       ▼                        ▼                      │
@@ -347,17 +347,17 @@ SHOW BUILTIN FUNCTIONS LIKE 'ai%';
 └───────────────────────────────────────────────────────┘
 ```
 
-> **Key insight**: Nova Stages can leverage native StarRocks **Pipes** for
+> **Key insight**: LakeSpace Stages can leverage native StarRocks **Pipes** for
 > continuous file ingestion. A Pipe watches a file location (S3/MinIO) and
 > auto-loads new files into a target table. This means:
 >
 > 1. User uploads file to Stage → file lands in object storage
-> 2. Nova creates a Pipe pointing to that stage prefix
+> 2. LakeSpace creates a Pipe pointing to that stage prefix
 > 3. Pipe auto-ingests file into target table
 > 4. Load tracked in `information_schema.loads` + `information_schema.pipes`
 > 5. Lineage recorded in `LINEAGE_LOAD_HISTORY`
 >
-> This combines Nova Custom Layer (Stage) with StarRocks Native (Pipe) for
+> This combines LakeSpace Custom Layer (Stage) with StarRocks Native (Pipe) for
 > a seamless file-to-table pipeline.
 
 ---

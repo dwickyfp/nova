@@ -1,6 +1,6 @@
 # Studio accuracy benchmark
 
-> How accurately a Nova Studio agent answers business questions from a Semantic View, measured at four levels.
+> How accurately a LakeStudio agent answers business questions from a Semantic View, measured at four levels.
 
 ---
 
@@ -10,7 +10,7 @@
 |---|---|---|---|
 | L0 offline | Every expected plan validates against the view and compiles, in every language; no engine, no model | CI on every PR | `tests/unit/test_studio_accuracy_l0.py` |
 | L1 trajectory | The agent loop with a scripted provider: tool choice, consent, repair, finish reason | CI on every PR (`-m eval`) | `tests/eval/` |
-| L2 engine | Each expected plan compiled by Nova and executed on StarRocks, compared with an independent gold query | Engine CI job | `run.py --engine` |
+| L2 engine | Each expected plan compiled by LakeSpace and executed on StarRocks, compared with an independent gold query | Engine CI job | `run.py --engine` |
 | L3 live | The real agent loop with the configured model, on StarRocks | Nightly or on request | `run.py --live` |
 
 L0 and L2 check the plan contract, the time grammar, and the compiler. They do
@@ -21,10 +21,10 @@ once and reports consistency next to accuracy.
 
 ## Data
 
-`dataset.py` builds the `NOVA_BENCH` database with a seeded generator: orders,
+`dataset.py` builds the `LAKESPACE_BENCH` database with a seeded generator: orders,
 order items, customers, products, marketing spend, and support tickets. Dates
 are anchored to the day of the load, so "last quarter" and "7 hari terakhir"
-always have rows. `--load` rebuilds only `NOVA_BENCH`. No other database is
+always have rows. `--load` rebuilds only `LAKESPACE_BENCH`. No other database is
 touched.
 
 `model.py` defines the `nova_bench` Semantic View with English and Indonesian
@@ -84,11 +84,11 @@ cd backend && uv run python -m tests.benchmark.studio_accuracy.run --engine
 ```
 
 ```bash
-cd backend && NOVA_LIVE_ASSISTANT_TEST=1 NOVA_BENCH_USER=<user> NOVA_BENCH_PASSWORD=<password> uv run python -m tests.benchmark.studio_accuracy.run --live --repeat 2 --json
+cd backend && LAKESPACE_LIVE_ASSISTANT_TEST=1 LAKESPACE_BENCH_USER=<user> LAKESPACE_BENCH_PASSWORD=<password> uv run python -m tests.benchmark.studio_accuracy.run --live --repeat 2 --json
 ```
 
-L3 runs as a StarRocks user that can read `NOVA_BENCH`. Pass that account in
-`NOVA_BENCH_USER` and `NOVA_BENCH_PASSWORD`; the runner never writes either value
+L3 runs as a StarRocks user that can read `LAKESPACE_BENCH`. Pass that account in
+`LAKESPACE_BENCH_USER` and `LAKESPACE_BENCH_PASSWORD`; the runner never writes either value
 to a file or a log. On the dev stack the StarRocks FE MySQL port is published on
 the host as `29030`, so set `STARROCKS_FE_MYSQL_PORT=29030` when running from the
 host.
@@ -102,11 +102,11 @@ Useful flags:
 | `--lang CODE` | Run one language; repeatable |
 | `--per-category N` | The first N cases of every category |
 | `--repeat N` | L3: run each case N times and report consistency |
-| `--load` | Rebuild `NOVA_BENCH` first |
+| `--load` | Rebuild `LAKESPACE_BENCH` first |
 | `--baseline FILE` | Fail when accuracy drops more than 2 points below the file, or `silent_wrong` is above zero |
 | `--write` | Write `docs/benchmarks/studio-accuracy/<date>.json` |
 
-`NOVA_BENCH_DUMP=1` prints, per L3 case, each tool call, the route, the verifier
+`LAKESPACE_BENCH_DUMP=1` prints, per L3 case, each tool call, the route, the verifier
 result, the result tables, and the start of the answer. Use it to see why a case
 failed.
 

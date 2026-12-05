@@ -113,9 +113,9 @@ use their recorded durable operations.
 
 ## Benchmark separation
 
-`NOVA_INTELLIGENCE_BENCH` contains the observation dataset used by held-out
+`LAKESPACE_INTELLIGENCE_BENCH` contains the observation dataset used by held-out
 queries. The development outcome fixture clones observations into
-`NOVA_INTELLIGENCE_OUTCOMES` and reveals synthetic future orders only after
+`LAKESPACE_INTELLIGENCE_OUTCOMES` and reveals synthetic future orders only after
 decisions and approvals exist. These future orders exercise observed revenue
 and learning; they do not represent executed inventory transfers or rollbacks,
 or future gross-profit facts. The fixture does not fabricate future order items.
