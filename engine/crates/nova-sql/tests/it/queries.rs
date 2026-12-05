@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use nova_sql::ErrorCode;
 use nova_sql::error::Result;
 use nova_sql::plan::NovaSession;
-use nova_sql::plan::queries::{COLUMNS, QueryInspector, QueryRow, Whose};
+use nova_sql::plan::queries::{COLUMNS, QueryInspector, QueryRow, Statistics, Whose};
 
 const ALICE_1: &str = "0193a3c0-0000-7000-8000-000000000001";
 const BOB_1: &str = "0193a3c0-0000-7000-8000-000000000002";
@@ -29,6 +29,13 @@ fn row(id: &str, user: &str, state: &str, started: i64) -> QueryRow {
         reason: None,
         started_at_ms: started,
         finished_at_ms: (state != "running").then_some(started + 5),
+        // A finished statement's counts; a running one's are live (gateway).
+        statistics: (state != "running").then_some(Statistics {
+            rows_scanned: 3,
+            bytes_read: 1024,
+            estimated_rows: None,
+            peak_memory_bytes: 2048,
+        }),
     }
 }
 
@@ -152,7 +159,7 @@ fn show_queries_columns_and_values() {
         out.unwrap()[1],
         format!(
             "{ALICE_1}|alice|analyst|default|read|failed|NOVA_DIVISION_BY_ZERO|NULL|\
-             1970-01-01T00:00:01Z|1970-01-01T00:00:01.005Z"
+             1970-01-01T00:00:01Z|1970-01-01T00:00:01.005Z|3|1024|NULL|2048"
         )
     );
     assert_eq!(
@@ -167,7 +174,11 @@ fn show_queries_columns_and_values() {
             "error_code",
             "reason",
             "started_at",
-            "finished_at"
+            "finished_at",
+            "rows_scanned",
+            "bytes_read",
+            "estimated_rows",
+            "peak_memory_bytes"
         ]
     );
 }

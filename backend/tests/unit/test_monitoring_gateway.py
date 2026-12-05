@@ -65,7 +65,9 @@ class Session:
         result = QueryResult(executed_sql=sql)
         if sql == "SHOW QUERIES":
             result.columns = ["query_id", "user_name", "role_name", "pool", "kind", "state",
-                              "error_code", "reason", "started_at", "finished_at"]
+                              "error_code", "reason", "started_at", "finished_at",
+                              "rows_scanned", "bytes_read", "estimated_rows",
+                              "peak_memory_bytes"]
             result.rows = self.engine.records
         return result
 
@@ -109,16 +111,22 @@ def engine(monkeypatch) -> Engine:
 async def test_running_statements_come_from_the_callers_show_queries(engine) -> None:
     started = datetime.now(UTC) - timedelta(seconds=42)
     engine.records = [
-        [QUERY_ID, "bob", "analyst", "default", "read", "running", None, None, started, None],
+        [QUERY_ID, "bob", "analyst", "default", "read", "running", None, None, started, None,
+         2_100_000, 134_000_000, 4_900_000, 64_000_000],
         ["11111111-2222-3333-4444-555555555555", "bob", "analyst", "etl", "write",
-         "succeeded", None, None, started, started],
+         "succeeded", None, None, started, started, None, None, None, None],
+        ["22222222-3333-4444-5555-666666666666", "carol", "analyst", "etl", "write",
+         "running", None, None, started, None, None, None, None, None],
     ]
     rows = await monitoring_service.get_active_queries(actor=ADMIN)
     # The caller's own identity, never a password or an administrative login.
     assert engine.opened == [("alice", "", ADMIN)]
     assert engine.statements == [("SHOW QUERIES", "ACCOUNTADMIN")]
-    assert len(rows) == 1
-    [row] = rows
+    assert len(rows) == 2
+    row, without_rows = rows
+    assert row["progress"] == {"rows_scanned": 2_100_000, "estimated_rows": 4_900_000,
+                               "bytes_read": 134_000_000, "peak_memory_bytes": 64_000_000}
+    assert without_rows["progress"] is None
     assert row["id"] == row["query_id"] == QUERY_ID
     assert (row["user"], row["role"], row["pool"], row["state"]) == (
         "bob", "analyst", "default", "running"

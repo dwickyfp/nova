@@ -18,12 +18,14 @@
 //!   cancelled (reason `shutdown`) and the instance records `stopped`,
 //!   closing what is still open.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use nova_sql::error::{ErrorCode, NovaError, Result};
-use nova_sql::plan::queries::QueryRow;
+use nova_sql::plan::progress::{StatementObserver, StatementPlan};
+use nova_sql::plan::queries::{QueryRow, Statistics};
 use tokio::sync::{Notify, mpsc, oneshot};
 use uuid::Uuid;
 
@@ -36,7 +38,7 @@ use crate::sessions::Sessions;
 const PURGE_EVERY: Duration = Duration::from_secs(24 * 3600);
 
 enum Write {
-    Finish(Uuid, Outcome, Receipts),
+    Finish(Uuid, Outcome, Receipts, Option<Statistics>),
     Flush(oneshot::Sender<()>),
 }
 
@@ -86,6 +88,9 @@ pub struct Coordinator {
     ready: Readiness,
     writes: Option<mpsc::UnboundedSender<Write>>,
     fenced: Notify,
+    /// The plans of this instance's recorded queries still running, for
+    /// their progress; a query's final counts go to its record.
+    live: std::sync::Mutex<BTreeMap<Uuid, StatementPlan>>,
 }
 
 impl std::fmt::Debug for Coordinator {
@@ -140,6 +145,7 @@ impl Coordinator {
             ready: Readiness::default(),
             writes: None,
             fenced: Notify::new(),
+            live: Default::default(),
         })
     }
 
@@ -162,6 +168,7 @@ impl Coordinator {
             log: log.clone(),
             writes,
             fenced: Notify::new(),
+            live: Default::default(),
         });
         if let (Some(log), Some(rx)) = (log, rx) {
             tokio::spawn(writer(log.clone(), rx));
@@ -269,9 +276,27 @@ impl Coordinator {
     }
 
     fn finish(&self, query_id: Uuid, outcome: Outcome, receipts: Receipts) {
+        let plan = self.live.lock().ok().and_then(|mut l| l.remove(&query_id));
+        let statistics = plan.map(|p| Statistics::from(p.progress()));
         if let Some(w) = &self.writes {
-            let _ = w.send(Write::Finish(query_id, outcome, receipts));
+            let _ = w.send(Write::Finish(query_id, outcome, receipts, statistics));
         }
+    }
+
+    /// The counts so far of `query_id`, if it runs on this instance.
+    pub fn live_statistics(&self, query_id: Uuid) -> Option<Statistics> {
+        let plan = self.live.lock().ok()?.get(&query_id).cloned()?;
+        Some(Statistics::from(plan.progress()))
+    }
+
+    /// `rows` with the counts so far of those still running here.
+    pub(crate) fn with_live_statistics(&self, mut rows: Vec<QueryRow>) -> Vec<QueryRow> {
+        for row in rows.iter_mut().filter(|r| r.state == "running") {
+            if let Ok(id) = Uuid::parse_str(&row.query_id) {
+                row.statistics = self.live_statistics(id).or(row.statistics);
+            }
+        }
+        rows
     }
 
     pub(crate) async fn record_merge(
@@ -359,14 +384,35 @@ impl Coordinator {
     }
 }
 
+/// The most running plans kept for progress. Query IDs are time-ordered
+/// (UUIDv7), so past it the oldest goes first: a plan whose record never
+/// ended cannot hold memory for ever.
+const LIVE_PLANS: usize = 4096;
+
+/// Keeps the plan of each recorded query while it runs. Only a statement
+/// with a record is kept: its record's end ([`Open`]) removes it.
+impl StatementObserver for Coordinator {
+    fn planned(&self, query_id: &str, plan: StatementPlan) {
+        if self.log.is_none() {
+            return;
+        }
+        if let (Ok(id), Ok(mut live)) = (Uuid::parse_str(query_id), self.live.lock()) {
+            live.insert(id, plan);
+            while live.len() > LIVE_PLANS {
+                live.pop_first();
+            }
+        }
+    }
+}
+
 /// Writes ends in the order they came.
 async fn writer(log: Arc<QueryLog>, mut rx: mpsc::UnboundedReceiver<Write>) {
     while let Some(w) = rx.recv().await {
         match w {
-            Write::Finish(id, outcome, receipts) => {
+            Write::Finish(id, outcome, receipts, statistics) => {
                 // A record left open is closed by the next stop or start.
                 if log
-                    .finish_with_snapshots(id, outcome, receipts)
+                    .finish_with_snapshots(id, outcome, receipts, statistics)
                     .await
                     .is_err()
                 {

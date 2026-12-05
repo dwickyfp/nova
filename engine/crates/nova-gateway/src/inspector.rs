@@ -41,14 +41,21 @@ fn user<'a>(whose: Whose<'a>) -> Option<&'a str> {
 #[async_trait]
 impl QueryInspector for Inspector {
     async fn queries(&self, whose: Whose<'_>, limit: usize) -> Result<Vec<QueryRow>> {
-        self.coordinator.records(user(whose), limit).await
+        let rows = self.coordinator.records(user(whose), limit).await?;
+        Ok(self.coordinator.with_live_statistics(rows))
     }
 
     async fn query(&self, query_id: &str) -> Result<Option<QueryRow>> {
         let Ok(id) = Uuid::parse_str(query_id) else {
             return Ok(None);
         };
-        self.coordinator.record(id).await
+        let row = self.coordinator.record(id).await?;
+        Ok(row.and_then(|r| {
+            self.coordinator
+                .with_live_statistics(vec![r])
+                .into_iter()
+                .next()
+        }))
     }
 
     async fn resolve_interrupted(

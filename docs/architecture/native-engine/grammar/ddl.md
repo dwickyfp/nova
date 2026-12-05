@@ -324,8 +324,15 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
 - Query inspector (M6-004). `SHOW QUERIES` lists statement records newest
   first, with columns `query_id`, `user_name`, `role_name`, `pool`, `kind`
   (`read` or `write`), `state` (`running`, `succeeded`, `failed`,
-  `cancelled`, `interrupted`), `error_code`, `reason`, `started_at` and
-  `finished_at`; never a statement's text. Without `IN` it lists the
+  `cancelled`, `interrupted`), `error_code`, `reason`, `started_at`,
+  `finished_at`, and the counts `rows_scanned` (rows the scans produced),
+  `bytes_read`, `estimated_rows` (what the scans are expected to produce in
+  all, from table metadata, `NULL` when unknown) and `peak_memory_bytes`
+  (the most memory the query held at once); never a statement's text. The
+  counts are final once a query ended and so far while it runs on the
+  gateway instance asked (its progress, for example "2 of about 5 rows
+  scanned"); they are `NULL` for a statement without rows and for a
+  running statement of another instance. Without `IN` it lists the
   user's own statements, or every statement under the active role
   `ACCOUNTADMIN`. `IN USER user_name` names one user (another user only
   for `ACCOUNTADMIN`), `IN ACCOUNT` every user (`ACCOUNTADMIN` only); other

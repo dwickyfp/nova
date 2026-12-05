@@ -272,6 +272,7 @@ impl ExecutionPlan for NovaDistributedIcebergScanExec {
             let rows = rows.clone();
             let batches_seen = batches_seen.clone();
             let baseline = baseline.clone();
+            let produced = baseline.output_rows().clone();
             let mut batches = batches;
             // Times each poll of the reader (decode and planning work done on
             // this task), not the time spent waiting between polls.
@@ -282,6 +283,9 @@ impl ExecutionPlan for NovaDistributedIcebergScanExec {
             .and_then(move |batch| {
                 let out = conform(&schema, batch);
                 if let Ok(b) = &out {
+                    // Counted as batches go, so a running query's progress
+                    // moves while the scan reads.
+                    produced.add(b.num_rows());
                     rows.fetch_add(b.num_rows() as u64, Ordering::Relaxed);
                     batches_seen.fetch_add(1, Ordering::Relaxed);
                 }
@@ -321,7 +325,6 @@ impl ExecutionPlan for NovaDistributedIcebergScanExec {
         };
         let finish = stream::once(async move {
             let bytes_read = scan_metrics.get().map_or(0, ScanMetrics::bytes_read);
-            baseline.record_output(rows.load(Ordering::Relaxed) as usize);
             wall.add_duration(started.elapsed());
             bytes.add(bytes_read as usize);
             baseline.done();

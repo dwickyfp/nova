@@ -304,8 +304,10 @@ in one JSON file, kept outside Git with the deployment's other files:
 - Query inspector: `SHOW QUERIES`, `DESCRIBE QUERY '<id>'` and `CANCEL
   QUERY '<id>'` (grammar in `docs/architecture/native-engine/grammar/ddl.md`
   section 7). The first two read the query records, so they need
-  `coordinator`. `CANCEL QUERY` stops a statement wherever it is: still
-  waiting for its pool, planning, running without rows (DML, DDL), or with
+  `coordinator`. Each record also keeps the query's counts (rows scanned,
+  bytes read, the scans' row estimate and peak memory; migration
+  `0026_query_statistics.sql`), live while the query runs here.
+  `CANCEL QUERY` stops a statement wherever it is: still waiting for its pool, planning, running without rows (DML, DDL), or with
   rows kept or being read. It ends with `NOVA_QUERY_CANCELLED` and frees its
   place; rows go through the same path as `CancelFlightInfo`. A user's own
   from any of their sessions (reason `client`), any statement under the

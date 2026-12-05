@@ -86,8 +86,22 @@ async def active_queries(actor: SecurityContext) -> list[dict]:
             "query_id": record.get("query_id"),
             "role": record.get("role_name") or "",
             "pool": record.get("pool") or "",
+            # Counts so far (rows scanned of about estimated_rows, bytes read);
+            # None for a statement without rows or of another instance.
+            "progress": _progress(record),
         })
     return items
+
+
+def _progress(record: dict) -> dict | None:
+    if record.get("rows_scanned") is None:
+        return None
+    return {
+        "rows_scanned": record.get("rows_scanned"),
+        "estimated_rows": record.get("estimated_rows"),
+        "bytes_read": record.get("bytes_read"),
+        "peak_memory_bytes": record.get("peak_memory_bytes"),
+    }
 
 
 async def cancel_query(actor: SecurityContext, query_id: str) -> bool:

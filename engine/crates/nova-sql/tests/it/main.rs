@@ -17,6 +17,7 @@ mod parameters;
 mod plan_shape;
 mod planner;
 mod policy;
+mod progress;
 mod queries;
 mod row_change;
 mod schedule;
