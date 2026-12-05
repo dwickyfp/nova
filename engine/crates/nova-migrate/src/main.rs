@@ -1,31 +1,48 @@
 //! `nova-migrate`: plan and verify the move of StarRocks tables to Nova
-//! Iceberg v3 tables (ADR-003 D4) from an export, without StarRocks.
+//! Iceberg v3 tables (ADR-003 D4) from an export, without StarRocks, and
+//! recreate its views and materialized views in Nova SQL.
 //!
 //! ```text
-//! nova-migrate plan   --export DIR
-//! nova-migrate load   --export DIR --targets FILE
-//! nova-migrate verify --export DIR --targets FILE
+//! nova-migrate plan        --export DIR
+//! nova-migrate load        --export DIR --targets FILE
+//! nova-migrate verify      --export DIR --targets FILE
+//! nova-migrate plan-views  --export DIR --names FILE
+//! nova-migrate apply-views --export DIR --names FILE --gateway URL --user NAME [--ca FILE]
 //! ```
 //!
+//! `apply-views` signs in as `--user`, the owner of the new objects, with
+//! the password in `LAKESPACE_MIGRATE_PASSWORD`.
+//!
 //! Prints the report as JSON. Exits 0 when the result is `EXACT` (plan),
-//! `LOADED` (load) or `VERIFIED` (verify), 2 when it is `NOT_VERIFIED`, and
-//! 1 on a refusal or error.
+//! `LOADED` (load), `VERIFIED` (verify), `TRANSLATED` (plan-views) or
+//! `APPLIED` (apply-views), 2 when it is `NOT_VERIFIED` or `NOT_COMPLETE`,
+//! and 1 on a refusal or error.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use nova_migrate::export::Export;
 use nova_migrate::target::TargetsFile;
+use nova_migrate::views::apply::FlightSession;
 
 const USAGE: &str = "usage:
-  nova-migrate plan   --export DIR
-  nova-migrate load   --export DIR --targets FILE
-  nova-migrate verify --export DIR --targets FILE";
+  nova-migrate plan        --export DIR
+  nova-migrate load        --export DIR --targets FILE
+  nova-migrate verify      --export DIR --targets FILE
+  nova-migrate plan-views  --export DIR --names FILE
+  nova-migrate apply-views --export DIR --names FILE --gateway URL --user NAME [--ca FILE]";
+
+/// The owner's password for `apply-views`.
+const PASSWORD_ENV: &str = "LAKESPACE_MIGRATE_PASSWORD";
 
 #[derive(Default)]
 struct Args {
     export: Option<PathBuf>,
     targets: Option<PathBuf>,
+    names: Option<PathBuf>,
+    gateway: Option<String>,
+    user: Option<String>,
+    ca: Option<PathBuf>,
 }
 
 fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -35,6 +52,10 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         match flag.as_str() {
             "--export" => a.export = Some(value()?.into()),
             "--targets" => a.targets = Some(value()?.into()),
+            "--names" => a.names = Some(value()?.into()),
+            "--gateway" => a.gateway = Some(value()?),
+            "--user" => a.user = Some(value()?),
+            "--ca" => a.ca = Some(value()?.into()),
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -52,6 +73,24 @@ async fn run() -> Result<(serde_json::Value, bool), String> {
     let export = Export::open(&need(a.export, "--export")?)?;
     match command.as_str() {
         "plan" => Ok(nova_migrate::verify::plan(&export)),
+        "plan-views" => {
+            let names = nova_migrate::views::read_names(&need(a.names, "--names")?)?;
+            nova_migrate::views::plan(&export, &names)
+        }
+        "apply-views" => {
+            let names = nova_migrate::views::read_names(&need(a.names, "--names")?)?;
+            let user = need(a.user, "--user")?;
+            let password = std::env::var(PASSWORD_ENV)
+                .map_err(|_| format!("{PASSWORD_ENV} must hold the password of {user}"))?;
+            let mut session = FlightSession::connect(
+                &need(a.gateway, "--gateway")?,
+                &user,
+                &password,
+                a.ca.as_deref(),
+            )
+            .await?;
+            nova_migrate::views::apply::apply(&export, &names, &mut session).await
+        }
         "load" | "verify" => {
             let path = need(a.targets, "--targets")?;
             let text = std::fs::read_to_string(&path)

@@ -10,3 +10,4 @@ mod mapping;
 mod rehearsal;
 mod support;
 mod verify;
+mod views;

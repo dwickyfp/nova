@@ -150,7 +150,7 @@ pub(crate) fn mapped(
             r.decisions.push(Finding {
                 column: None,
                 code: "not_a_table",
-                detail: "a view or materialized view is SQL, not data; it is not migrated (ADR-001 consequence 7)".into(),
+                detail: "a view or materialized view is SQL, not data (ADR-001 consequence 7); plan-views and apply-views recreate it".into(),
             });
             Err(r)
         }
