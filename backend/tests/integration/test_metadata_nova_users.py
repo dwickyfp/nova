@@ -526,12 +526,17 @@ async def test_0067_reverts_to_sign_in_on_the_web_login_only(store):
     credential = "SELECT * FROM nova_meta.user_sign_in_credential('alice')"
     await store.create("alice", ["analyst"], "analyst")
     await deployment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
-    assert (await revert(migrator, version=VERSION)).schema_version == VERSION - 1
+    # Later migrations come off first; 0067 is then the newest and reverts.
+    for version in range(VERSION, 67, -1):
+        assert (await revert(migrator, version=version)).schema_version == version - 1
+    assert (await revert(migrator, version=67)).schema_version == 66
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         async with deployment.actor_transaction("nova_meta_proxy", SIGN_IN_ACTOR) as conn:
             await conn.execute(credential)
     async with deployment.actor_transaction("nova_meta_web", SIGN_IN_ACTOR) as conn:
         assert len(await (await conn.execute(credential)).fetchall()) == 1
-    assert (await migrate(migrator, app_version="d" * 40)).applied_versions == (VERSION,)
+    assert (await migrate(migrator, app_version="d" * 40)).applied_versions == tuple(
+        range(67, VERSION + 1)
+    )
     async with deployment.actor_transaction("nova_meta_proxy", SIGN_IN_ACTOR) as conn:
         assert len(await (await conn.execute(credential)).fetchall()) == 1

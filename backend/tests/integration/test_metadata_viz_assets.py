@@ -139,11 +139,18 @@ CHECKS = (
     "ORDER BY conname")
 
 
+async def _revert_above_0069(migrator) -> None:
+    """Later migrations come off first, so 0069 is the newest when it reverts."""
+    for version in range(len(load_migrations()), 69, -1):
+        assert (await revert(migrator, version=version)).schema_version == version - 1
+
+
 async def test_0069_reverts_in_maintenance_keeping_its_rows_and_reapplies(viz):  # noqa: F811
     migrator = viz.environment.role_config("nova_meta_migrator")
     board = await shared(viz, {"carol": ["view", "edit"]})
     kept = await register(viz, board, SVG)
     await viz.environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await _revert_above_0069(migrator)
     assert (await revert(migrator, version=69)).schema_version == 68
     checks = await viz.inspect(CHECKS)
     # The 0064 checks return for new rows; the SVG row registered under 0069 stays.
@@ -152,7 +159,9 @@ async def test_0069_reverts_in_maintenance_keeping_its_rows_and_reapplies(viz): 
     assert await viz.inspect(
         "SELECT media_type FROM nova_meta.viz_assets WHERE asset_id=%s", (kept["asset_id"],)
     ) == [{"media_type": "image/svg+xml"}]
-    assert (await migrate(migrator, app_version="d" * 40)).applied_versions == (69,)
+    assert (await migrate(migrator, app_version="d" * 40)).applied_versions == tuple(
+        range(69, len(load_migrations()) + 1)
+    )
     assert [row["convalidated"] for row in await viz.inspect(CHECKS)] == [True, True]
     await viz.environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
     assert (await register(viz, board, SVG))["media_type"] == "image/svg+xml"
@@ -163,11 +172,14 @@ async def test_0069_reverts_to_validated_checks_when_nothing_needs_it(viz):  # n
     board = await shared(viz, {"carol": ["view", "edit"]})
     await register(viz, board, PICTURE)
     await viz.environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await _revert_above_0069(migrator)
     assert (await revert(migrator, version=69)).schema_version == 68
     checks = await viz.inspect(CHECKS)
     assert [row["convalidated"] for row in checks] == [True, True]
     assert "image/svg+xml" not in checks[0]["definition"] and "2097152" in checks[1]["definition"]
-    assert (await migrate(migrator, app_version="d" * 40)).applied_versions == (69,)
+    assert (await migrate(migrator, app_version="d" * 40)).applied_versions == tuple(
+        range(69, len(load_migrations()) + 1)
+    )
 
 
 async def test_every_registration_is_audited_without_the_picture(viz):  # noqa: F811

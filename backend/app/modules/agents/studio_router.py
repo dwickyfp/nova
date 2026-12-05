@@ -38,9 +38,8 @@ from app.common.crypto import EncryptionError, encrypt
 from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
 from app.core.metadata_db import MetadataPermissionDenied
-from app.modules.agents import mcp_client, observability, tool_catalog
+from app.modules.agents import capability_center, mcp_client, observability, tool_catalog
 from app.modules.agents.access import access_fingerprint, has_verified_access
-from app.modules.agents import capability_center
 from app.modules.agents.artifact_repository import artifact_repository
 from app.modules.agents.personal_skills import (
     SkillDocumentRequest,

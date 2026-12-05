@@ -66,7 +66,7 @@ def test_the_navigation_guide_names_every_menu_and_tab():
     # Neva tells people where to click; a menu renamed in the app must be
     # renamed in the guide too, or Neva sends people to a page that is gone.
     guide = (KNOWLEDGE[0].parent / "nova-navigation.md").read_text()
-    titles = re.findall(r'title: "([^"]+)"', SIDEBAR.read_text())
+    titles = re.findall(r"title: ['\"]([^'\"]+)['\"]", SIDEBAR.read_text())
     tabs = re.findall(r"label: '([^']+)'", QUERY_TABS.read_text())
     assert titles and tabs
     missing = [name for name in [*titles, *tabs] if name not in guide]

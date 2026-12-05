@@ -52,6 +52,8 @@ class FakeSessions:
 class FakeEngine:
     """Activates a role unless the engine (Ranger) no longer grants it."""
 
+    name = "starrocks"
+
     def __init__(self, roles, revoked=()):
         self.roles = tuple(roles)
         self.revoked = set(revoked)
@@ -116,7 +118,7 @@ def setup(monkeypatch):
         monkeypatch.setattr(auth_module, "decrypt_password", lambda value: "pw")
         monkeypatch.setattr(query_service, "_repo", repo)
         _spy_versions(monkeypatch, query_service, repo)
-        monkeypatch.setattr(service_module, "decrypt_password", lambda value: "pw")
+        monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
         monkeypatch.setattr(service_module, "write_audit_log", audit)
         monkeypatch.setattr(router_module, "write_audit_log", audit)
 

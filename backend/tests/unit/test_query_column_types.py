@@ -65,7 +65,7 @@ def test_execute_response_carries_types_and_time_split(monkeypatch):
     monkeypatch.setattr(query_service, "_repo", Engine())
     monkeypatch.setattr(query_service, "_resolve_stage_refs", stage_refs)
     monkeypatch.setattr(query_service, "_detect_csv_params", csv_params)
-    monkeypatch.setattr(service_module, "decrypt_password", lambda value: "pw")
+    monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
     monkeypatch.setattr(service_module, "write_audit_log", no_audit)
     app = FastAPI()
     register_exception_handlers(app)

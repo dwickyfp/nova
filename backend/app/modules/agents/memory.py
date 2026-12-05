@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import json
 import logging
 import math
@@ -193,7 +194,7 @@ class AgentMemoryRepository:
 
     async def list_all(
         self, *, user_name: str, role_name: str, limit: int = 100, offset: int = 0
-    ) -> tuple[list[dict], int]:
+    ) -> tuple[builtins.list[dict], int]:
         """Every memory the caller keeps under the active role, across agents.
 
         Returns the page and the total. "All chats" memories use the
