@@ -128,9 +128,29 @@ copy_property ::= PATTERN '=' string_literal          -- regular expression on f
 - On the gateway, `COPY INTO` reads the files with a `READ` key issued for
   that one stage after the privilege checks (§1); a database without
   `stage_vendor` answers `LAKESPACE_FEATURE_UNSUPPORTED` there.
+- Unloading (NSQL-STG-006): `COPY INTO @stage[/path] FROM (table |
+  (query))` with `FORMAT` and `MAX_FILE_SIZE`. It needs `WRITE` on the stage
+  (or its ownership), checked before the query runs; the query reads as the
+  role's `SELECT` would, with its row filters and masks, and a query that
+  reads a stream is `LAKESPACE_FEATURE_UNSUPPORTED`. The statement's
+  `FORMAT` applies, else the stage's. CSV (`HEADER`, `DELIMITER`, `QUOTE`;
+  `NULL` is written as the first `NULL_IF` value, else empty), JSON (one
+  object per line) and Parquet are written. Files are new objects below the
+  path, `data_<statement>_<n>.<csv|json|parquet>` with an ID new for each
+  statement; an unload never replaces a file. A file closes once it holds
+  `MAX_FILE_SIZE` bytes (default 16 MiB, at most 256 MiB, as a file is held
+  in memory until it closes) and can pass it by part of a batch of rows. A
+  query without rows writes no file. When the query or a write fails, or
+  the stage changed while the files were written
+  (`LAKESPACE_CATALOG_CONFLICT`), the files the statement wrote are removed.
+  The result has one row per file: `file` (its path below the stage),
+  `rows_unloaded` and `bytes`. `PATTERN`, `ON_ERROR`, `MATCH_BY_NAME`,
+  `FORCE`, `SKIP_ROWS` and `STRIP_OUTER_ARRAY` apply to loading only
+  (`LAKESPACE_INVALID_PROPERTY`). On the gateway it writes with a `WRITE`
+  key issued for that one stage (§1).
 - Not served yet (`LAKESPACE_FEATURE_UNSUPPORTED`): loading from a query
-  over a stage, unloading (NSQL-STG-006), `AVRO` and `ORC`, and
-  `SKIP_ROWS`, a non-UTF8 `ENCODING` and `STRIP_OUTER_ARRAY = TRUE`.
+  over a stage, `AVRO` and `ORC`, and `SKIP_ROWS`, a non-UTF8 `ENCODING`
+  and `STRIP_OUTER_ARRAY = TRUE` when loading.
 
 ## 3. Pipe `[v1.x]`
 
