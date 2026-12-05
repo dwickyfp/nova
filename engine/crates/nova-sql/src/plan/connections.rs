@@ -10,14 +10,14 @@
 //!   `aws://<name>` (or `aws-sm://`, `secretsmanager://`,
 //!   `aws_secrets_manager://`), an AWS Secrets Manager ARN, or
 //!   `nova://<connection>` for a credential entered through Nova. Anything
-//!   else is `NOVA_INVALID_PROPERTY`, and the error never repeats what was
+//!   else is `LAKESPACE_INVALID_PROPERTY`, and the error never repeats what was
 //!   written, since it may be the credential itself. The engine stores and
 //!   returns only the reference; it never resolves it.
 //! - **No credential in the endpoint.** An `ENDPOINT` with user
 //!   information (`user:password@host`) or a query string is refused the
 //!   same way, so a credential cannot be stored as an address.
 //! - The session's [`ConnectionCatalog`] hook keeps connections. Without it
-//!   every connection statement is `NOVA_FEATURE_UNSUPPORTED`.
+//!   every connection statement is `LAKESPACE_FEATURE_UNSUPPORTED`.
 
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -72,11 +72,11 @@ pub struct ConnectionInfo {
 pub trait ConnectionCatalog: Send + Sync {
     /// Creates `new`, or replaces the connection of its name when `replace`.
     /// A live connection of that name without `replace` is
-    /// `NOVA_OBJECT_EXISTS`.
+    /// `LAKESPACE_OBJECT_EXISTS`.
     async fn create_connection(&self, new: &NewConnection, replace: bool) -> Result<()>;
-    /// `NOVA_OBJECT_NOT_FOUND` when there is no such connection.
+    /// `LAKESPACE_OBJECT_NOT_FOUND` when there is no such connection.
     async fn drop_connection(&self, name: &str) -> Result<()>;
-    /// `NOVA_OBJECT_NOT_FOUND` when there is no such connection.
+    /// `LAKESPACE_OBJECT_NOT_FOUND` when there is no such connection.
     async fn alter_connection(&self, name: &str, change: &ConnectionChange) -> Result<()>;
     /// The connection `name`, or every connection, by name.
     async fn connections(&self, name: Option<&str>) -> Result<Vec<ConnectionInfo>>;
@@ -112,7 +112,7 @@ fn reference_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || "_/+=.@:-".contains(c)
 }
 
-/// `value` when it is a secret reference; `NOVA_INVALID_PROPERTY`, which
+/// `value` when it is a secret reference; `LAKESPACE_INVALID_PROPERTY`, which
 /// never repeats `value`, otherwise.
 pub fn secret_reference(value: &str) -> Result<String> {
     let reference = value.trim();

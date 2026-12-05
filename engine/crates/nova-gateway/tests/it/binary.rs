@@ -2106,12 +2106,17 @@ mod iceberg_stack {
             );
             match ada.execute(sql.clone(), None).await {
                 Err(arrow_flight::error::FlightError::Tonic(s)) => {
-                    let code = s.metadata().get("nova-code").unwrap().to_str().unwrap();
-                    assert_eq!(code, "NOVA_INVALID_PROPERTY", "{sql}");
+                    let code = s
+                        .metadata()
+                        .get("lakespace-code")
+                        .unwrap()
+                        .to_str()
+                        .unwrap();
+                    assert_eq!(code, "LAKESPACE_INVALID_PROPERTY", "{sql}");
                     assert!(!s.message().contains("hunter2"), "{}", s.message());
                     let hint = s
                         .metadata()
-                        .get("nova-hint")
+                        .get("lakespace-hint")
                         .map(|h| h.to_str().unwrap().to_owned())
                         .unwrap_or_default();
                     assert!(!hint.contains("hunter2"), "{hint}");
@@ -2126,13 +2131,19 @@ mod iceberg_stack {
             "create connection {name} type = postgres endpoint = 'pg.internal:5432/sales' \
              secret = 'aws://nova/sales-reader' comment = 'sales replica'"
         );
-        assert_eq!(nova_code(&mut una, &create).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(
+            nova_code(&mut una, &create).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
         query(&mut ada, &create).await.unwrap();
         assert_eq!(
             stored(&pg, &name).await,
             ["POSTGRES|pg.internal:5432/sales|aws://nova/sales-reader|admin"]
         );
-        assert_eq!(nova_code(&mut ada, &create).await, "NOVA_OBJECT_EXISTS");
+        assert_eq!(
+            nova_code(&mut ada, &create).await,
+            "LAKESPACE_OBJECT_EXISTS"
+        );
 
         // The reference, and only to a role that may use the connection.
         let describe = format!("describe connection {name}");
@@ -2157,13 +2168,16 @@ mod iceberg_stack {
         );
         assert_eq!(
             nova_code(&mut sid, &describe).await,
-            "NOVA_OBJECT_NOT_FOUND"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
         assert!(query(&mut sid, &like).await.unwrap().is_empty());
 
         // Only the owner changes it; a rotated reference is stored as written.
         let rotate = format!("alter connection {name} set secret = 'nova://{name}'");
-        assert_eq!(nova_code(&mut una, &rotate).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(
+            nova_code(&mut una, &rotate).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
         query(&mut ada, &rotate).await.unwrap();
         assert_eq!(
             stored(&pg, &name).await,
@@ -2188,7 +2202,7 @@ mod iceberg_stack {
 
         assert_eq!(
             nova_code(&mut una, &format!("drop connection {name}")).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         query(&mut ada, &format!("drop connection {name}"))
             .await
@@ -2196,7 +2210,7 @@ mod iceberg_stack {
         assert!(stored(&pg, &name).await.is_empty());
         assert_eq!(
             nova_code(&mut ada, &describe).await,
-            "NOVA_OBJECT_NOT_FOUND"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
 
         child.kill().ok();

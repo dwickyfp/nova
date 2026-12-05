@@ -268,7 +268,7 @@ Implemented now (NSQL-DDL-021):
   and catalog connections with: `aws://<name>` (or `aws-sm://`,
   `secretsmanager://`, `aws_secrets_manager://`), an AWS Secrets Manager
   ARN, or `nova://<connection>` for a credential entered through Nova.
-  Anything else is `NOVA_INVALID_PROPERTY`, and so is an `ENDPOINT` with user
+  Anything else is `LAKESPACE_INVALID_PROPERTY`, and so is an `ENDPOINT` with user
   information or a query string; neither error repeats the value written.
   The engine stores and returns only the reference and never resolves it.
 - `DESCRIBE CONNECTION` returns one row per property (`name`, `type`,
@@ -278,7 +278,7 @@ Implemented now (NSQL-DDL-021):
   (`nova_engine.engine_connections`, migration `0025_connections.sql`),
   whose `CHECK` refuses a non-reference `secret_ref` even when written
   directly. A gateway without a coordinator database does not serve
-  connections (`NOVA_FEATURE_UNSUPPORTED`).
+  connections (`LAKESPACE_FEATURE_UNSUPPORTED`).
 - Not served yet: a linked database `FROM CONNECTION` (NSQL-DDL-020), and
   ownership transfer of a connection with `GRANT OWNERSHIP`.
 

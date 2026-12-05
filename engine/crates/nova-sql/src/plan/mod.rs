@@ -331,7 +331,7 @@ impl NovaSession {
     }
 
     /// Serves `CREATE`, `ALTER`, `DROP`, `SHOW` and `DESCRIBE CONNECTION`.
-    /// Without it, they are `NOVA_FEATURE_UNSUPPORTED`.
+    /// Without it, they are `LAKESPACE_FEATURE_UNSUPPORTED`.
     pub fn set_connections(&mut self, catalog: Arc<dyn connections::ConnectionCatalog>) {
         self.connections = Some(catalog);
     }

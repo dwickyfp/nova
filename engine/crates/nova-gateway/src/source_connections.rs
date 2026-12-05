@@ -6,7 +6,7 @@
 //! secret itself stays in the store the reference names, and nothing here
 //! resolves it. Each change is one statement: a replace or alter is a
 //! compare-and-swap on `revision`, so a concurrent change is
-//! `NOVA_CATALOG_CONFLICT` and nothing is overwritten. A database error is
+//! `LAKESPACE_CATALOG_CONFLICT` and nothing is overwritten. A database error is
 //! never quoted, since it may name the server or its login.
 
 use async_trait::async_trait;
