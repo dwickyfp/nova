@@ -12,6 +12,9 @@ RUN npm install --global --no-fund --no-audit pnpm@11.8.0
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
+# The type check covers a test that reads the assistant's UI component
+# contract from the backend; nothing from the backend ships in the image.
+COPY backend/app/modules/assistant/ui_components.json /src/backend/app/modules/assistant/ui_components.json
 RUN pnpm build
 # Precompress every text asset once, at build time, for nginx to serve as is.
 COPY docker/frontend/precompress.mjs /src/precompress.mjs
