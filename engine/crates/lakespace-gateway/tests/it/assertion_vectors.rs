@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use datafusion::common::TableReference;
 use lakespace_gateway::assertion::{
-    AssertionVerifier, Delegation, Kind, PrincipalRecord, PrincipalStore,
+    AssertionVerifier, Delegation, ImpersonationGrants, Kind, PrincipalRecord, PrincipalStore,
 };
 use lakespace_sql::error::Result as LakeSpaceResult;
-use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
+use lakespace_sql::plan::policy::{PolicyProvider, TablePolicy};
 use serde_json::Value;
 
 fn vectors() -> Value {
@@ -28,9 +28,22 @@ impl PrincipalStore for Principals {
     }
 }
 
-/// Role grants by user, and the users each role may act as.
+/// Role grants by user.
 #[derive(Debug)]
-struct Grants(BTreeMap<String, Vec<String>>, BTreeMap<String, Vec<String>>);
+struct Grants(BTreeMap<String, Vec<String>>);
+
+/// The users each role may act as, as the policy store holds them.
+struct Impersonations(BTreeMap<String, Vec<String>>);
+
+impl ImpersonationGrants for Impersonations {
+    fn may_impersonate(&self, role: &str, user: &str) -> Option<bool> {
+        Some(
+            self.0
+                .get(role)
+                .is_some_and(|u| u.iter().any(|g| g == user)),
+        )
+    }
+}
 
 impl PolicyProvider for Grants {
     fn table_policy(&self, _: &TableReference, _: &str) -> LakeSpaceResult<TablePolicy> {
@@ -46,15 +59,6 @@ impl PolicyProvider for Grants {
 
     fn revision(&self) -> LakeSpaceResult<String> {
         Ok("vectors".into())
-    }
-
-    fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> LakeSpaceResult<bool> {
-        Ok(match (privilege, object) {
-            (Privilege::Impersonate, Securable::User(user)) => {
-                self.1.get(role).is_some_and(|u| u.contains(user))
-            }
-            _ => false,
-        })
     }
 }
 
@@ -107,10 +111,8 @@ fn verifier(v: &Value) -> AssertionVerifier {
         &keys,
         v["gateway_started_at"].as_u64().unwrap(),
         Arc::new(Principals(principals)),
-        Arc::new(Grants(
-            names(&v["role_grants"]),
-            names(&v["impersonation_grants"]),
-        )),
+        Arc::new(Grants(names(&v["role_grants"]))),
+        Arc::new(Impersonations(names(&v["impersonation_grants"]))),
     )
     .unwrap()
 }

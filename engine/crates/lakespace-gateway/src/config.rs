@@ -424,8 +424,6 @@ pub enum PrivilegeKind {
     Stage,
     /// A pipe (`database.schema.pipe`): `operate`, `monitor`, `ownership`.
     Pipe,
-    /// A user, named with one part: `impersonate` lets the role act as it.
-    User,
 }
 
 /// Read access to one table, with its policies as SQL expressions over the
@@ -684,9 +682,7 @@ impl GatewayConfig {
                     p.on.split('.')
                         .next()
                         .is_some_and(|d| databases.contains(d));
-                let fits = if p.kind == Some(PrivilegeKind::User) {
-                    p.privilege == "impersonate" && parts == 1
-                } else if p.kind == Some(PrivilegeKind::Connection) {
+                let fits = if p.kind == Some(PrivilegeKind::Connection) {
                     matches!(p.privilege.as_str(), "usage" | "ownership") && parts == 1
                 } else if p.kind == Some(PrivilegeKind::Stage) {
                     matches!(
