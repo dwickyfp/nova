@@ -13,11 +13,15 @@
 //!   stage's object ID, so a rename never moves files and a new stage of the
 //!   same name never sees an old one's. Users name files through `@stage`
 //!   only, never by location.
-//! - **Not served yet.** A stage on a `CONNECTION` (an external location)
-//!   needs the engine to resolve the connection's secret reference, and
-//!   `LIST`, `REMOVE` and reading a stage's files need storage credentials
-//!   scoped to the stage's prefix. Both are `LAKESPACE_FEATURE_UNSUPPORTED` until
-//!   those exist; the session's [`StageStorage`] hook serves files then.
+//! - **External stages.** A stage on a `CONNECTION` of type `S3` reads the
+//!   files under the connection's `ENDPOINT` (`s3://bucket[/prefix]`), where
+//!   they already are. Creating one needs `USAGE` on the connection besides
+//!   `CREATE STAGE` on the schema; the connection is fixed at `CREATE`. An
+//!   external stage is read-only: `LIST`, `COPY INTO` a table and `SELECT
+//!   ... FROM @s`. The connection's endpoint is resolved when a statement
+//!   resolves the stage ([`StageLocation::External`]`::url`), after the
+//!   privilege check, and is never shown. The session's [`StageStorage`]
+//!   hook issues credentials for the files.
 //! - **For loading.** [`LakeSpaceSession::resolve_stage`] checks the caller's
 //!   privilege for the access asked (fail closed) and returns the stage's
 //!   opaque ID, revision, location and default format;
@@ -148,6 +152,9 @@ impl FileFormat {
 /// A stage to create. Only internal stages are created today.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewStage {
+    /// The account connection of an external stage (`CONNECTION`); `None`
+    /// for an internal one.
+    pub connection: Option<String>,
     /// A folder under the stage's prefix its files are read from and
     /// written to by default (`PATH`); `None` for the prefix itself.
     pub path: Option<String>,
@@ -172,9 +179,14 @@ pub enum StageLocation {
     /// gateway obtains credentials after authorization; it is never a
     /// credential itself.
     Internal { prefix: String, profile: String },
-    /// Under `path` of the account connection `connection` (not created
-    /// yet; see the module notes).
-    External { connection: String, path: String },
+    /// Under the `ENDPOINT` of the account connection `connection`.
+    /// `url` is that endpoint (`s3://bucket[/prefix]`, checked by
+    /// [`external_url`]), filled only when a statement resolves the stage
+    /// for its files; `None` in the catalog's listing.
+    External {
+        connection: String,
+        url: Option<String>,
+    },
 }
 
 /// A stage as the catalog records it.
@@ -307,6 +319,45 @@ pub(crate) async fn still_current(catalog: &dyn StageCatalog, stage: &ResolvedSt
         )
         .with_hint("run the statement again")),
     }
+}
+
+/// The connector type an external stage's connection must have.
+pub const EXTERNAL_STAGE_CONNECTOR: &str = "S3";
+
+/// The location of an external stage, from its connection's `ENDPOINT`:
+/// `s3://bucket[/prefix]`, normalized without a trailing `/`. The bucket is
+/// an S3 bucket name; each prefix folder holds letters, digits and `-`,
+/// `_`, `.` or `=` only, and is not `.` or `..`, so the location cannot
+/// widen a storage policy. `LAKESPACE_INVALID_PROPERTY` otherwise, without
+/// repeating the endpoint.
+pub fn external_url(endpoint: &str) -> Result<String> {
+    let invalid = || {
+        LakeSpaceError::new(
+            ErrorCode::InvalidProperty,
+            "an external stage needs an S3 connection whose ENDPOINT is s3://bucket or s3://bucket/folder",
+        )
+    };
+    let rest = endpoint.strip_prefix("s3://").ok_or_else(invalid)?;
+    let rest = rest.trim_end_matches('/');
+    let (bucket, prefix) = rest.split_once('/').unwrap_or((rest, ""));
+    let bucket_ok = (3..=63).contains(&bucket.len())
+        && bucket
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+        && !bucket.starts_with(['-', '.'])
+        && !bucket.ends_with(['-', '.']);
+    let prefix_ok = prefix.is_empty()
+        || prefix.split('/').all(|s| {
+            !s.is_empty()
+                && s != "."
+                && s != ".."
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'='))
+        });
+    if !bucket_ok || !prefix_ok {
+        return Err(invalid());
+    }
+    Ok(format!("s3://{rest}"))
 }
 
 /// A folder path as written in `PATH` or after `@stage/`: segments without
@@ -602,15 +653,57 @@ impl LakeSpaceSession {
             Some(p) => stage_path(p)?,
             None => found.path.clone(),
         };
+        let location = match found.location {
+            StageLocation::External { connection, .. } => {
+                if access == StageAccess::Write {
+                    return Err(LakeSpaceError::new(
+                        ErrorCode::FeatureUnsupported,
+                        format!("stage {name} is an external stage, which is read-only"),
+                    ));
+                }
+                let url = self.external_location(&name, &connection).await?;
+                StageLocation::External {
+                    connection,
+                    url: Some(url),
+                }
+            }
+            internal => internal,
+        };
         Ok(ResolvedStage {
             name,
             id: found.id,
             revision: found.revision,
-            location: found.location,
+            location,
             path,
             format: found.format,
             access,
         })
+    }
+
+    /// The location of external stage `stage` on `connection`, read from
+    /// the connection as it is now. The stage's privilege was checked; the
+    /// connection is the stage owner's choice, so the reader needs no
+    /// privilege on it.
+    async fn external_location(&self, stage: &TableReference, connection: &str) -> Result<String> {
+        let found = self
+            .connection_catalog()?
+            .connections(Some(connection))
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| {
+                LakeSpaceError::new(
+                    ErrorCode::ObjectNotFound,
+                    format!("the connection of stage {stage} no longer exists"),
+                )
+            })?;
+        if found.connector_type != EXTERNAL_STAGE_CONNECTOR {
+            return Err(LakeSpaceError::new(
+                ErrorCode::InvalidProperty,
+                format!("the connection of stage {stage} is not an S3 connection"),
+            ));
+        }
+        external_url(&found.endpoint)
     }
 
     /// `Ok` when `stage` is still the live stage of its name at the
@@ -647,9 +740,13 @@ impl LakeSpaceSession {
         let mut change = change;
         for p in props {
             match (p.key.as_str(), &p.value) {
-                ("CONNECTION", _) => {
-                    return Err(unsupported(
-                        "a stage on a connection (the engine cannot resolve its secret yet)",
+                ("CONNECTION", PropertyValue::Name(n)) if change.is_none() => {
+                    new.connection = Some(super::connections::connection_name(n)?);
+                }
+                ("CONNECTION", _) if change.is_some() => {
+                    return Err(LakeSpaceError::new(
+                        ErrorCode::InvalidProperty,
+                        "a stage's CONNECTION is fixed when it is created",
                     ));
                 }
                 ("PATH", PropertyValue::String(s)) => {
@@ -685,8 +782,8 @@ impl LakeSpaceSession {
         Ok(())
     }
 
-    /// `CREATE [OR REPLACE] STAGE [IF NOT EXISTS] s [PATH = '...']
-    /// [FORMAT = (...)] [COMMENT = '...']`.
+    /// `CREATE [OR REPLACE] STAGE [IF NOT EXISTS] s [CONNECTION = c]
+    /// [PATH = '...'] [FORMAT = (...)] [COMMENT = '...']`.
     pub(crate) async fn create_stage(&self, c: &Create) -> Result<()> {
         let CreateBody::Stage { properties } = &c.body else {
             return Err(LakeSpaceError::new(ErrorCode::Internal, "not a stage"));
@@ -707,12 +804,37 @@ impl LakeSpaceSession {
         )
         .await?;
         let mut new = NewStage {
+            connection: None,
             path: None,
             format: None,
             owner_role: self.role.clone(),
             comment: None,
         };
         Self::stage_properties(properties, &mut new, None)?;
+        if let Some(connection) = &new.connection {
+            // USAGE on the connection: one the role may not use does not
+            // exist for it.
+            let catalog = self.connection_catalog()?;
+            let found = self
+                .visible_connection(catalog.as_ref(), connection)
+                .await?
+                .ok_or_else(|| {
+                    LakeSpaceError::new(
+                        ErrorCode::ObjectNotFound,
+                        format!("connection {connection} does not exist"),
+                    )
+                })?;
+            if found.connector_type != EXTERNAL_STAGE_CONNECTOR {
+                return Err(LakeSpaceError::new(
+                    ErrorCode::InvalidProperty,
+                    format!(
+                        "an external stage needs an S3 connection; {connection} is {}",
+                        found.connector_type
+                    ),
+                ));
+            }
+            external_url(&found.endpoint)?;
+        }
         let catalog = self.stage_catalog()?;
         let replace = if c.or_replace {
             self.stage_for(&name, policy::Privilege::Ownership).await?
@@ -736,6 +858,7 @@ impl LakeSpaceSession {
         match &a.action {
             AlterAction::Set(props) => {
                 let mut unused = NewStage {
+                    connection: None,
                     path: None,
                     format: None,
                     owner_role: None,

@@ -14,6 +14,14 @@
 //! | `READ` (`LIST`, `COPY INTO` a table) | get | names under the folder |
 //! | `WRITE` (`REMOVE`, unloads) | put, delete, multipart upload | names under the folder |
 //!
+//! An external stage (`CREATE STAGE ... CONNECTION = c`) reads the files
+//! under its S3 connection's `ENDPOINT`, where they already are, with a key
+//! issued by the same storage user: `READ` only, with the session policy
+//! limited to that bucket and prefix (and the folder the statement names).
+//! Its location may not hold or lie within any database's lake root, so an
+//! external stage never reaches table files. The storage user's own policy
+//! must also allow the external locations the owner approves.
+//!
 //! The effective permission of an issued key is the intersection of the
 //! user's policy and the session policy, so it is never wider than the
 //! access that was checked. Keys are cached per stage, revision and access
@@ -55,12 +63,16 @@ const EXPIRY_SLACK: Duration = Duration::from_secs(120);
 /// by storage profile name.
 pub struct StageVendor {
     databases: BTreeMap<String, Arc<DatabaseVendor>>,
+    /// Every configured database's lake root as (bucket, key prefix): no
+    /// external stage may overlap one.
+    lakes: Vec<(String, String)>,
 }
 
 impl fmt::Debug for StageVendor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StageVendor")
             .field("databases", &self.databases)
+            .field("lakes", &self.lakes)
             .finish()
     }
 }
@@ -71,6 +83,11 @@ impl StageVendor {
     /// missing one stops the gateway at start.
     pub fn open(config: &GatewayConfig) -> std::result::Result<Option<Arc<Self>>, String> {
         let mut databases = BTreeMap::new();
+        let lakes = config
+            .databases
+            .iter()
+            .filter_map(|d| bucket_and_key(&d.iceberg.lake_root))
+            .collect();
         for d in &config.databases {
             let Some(v) = &d.iceberg.stage_vendor else {
                 continue;
@@ -83,28 +100,78 @@ impl StageVendor {
                 .map_err(|e| format!("database {}: stage_vendor: {e}", d.name))?;
             databases.insert(profile_name(&d.name), Arc::new(vendor));
         }
-        Ok((!databases.is_empty()).then(|| Arc::new(Self { databases })))
+        Ok((!databases.is_empty()).then(|| Arc::new(Self { databases, lakes })))
     }
 
-    fn database(&self, stage: &ResolvedStage) -> Result<(&DatabaseVendor, String)> {
+    fn vendor(&self, profile: &str, stage: &ResolvedStage) -> Result<&DatabaseVendor> {
+        self.databases
+            .get(profile)
+            .map(Arc::as_ref)
+            .ok_or_else(|| {
+                LakeSpaceError::new(
+                    ErrorCode::FeatureUnsupported,
+                    format!(
+                        "the files of stage {} are not served: its database has no stage credentials configured",
+                        stage.name
+                    ),
+                )
+            })
+    }
+
+    /// The vendor of `stage`'s database and where its files are.
+    fn database(&self, stage: &ResolvedStage) -> Result<(&DatabaseVendor, Place)> {
         match &stage.location {
             StageLocation::Internal { prefix, profile } => {
-                let vendor = self.databases.get(profile).ok_or_else(|| {
-                    LakeSpaceError::new(
-                        ErrorCode::FeatureUnsupported,
+                let vendor = self.vendor(profile, stage)?;
+                let key = vendor.stage_key(prefix, &stage.id)?;
+                Ok((
+                    vendor,
+                    Place {
+                        bucket: vendor.bucket.clone(),
+                        root: key.clone(),
+                        granted: key,
+                    },
+                ))
+            }
+            StageLocation::External { url, .. } => {
+                if stage.access != StageAccess::Read {
+                    return Err(LakeSpaceError::new(
+                        ErrorCode::PermissionDenied,
                         format!(
-                            "the files of stage {} are not served: its database has no stage credentials configured",
+                            "stage {} is an external stage, which is read-only",
                             stage.name
                         ),
-                    )
-                })?;
-                let key = vendor.stage_key(prefix, &stage.id)?;
-                Ok((vendor.as_ref(), key))
+                    ));
+                }
+                let database = stage.name.catalog().unwrap_or_default();
+                let vendor = self.vendor(&profile_name(database), stage)?;
+                let place = url
+                    .as_deref()
+                    .and_then(bucket_and_key)
+                    .filter(|(bucket, key)| external_key_ok(bucket, key))
+                    .ok_or_else(|| outside(stage))?;
+                let (bucket, root) = place;
+                if self
+                    .lakes
+                    .iter()
+                    .any(|(b, k)| overlaps(b, k, &bucket, &root))
+                {
+                    return Err(outside(stage));
+                }
+                // The key covers only the folder the statement names.
+                let granted = match &stage.path {
+                    Some(p) => join(&root, p.trim_matches('/')),
+                    None => root.clone(),
+                };
+                Ok((
+                    vendor,
+                    Place {
+                        bucket,
+                        root,
+                        granted,
+                    },
+                ))
             }
-            StageLocation::External { .. } => Err(LakeSpaceError::new(
-                ErrorCode::FeatureUnsupported,
-                "the files of an external stage are not served yet",
-            )),
         }
     }
 
@@ -135,14 +202,18 @@ impl StageVendor {
 #[async_trait]
 impl StageStorage for StageVendor {
     async fn list(&self, stage: &ResolvedStage) -> Result<Vec<StagedFile>> {
-        let (vendor, key) = self.database(stage)?;
-        let store = vendor.store(stage, &key).await?;
+        let (vendor, place) = self.database(stage)?;
+        let store = vendor.store(stage, &place).await?;
         let folder = match &stage.path {
-            Some(p) => ObjectPath::parse(format!("{key}/{}", p.trim_matches('/')))
+            Some(p) => ObjectPath::parse(join(&place.root, p.trim_matches('/')))
                 .map_err(|_| invalid_path(p))?,
             None => store.root.clone(),
         };
-        let root = format!("{}/", store.root.as_ref());
+        let root = if place.root.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", store.root.as_ref())
+        };
         let listed: Vec<_> = store
             .store
             .list(Some(&folder))
@@ -174,8 +245,8 @@ impl StageStorage for StageVendor {
                 format!("removing files of stage {} needs WRITE", stage.name),
             ));
         }
-        let (vendor, key) = self.database(stage)?;
-        let store = vendor.store(stage, &key).await?;
+        let (vendor, place) = self.database(stage)?;
+        let store = vendor.store(stage, &place).await?;
         let mut paths = Vec::with_capacity(files.len());
         for f in files {
             paths.push(file_path(&store.root, f)?);
@@ -197,9 +268,60 @@ impl StageStorage for StageVendor {
     }
 
     async fn store(&self, stage: &ResolvedStage) -> Result<StageStore> {
-        let (vendor, key) = self.database(stage)?;
-        vendor.store(stage, &key).await
+        let (vendor, place) = self.database(stage)?;
+        vendor.store(stage, &place).await
     }
+}
+
+/// Where one resolved stage's files are: the bucket, the stage's root key
+/// (file paths are below it) and the key prefix an issued key covers (the
+/// root, or the folder within it a statement names). Keys have no slashes
+/// at the ends; an empty root is the whole bucket.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Place {
+    bucket: String,
+    root: String,
+    granted: String,
+}
+
+/// `bucket` and key prefix (no slashes at the ends) of an `s3://` URL.
+fn bucket_and_key(url: &str) -> Option<(String, String)> {
+    let rest = url.strip_prefix("s3://")?;
+    let (bucket, key) = rest.split_once('/').unwrap_or((rest, ""));
+    (!bucket.is_empty()).then(|| (bucket.to_owned(), key.trim_matches('/').to_owned()))
+}
+
+/// Whether an external location can only name, never widen, a policy
+/// resource: the same rule as `lakespace_sql::plan::stages::external_url`.
+fn external_key_ok(bucket: &str, key: &str) -> bool {
+    lakespace_sql::plan::stages::external_url(&format!("s3://{bucket}/{key}"))
+        .is_ok_and(|url| url == format!("s3://{bucket}/{key}").trim_end_matches('/'))
+}
+
+/// Whether the locations `a` and `b` (bucket, key prefix) hold one another.
+fn overlaps(a_bucket: &str, a_key: &str, b_bucket: &str, b_key: &str) -> bool {
+    let within = |inner: &str, outer: &str| {
+        outer.is_empty() || inner == outer || inner.starts_with(&format!("{outer}/"))
+    };
+    a_bucket == b_bucket && (within(a_key, b_key) || within(b_key, a_key))
+}
+
+fn join(root: &str, path: &str) -> String {
+    if root.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{root}/{path}")
+    }
+}
+
+fn outside(stage: &ResolvedStage) -> LakeSpaceError {
+    LakeSpaceError::new(
+        ErrorCode::PermissionDenied,
+        format!(
+            "the files of stage {} are not served: its connection's location is not a permitted external location",
+            stage.name
+        ),
+    )
 }
 
 /// One database's storage user and the keys issued with it.
@@ -216,7 +338,7 @@ struct DatabaseVendor {
     role_arn: Option<String>,
     duration_secs: u32,
     http: HttpClient,
-    cache: Mutex<HashMap<(String, i64, Access), Issued>>,
+    cache: Mutex<HashMap<(String, i64, Access, Place), Issued>>,
     issued: AtomicU64,
 }
 
@@ -328,8 +450,17 @@ impl DatabaseVendor {
         Ok(key)
     }
 
-    /// The session policy for `access` on the objects under `key`.
-    fn session_policy(&self, key: &str, access: Access) -> String {
+    /// The session policy for `access` on the objects under `place`'s
+    /// granted prefix.
+    fn session_policy(&self, place: &Place, access: Access) -> String {
+        let (objects_at, listed) = if place.granted.is_empty() {
+            (format!("{}/*", place.bucket), "*".to_owned())
+        } else {
+            (
+                format!("{}/{}/*", place.bucket, place.granted),
+                format!("{}/*", place.granted),
+            )
+        };
         let objects = match access {
             Access::Read => vec!["s3:GetObject"],
             Access::Write => vec![
@@ -345,13 +476,13 @@ impl DatabaseVendor {
                 {
                     "Effect": "Allow",
                     "Action": objects,
-                    "Resource": [format!("arn:aws:s3:::{}/{key}/*", self.bucket)],
+                    "Resource": [format!("arn:aws:s3:::{objects_at}")],
                 },
                 {
                     "Effect": "Allow",
                     "Action": ["s3:ListBucket"],
-                    "Resource": [format!("arn:aws:s3:::{}", self.bucket)],
-                    "Condition": {"StringLike": {"s3:prefix": [format!("{key}/*")]}},
+                    "Resource": [format!("arn:aws:s3:::{}", place.bucket)],
+                    "Condition": {"StringLike": {"s3:prefix": [listed]}},
                 },
             ],
         })
@@ -360,10 +491,10 @@ impl DatabaseVendor {
 
     /// An object store holding a key for `stage` and its access, rooted at
     /// the stage's folder.
-    async fn store(&self, stage: &ResolvedStage, key: &str) -> Result<StageStore> {
-        let credential = self.credential(stage, key).await?;
+    async fn store(&self, stage: &ResolvedStage, place: &Place) -> Result<StageStore> {
+        let credential = self.credential(stage, place).await?;
         let mut builder = AmazonS3Builder::new()
-            .with_bucket_name(&self.bucket)
+            .with_bucket_name(&place.bucket)
             .with_region(&self.region)
             .with_access_key_id(&credential.key_id)
             .with_secret_access_key(&credential.secret_key)
@@ -384,14 +515,15 @@ impl DatabaseVendor {
         })?;
         Ok(StageStore {
             store: Arc::new(store) as Arc<dyn ObjectStore>,
-            root: ObjectPath::parse(key).map_err(|_| invalid_path(key))?,
+            root: ObjectPath::parse(&place.root).map_err(|_| invalid_path(&place.root))?,
         })
     }
 
-    /// The cached key for `stage` at its revision and access, or a new one.
-    async fn credential(&self, stage: &ResolvedStage, key: &str) -> Result<Arc<AwsCredential>> {
+    /// The cached key for `stage` at its revision, access and place, or a
+    /// new one.
+    async fn credential(&self, stage: &ResolvedStage, place: &Place) -> Result<Arc<AwsCredential>> {
         let access = Access::from(stage.access);
-        let cache_key = (stage.id.clone(), stage.revision, access);
+        let cache_key = (stage.id.clone(), stage.revision, access, place.clone());
         let mut cache = self.cache.lock().await;
         let now = SystemTime::now();
         if let Some(c) = cache.get(&cache_key)
@@ -399,7 +531,7 @@ impl DatabaseVendor {
         {
             return Ok(c.credential.clone());
         }
-        let issued = self.assume_role(stage, key, access).await?;
+        let issued = self.assume_role(stage, place, access).await?;
         self.issued.fetch_add(1, Ordering::Relaxed);
         cache.retain(|_, c| c.expires > now);
         let credential = issued.credential.clone();
@@ -408,11 +540,11 @@ impl DatabaseVendor {
     }
 
     /// Calls STS `AssumeRole` as the storage user with the session policy
-    /// for `access` on `key`.
+    /// for `access` on `place`.
     async fn assume_role(
         &self,
         stage: &ResolvedStage,
-        key: &str,
+        place: &Place,
         access: Access,
     ) -> Result<Issued> {
         let unavailable = |why: String| {
@@ -432,7 +564,7 @@ impl DatabaseVendor {
                 .append_pair("Version", "2011-06-15")
                 .append_pair("DurationSeconds", &self.duration_secs.to_string())
                 .append_pair("RoleSessionName", &session_name(&stage.id))
-                .append_pair("Policy", &self.session_policy(key, access));
+                .append_pair("Policy", &self.session_policy(place, access));
             if let Some(arn) = &self.role_arn {
                 form.append_pair("RoleArn", arn);
             }
@@ -622,6 +754,14 @@ mod tests {
         }
     }
 
+    fn internal(key: &str) -> Place {
+        Place {
+            bucket: "lake".into(),
+            root: key.into(),
+            granted: key.into(),
+        }
+    }
+
     /// Serves `answers` in order on a local port, one connection each, and
     /// returns every request it received.
     async fn sts(answers: Vec<(u16, String)>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
@@ -699,8 +839,9 @@ mod tests {
             .stage_key(&format!("s3://lake/warehouse/_stages/{ID}/"), ID)
             .unwrap();
         assert_eq!(key, format!("warehouse/_stages/{ID}"));
+        let place = internal(&key);
         let read: serde_json::Value =
-            serde_json::from_str(&v.session_policy(&key, Access::Read)).unwrap();
+            serde_json::from_str(&v.session_policy(&place, Access::Read)).unwrap();
         let statements = read["Statement"].as_array().unwrap();
         assert_eq!(statements.len(), 2);
         assert_eq!(statements[0]["Action"], serde_json::json!(["s3:GetObject"]));
@@ -717,7 +858,7 @@ mod tests {
             serde_json::json!([format!("warehouse/_stages/{ID}/*")])
         );
         let write: serde_json::Value =
-            serde_json::from_str(&v.session_policy(&key, Access::Write)).unwrap();
+            serde_json::from_str(&v.session_policy(&place, Access::Write)).unwrap();
         let actions = write["Statement"][0]["Action"].as_array().unwrap();
         assert!(actions.contains(&serde_json::json!("s3:PutObject")));
         assert!(actions.contains(&serde_json::json!("s3:DeleteObject")));
@@ -761,7 +902,7 @@ mod tests {
         ])
         .await;
         let v = vendor(&address, 900);
-        let key = format!("warehouse/_stages/{ID}");
+        let key = internal(&format!("warehouse/_stages/{ID}"));
         let read = stage(StageAccess::Read);
         let first = v.credential(&read, &key).await.unwrap();
         assert_eq!(first.key_id, "ASIAISSUED");
@@ -814,6 +955,7 @@ mod tests {
         }
         let all = StageVendor {
             databases: BTreeMap::from([(profile_name("lake"), Arc::new(v))]),
+            lakes: vec![],
         };
         assert!(all.contains_secret(format!("x{TOKEN}x").as_bytes()));
         assert!(all.contains_secret(ISSUED_SECRET.as_bytes()));
@@ -838,7 +980,7 @@ mod tests {
         ])
         .await;
         let v = vendor(&address, 900);
-        let key = format!("warehouse/_stages/{ID}");
+        let key = internal(&format!("warehouse/_stages/{ID}"));
         let read = stage(StageAccess::Read);
         let mut errors = Vec::new();
         for _ in 0..3 {
@@ -869,19 +1011,130 @@ mod tests {
         // before any call.
         let all = StageVendor {
             databases: BTreeMap::new(),
+            lakes: vec![],
         };
         let e = all.list(&read).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::FeatureUnsupported);
-        let mut external = stage(StageAccess::Read);
-        external.location = StageLocation::External {
-            connection: "c".into(),
-            path: "p".into(),
-        };
-        let e = all.store(&external).await.unwrap_err();
+        let e = all
+            .store(&external(StageAccess::Read, "s3://landing/orders"))
+            .await
+            .unwrap_err();
         assert_eq!(e.code, ErrorCode::FeatureUnsupported);
         // Removing needs a WRITE resolution.
         let e = all.remove(&read, &["a".into()]).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::PermissionDenied);
+    }
+
+    fn external(access: StageAccess, url: &str) -> ResolvedStage {
+        let mut s = stage(access);
+        s.location = StageLocation::External {
+            connection: "landing".into(),
+            url: Some(url.into()),
+        };
+        s
+    }
+
+    fn with_lake(v: DatabaseVendor) -> StageVendor {
+        StageVendor {
+            databases: BTreeMap::from([(profile_name("lake"), Arc::new(v))]),
+            lakes: vec![("lake".into(), "warehouse".into())],
+        }
+    }
+
+    /// An external stage reads its connection's bucket and prefix: the
+    /// session policy covers that prefix (or the folder the statement
+    /// names) for reading only.
+    #[test]
+    fn an_external_stage_gets_a_read_key_on_its_connections_prefix() {
+        let all = with_lake(vendor("http://127.0.0.1:9", 900));
+        let (v, place) = all
+            .database(&external(StageAccess::Read, "s3://landing/orders"))
+            .unwrap();
+        assert_eq!(
+            place,
+            Place {
+                bucket: "landing".into(),
+                root: "orders".into(),
+                granted: "orders".into(),
+            }
+        );
+        let mut daily = external(StageAccess::Read, "s3://landing/orders");
+        daily.path = Some("2026/12".into());
+        let (_, narrowed) = all.database(&daily).unwrap();
+        assert_eq!(narrowed.root, "orders");
+        assert_eq!(narrowed.granted, "orders/2026/12");
+        let policy: serde_json::Value =
+            serde_json::from_str(&v.session_policy(&narrowed, Access::Read)).unwrap();
+        assert_eq!(
+            policy["Statement"][0]["Action"],
+            serde_json::json!(["s3:GetObject"])
+        );
+        assert_eq!(
+            policy["Statement"][0]["Resource"],
+            serde_json::json!(["arn:aws:s3:::landing/orders/2026/12/*"])
+        );
+        assert_eq!(
+            policy["Statement"][1]["Condition"]["StringLike"]["s3:prefix"],
+            serde_json::json!(["orders/2026/12/*"])
+        );
+        // A whole bucket.
+        let (_, bucket) = all
+            .database(&external(StageAccess::Read, "s3://landing"))
+            .unwrap();
+        assert_eq!((bucket.root.as_str(), bucket.granted.as_str()), ("", ""));
+        let policy: serde_json::Value =
+            serde_json::from_str(&v.session_policy(&bucket, Access::Read)).unwrap();
+        assert_eq!(
+            policy["Statement"][0]["Resource"],
+            serde_json::json!(["arn:aws:s3:::landing/*"])
+        );
+    }
+
+    /// An external stage is read-only, never reaches a lake root, and a
+    /// location that could widen a policy, or none, is refused.
+    #[tokio::test]
+    async fn an_external_stage_is_read_only_and_outside_every_lake() {
+        let all = with_lake(vendor("http://127.0.0.1:9", 900));
+        let e = all
+            .database(&external(StageAccess::Write, "s3://landing/orders"))
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::PermissionDenied);
+        let e = all
+            .remove(
+                &external(StageAccess::Write, "s3://landing/orders"),
+                &["a".into()],
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::PermissionDenied);
+        for url in [
+            "s3://lake",
+            "s3://lake/warehouse",
+            "s3://lake/warehouse/_stages",
+            "s3://lake/warehouse/sales/orders",
+            "s3://landing/*",
+            "s3://landing/a/../lake",
+            "s3://Landing/orders",
+            "http://landing/orders",
+        ] {
+            let e = all.database(&external(StageAccess::Read, url)).unwrap_err();
+            assert_eq!(e.code, ErrorCode::PermissionDenied, "{url}");
+            assert!(!e.message.contains(url), "{e}");
+        }
+        // Another prefix of the lake's bucket is permitted.
+        assert!(
+            all.database(&external(StageAccess::Read, "s3://lake/landing"))
+                .is_ok()
+        );
+        let mut unresolved = external(StageAccess::Read, "s3://landing");
+        unresolved.location = StageLocation::External {
+            connection: "landing".into(),
+            url: None,
+        };
+        assert_eq!(
+            all.database(&unresolved).unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
     }
 
     #[test]
