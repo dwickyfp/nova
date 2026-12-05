@@ -5026,8 +5026,9 @@ mod iceberg_stack {
     /// INTO` loads each staged file once in one commit, `ON_ERROR =
     /// CONTINUE` loads the rows that cast and reports the rest, a pipe's
     /// loads, run by the task runner as its owner, pick up only the files it
-    /// has not loaded, and `COPY INTO @stage` writes a query's rows to a new
-    /// file with a WRITE key.
+    /// has not loaded, `COPY INTO @stage` writes a query's rows to a new
+    /// file with a WRITE key, and a query reads staged files in each format
+    /// (NSQL-STG-001).
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore = "needs the catalog stack (engine/catalog-stack)"]
     async fn copy_and_pipes_load_staged_files_once() {
@@ -5255,6 +5256,47 @@ mod iceberg_stack {
         assert_eq!(
             String::from_utf8(body.to_vec()).unwrap(),
             "{\"id\":1,\"name\":\"ann\"}\n{\"id\":2,\"name\":\"bo\"}\n{\"id\":3,\"name\":\"cy\"}\n"
+        );
+
+        // Reading staged files as a table, in each format: CSV by position
+        // in the stage's format, JSON and Parquet by name in the read's.
+        assert_eq!(
+            query(
+                &mut mia,
+                &format!("SELECT $1, $2 FROM @{stage}/a.csv ORDER BY $1")
+            )
+            .await
+            .unwrap(),
+            ["1|ann", "2|bo"]
+        );
+        assert_eq!(
+            query(
+                &mut mia,
+                &format!(
+                    "SELECT id, name FROM @{stage}/out (FORMAT => (TYPE = JSON)) \
+                     WHERE id > 1 ORDER BY id"
+                ),
+            )
+            .await
+            .unwrap(),
+            ["2|bo", "3|cy"]
+        );
+        query(
+            &mut mia,
+            &format!("COPY INTO @{stage}/pq FROM {copied} FORMAT = (TYPE = PARQUET)"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            query(
+                &mut mia,
+                &format!(
+                    "SELECT count(*), max(name) FROM @{stage}/pq (FORMAT => (TYPE = PARQUET))"
+                ),
+            )
+            .await
+            .unwrap(),
+            ["3|cy"]
         );
         drop(child);
     }
