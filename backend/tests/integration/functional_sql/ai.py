@@ -9,13 +9,13 @@ from uuid import uuid4
 import httpx
 
 from .contracts import Case, FunctionSignature
-from .runtime import NovaAPI
+from .runtime import ApiClient
 
 MODEL = "deepseek-v4-1-flash"
 MAX_OUTPUT_TOKENS = 1024
 
 
-async def verify_redaction(api: NovaAPI) -> None:
+async def verify_redaction(api: ApiClient) -> None:
     name = "nova_sql_canary_" + uuid4().hex[:12]
     connection = await api.target.connect()
     created = False
@@ -82,7 +82,7 @@ class AIBudget:
         }
 
 
-async def configure_aliases(api: NovaAPI) -> None:
+async def configure_aliases(api: ApiClient) -> None:
     providers = (await api.request("GET", "/api/v1/ai/providers"))["providers"]
     assert all("api_key" not in provider for provider in providers), "Provider secret exposed"
     provider = next(item for item in providers if item["name"] == "Kenari")

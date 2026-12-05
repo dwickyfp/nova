@@ -32,7 +32,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import ValidationError
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 
 from .studio_results import (
     Locator,
@@ -426,7 +426,7 @@ async def editable_dashboards(
             # The document store pages at most 100 rows.
             rows = await _documents().browse(user, space.id, kind="dashboard", draft=True,
                                              limit=100)
-        except NovaException:
+        except LakeSpaceException:
             continue
         for row in rows:
             title = str(row.get("title") or "Untitled dashboard")
@@ -457,7 +457,7 @@ class Target:
     title: str | None = None
 
 
-def _explain(exc: NovaException) -> PublishError:
+def _explain(exc: LakeSpaceException) -> PublishError:
     status = exc.status_code
     if status == 401:
         return PublishError("Your sign-in has expired. Sign in again, then add the chart.",
@@ -555,7 +555,7 @@ async def _attach_sql(
                 _datasets().create_in_dashboard, user, dashboard_id, request,
                 operation_id=operation_id, expected_revision=revision))
             return
-        except NovaException as exc:
+        except LakeSpaceException as exc:
             if exc.status_code == 409 and attempt == 1 and "SCHEMA_STALE" not in exc.message:
                 continue
             raise
@@ -582,7 +582,7 @@ async def _already_on(
     for reference in dashboard.datasets:
         try:
             _, dataset = await _dataset(user, reference.dataset_id, reference.revision)
-        except NovaException:
+        except LakeSpaceException:
             continue
         source = getattr(dataset, "source", None)
         if isinstance(source, SqlSource) and normal_sql(source.sql) == sql:
@@ -597,7 +597,7 @@ async def _already_on(
             try:
                 snapshot = await _documents().read(user, widget.chart_ref.chart_id,
                                                    draft=True)
-            except NovaException:
+            except LakeSpaceException:
                 continue
             chart = snapshot.get("definition")
             if (isinstance(chart, ChartDefinition) and chart.dataset_id == dataset_id
@@ -813,7 +813,7 @@ async def publish(
         receipt = await place_chart(user, dashboard_id, base, workspace, chart)
     except Refusal as exc:
         raise PublishError(str(exc)) from exc
-    except NovaException as exc:
+    except LakeSpaceException as exc:
         raise _explain(exc) from exc
     return {
         "operation_id": str(base),

@@ -24,7 +24,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.agents.tools import native_dataviz
 from app.modules.assistant.schemas import DatavizTurnInput
 from app.modules.assistant.service import AssistantLoop, LoopContext
@@ -186,7 +186,7 @@ async def test_a_question_about_the_screen_queries_with_its_filters(docs, data):
 
 
 @pytest.mark.parametrize("failure", [
-    NovaException("Metadata store unavailable", status_code=503),
+    LakeSpaceException("Metadata store unavailable", status_code=503),
     RuntimeError("connection reset"),
 ])
 async def test_a_change_whose_save_fails_is_reported_as_failed(docs, failure):
@@ -300,7 +300,7 @@ async def test_a_new_chat_reads_the_latest_version_and_copies_nothing(docs, data
 
 async def test_a_new_chat_as_a_role_that_cannot_open_it_gets_nothing(docs, data):
     async def denied(user, identity, *, draft=False, revision=None):
-        raise NovaException("Metadata operation is not authorized", status_code=403)
+        raise LakeSpaceException("Metadata operation is not authorized", status_code=403)
 
     docs.read = denied
     text, read = await native_dataviz.brief(USER, OPEN)
@@ -345,7 +345,7 @@ async def test_the_pointer_event_names_the_widget_the_pending_change_touches(doc
 
 
 async def test_a_failed_save_keeps_the_pointer_event_but_sends_no_change(docs):
-    docs.crash = NovaException("Metadata store unavailable", status_code=503)
+    docs.crash = LakeSpaceException("Metadata store unavailable", status_code=503)
     docs.crash_commits = False
     frames, _ = await _turn([
         tool_call_frame("c1", name="native_dashboard_arrange", arguments={"remove": [

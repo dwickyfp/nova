@@ -6,11 +6,11 @@ from uuid import uuid4
 
 from .contracts import Case, EffectCheck
 from .functions import quote
-from .runtime import NovaAPI
+from .runtime import ApiClient
 
 
 class TaskFixtures:
-    def __init__(self, api: NovaAPI, database: str):
+    def __init__(self, api: ApiClient, database: str):
         self.api = api
         self.database = database
         self.name = "nova_sql_task_" + uuid4().hex[:12]

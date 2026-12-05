@@ -382,13 +382,13 @@ def dataviz_outcome(error: BaseException | None) -> str:
     """A bounded outcome for a Dataviz read, from the error it ended with."""
     import asyncio
 
-    from app.core.exceptions import NovaException
+    from app.core.exceptions import LakeSpaceException
 
     if error is None:
         return "ok"
     if isinstance(error, asyncio.CancelledError):
         return "cancelled"
-    if isinstance(error, NovaException):
+    if isinstance(error, LakeSpaceException):
         status = error.status_code
         if status in {401, 403, 404}:
             return "refused"

@@ -44,7 +44,12 @@ from app.modules.auth.exceptions import (
     WeakPasswordError,
 )
 from app.modules.auth.passwords import PasswordRefused
-from app.modules.auth.user_store import NovaSignIn, NovaUserRepository, SignInRefused, StoredUser
+from app.modules.auth.user_store import (
+    LakeSpaceSignIn,
+    LakeSpaceUserRepository,
+    SignInRefused,
+    StoredUser,
+)
 from app.sql_frontend.engine import current_engine
 from app.sql_frontend.engine.assertion import fold_role
 from app.sql_frontend.engine.nova import EngineIdentityRefused
@@ -137,7 +142,7 @@ class AuthService:
         if actor is None or actor.principal_type != "USER" or actor.principal != username:
             raise MetadataPermissionDenied()
         async with metadata_db().transaction(actor, read_only=True) as connection:
-            row = await NovaUserRepository(connection, actor).user(username)
+            row = await LakeSpaceUserRepository(connection, actor).user(username)
         return sorted(row["roles"]) if row else []
 
     async def _resolve_security_state(self, username: str, password: str) -> dict:
@@ -422,7 +427,7 @@ class AuthService:
     async def _nova_sign_in(username: str, password: str) -> StoredUser:
         """The user store's verdict. Every failure reads the same; an outage is not one."""
         try:
-            return await NovaSignIn(metadata_db()).authenticate(username, password)
+            return await LakeSpaceSignIn(metadata_db()).authenticate(username, password)
         except SignInRefused:
             raise InvalidCredentialsError() from None
         except (MetadataUnavailable, MetadataOutcomeUnknown):
@@ -537,7 +542,7 @@ class AuthService:
     ) -> None:
         try:
             async with metadata_db().transaction(actor) as connection:
-                await NovaUserRepository(connection, actor).change_own_password(
+                await LakeSpaceUserRepository(connection, actor).change_own_password(
                     current_password, new_password
                 )
         except SignInRefused:

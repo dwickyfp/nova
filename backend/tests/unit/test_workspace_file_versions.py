@@ -121,7 +121,7 @@ def _service(
     monkeypatch.setattr(WorkspaceService, "_files", property(lambda self: files))
     service._client = lambda: storage  # type: ignore[method-assign]
     monkeypatch.setattr(
-        "app.modules.workspaces.service.load_nova_app_config",
+        "app.modules.workspaces.service.load_lakespace_app_config",
         lambda: type(
             "C",
             (),

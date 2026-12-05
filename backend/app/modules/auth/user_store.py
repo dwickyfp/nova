@@ -132,7 +132,7 @@ def _folded_roles(roles: Iterable[str]) -> list[str]:
     return folded
 
 
-class NovaUserRepository:
+class LakeSpaceUserRepository:
     """The user store inside the caller's actor-bound metadata transaction.
 
     Administration needs an administrator role (``ACCOUNTADMIN``,
@@ -340,7 +340,7 @@ class NovaUserRepository:
         )
 
 
-class NovaSignIn:
+class LakeSpaceSignIn:
     """Password sign-in against the user store, as the sign-in service actor.
 
     The credential is read in one short transaction, the password verified
@@ -357,13 +357,13 @@ class NovaSignIn:
         async with self._database.transaction(
             SIGN_IN_ACTOR, read_only=True, request_id=request_id,
         ) as connection:
-            credential = await NovaUserRepository(connection, SIGN_IN_ACTOR).credential(name)
+            credential = await LakeSpaceUserRepository(connection, SIGN_IN_ACTOR).credential(name)
         stored = credential["password_hash"] if credential else None
         matched, rehash = await asyncio.to_thread(verify_password, stored, password)
         async with self._database.transaction(
             SIGN_IN_ACTOR, request_id=request_id,
         ) as connection:
-            repository = NovaUserRepository(connection, SIGN_IN_ACTOR)
+            repository = LakeSpaceUserRepository(connection, SIGN_IN_ACTOR)
             outcome: Outcome = "unknown"
             if credential is not None:
                 outcome = await repository.record_sign_in(

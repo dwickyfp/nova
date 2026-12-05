@@ -1,5 +1,5 @@
 [project]
-name = "nova"
+name = "lakespace-server"
 version = "0.1.0"
 description = "Enterprise Intelligence OS for governed data, AI agents, decisions, actions, and learning."
 readme = "README.md"

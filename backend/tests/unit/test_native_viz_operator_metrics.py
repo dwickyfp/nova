@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from prometheus_client import REGISTRY, generate_latest
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.viz import dataset_service as datasets_module
 from app.modules.viz import scheduled_export
 from app.observability import metrics
@@ -39,11 +39,11 @@ def _count(operation: str, outcome: str) -> float:
 
 @pytest.mark.parametrize(("error", "outcome"), [
     (None, "ok"),
-    (NovaException("x", status_code=403), "refused"),
-    (NovaException("x", status_code=404), "refused"),
-    (NovaException("x", status_code=422), "invalid"),
-    (NovaException("x", status_code=429), "rejected"),
-    (NovaException("x", status_code=504), "timeout"),
+    (LakeSpaceException("x", status_code=403), "refused"),
+    (LakeSpaceException("x", status_code=404), "refused"),
+    (LakeSpaceException("x", status_code=422), "invalid"),
+    (LakeSpaceException("x", status_code=429), "rejected"),
+    (LakeSpaceException("x", status_code=504), "timeout"),
     (asyncio.CancelledError(), "cancelled"),
     (RuntimeError("engine said private_table"), "error"),
 ])
@@ -67,16 +67,16 @@ async def test_queries_are_counted_by_outcome_without_private_labels(monkeypatch
         return "rows"
 
     async def refused(user, dataset, request):
-        raise NovaException("Dataset is unavailable or not permitted", status_code=403)
+        raise LakeSpaceException("Dataset is unavailable or not permitted", status_code=403)
 
     before_ok, before_refused = _count("query", "ok"), _count("query", "refused")
     monkeypatch.setattr(service, "_admitted_query", answered)
     assert await service.query(USER, identity, SimpleNamespace()) == "rows"
     monkeypatch.setattr(service, "_admitted_query", refused)
-    with pytest.raises(NovaException):
+    with pytest.raises(LakeSpaceException):
         await service.query(USER, identity, SimpleNamespace())
     monkeypatch.setattr(service, "_admitted_preview", refused)
-    with pytest.raises(NovaException):
+    with pytest.raises(LakeSpaceException):
         await service.preview(USER, identity, SimpleNamespace())
     assert _count("query", "ok") == before_ok + 1
     assert _count("query", "refused") == before_refused + 1

@@ -3,7 +3,7 @@
 On StarRocks the proxy relays the engine's own challenge and never sees a
 password (``app/proxy/auth.py``). On the gateway engine passwords live in the user store as
 Argon2id hashes, so the proxy verifies them itself, through the same
-``NovaSignIn`` the HTTP sign-in uses: lockout, audit and timing stay the same
+``LakeSpaceSignIn`` the HTTP sign-in uses: lockout, audit and timing stay the same
 whichever door a user comes through.
 
 The exchange is ``caching_sha2_password`` with full authentication every time.
@@ -30,7 +30,7 @@ from app.core.metadata_db import MetadataOutcomeUnknown, MetadataUnavailable
 from app.core.metadata_runtime import metadata_db
 from app.modules.access_control.role_activation import RoleActivationError
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
-from app.modules.auth.user_store import NovaSignIn, RoleNotAssigned, SignInRefused, StoredUser
+from app.modules.auth.user_store import LakeSpaceSignIn, RoleNotAssigned, SignInRefused, StoredUser
 from app.proxy.protocol import CLIENT_SSL, SERVER_CAPABILITIES
 from app.sql_frontend.engine import current_engine
 from app.sql_frontend.engine.nova import EngineIdentityRefused
@@ -123,7 +123,7 @@ def password_from_full_authentication(payload: bytes) -> str:
 async def sign_in(username: str, password: str) -> StoredUser:
     """The user store's verdict on a password, as a client-safe refusal on failure."""
     try:
-        user = await NovaSignIn(metadata_db()).authenticate(username, password)
+        user = await LakeSpaceSignIn(metadata_db()).authenticate(username, password)
     except SignInRefused:
         raise LoginRefused(ER_ACCESS_DENIED_ERROR, f"Access denied for user '{username}'") from None
     except (MetadataUnavailable, MetadataOutcomeUnknown):

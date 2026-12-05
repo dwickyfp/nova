@@ -89,6 +89,12 @@ class AllowlistTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 guard.load_phases(bad)
 
+    def test_a_part_of_a_phase_has_its_own_id_and_keep_marker(self) -> None:
+        (part,) = guard.load_phases("[[phases]]\nid = 'R3b'\ndone = true\nscope = 's'\nnames = ['a']\n")
+        self.assertEqual(part.keep_marker, "rebrand-r3b: keep")
+        with self.assertRaises(ValueError):
+            guard.load_phases("[[phases]]\nid = 'R3B'\ndone = true\nscope = 's'\nnames = ['a']\n")
+
 
 class LineTest(unittest.TestCase):
     allow = guard.load_allowlist(ALLOW, guard.load_phases(PHASES))

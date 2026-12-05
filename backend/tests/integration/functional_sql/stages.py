@@ -8,11 +8,11 @@ import pyarrow.orc as orc
 import pyarrow.parquet as parquet
 
 from .contracts import Case
-from .runtime import NovaAPI
+from .runtime import ApiClient
 
 
 class StageFixtures:
-    def __init__(self, api: NovaAPI, database: str, connection: str, checkpoint=lambda: None):
+    def __init__(self, api: ApiClient, database: str, connection: str, checkpoint=lambda: None):
         self.api = api
         self.database = database
         self.connection = connection

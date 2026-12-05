@@ -565,7 +565,7 @@ class EngineConfig:
 
 
 @dataclass(frozen=True)
-class NovaAppConfig:
+class LakeSpaceAppConfig:
     storage_connections: dict[str, StorageConnectionConfig]
     workspace: WorkspaceStorageConfig
     engine: EngineConfig = field(default_factory=EngineConfig)
@@ -616,10 +616,10 @@ def to_docker_endpoint(endpoint: str) -> str:
 
 
 @lru_cache(maxsize=1)
-def load_nova_app_config() -> NovaAppConfig:
+def load_lakespace_app_config() -> LakeSpaceAppConfig:
     path = Path(settings.NOVA_CONFIG_PATH)
     if not path.exists():
-        return NovaAppConfig(
+        return LakeSpaceAppConfig(
             storage_connections={
                 "production": StorageConnectionConfig(
                     name="production",
@@ -667,19 +667,19 @@ def load_nova_app_config() -> NovaAppConfig:
         storage_connection=workspace_cfg.get("storage_connection", "production"),
         base_prefix=workspace_cfg.get("base_prefix", "workspaces"),
     )
-    return NovaAppConfig(
+    return LakeSpaceAppConfig(
         storage_connections=storage_connections,
         workspace=workspace,
         engine=EngineConfig.from_mapping(parsed.get("sql_frontend", {}).get("engine", {})),
     )
 
 
-def reload_nova_app_config() -> NovaAppConfig:
+def reload_lakespace_app_config() -> LakeSpaceAppConfig:
     from app.sql_frontend.capabilities.starrocks import capability_provider
 
-    load_nova_app_config.cache_clear()
+    load_lakespace_app_config.cache_clear()
     capability_provider.invalidate()
-    return load_nova_app_config()
+    return load_lakespace_app_config()
 
 
 def get_storage_connection(name: str | None) -> StorageConnectionConfig:
@@ -688,7 +688,7 @@ def get_storage_connection(name: str | None) -> StorageConnectionConfig:
     ``None`` (or an unknown name) resolves to the default connection, which is
     what callers that have no stage context want.
     """
-    config = load_nova_app_config()
+    config = load_lakespace_app_config()
     if name is not None and name in config.storage_connections:
         return config.storage_connections[name]
     return next(iter(config.storage_connections.values()))
@@ -696,7 +696,7 @@ def get_storage_connection(name: str | None) -> StorageConnectionConfig:
 
 def require_storage_connection(name: str) -> StorageConnectionConfig:
     """Resolve an explicit registration without borrowing the default credentials."""
-    connection = load_nova_app_config().storage_connections.get(name)
+    connection = load_lakespace_app_config().storage_connections.get(name)
     if connection is None:
         raise ValueError("Storage connection is not configured")
     return connection

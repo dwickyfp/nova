@@ -30,7 +30,7 @@ import psycopg
 from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.intelligence.contracts import fingerprint, utc_now
@@ -57,7 +57,7 @@ class MetadataBranches(MetadataConflict):
     """The newest revision of a record has more than one row."""
 
     def __init__(self) -> None:
-        NovaException.__init__(
+        LakeSpaceException.__init__(
             self, "Concurrent revisions require reconciliation", status_code=409,
         )
 

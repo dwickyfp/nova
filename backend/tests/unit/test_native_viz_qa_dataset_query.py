@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.core.exceptions import NovaException, StarRocksError
+from app.core.exceptions import LakeSpaceException, StarRocksError
 from app.modules.query.admission import QueryAdmission
 from app.modules.query.repository import QueryResult
 from app.modules.viz import dataset_service as module
@@ -88,7 +88,7 @@ async def test_a_source_changed_before_the_query_is_refused_without_running_it(
 ):
     case = query_setup
     case.provider.get_source_schema.return_value = replace(source, **{change: "b" * 64})
-    with pytest.raises(NovaException, match="SCHEMA_STALE") as error:
+    with pytest.raises(LakeSpaceException, match="SCHEMA_STALE") as error:
         await case.service.query(case.user, case.document.dataset_id, case.request)
     assert error.value.status_code == 409
     assert case.aggregates == []
@@ -103,7 +103,7 @@ async def test_a_column_type_change_on_the_same_source_is_stale(query_setup, sou
         return schema_result((source.columns[0], widened, source.columns[2]))
 
     case.execute.side_effect = execute
-    with pytest.raises(NovaException, match="SCHEMA_STALE") as error:
+    with pytest.raises(LakeSpaceException, match="SCHEMA_STALE") as error:
         await case.service.query(case.user, case.document.dataset_id, case.request)
     assert error.value.status_code == 409
 
@@ -115,7 +115,7 @@ async def test_a_source_changed_while_the_query_ran_discards_its_rows(
     changed = replace(source, schema_version="c" * 64)
     # Before: inspect reads the source twice; after the aggregate it has changed.
     case.provider.get_source_schema.side_effect = [source, source, changed, changed]
-    with pytest.raises(NovaException, match="SCHEMA_STALE") as error:
+    with pytest.raises(LakeSpaceException, match="SCHEMA_STALE") as error:
         await case.service.query(case.user, case.document.dataset_id, case.request)
     assert error.value.status_code == 409
     assert len(case.aggregates) == 1  # it ran, but no row reached the caller
@@ -123,7 +123,7 @@ async def test_a_source_changed_while_the_query_ran_discards_its_rows(
 
 async def test_a_query_for_another_revision_never_reaches_the_engine(query_setup):
     case = query_setup
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await case.service.query(case.user, case.document.dataset_id,
                                  case.request.model_copy(update={"revision": 2}))
     assert error.value.status_code == 404
@@ -145,7 +145,7 @@ async def test_query_capacity_refusal_precedes_metadata_and_engine_io(query_setu
             await stack.enter_async_context(admission.slot("viz", source_limit=4))
         refusals = []
         for _ in range(5):
-            with pytest.raises(NovaException) as error:
+            with pytest.raises(LakeSpaceException) as error:
                 await case.service.query(case.user, case.document.dataset_id, case.request)
             refusals.append(error.value.status_code)
         assert refusals == [429] * 5
@@ -199,7 +199,7 @@ async def test_engine_failure_on_secret_sql_is_redacted(setup, caplog, failure):
     with pytest.raises(Exception) as error:  # noqa: PT011 - both shapes are checked below
         await setup.service.inspect(setup.user, request)
     if isinstance(failure, StarRocksError):
-        assert isinstance(error.value, NovaException) and error.value.status_code == 403
+        assert isinstance(error.value, LakeSpaceException) and error.value.status_code == 403
         _clean(str(error.value), repr(error.value))
     audit = document_service.write_audit_log
     _clean(caplog.text, repr(audit.call_args_list))
@@ -216,7 +216,7 @@ async def test_engine_failure_on_secret_sql_is_redacted(setup, caplog, failure):
 async def test_invalid_secret_sql_is_refused_without_echo(setup, caplog, sql):  # noqa: F811
     request = _sql_request(setup, sql)
     caplog.set_level(logging.DEBUG)
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await setup.service.inspect(setup.user, request)
     assert error.value.status_code == 422
     _clean(str(error.value), repr(error.value), caplog.text,
@@ -245,7 +245,7 @@ async def test_a_renamed_saved_column_is_stale_not_a_bad_request(
     chosen = ObjectInspect(dataset_id=uuid4(), source=ObjectSelection(
         kind="table", database="analytics", object_name="orders", columns=["id", "amount"]))
     # A new selection naming a column that does not exist is the caller's mistake.
-    with pytest.raises(NovaException) as mistake:
+    with pytest.raises(LakeSpaceException) as mistake:
         await setup.service.inspect(setup.user, chosen.model_copy(update={
             "source": chosen.source.model_copy(update={"columns": ["id", "total"]})}))
     assert mistake.value.status_code == 422
@@ -258,7 +258,7 @@ async def test_a_renamed_saved_column_is_stale_not_a_bad_request(
                                        source.columns[2]))
     setup.provider.get_source_schema.return_value = renamed
     selection = module.NativeDatasetService._selection(document)
-    with pytest.raises(NovaException, match="SCHEMA_STALE") as error:
+    with pytest.raises(LakeSpaceException, match="SCHEMA_STALE") as error:
         await setup.service._verify_preview_source(setup.user, document, selection)
     assert error.value.status_code == 409
 
@@ -293,7 +293,7 @@ async def test_a_denied_drill_detail_is_refused_without_rows(query_setup, partia
         raise StarRocksError("Access denied; SELECT on column orders.amount is not granted")
 
     case.execute.side_effect = execute
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await case.service.query(case.user, case.document.dataset_id, drilled)
     assert error.value.status_code == 403
     assert "amount" not in repr(error.value) and "orders" not in str(error.value)

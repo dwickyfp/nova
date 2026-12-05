@@ -330,7 +330,7 @@ _SOURCE_DOCS: tuple[str, ...] = (
 )
 
 
-class NovaSqlSkill:
+class LakeSpaceSqlSkill:
     """Deterministically assembled default Nova SQL skill.
 
     Construct once per process; ``build_system_prompt`` is pure and cached, so
@@ -469,7 +469,7 @@ def _source_revision() -> str:
 #: Process-wide default skill. Assembled once at import; a missing doc set or an
 #: over-budget skill raises at startup rather than degrading silently at request
 #: time.
-default_skill = NovaSqlSkill()
+default_skill = LakeSpaceSqlSkill()
 
 #: The assembled default system prompt, for the loop to inject.
 DEFAULT_SKILL_PROMPT = default_skill.build_system_prompt()

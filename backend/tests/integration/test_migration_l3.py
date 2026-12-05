@@ -263,9 +263,9 @@ async def transfer_bucket(request):
     import boto3
     from botocore.config import Config
 
-    from app.core.config import get_storage_connection, load_nova_app_config
+    from app.core.config import get_storage_connection, load_lakespace_app_config
 
-    config = load_nova_app_config()
+    config = load_lakespace_app_config()
     connection = get_storage_connection(None)
     endpoint = connection.endpoint.replace("127.0.0.1", "127.0.0.1")
     try:

@@ -35,8 +35,8 @@ from app.core.metadata_schema import (
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.auth.user_store import (
     SIGN_IN_ACTOR,
-    NovaSignIn,
-    NovaUserRepository,
+    LakeSpaceSignIn,
+    LakeSpaceUserRepository,
     PasswordChangeRequired,
     RoleNotAssigned,
     SignInRefused,
@@ -68,7 +68,7 @@ class Store:
     @asynccontextmanager
     async def transaction(self, actor):
         async with self.web.transaction(actor) as connection:
-            yield NovaUserRepository(connection, actor), connection
+            yield LakeSpaceUserRepository(connection, actor), connection
 
     @asynccontextmanager
     async def workload(self, name, actor):
@@ -131,7 +131,7 @@ async def test_sign_in_returns_the_stored_roles_and_asserts_one_folded_role(stor
     assert created["has_password"] and created["must_change_password"]
     assert "password_hash" not in created
 
-    user = await NovaSignIn(store.web).authenticate("alice", PASSWORD)
+    user = await LakeSpaceSignIn(store.web).authenticate("alice", PASSWORD)
     assert user.roles == {"analyst", "public"} and user.default_role == "analyst"
     assert user.identity(session_id="s1").active_role == "analyst"
     identity = user.identity(session_id="s1", role="PUBLIC", security_context_version=3)
@@ -145,8 +145,8 @@ async def test_sign_in_returns_the_stored_roles_and_asserts_one_folded_role(stor
     async with store.transaction(person("alice")) as (users, _):
         await users.change_own_password(PASSWORD, "a new long password")
     with pytest.raises(SignInRefused):
-        await NovaSignIn(store.web).authenticate("alice", PASSWORD)
-    user = await NovaSignIn(store.web).authenticate("alice", "a new long password")
+        await LakeSpaceSignIn(store.web).authenticate("alice", PASSWORD)
+    user = await LakeSpaceSignIn(store.web).authenticate("alice", "a new long password")
     assert not user.must_change_password
     open_user_session(gateway, key, user, user.identity(
         session_id="s2", role="Analyst", security_context_version=3))
@@ -217,7 +217,7 @@ async def test_a_user_cannot_administer_or_change_more_than_their_password(store
 
 async def test_ten_failures_lock_a_user_and_every_attempt_is_audited(store):
     await store.create("alice", ["analyst"], "analyst")
-    sign_in = NovaSignIn(store.web)
+    sign_in = LakeSpaceSignIn(store.web)
     for _ in range(10):
         with pytest.raises(SignInRefused):
             await sign_in.authenticate("alice", "wrong password")
@@ -246,14 +246,15 @@ async def test_ten_failures_lock_a_user_and_every_attempt_is_audited(store):
 async def test_a_user_without_a_password_cannot_sign_in(store):
     await store.create("migrated", ["analyst"], "analyst", password=None)
     with pytest.raises(SignInRefused):
-        await NovaSignIn(store.web).authenticate("migrated", "")
+        await LakeSpaceSignIn(store.web).authenticate("migrated", "")
     with pytest.raises(SignInRefused):
-        await NovaSignIn(store.web).authenticate("migrated", PASSWORD)
+        await LakeSpaceSignIn(store.web).authenticate("migrated", PASSWORD)
     async with store.transaction(ADMIN) as (users, _):
         state = await users.user("migrated")
         assert not state["has_password"]
         await users.set_password("migrated", PASSWORD, expected_revision=state["revision"])
-    assert (await NovaSignIn(store.web).authenticate("migrated", PASSWORD)).must_change_password
+    signed_in = await LakeSpaceSignIn(store.web).authenticate("migrated", PASSWORD)
+    assert signed_in.must_change_password
 
 
 async def test_a_weaker_hash_is_replaced_at_the_next_sign_in(store):
@@ -262,7 +263,7 @@ async def test_a_weaker_hash_is_replaced_at_the_next_sign_in(store):
     async with store.transaction(ADMIN) as (_, conn):
         await conn.execute("UPDATE nova_meta.nova_users SET password_hash=%s WHERE user_name=%s",
                            (weak, "alice"))
-    await NovaSignIn(store.web).authenticate("alice", PASSWORD)
+    await LakeSpaceSignIn(store.web).authenticate("alice", PASSWORD)
     rows = await store.inspect(
         "SELECT password_hash, revision FROM nova_meta.nova_users WHERE user_name='alice'")
     assert rows[0]["password_hash"].startswith("$argon2id$v=19$m=65536,t=3,p=4$")
@@ -350,7 +351,7 @@ async def test_the_last_usable_accountadmin_cannot_be_removed_locked_or_demoted(
             async with store.transaction(ADMIN) as (users, _):
                 await change(users)
     # Failed sign-ins count but never lock the last usable holder out.
-    sign_in = NovaSignIn(store.web)
+    sign_in = LakeSpaceSignIn(store.web)
     for _ in range(10):
         with pytest.raises(SignInRefused):
             await sign_in.authenticate("ada", "wrong password")
@@ -441,7 +442,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     await environment.admin.execute(
         "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,))
     async with environment.actor_transaction("nova_meta_web", ADMIN) as connection:
-        await NovaUserRepository(connection, ADMIN).create_user(
+        await LakeSpaceUserRepository(connection, ADMIN).create_user(
             "alice", roles=["analyst"], default_role="analyst", password=PASSWORD)
 
     async def inspect(sql):
@@ -486,7 +487,7 @@ async def _proxy_login(store):
 async def test_the_proxy_login_signs_in_with_the_same_lockout_and_audit(store):
     await store.create("alice", ["analyst"], "analyst", must_change_password=False)
     async with _proxy_login(store) as proxy:
-        sign_in = NovaSignIn(proxy)
+        sign_in = LakeSpaceSignIn(proxy)
         assert (await sign_in.authenticate("alice", PASSWORD)).roles == frozenset({"analyst"})
         for _ in range(10):
             with pytest.raises(SignInRefused):

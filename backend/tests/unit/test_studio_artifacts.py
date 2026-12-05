@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_db import MetadataConflict
 from app.modules.viz import dataset_service, studio_artifacts, studio_drafts
 from app.modules.viz.canvas import legacy_widgets
@@ -116,7 +116,7 @@ def engine(monkeypatch, docs):  # noqa: F811
 
     async def inspect(user, request):
         if state["refuse"] is not None:
-            raise NovaException("Source is unavailable or not permitted",
+            raise LakeSpaceException("Source is unavailable or not permitted",
                                 status_code=state["refuse"])
         return await original(user, request)
 
@@ -253,7 +253,7 @@ async def test_capability_follows_what_the_active_role_can_read(draft, engine):
     assert refused["reason_code"] == "ROLE_CANNOT_READ_SOURCE"
     assert "ANALYST" in refused["message"]
     engine["refuse"] = 503
-    with pytest.raises(NovaException):
+    with pytest.raises(LakeSpaceException):
         await studio_artifacts.capability(REF, ALICE)
 
 

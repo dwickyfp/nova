@@ -12,7 +12,7 @@ import json
 import os
 from pathlib import Path
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.query.repository import QueryRepository
 from app.modules.viz.contracts.datasets import DatasetField
 from app.modules.viz.preview import PreviewRows
@@ -73,7 +73,9 @@ async def run(principal: str, role: str) -> dict:
             result.update(
                 error_type=type(error).__name__, status_code=getattr(error, "status_code", None)
             )
-            result["passed"] = isinstance(error, NovaException) and error.status_code == expected
+            result["passed"] = (
+                isinstance(error, LakeSpaceException) and error.status_code == expected
+            )
         report["checks"].append(result)
 
     entered = asyncio.Event()

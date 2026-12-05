@@ -551,12 +551,12 @@ class TestConfigParsing:
             )
         )
         monkeypatch.setattr(config_module.settings, "NOVA_CONFIG_PATH", str(nova))
-        config_module.load_nova_app_config.cache_clear()
+        config_module.load_lakespace_app_config.cache_clear()
         try:
-            loaded = config_module.load_nova_app_config()
+            loaded = config_module.load_lakespace_app_config()
             assert loaded.storage_connections["aws_prod"].secret_ref == REF
         finally:
-            config_module.load_nova_app_config.cache_clear()
+            config_module.load_lakespace_app_config.cache_clear()
 
 
 @pytest.mark.usefixtures("fake_metadata_db")

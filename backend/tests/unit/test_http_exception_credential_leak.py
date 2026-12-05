@@ -1,7 +1,7 @@
 """Regression tests for the credential leak via FastAPI's ``HTTPException``.
 
 NOVA-94 security finding #2. ``register_exception_handlers`` wrapped only
-``NovaException`` in ``SanitizingJSONResponse``; the built-in
+``LakeSpaceException`` in ``SanitizingJSONResponse``; the built-in
 ``HTTPException`` handler kept using a plain ``JSONResponse``. Every new module
 (backup, governance, resource_groups, variables) surfaces an engine/service
 failure as ``raise HTTPException(400, detail=str(exc))`` — and the engine's
