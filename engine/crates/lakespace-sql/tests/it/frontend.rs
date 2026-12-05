@@ -1009,7 +1009,9 @@ fn release_gate() {
         false,
     )
     .unwrap();
-    let sql = "copy into t from @st";
+    // COPY INTO a table is served in v1; a pipe is not yet.
+    run("copy into t from @st", Phase::V1, false).unwrap();
+    let sql = "create pipe p as copy into t from @st";
     let e = run(sql, Phase::V1, false).expect_err(sql);
     assert_eq!(e.code, ErrorCode::FeatureUnsupported);
     assert!(e.feature_id.is_some());

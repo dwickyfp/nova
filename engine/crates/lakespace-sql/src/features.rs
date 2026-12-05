@@ -69,7 +69,7 @@ features! {
     "dml.insert_multi_table", P2, "INSERT ALL / INSERT FIRST", Some("write one INSERT per table");
     "dml.merge_not_matched_by_source", P2, "WHEN NOT MATCHED BY SOURCE", None;
     // Pipelines (pipelines.md)
-    "pipeline.copy_into", V1x, "COPY INTO", None;
+    "pipeline.copy_into", V1, "COPY INTO", None;
     "pipeline.pipe", V1x, "PIPE", None;
     "pipeline.stream", V1, "STREAM", None;
     "pipeline.task", V1, "TASK", None;
