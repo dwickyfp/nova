@@ -143,8 +143,9 @@ by this tool.
 ## Inputs that need decisions
 
 - **Namespace.** The default maps `default_catalog.<database>.<table>` to
-  `<database>.PUBLIC.<table>`. `--schema` changes the schema name. The table
-  migration (ADR-003 D4) must use the same layout.
+  `<database>.public.<table>`. `--schema` changes the schema name. The table
+  migration (ADR-003 D4) must use the same layout, with the database and
+  schema created under the names the plan writes (below).
 - **Column types.** Row access and masking policies need Nova argument types.
   `--column-types` takes a JSON object from `database.table.column` to the
   Nova type that the table migration assigns. Without it, those policies are
@@ -240,6 +241,18 @@ How the engine applies the plan:
   ownership of all tables in a schema are refused at load. The plan from
   Ranger grants no ownership, so migrated roles run no DDL until an owner is
   granted.
+
+Database, schema, table, view and column names are written as the gateway
+reads them (W5 rehearsal finding 6, 5 December 2026): a plain name (letters,
+digits and `_`) is folded to lowercase, so StarRocks' `NOVA_DEMO` is the
+database `nova_demo`, and any other name is quoted with its case kept. Plain
+names that differ only in case, with the same parents (`Sales` and `SALES`,
+or tables `Orders` and `orders` in one database), would name one Nova
+object: the tool refuses them before it writes a plan, with exit status 4
+and an error that lists each set. Grants on `information_schema` are not
+translated and not reported as gaps. The plan's notes list each policy that
+named it, because the gateway serves `information_schema` by its own rules:
+each role sees there only what it may read.
 
 Role names are folded to lowercase (decided 2026-12-01; ADR-002 Q1 stores
 unquoted names in lowercase, and there is no case-preserving form):

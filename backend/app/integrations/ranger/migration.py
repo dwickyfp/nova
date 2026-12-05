@@ -40,6 +40,15 @@ app asserts the folded name. Two Ranger roles that differ only in case would
 become one Nova role, so ``translate`` refuses them with
 ``RoleNameCollision`` before writing anything.
 
+Database, schema, table and column names are written as the gateway reads
+them: a plain name is folded to lowercase (``NOVA_DEMO`` is ``nova_demo``),
+and any other name is quoted as it is. Plain names that differ only in case
+would name one Nova object, so ``translate`` refuses them with
+``ObjectNameCollision``.
+
+Grants on ``information_schema`` are not migrated, with a note: Nova serves
+``information_schema`` by its own rules, showing each role what it may read.
+
 Equivalence with Ranger is proven separately, against the governed test
 corpus (ADR-003 D1.7), not by this module.
 """
@@ -168,7 +177,7 @@ class NamespaceMap:
     layout; this map and that migration must agree.
     """
 
-    schema: str = "PUBLIC"
+    schema: str = "public"
     catalog: str = DEFAULT_CATALOG
 
     def schema_of(self, database: str) -> str:
@@ -237,10 +246,72 @@ def check_role_names(
 
 
 def _ident(name: str) -> str:
-    """A name as a Nova identifier, quoted unless it is a plain name."""
+    """A name as the gateway reads it: a plain name folded to lowercase, as
+    the gateway folds it; any other name quoted as it is."""
     if _SIMPLE_NAME.match(name):
-        return name
+        return name.lower()
     return '"' + name.replace('"', '""') + '"'
+
+
+def _folded(name: str) -> str:
+    """The Nova name of one part: plain names fold to lowercase."""
+    return name.lower() if _SIMPLE_NAME.match(name) else name
+
+
+#: Not a migrated database: Nova serves it by its own rules (each role sees
+#: what it may read), so Ranger grants on it are noted, not translated.
+SYSTEM_DATABASES = frozenset({"information_schema"})
+
+
+def _system_database(name: str) -> bool:
+    return name.lower() in SYSTEM_DATABASES
+
+
+def _named(resources: Mapping[str, Any], key: str) -> list[str]:
+    """A resource's values as written; checking them is the translator's."""
+    return [str(value) for value in (resources.get(key) or {}).get("values") or []]
+
+
+class ObjectNameCollision(ValueError):
+    """Ranger object names that differ only in case fold to one Nova object."""
+
+    def __init__(self, collisions: Mapping[str, list[str]]) -> None:
+        self.collisions = dict(collisions)
+        listed = "; ".join(
+            f"{folded}: {', '.join(names)}" for folded, names in sorted(self.collisions.items())
+        )
+        super().__init__(
+            "Ranger object names fold to the same Nova name; rename them first: " + listed
+        )
+
+
+def check_object_names(policies: Iterable[Mapping[str, Any]]) -> None:
+    """Refuse database, table, view and column names (each with its parents)
+    that fold to one Nova name, listing each set."""
+    folded: dict[str, set[str]] = {}
+    for policy in policies:
+        resources = policy.get("resources") or {}
+        databases = [d for d in _named(resources, "database") if not _PATTERN.search(d)]
+        for database in databases:
+            if _system_database(database):
+                continue
+            paths: list[tuple[str, ...]] = [(database,)]
+            for kind in ("table", "view"):
+                for name in _named(resources, kind):
+                    if _PATTERN.search(name):
+                        continue
+                    paths.append((database, name))
+                    paths.extend(
+                        (database, name, column)
+                        for column in _named(resources, "column")
+                        if not _PATTERN.search(column)
+                    )
+            for path in paths:
+                key = ".".join(_folded(part) for part in path)
+                folded.setdefault(key, set()).add(".".join(path))
+    collisions = {key: sorted(names) for key, names in folded.items() if len(names) > 1}
+    if collisions:
+        raise ObjectNameCollision(collisions)
 
 
 # ── Expressions ──────────────────────────────────────────────────────────────
@@ -461,7 +532,22 @@ class Translator:
 
     # Access policies
 
+    def _system_only(self, policy: Mapping[str, Any]) -> bool:
+        """Whether the policy names a system database, noted once; true when
+        it names nothing else, so there is nothing to translate."""
+        named = _named(policy.get("resources") or {}, "database")
+        system = [database for database in named if _system_database(database)]
+        if not system:
+            return False
+        self.plan.notes.append(
+            f"{policy.get('name')}: grants on {', '.join(sorted(set(system)))} are not "
+            "migrated; Nova serves information_schema by its own rules"
+        )
+        return len(system) == len(named)
+
     def access(self, policy: Mapping[str, Any]) -> None:
+        if self._system_only(policy):
+            return
         refusals = _policy_refusals(policy)
         grants: list[str] = []
         usage: set[tuple[str, str]] = set()
@@ -526,6 +612,7 @@ class Translator:
                 "policy", "all_databases",
                 "Every database at once has no Nova grant target",
             )
+        databases = [database for database in databases if not _system_database(database)]
         ns = self.namespace
         for kind, privileges in (("table", TABLE_PRIVILEGES), ("view", VIEW_PRIVILEGES)):
             if kind not in keys:
@@ -560,6 +647,8 @@ class Translator:
     # Row filters and masks are collected first: Nova allows one per object.
 
     def collect_row_filter(self, policy: Mapping[str, Any]) -> None:
+        if self._system_only(policy):
+            return
         try:
             resources = policy.get("resources") or {}
             _check_catalog(resources, self.namespace)
@@ -574,6 +663,8 @@ class Translator:
         self._row_filter_tables.setdefault(key, []).append(policy)
 
     def collect_mask(self, policy: Mapping[str, Any]) -> None:
+        if self._system_only(policy):
+            return
         try:
             resources = policy.get("resources") or {}
             _check_catalog(resources, self.namespace)
@@ -781,10 +872,12 @@ def translate(
 ) -> MigrationPlan:
     """Translate Ranger roles and policies for Nova's service into a plan.
 
-    Raises ``RoleNameCollision`` when Ranger role names fold to one Nova name.
+    Raises ``RoleNameCollision`` when Ranger role names fold to one Nova name,
+    and ``ObjectNameCollision`` when object names do.
     """
     roles, policies = list(roles), list(policies)
     check_role_names(roles, policies)
+    check_object_names(policies)
     translator = Translator(namespace=namespace, column_types=column_types)
     for role in sorted(roles, key=lambda item: str(item.get("name", ""))):
         translator.role(role)

@@ -1,7 +1,7 @@
 //! The policy-injection hook: row filters and column masks from a
 //! `PolicyProvider`, keyed by the active role, fail closed.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use arrow::array::{ArrayRef, Int32Array, RecordBatch, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
@@ -10,7 +10,7 @@ use datafusion::common::{ScalarValue, TableReference};
 use datafusion::datasource::MemTable;
 use datafusion::prelude::{col, lit};
 use lakespace_sql::plan::LakeSpaceSession;
-use lakespace_sql::plan::policy::{PolicyProvider, TablePolicy};
+use lakespace_sql::plan::policy::{OwnerLookup, PolicyProvider, Securable, TablePolicy};
 use lakespace_sql::{ErrorCode, LakeSpaceError};
 
 #[derive(Debug)]
@@ -907,4 +907,162 @@ async fn check_materialized_aggregate_access() {
             .code,
         ErrorCode::PermissionDenied
     );
+}
+
+/// Grants `reader` the table; refuses every other role. The owner reads
+/// through `owner_table_policy`, which masks the salary.
+#[derive(Debug)]
+struct StoreOwned(Arc<StoreOwners>);
+
+impl PolicyProvider for StoreOwned {
+    fn table_policy(
+        &self,
+        table: &TableReference,
+        role: &str,
+    ) -> lakespace_sql::error::Result<TablePolicy> {
+        match role {
+            "reader" => Ok(TablePolicy::default()),
+            _ => Err(LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                format!("role {role} cannot read table {table}"),
+            )),
+        }
+    }
+
+    fn owner_table_policy(
+        &self,
+        table: &TableReference,
+        _: &str,
+    ) -> lakespace_sql::error::Result<TablePolicy> {
+        assert_eq!(table.to_string(), "nova.public.emp");
+        Ok(TablePolicy {
+            row_filter: None,
+            column_masks: vec![("salary".into(), lit(ScalarValue::Null))],
+            bound: vec![],
+        })
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> lakespace_sql::error::Result<bool> {
+        Ok(false)
+    }
+
+    fn revision(&self) -> lakespace_sql::error::Result<String> {
+        Ok("r".into())
+    }
+
+    fn owners(&self) -> Option<Arc<dyn OwnerLookup>> {
+        Some(self.0.clone())
+    }
+}
+
+/// `builder` owns `nova.public.emp` in the policy store; with `broken`,
+/// every lookup fails.
+#[derive(Debug, Default)]
+struct StoreOwners {
+    broken: bool,
+    asked: Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl OwnerLookup for StoreOwners {
+    async fn owner(&self, object: &Securable) -> lakespace_sql::error::Result<Option<String>> {
+        self.asked.lock().unwrap().push(object.to_string());
+        if self.broken {
+            return Err(LakeSpaceError::new(
+                ErrorCode::StorageUnavailable,
+                "the policy store cannot be reached",
+            ));
+        }
+        let emp = Securable::Table(TableReference::full("nova", "public", "emp"));
+        Ok((*object == emp).then(|| "builder".to_owned()))
+    }
+}
+
+fn execute_with(
+    provider: Arc<dyn PolicyProvider>,
+    role: &str,
+    sql: &str,
+) -> lakespace_sql::error::Result<Vec<String>> {
+    let (role, sql) = (role.to_owned(), sql.to_owned());
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let mut s = session(Some(&role));
+            s.set_policy_provider(provider);
+            let batches = rt.block_on(s.execute(&sql))?;
+            let options = FormatOptions::default().with_null("NULL");
+            let mut rows = Vec::new();
+            for b in &batches {
+                for r in 0..b.num_rows() {
+                    rows.push(
+                        b.columns()
+                            .iter()
+                            .map(|c| {
+                                ArrayFormatter::try_new(c.as_ref(), &options)
+                                    .unwrap()
+                                    .value(r)
+                                    .to_string()
+                            })
+                            .collect::<Vec<_>>()
+                            .join("|"),
+                    );
+                }
+            }
+            Ok(rows)
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// The role that owns a table in the policy store reads it without a grant
+/// (grammar/governance.md section 2), with the table's masks applied; a
+/// role neither granted nor owning it is refused. The store is asked only
+/// for a refused table.
+#[test]
+fn the_owner_in_the_policy_store_reads_its_table_under_its_policies() {
+    let owners = Arc::new(StoreOwners::default());
+    let provider: Arc<dyn PolicyProvider> = Arc::new(StoreOwned(owners.clone()));
+    let q = "select name, salary from emp order by name";
+    assert_eq!(
+        execute_with(provider.clone(), "builder", q).unwrap(),
+        ["ana|NULL", "bo|NULL", "cy|NULL"]
+    );
+    assert_eq!(
+        *owners.asked.lock().unwrap(),
+        ["table nova.public.emp".to_owned()]
+    );
+    // Through a subquery too.
+    assert_eq!(
+        execute_with(
+            provider.clone(),
+            "builder",
+            "select count(*) from (select * from emp) e where e.name in (select name from emp)",
+        )
+        .unwrap(),
+        ["3"]
+    );
+    let refused = execute_with(provider.clone(), "stranger", q).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied, "{refused}");
+    owners.asked.lock().unwrap().clear();
+    assert_eq!(
+        execute_with(provider.clone(), "reader", q).unwrap(),
+        ["ana|300", "bo|200", "cy|100"]
+    );
+    assert!(owners.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_unreachable_policy_store_lets_no_owner_read() {
+    let provider: Arc<dyn PolicyProvider> = Arc::new(StoreOwned(Arc::new(StoreOwners {
+        broken: true,
+        ..StoreOwners::default()
+    })));
+    let e = execute_with(provider.clone(), "builder", "select name from emp").unwrap_err();
+    assert_eq!(e.code, ErrorCode::StorageUnavailable, "{e}");
+    // A granted role is not held up by the store.
+    execute_with(provider, "reader", "select name from emp").unwrap();
 }

@@ -411,7 +411,7 @@ impl LakeSpaceSession {
     ) -> Result<arrow::datatypes::SchemaRef> {
         let body = self.view_query(reference, view, 0).await?;
         let plan = self.plan_query(body).await?;
-        let (plan, _) = self.govern(plan)?;
+        let (plan, _) = self.govern(plan).await?;
         // The view's own names, not its query's.
         let fields: Vec<arrow::datatypes::Field> = plan
             .schema()
@@ -499,7 +499,7 @@ impl LakeSpaceSession {
         let mut planned = query.clone();
         self.expand_views(&mut planned).await?;
         let plan = self.plan_query(planned).await?;
-        let _ = self.govern(plan.clone())?;
+        let _ = self.govern(plan.clone()).await?;
         let fields = plan.schema().fields().clone();
         if !columns.is_empty() && columns.len() != fields.len() {
             return Err(LakeSpaceError::new(

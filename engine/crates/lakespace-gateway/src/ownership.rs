@@ -195,6 +195,14 @@ impl PolicyProvider for WithOwners {
         self.inner.dynamic_table_policy(table, role)
     }
 
+    fn owner_table_policy(
+        &self,
+        table: &datafusion::common::TableReference,
+        role: &str,
+    ) -> Result<TablePolicy> {
+        self.inner.owner_table_policy(table, role)
+    }
+
     fn may_activate(&self, user: &str, role: &str) -> Result<bool> {
         self.inner.may_activate(user, role)
     }

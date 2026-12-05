@@ -21,11 +21,12 @@
 //! only; `ALTER TABLE` refuses to move a bound column there
 //! ([`PolicyProvider::bound_columns`]).
 
+use std::collections::BTreeSet;
 use std::fmt::Debug;
 use std::sync::Arc;
 
 use datafusion::arrow::datatypes::Field;
-use datafusion::common::tree_node::Transformed;
+use datafusion::common::tree_node::{Transformed, TreeNodeRecursion};
 use datafusion::common::{Column, Result as DfResult, TableReference, exec_err};
 use datafusion::logical_expr::{Cast, Expr, Filter, LogicalPlan, Projection};
 
@@ -106,6 +107,18 @@ pub trait PolicyProvider: Send + Sync + Debug {
     fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
         let _ = (role, privilege, object);
         Ok(false)
+    }
+
+    /// The policies for a table read by its owner in the policy store
+    /// ([`owners`](Self::owners)), which holds every privilege on it
+    /// (grammar/governance.md section 2): the planner asks only after
+    /// [`table_policy`](Self::table_policy) refused the role and the store
+    /// named it the owner. The role still needs what reading needs besides
+    /// the table's own grant, and the table's row access and masking
+    /// policies apply to it. A provider that does not implement it refuses.
+    fn owner_table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        let _ = role;
+        Err(refused(table))
     }
 
     /// Who owns each object, when ownership lives outside this provider
@@ -237,6 +250,110 @@ fn refused(table: &TableReference) -> LakeSpaceError {
         ErrorCode::PermissionDenied,
         format!("the access policy for table {table} cannot be applied"),
     )
+}
+
+/// `provider` for one statement, with the tables the active role owns in
+/// the policy store ([`owned_reads`]): a table it is refused but owns is
+/// read through [`PolicyProvider::owner_table_policy`].
+#[derive(Debug)]
+pub(crate) struct OwnedReads<'a> {
+    inner: &'a dyn PolicyProvider,
+    owned: BTreeSet<TableReference>,
+}
+
+impl PolicyProvider for OwnedReads<'_> {
+    fn table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        match self.inner.table_policy(table, role) {
+            Err(e) if e.code == ErrorCode::PermissionDenied && self.owned.contains(table) => {
+                self.inner.owner_table_policy(table, role)
+            }
+            answer => answer,
+        }
+    }
+
+    fn dynamic_table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        self.inner.dynamic_table_policy(table, role)
+    }
+
+    fn may_activate(&self, user: &str, role: &str) -> Result<bool> {
+        self.inner.may_activate(user, role)
+    }
+
+    fn revision(&self) -> Result<String> {
+        self.inner.revision()
+    }
+
+    fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
+        self.inner.may(role, privilege, object)
+    }
+
+    fn owner_table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        self.inner.owner_table_policy(table, role)
+    }
+
+    fn owners(&self) -> Option<Arc<dyn OwnerLookup>> {
+        self.inner.owners()
+    }
+
+    fn bound_columns(&self, table: &TableReference) -> Result<Vec<String>> {
+        self.inner.bound_columns(table)
+    }
+}
+
+/// The tables `plan` scans that `role` is refused by `provider` but owns in
+/// its [`owners`](PolicyProvider::owners), as `provider` for this statement.
+/// The store is asked only for refused tables; an unreachable store fails
+/// the statement.
+pub(crate) async fn owned_reads<'a>(
+    plan: &LogicalPlan,
+    provider: &'a dyn PolicyProvider,
+    role: &str,
+    current: (&str, &str),
+) -> Result<OwnedReads<'a>> {
+    let mut owned = BTreeSet::new();
+    if let Some(owners) = provider.owners() {
+        let mut scanned = BTreeSet::new();
+        plan.apply_with_subqueries(|node| {
+            if let LogicalPlan::TableScan(scan) = node {
+                let plain = datafusion::datasource::source_as_provider(&scan.source)
+                    .ok()
+                    .is_some_and(|p| {
+                        !super::discovery::Information::is(p.as_ref())
+                            && p.downcast_ref::<super::materialized::PublishedTable>()
+                                .is_none()
+                    });
+                if plain {
+                    let resolved = scan.table_name.clone().resolve(current.0, current.1);
+                    scanned.insert(TableReference::full(
+                        resolved.catalog,
+                        resolved.schema,
+                        resolved.table,
+                    ));
+                }
+            }
+            Ok(TreeNodeRecursion::Continue)
+        })
+        .map_err(super::engine_error)?;
+        for table in scanned {
+            let refused = matches!(
+                provider.table_policy(&table, role),
+                Err(e) if e.code == ErrorCode::PermissionDenied
+            );
+            if refused
+                && owners
+                    .owner(&Securable::Table(table.clone()))
+                    .await?
+                    .as_deref()
+                    == Some(role)
+            {
+                owned.insert(table);
+            }
+        }
+    }
+    Ok(OwnedReads {
+        inner: provider,
+        owned,
+    })
 }
 
 /// Wraps each table scan in the plan with its policy. The provider is asked

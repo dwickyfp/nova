@@ -84,7 +84,7 @@ def test_a_member_role_is_reported_never_granted():
     )
     assert plan.roles == ["CREATE ROLE IF NOT EXISTS analyst;"]
     assert plan.role_grants == ["GRANT ROLE analyst TO USER alice;"]
-    assert plan.object_grants == ["GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE analyst;"]
+    assert plan.object_grants == ["GRANT SELECT ON TABLE sales.public.orders TO ROLE analyst;"]
     entries = [e.as_dict() for e in plan.report]
     assert [(e["name"], e["item"], e["reason"]) for e in entries] == [
         ("ANALYST", "member role SENIOR", "member_role"),
@@ -104,10 +104,10 @@ def test_nova_managed_access_policy_round_trips_to_a_grant():
     ).to_api()
     plan = translate([], [{**policy, "id": 7}])
     assert plan.report == []
-    assert plan.object_grants == ["GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE analyst;"]
+    assert plan.object_grants == ["GRANT SELECT ON TABLE sales.public.orders TO ROLE analyst;"]
     assert plan.usage_grants == [
         "GRANT USAGE ON DATABASE sales TO ROLE analyst;",
-        "GRANT USAGE ON SCHEMA sales.PUBLIC TO ROLE analyst;",
+        "GRANT USAGE ON SCHEMA sales.public TO ROLE analyst;",
     ]
 
 
@@ -121,10 +121,10 @@ def test_wildcards_lists_views_and_schema_privileges():
     ], namespace=NamespaceMap(schema="MAIN"))
     assert plan.report == []
     assert plan.object_grants == [
-        "GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA sales.MAIN TO ROLE analyst;",
-        "GRANT SELECT ON VIEW sales.MAIN.v_orders TO ROLE analyst;",
-        "GRANT SELECT ON VIEW hr.MAIN.v_orders TO ROLE analyst;",
-        "GRANT CREATE TABLE, CREATE MODEL, CREATE VIEW ON SCHEMA sales.MAIN TO ROLE engineer;",
+        "GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA sales.main TO ROLE analyst;",
+        "GRANT SELECT ON VIEW sales.main.v_orders TO ROLE analyst;",
+        "GRANT SELECT ON VIEW hr.main.v_orders TO ROLE analyst;",
+        "GRANT CREATE TABLE, CREATE MODEL, CREATE VIEW ON SCHEMA sales.main TO ROLE engineer;",
     ]
 
 
@@ -152,9 +152,9 @@ def test_model_creation_follows_create_table():
     )
     assert plan.report == []
     assert plan.object_grants == [
-        "GRANT CREATE TABLE, CREATE MODEL ON SCHEMA sales.PUBLIC TO ROLE engineer;",
-        "GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE analyst;",
-        "GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE engineer;",
+        "GRANT CREATE TABLE, CREATE MODEL ON SCHEMA sales.public TO ROLE engineer;",
+        "GRANT SELECT ON TABLE sales.public.orders TO ROLE analyst;",
+        "GRANT SELECT ON TABLE sales.public.orders TO ROLE engineer;",
     ]
     assert render_sql(plan) == MODEL_GRANTS.read_text()
 
@@ -219,7 +219,7 @@ def test_row_filter_becomes_a_role_case_with_first_match_and_else_true():
     ])], column_types=TYPES)
     assert plan.report == []
     assert plan.policies == [
-        "CREATE ROW ACCESS POLICY sales.PUBLIC.rap_orders\n"
+        "CREATE ROW ACCESS POLICY sales.public.rap_orders\n"
         "  ON (region VARCHAR, amount DECIMAL(12,2))\n"
         "  COMMENT = 'Migrated from Ranger policy 5'\n"
         "  AS CASE\n"
@@ -227,7 +227,7 @@ def test_row_filter_becomes_a_role_case_with_first_match_and_else_true():
         "       WHEN CURRENT_ROLE() IN (sales) THEN region IN ('west', 'east') AND amount >= 10\n"
         "       ELSE TRUE\n"
         "     END;",
-        "ALTER TABLE sales.PUBLIC.orders ADD ROW ACCESS POLICY sales.PUBLIC.rap_orders "
+        "ALTER TABLE sales.public.orders ADD ROW ACCESS POLICY sales.public.rap_orders "
         "ON (region, amount);",
     ]
     assert any("west again" in note for note in plan.notes)  # folded
@@ -299,7 +299,7 @@ def test_nova_managed_mask_round_trips():
     plan = translate([], [{**policy, "id": 4}], column_types=TYPES)
     assert plan.report == []
     assert plan.policies[0] == (
-        "CREATE MASKING POLICY sales.PUBLIC.mask_customers_email\n"
+        "CREATE MASKING POLICY sales.public.mask_customers_email\n"
         "  ON (val VARCHAR)\n"
         "  COMMENT = 'Migrated from Ranger policy 4'\n"
         "  AS CASE\n"
@@ -308,8 +308,8 @@ def test_nova_managed_mask_round_trips():
         "     END;"
     )
     assert plan.policies[1] == (
-        "ALTER TABLE sales.PUBLIC.customers ALTER COLUMN email "
-        "SET MASKING POLICY sales.PUBLIC.mask_customers_email;"
+        "ALTER TABLE sales.public.customers ALTER COLUMN email "
+        "SET MASKING POLICY sales.public.mask_customers_email;"
     )
 
 
@@ -413,7 +413,7 @@ def test_command_writes_plan_and_report_and_fails_on_a_non_empty_report(tmp_path
     assert report["summary"]["reasons"] == {"deny_item": 1}
     assert report["reported"][0]["id"] == 2
     sql = (tmp_path / "out" / "nova_grants.sql").read_text(encoding="utf-8")
-    assert "GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE analyst;" in sql
+    assert "GRANT SELECT ON TABLE sales.public.orders TO ROLE analyst;" in sql
 
 
 def test_command_succeeds_when_everything_translates(tmp_path, monkeypatch):
@@ -522,7 +522,7 @@ def test_role_names_are_folded_to_lowercase_everywhere():
     script = render_sql(plan)
     assert "CREATE ROLE IF NOT EXISTS analyst;" in script
     assert "GRANT ROLE analyst TO ROLE" not in script  # a member role is reported
-    assert "GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE analyst;" in script
+    assert "GRANT SELECT ON TABLE sales.public.orders TO ROLE analyst;" in script
     assert "Analyst" not in script and "Senior" not in script
     assert "GRANT ROLE analyst TO USER alice;" in script  # user names are kept
 
@@ -557,3 +557,88 @@ def test_the_command_fails_loudly_on_folding_roles_and_writes_no_plan(
     assert not (tmp_path / "out").exists()
     error = capsys.readouterr().err
     assert "analyst: ANALYST, Analyst" in error and "rename them in Ranger" in error
+
+
+# ── Object names as the gateway reads them ───────────────────────────────────
+
+
+def test_plain_object_names_fold_to_lowercase_and_others_stay_quoted():
+    # The gateway folds an unquoted name, so NOVA_DEMO is the database
+    # nova_demo; a name that needs quotes keeps its case.
+    plan = translate(
+        [{"name": "ANALYST"}],
+        [
+            access(1, table("NOVA_DEMO", "Orders"), [item(["ANALYST"])]),
+            access(2, table("NOVA_DEMO", "Q3-Sales"), [item(["ANALYST"])]),
+        ],
+    )
+    assert plan.report == []
+    assert plan.object_grants == [
+        "GRANT SELECT ON TABLE nova_demo.public.orders TO ROLE analyst;",
+        'GRANT SELECT ON TABLE nova_demo.public."Q3-Sales" TO ROLE analyst;',
+    ]
+    assert plan.usage_grants == [
+        "GRANT USAGE ON DATABASE nova_demo TO ROLE analyst;",
+        "GRANT USAGE ON SCHEMA nova_demo.public TO ROLE analyst;",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("policies", "collisions"),
+    [
+        (
+            [access(1, table("Sales"), [item(["a"])]), access(2, table("SALES"), [item(["a"])])],
+            {"sales": ["SALES", "Sales"], "sales.orders": ["SALES.orders", "Sales.orders"]},
+        ),
+        (
+            [access(1, table(tbl="Orders"), [item(["a"])]),
+             access(2, table(tbl="orders"), [item(["a"])])],
+            {"sales.orders": ["sales.Orders", "sales.orders"]},
+        ),
+    ],
+)
+def test_object_names_that_fold_to_one_name_are_refused(policies, collisions):
+    from app.integrations.ranger.migration import ObjectNameCollision
+
+    with pytest.raises(ObjectNameCollision) as refused:
+        translate([{"name": "a"}], policies)
+    assert refused.value.collisions == collisions
+
+
+def test_information_schema_grants_are_noted_not_migrated():
+    # Nova shows information_schema by its own rules; a Ranger grant on it
+    # has no target, and is not a gap to decide either.
+    plan = translate(
+        [{"name": "ANALYST"}],
+        [
+            access(1, table("information_schema", "applicable_roles"), [item(["ANALYST"])]),
+            access(2, {"catalog": ["default_catalog"],
+                       "database": ["INFORMATION_SCHEMA", "sales"]},
+                   [item(["ANALYST"], ["create table"])]),
+        ],
+    )
+    assert plan.report == []
+    assert plan.object_grants == [
+        "GRANT CREATE TABLE, CREATE MODEL ON SCHEMA sales.public TO ROLE analyst;",
+    ]
+    assert not any("information_schema" in s.lower() for s in plan.statements)
+    assert [n for n in plan.notes if "information_schema" in n] == [
+        "p1: grants on information_schema are not migrated; Nova serves information_schema "
+        "by its own rules",
+        "p2: grants on INFORMATION_SCHEMA are not migrated; Nova serves information_schema "
+        "by its own rules",
+    ]
+
+
+def test_the_command_fails_loudly_on_folding_objects_and_writes_no_plan(
+    tmp_path, monkeypatch, capsys
+):
+    async def read():
+        return [{"name": "a"}], [
+            access(1, table("Sales"), [item(["a"])]), access(2, table("SALES"), [item(["a"])]),
+        ]
+
+    monkeypatch.setattr(migrate, "_read_ranger", read)
+    assert migrate.main(["--out", str(tmp_path / "out")]) == 4
+    assert not (tmp_path / "out").exists()
+    assert "sales: SALES, Sales" in capsys.readouterr().err

@@ -43,6 +43,7 @@ from typing import Any
 
 from app.integrations.ranger.migration import (
     NamespaceMap,
+    ObjectNameCollision,
     RoleNameCollision,
     render_sql,
     translate,
@@ -121,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--column-types", type=Path)
-    parser.add_argument("--schema", default="PUBLIC", help="Nova schema for migrated tables")
+    parser.add_argument("--schema", default="public", help="Nova schema for migrated tables")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--snapshot", type=Path, help="also write what was read from Ranger")
     source.add_argument("--from-snapshot", type=Path, help="plan from a snapshot, not Ranger")
@@ -156,9 +157,10 @@ def main(argv: list[str] | None = None) -> int:
             roles, policies, namespace=NamespaceMap(schema=args.schema),
             column_types=column_types,
         )
-    except RoleNameCollision as collision:
-        # Nova folds role names to lowercase; no plan is written for roles
-        # that would merge. A snapshot, if asked for, is already written.
+    except (RoleNameCollision, ObjectNameCollision) as collision:
+        # Nova folds role names and plain object names to lowercase; no plan
+        # is written for names that would merge. A snapshot, if asked for, is
+        # already written.
         print(f"error: {collision}", file=sys.stderr)
         return 4
     args.out.mkdir(parents=True, exist_ok=True)

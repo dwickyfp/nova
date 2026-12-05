@@ -64,6 +64,12 @@ show_grants  ::= SHOW GRANTS ( ON grant_target | TO ROLE role_name | TO USER use
   service; the result reports the Ranger policy revision.
 - There is no `USE SECONDARY ROLES`; privileges never combine across roles in
   one statement.
+- An object's owner (the role holding `OWNERSHIP` on it, granted or recorded
+  when it created the object) holds every privilege of the object's kind on
+  that object, as in Snowflake: the role that creates a table reads it
+  without a `SELECT` grant. Ownership covers the object only; the owner still
+  needs `USAGE` on its database and schema, and row access and masking
+  policies apply to the owner as to any role.
 
 Privileges per kind:
 

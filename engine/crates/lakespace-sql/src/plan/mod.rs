@@ -495,17 +495,17 @@ impl LakeSpaceSession {
     ) -> Result<(LogicalPlan, Option<result_cache::Access>)> {
         self.admit_transaction_read()?;
         let plan = self.plan_ungoverned(stmt, params).await?;
-        self.guard_materialized_plan(plan)
+        self.guard_materialized_plan(plan).await
     }
 
-    fn guard_materialized_plan(
+    async fn guard_materialized_plan(
         &self,
         plan: LogicalPlan,
     ) -> Result<(LogicalPlan, Option<result_cache::Access>)> {
         let access = materialized::contains_published(&plan)?
             .then(|| self.materialized_access())
             .transpose()?;
-        let (plan, _) = self.govern(plan)?;
+        let (plan, _) = self.govern(plan).await?;
         if let Some(check) = &access {
             check.check()?;
         }
@@ -534,7 +534,7 @@ impl LakeSpaceSession {
         Option<result_cache::Access>,
     )> {
         let (plan, read) = self.plan_reading(stmt, params).await?;
-        let (plan, access) = self.guard_materialized_plan(plan)?;
+        let (plan, access) = self.guard_materialized_plan(plan).await?;
         let plan =
             params::bind_values(plan, params).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         Ok((plan, read, access))
@@ -925,7 +925,7 @@ impl LakeSpaceSession {
                 "a PIVOT values subquery returns one column",
             ));
         }
-        let (plan, access) = self.guard_materialized_plan(plan)?;
+        let (plan, access) = self.guard_materialized_plan(plan).await?;
         let batches = self
             .ctx
             .execute_logical_plan(self.pin_read_inputs(plan)?)
@@ -965,8 +965,10 @@ impl LakeSpaceSession {
     }
 
     /// Applies the active role's policies; returns the plan and the tables
-    /// whose policy is not empty. Without an active role it fails closed.
-    fn govern(&self, plan: LogicalPlan) -> Result<(LogicalPlan, Vec<String>)> {
+    /// whose policy is not empty. A table the role is not granted but owns
+    /// in the policy store is read as its owner ([`policy::owned_reads`]).
+    /// Without an active role it fails closed.
+    async fn govern(&self, plan: LogicalPlan) -> Result<(LogicalPlan, Vec<String>)> {
         let Some(provider) = &self.policy else {
             return Ok((plan, vec![]));
         };
@@ -978,10 +980,12 @@ impl LakeSpaceSession {
             .with_hint("USE ROLE <role> first"));
         };
         let (database, schema) = self.current();
+        let provider =
+            policy::owned_reads(&plan, provider.as_ref(), role, (&database, &schema)).await?;
         let mut governed = vec![];
         let plan = policy::apply_noting(
             plan,
-            provider.as_ref(),
+            &provider,
             role,
             (&database, &schema),
             self.time_zone().as_deref().unwrap_or("UTC"),
@@ -2474,7 +2478,7 @@ impl LakeSpaceSession {
         )
         .and_then(|b| b.build())
         .map_err(engine_error)?;
-        let (plan, _) = self.govern(plan)?;
+        let (plan, _) = self.govern(plan).await?;
         let written = if is_view { "a view" } else { "a table" };
         match (kind, is_view) {
             (ObjectKind::Table, true) | (ObjectKind::View, false) => Err(LakeSpaceError::new(
