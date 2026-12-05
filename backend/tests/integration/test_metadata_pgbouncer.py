@@ -40,9 +40,9 @@ class PoolerFixture:
 
 @pytest_asyncio.fixture
 async def pooler(metadata, tmp_path):
-    binary = os.environ.get("NOVA_TEST_PGBOUNCER_BINARY")
+    binary = os.environ.get("LAKESPACE_TEST_PGBOUNCER_BINARY")
     if not binary:
-        pytest.skip("PgBouncer acceptance requires the pinned NOVA_TEST_PGBOUNCER_BINARY")
+        pytest.skip("PgBouncer acceptance requires the pinned LAKESPACE_TEST_PGBOUNCER_BINARY")
     version = await asyncio.create_subprocess_exec(
         binary, "--version", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
     )

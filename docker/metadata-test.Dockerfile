@@ -20,6 +20,6 @@ COPY docs/architecture/production-refactor/inventory.json /nova/docs/architectur
 ENV PATH="/nova/backend/.venv/bin:${PATH}" \
     HOME=/tmp \
     PYTHONDONTWRITEBYTECODE=1 \
-    NOVA_TEST_PGBOUNCER_BINARY=/opt/nova-pgbouncer/pgbouncer
+    LAKESPACE_TEST_PGBOUNCER_BINARY=/opt/nova-pgbouncer/pgbouncer
 USER 1000:1000
 ENTRYPOINT ["python"]

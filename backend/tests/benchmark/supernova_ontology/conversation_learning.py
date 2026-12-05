@@ -12,7 +12,7 @@ liked. The remaining questions form the held-out set ``conversation_terms``.
 
 ``build`` stores the held-out cases (as the signed-in administrator, through the
 evaluation repository). ``converse`` drives Studio over HTTP. Sign-in uses
-``NOVA_BENCH_URL``, ``NOVA_BENCH_PASSWORD`` and ``NOVA_BENCH_STEWARD_PASSWORD``;
+``LAKESPACE_BENCH_URL``, ``LAKESPACE_BENCH_PASSWORD`` and ``LAKESPACE_BENCH_STEWARD_PASSWORD``;
 nothing secret is printed.
 """
 
@@ -32,8 +32,8 @@ PHRASES = Path(__file__).resolve().parents[4] / "docs/testing/supernova/conversa
 SOURCE_SET = "serbadata_business"
 TEST_SET = "conversation_terms"
 AGENT = "b3cf95d8-eb3e-4aa7-bb4c-3d2a520509f8"
-PEOPLE = (("nova_admin", "ACCOUNTADMIN", "NOVA_BENCH_PASSWORD"),
-          ("retail_steward_test", "retail_steward", "NOVA_BENCH_STEWARD_PASSWORD"))
+PEOPLE = (("nova_admin", "ACCOUNTADMIN", "LAKESPACE_BENCH_PASSWORD"),
+          ("retail_steward_test", "retail_steward", "LAKESPACE_BENCH_STEWARD_PASSWORD"))
 _TERM = re.compile(r"measure term: '([^']+)'")
 
 
@@ -114,7 +114,7 @@ async def converse(path: str) -> None:  # pragma: no cover - needs a deployment
     await session_user()  # opens the system pool for reading the source cases
     phrases = json.loads(PHRASES.read_text())
     conversation, _held_out = split(await service.cases(SOURCE_SET), phrases)
-    base = os.environ.get("NOVA_BENCH_URL", "http://localhost:8000").rstrip("/")
+    base = os.environ.get("LAKESPACE_BENCH_URL", "http://localhost:8000").rstrip("/")
     clients = []
     for username, role, secret in PEOPLE:
         client = StudioClient(httpx.AsyncClient(base_url=base, timeout=600))

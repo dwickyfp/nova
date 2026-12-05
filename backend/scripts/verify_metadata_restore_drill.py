@@ -26,7 +26,7 @@ usable together with the Workspace object storage it points at:
 
 The disposable server's ``nova_control`` must be empty (the PG17 test fixture's
 state); the schema and roles are removed afterwards. Run it with
-``NOVA_TEST_METADATA_ADMIN_DSN`` and ``NOVA_TEST_METADATA_DISPOSABLE=acknowledged``
+``LAKESPACE_TEST_METADATA_ADMIN_DSN`` and ``LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged``
 under the PG17 fixture lock. Nothing is written to the source database or to
 object storage. Credentials are read from the operator's
 private connection files and are never printed.

@@ -1,6 +1,6 @@
 """Read-only parameter acceptance against the existing governed QA sales fixture.
 
-NOVA_QA_OWNER_PASSWORD supplies the principal's credential. This does not create,
+LAKESPACE_QA_OWNER_PASSWORD supplies the principal's credential. This does not create,
 alter or reset fixture data or grants. Nova records the normal query audit events.
 """
 
@@ -30,7 +30,7 @@ from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 async def run(principal: str, city: str, output: Path) -> dict:
     report: dict = {"result": "RUNNING", "principal": principal, "steps": []}
     output.write_text(json.dumps(report, indent=2) + "\n")
-    encrypted = encrypt_password(os.environ["NOVA_QA_OWNER_PASSWORD"])
+    encrypted = encrypt_password(os.environ["LAKESPACE_QA_OWNER_PASSWORD"])
     session = str(uuid4())
     service = QueryService()
     metadata = None

@@ -16,7 +16,7 @@ TABLE = f"{DATABASE}.city_sales"
 ROLE = "rbac_city_reader"
 AGENT_NAME = "City RBAC Agent"
 USERS = {"rbac_jakarta": "Jakarta", "rbac_bandung": "Bandung"}
-BASE_URL = os.environ.get("NOVA_API_URL", "http://127.0.0.1:8000")
+BASE_URL = os.environ.get("LAKESPACE_API_URL", "http://127.0.0.1:8000")
 PASSWORD_FILE = Path(os.environ.get("RBAC_DEMO_CREDENTIAL_FILE", "/tmp/nova-rbac-city-demo.env"))
 
 

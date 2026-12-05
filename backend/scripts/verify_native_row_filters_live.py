@@ -10,8 +10,8 @@ share is not enough on its own: alice also grants the marketing role view
 access to the dataset. A filter on totals (NDV-FILTER-020) runs after Ranger's
 row filter.
 
-Credentials come from NOVA_QA_OWNER_PASSWORD (alice) and
-NOVA_QA_OUTSIDER_PASSWORD (bob). Everything created is removed afterwards.
+Credentials come from LAKESPACE_QA_OWNER_PASSWORD (alice) and
+LAKESPACE_QA_OUTSIDER_PASSWORD (bob). Everything created is removed afterwards.
 """
 
 from __future__ import annotations
@@ -77,9 +77,9 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         probe = LiveCheck(client)
         try:
             # Two sessions for alice: one authors as regional_manager, one views as marketing.
-            tokens["author"] = await login(probe, "alice", "NOVA_QA_OWNER_PASSWORD")
-            tokens["alice"] = await login(probe, "alice", "NOVA_QA_OWNER_PASSWORD")
-            tokens["bob"] = await login(probe, "bob", "NOVA_QA_OUTSIDER_PASSWORD")
+            tokens["author"] = await login(probe, "alice", "LAKESPACE_QA_OWNER_PASSWORD")
+            tokens["alice"] = await login(probe, "alice", "LAKESPACE_QA_OWNER_PASSWORD")
+            tokens["bob"] = await login(probe, "bob", "LAKESPACE_QA_OUTSIDER_PASSWORD")
             admin = tokens["author"]
             author = await probe.request("author uses regional_manager", "POST",
                                          "/api/v1/auth/switch-role", admin,
@@ -256,8 +256,8 @@ async def view(args: argparse.Namespace) -> dict[str, Any]:
             return [[cell["value"] for cell in row] for row in response.json()["rows"]]
 
         try:
-            tokens["alice"] = await login(probe, "alice", "NOVA_QA_OWNER_PASSWORD")
-            tokens["bob"] = await login(probe, "bob", "NOVA_QA_OUTSIDER_PASSWORD")
+            tokens["alice"] = await login(probe, "alice", "LAKESPACE_QA_OWNER_PASSWORD")
+            tokens["bob"] = await login(probe, "bob", "LAKESPACE_QA_OUTSIDER_PASSWORD")
             for viewer in ("alice", "bob"):
                 switched = await probe.request(f"{viewer} uses marketing", "POST",
                                                "/api/v1/auth/switch-role", tokens[viewer],
@@ -301,8 +301,8 @@ async def user_grant(args: argparse.Namespace) -> dict[str, Any]:
     any grant. ``bob`` (marketing) is refused, then reads it through a grant to
     him by name, still only Bandung. ``alice`` holds the same role but not the
     grant and stays refused. Removing the grant refuses ``bob`` again.
-    Credentials: NOVA_ADMIN_TEST_PASSWORD, NOVA_QA_OWNER_PASSWORD (alice),
-    NOVA_QA_OUTSIDER_PASSWORD (bob). Everything created is removed afterwards.
+    Credentials: LAKESPACE_ADMIN_TEST_PASSWORD, LAKESPACE_QA_OWNER_PASSWORD (alice),
+    LAKESPACE_QA_OUTSIDER_PASSWORD (bob). Everything created is removed afterwards.
     """
     dataset = str(uuid4())
     path = f"/api/v1/viz/datasets/{dataset}"
@@ -316,9 +316,9 @@ async def user_grant(args: argparse.Namespace) -> dict[str, Any]:
     async with httpx.AsyncClient(base_url=args.base_url, timeout=60) as client:
         probe = LiveCheck(client)
         try:
-            tokens["admin"] = await login(probe, "nova_admin", "NOVA_ADMIN_TEST_PASSWORD")
-            tokens["alice"] = await login(probe, "alice", "NOVA_QA_OWNER_PASSWORD")
-            tokens["bob"] = await login(probe, "bob", "NOVA_QA_OUTSIDER_PASSWORD")
+            tokens["admin"] = await login(probe, "nova_admin", "LAKESPACE_ADMIN_TEST_PASSWORD")
+            tokens["alice"] = await login(probe, "alice", "LAKESPACE_QA_OWNER_PASSWORD")
+            tokens["bob"] = await login(probe, "bob", "LAKESPACE_QA_OUTSIDER_PASSWORD")
             admin = tokens["admin"]
             for viewer in ("alice", "bob"):
                 switched = await probe.request(f"{viewer} uses marketing", "POST",

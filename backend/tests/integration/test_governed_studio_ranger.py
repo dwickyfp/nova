@@ -61,7 +61,7 @@ from tests.benchmark.business_intelligence.model import expression, metric
 pytestmark = [
     pytest.mark.engine,
     pytest.mark.skipif(
-        os.getenv("NOVA_GOVERNED_STUDIO_RANGER_ACCEPTANCE") != "1",
+        os.getenv("LAKESPACE_GOVERNED_STUDIO_RANGER_ACCEPTANCE") != "1",
         reason="Requires initialized isolated patched-FE/Ranger installation; see acceptance notes",
     ),
 ]

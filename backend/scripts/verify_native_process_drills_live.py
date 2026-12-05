@@ -16,7 +16,7 @@ Every widget ends on its own (an answer or an error, never a hang), the
 replacement process answers all twelve, and the author's engine sessions return
 to the baseline count.
 
-Credentials come from NOVA_QA_OWNER_PASSWORD, the Ranger settings in the
+Credentials come from LAKESPACE_QA_OWNER_PASSWORD, the Ranger settings in the
 environment and the administrator's test password used by the StarRocks
 compatibility scripts. None is printed.
 """
@@ -106,7 +106,7 @@ class Session:
 
 def sign_in(base: str) -> Session:
     response = httpx.post(f"{base}/api/v1/auth/login", timeout=60, json={
-        "username": "alice", "password": os.environ["NOVA_QA_OWNER_PASSWORD"]})
+        "username": "alice", "password": os.environ["LAKESPACE_QA_OWNER_PASSWORD"]})
     response.raise_for_status()
     session = Session(response.json()["access_token"])
     switch(base, session, ROLE)

@@ -1,6 +1,6 @@
 """Exercise live native metadata with two existing, non-admin QA identities.
 
-Credentials come from NOVA_QA_OWNER_PASSWORD and NOVA_QA_OUTSIDER_PASSWORD.
+Credentials come from LAKESPACE_QA_OWNER_PASSWORD and LAKESPACE_QA_OUTSIDER_PASSWORD.
 Only a newly generated personal dashboard is mutated. Cleanup uses its normal
 soft-delete API; the service retains its audit history and tombstone.
 """
@@ -60,8 +60,8 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     ) as client:
         probe = LiveCheck(client)
         try:
-            for username, variable in ((args.owner, "NOVA_QA_OWNER_PASSWORD"),
-                                       (args.outsider, "NOVA_QA_OUTSIDER_PASSWORD")):
+            for username, variable in ((args.owner, "LAKESPACE_QA_OWNER_PASSWORD"),
+                                       (args.outsider, "LAKESPACE_QA_OUTSIDER_PASSWORD")):
                 response = await client.post("/api/v1/auth/login", json={
                     "username": username, "password": os.environ[variable],
                 })

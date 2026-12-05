@@ -488,7 +488,7 @@ def tables(profile: str):
 def generate(destination: Path, profile: str = "small") -> dict:
     destination.mkdir(parents=True, exist_ok=True)
     manifest = {
-        "schema": "NOVA_INTELLIGENCE_BENCH",
+        "schema": "LAKESPACE_INTELLIGENCE_BENCH",
         "profile": profile,
         "seed": SEED,
         "clock": CLOCK,

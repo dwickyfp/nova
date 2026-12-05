@@ -41,7 +41,8 @@ async def run(
     database: str, output: Path, *, wall_clock_history: bool = False,
     contention_database: str | None = None,
 ) -> dict:
-    if os.getenv("NOVA_AUTOPILOT_FIXTURE_STACK") != "1" or not database.startswith("autopilot_"):
+    fixture = os.getenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK") == "1"
+    if not fixture or not database.startswith("autopilot_"):
         raise ValueError("Explicit isolated retail fixture required")
     check_identifier(database, field="fixture database")
     contention_database = contention_database or database
@@ -52,7 +53,7 @@ async def run(
     cases = []
     try:
         async with db.user_conn(
-            "autopilot_executive", os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+            "autopilot_executive", os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
         ) as conn:
             service = QueryService()
 

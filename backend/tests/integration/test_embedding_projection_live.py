@@ -12,14 +12,14 @@ from app.modules.ai_ml.embeddings import EmbeddingError, embedding_service
 from app.modules.intelligence.vector_backend import SearchProjection, vector_backend
 
 pytestmark = pytest.mark.skipif(
-    os.environ.get("NOVA_LIVE_EMBEDDING_TEST") != "1",
+    os.environ.get("LAKESPACE_LIVE_EMBEDDING_TEST") != "1",
     reason="Registered provider and StarRocks live test is opt-in",
 )
 
 
 async def test_registered_embedding_model_indexes_and_retrieves_documents():
-    alias = os.environ["NOVA_LIVE_EMBEDDING_ALIAS"]
-    revision = os.environ["NOVA_LIVE_EMBEDDING_REVISION"]
+    alias = os.environ["LAKESPACE_LIVE_EMBEDDING_ALIAS"]
+    revision = os.environ["LAKESPACE_LIVE_EMBEDDING_REVISION"]
     model = await embedding_service.resolve_model(alias=alias, revision=revision)
     pinned = await embedding_service.resolve_model(model_id=model.model_id, revision=revision)
     assert pinned.dimensions == model.dimensions

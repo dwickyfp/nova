@@ -5,7 +5,7 @@ analytics.sales, five charts (bar, line, KPI, table, pie) and a dashboard of
 three pages holding 17, 17 and 16 chart widgets. It prints the dashboard id
 and writes the created ids to ``--state``. ``remove`` deletes them again.
 
-Credentials come from NOVA_QA_OWNER_PASSWORD (alice); nothing is printed but ids.
+Credentials come from LAKESPACE_QA_OWNER_PASSWORD (alice); nothing is printed but ids.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ async def call(client: httpx.AsyncClient, token: str, method: str, path: str, *,
 
 async def login(client: httpx.AsyncClient) -> str:
     response = await client.post("/api/v1/auth/login", json={
-        "username": "alice", "password": os.environ["NOVA_QA_OWNER_PASSWORD"]})
+        "username": "alice", "password": os.environ["LAKESPACE_QA_OWNER_PASSWORD"]})
     response.raise_for_status()
     token = str(response.json()["access_token"])
     await call(client, token, "POST", "/api/v1/auth/switch-role",

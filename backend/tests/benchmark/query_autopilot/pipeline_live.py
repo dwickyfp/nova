@@ -21,7 +21,8 @@ from tests.benchmark.query_autopilot.regression_live import regression_case
 async def run(
     database: str, output: Path, resume_history: Path | None = None, *, blocker_seconds: int = 1,
 ) -> dict:
-    if os.getenv("NOVA_AUTOPILOT_FIXTURE_STACK") != "1" or not database.startswith("autopilot_"):
+    fixture = os.getenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK") == "1"
+    if not fixture or not database.startswith("autopilot_"):
         raise ValueError("Explicit isolated retail fixture required")
     output.mkdir(parents=True, exist_ok=True)
     await db.init_system_pool()

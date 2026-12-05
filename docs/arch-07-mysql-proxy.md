@@ -141,7 +141,7 @@ my_project:
       host: www.nova.io
       port: 4406
       username: analyst
-      password: "{{ env_var('NOVA_PASSWORD') }}"
+      password: "{{ env_var('LAKESPACE_PASSWORD') }}"
       database: DATALAKE
       schema: bronze
 ```

@@ -74,7 +74,7 @@ async def test_frontend_http_native_forms_task_metadata_and_explicit_binding(
             "/api/v1/auth/login",
             json={
                 "username": "nova_admin",
-                "password": os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!"),
+                "password": os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!"),
             },
         )
         assert login.status_code == 200
@@ -157,7 +157,7 @@ async def test_frontend_http_native_forms_task_metadata_and_explicit_binding(
             host="127.0.0.1",
             port=engine_host_ports()["starrocks-fe"],
             user="nova_admin",
-            password=os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!"),
+            password=os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!"),
         )
         try:
             binder = Binder(

@@ -74,7 +74,7 @@ def catalog_config(directory: Path) -> dict:
 
 @pytest.fixture
 def warehouse(tmp_path, monkeypatch, request):
-    stack = os.environ.get("NOVA_INSPECT_TEST_CATALOG")
+    stack = os.environ.get("LAKESPACE_INSPECT_TEST_CATALOG")
     if not stack:
         pytest.skip("requires the disposable dataset inspection catalog")
     namespace = "inspect_" + uuid4().hex

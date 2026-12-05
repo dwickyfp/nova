@@ -690,7 +690,7 @@ async def main() -> None:
     settings.STARROCKS_HOST = "127.0.0.1"
     settings.STARROCKS_FE_MYSQL_PORT = args.port
     settings.STARROCKS_ROOT_USER = "root"
-    settings.STARROCKS_ROOT_PASSWORD = os.environ.get("NOVA_TEST_SR_PASSWORD", "")
+    settings.STARROCKS_ROOT_PASSWORD = os.environ.get("LAKESPACE_TEST_SR_PASSWORD", "")
     settings.REDIS_URL = args.redis_url
     settings.NOVA_TIMEZONE = "UTC"
     matrix = Matrix(args.output)

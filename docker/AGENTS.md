@@ -114,7 +114,7 @@ start another stack next to them.
   Studio, Ranger, and UI checks, never for suites that drop or reseed
   data. The `backend/docker-compose.test.yml` project is the unpatched test
   stack: reuse it when already running, with its host ports set through the
-  `NOVA_TEST_*` and endpoint variables in [HOW_TO_RUN.md](../HOW_TO_RUN.md).
+  `LAKESPACE_TEST_*` and endpoint variables in [HOW_TO_RUN.md](../HOW_TO_RUN.md).
   If only the governed stack is running, use it for compatible, non-destructive
   checks. Report incompatible suite requirements and ask before creating a
   separate test stack; a different compose file does not authorize duplication.

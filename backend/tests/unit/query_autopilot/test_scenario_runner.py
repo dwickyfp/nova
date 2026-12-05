@@ -11,7 +11,7 @@ from tests.benchmark.query_autopilot import scenarios_live
 async def test_unregistered_contention_database_is_rejected_before_engine_access(
     monkeypatch, tmp_path,
 ):
-    monkeypatch.setenv("NOVA_AUTOPILOT_FIXTURE_STACK", "1")
+    monkeypatch.setenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK", "1")
     initialize = AsyncMock()
     monkeypatch.setattr(scenarios_live.db, "init_system_pool", initialize)
     with pytest.raises(ValueError, match="isolated contention snapshot"):
@@ -26,7 +26,7 @@ async def test_unavailable_contention_keeps_completed_cases_without_granting_acc
 
     from tests.benchmark.query_autopilot import contention_live, statistics_live
 
-    monkeypatch.setenv("NOVA_AUTOPILOT_FIXTURE_STACK", "1")
+    monkeypatch.setenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK", "1")
     monkeypatch.setattr(scenarios_live.db, "init_system_pool", AsyncMock())
     monkeypatch.setattr(scenarios_live.db, "close_system_pool", AsyncMock())
 

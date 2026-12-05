@@ -33,12 +33,12 @@ async def events_db(request, monkeypatch, docker_services, engine_metadata):
     monkeypatch.setattr(
         settings,
         "STARROCKS_FE_MYSQL_PORT",
-        shared_stack_host_port("NOVA_TEST_FE_MYSQL_PORT", 29030),
+        shared_stack_host_port("LAKESPACE_TEST_FE_MYSQL_PORT", 29030),
     )
     monkeypatch.setattr(settings, "STARROCKS_ROOT_USER", "root")
     monkeypatch.setattr(settings, "STARROCKS_ROOT_PASSWORD", root_password())
     monkeypatch.setattr(
-        settings, "REDIS_URL", redis_url(shared_stack_host_port("NOVA_TEST_REDIS_PORT", 26379))
+        settings, "REDIS_URL", redis_url(shared_stack_host_port("LAKESPACE_TEST_REDIS_PORT", 26379))
     )
     await db.init_system_pool()
     await session_store.init()

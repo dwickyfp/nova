@@ -40,7 +40,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         probe = LiveCheck(client)
         try:
             login = await client.post("/api/v1/auth/login", json={
-                "username": args.owner, "password": os.environ["NOVA_QA_OWNER_PASSWORD"],
+                "username": args.owner, "password": os.environ["LAKESPACE_QA_OWNER_PASSWORD"],
             })
             probe.check("semantic fixture login", login.status_code == 200)
             token = login.json()["access_token"]

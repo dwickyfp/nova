@@ -115,7 +115,8 @@ async def contention_case(
     persist_workload: bool = False, resume_history: Path | None = None,
     blocker_seconds: int = 1,
 ) -> dict:
-    if os.getenv("NOVA_AUTOPILOT_FIXTURE_STACK") != "1" or not database.startswith("autopilot_"):
+    fixture = os.getenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK") == "1"
+    if not fixture or not database.startswith("autopilot_"):
         raise ValueError("Explicit isolated retail fixture required")
     check_identifier(database, field="fixture database")
     blocker_sql = blocker_statement(blocker_seconds)
@@ -129,7 +130,7 @@ async def contention_case(
     durable_ids = []
     durable_scope = None
     durable_family = None
-    password = os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
     saved, phases = {}, {}
     reference = None
     failure = None
