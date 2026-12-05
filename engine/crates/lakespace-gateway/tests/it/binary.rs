@@ -4304,18 +4304,26 @@ mod iceberg_stack {
             "joined",
             "finish",
             "second_root",
+            "gated",
+            "overlapped",
         ] {
             grants.push(serde_json::json!({"kind":"task","privilege":"ownership","on":format!("{schema}.{task}")}));
         }
         let suffix = uuid::Uuid::now_v7().simple().to_string();
         let source = format!("{schema}.events_{suffix}");
         let dynamic = format!("{schema}.total_{suffix}");
+        let (gate_source, feed) = (
+            format!("{schema}.gate_{suffix}"),
+            format!("{schema}.feed_{suffix}"),
+        );
         grants.extend([
             serde_json::json!({"privilege":"create","on":schema}),
             serde_json::json!({"privilege":"create dynamic table","on":schema}),
             serde_json::json!({"privilege":"ownership","on":source}),
             serde_json::json!({"kind":"dynamic_table","privilege":"ownership","on":dynamic}),
             serde_json::json!({"kind":"dynamic_table","privilege":"select","on":dynamic}),
+            serde_json::json!({"privilege":"ownership","on":gate_source}),
+            serde_json::json!({"privilege":"ownership","on":feed}),
         ]);
         let settings = serde_json::json!({
             "listen":"127.0.0.1:0",
@@ -4325,7 +4333,7 @@ mod iceberg_stack {
                 "ddl_credential":write.credential,"engine_db":stack.engine_db_config()}}],
             "users":[{"name":"owner","salt":"0a0b","password_sha256":password_hash("0a0b","owner-pw"),"default_role":"builder","roles":["builder"]},
                 {"name":"operator","salt":"0e0f","password_sha256":password_hash("0e0f","operator-pw"),"default_role":"ops","roles":["ops"]}],
-            "roles":[{"name":"builder","grants":[{"table":source}],"privileges":grants},
+            "roles":[{"name":"builder","grants":[{"table":source},{"table":gate_source},{"table":feed}],"privileges":grants},
                 {"name":"ops","grants":[{"table":source,"row_filter":"amount > 10"}],"privileges":[{"kind":"dynamic_table","privilege":"select","on":dynamic},{"kind":"task","privilege":"operate","on":name}]}]
         });
         let dir = dir();
@@ -4478,6 +4486,7 @@ mod iceberg_stack {
         let mut owner = FlightSqlServiceClient::new(channel);
         owner.handshake("owner", "owner-pw").await.unwrap();
         task_graph(&mut owner, &pg, &schema).await;
+        stream_condition_and_overlap(&mut owner, &pg, &schema, &gate_source, &feed).await;
         query(&mut owner, &format!("DROP TASK {name}"))
             .await
             .unwrap();
@@ -4983,6 +4992,119 @@ mod iceberg_stack {
         for name in [finish, joined, left, right, other] {
             query(owner, &format!("DROP TASK {name}")).await.unwrap();
         }
+    }
+
+    /// The state and reason of a finished task run.
+    async fn finished_run(pg: &tokio_postgres::Client, id: &str) -> (String, Option<String>) {
+        await_run(pg, id).await;
+        let row = pg
+            .query_one(
+                "SELECT state, reason FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid",
+                &[&id],
+            )
+            .await
+            .unwrap();
+        (row.get(0), row.get(1))
+    }
+
+    /// NSQL-TASK-003: `WHEN STREAM s HAS DATA` skips a run while the stream
+    /// has no events and runs once it has. NSQL-TASK-007: with
+    /// `OVERLAP = SKIP`, a run admitted while another is open is skipped.
+    async fn stream_condition_and_overlap(
+        owner: &mut FlightSqlServiceClient<Channel>,
+        pg: &tokio_postgres::Client,
+        schema: &str,
+        source: &str,
+        feed: &str,
+    ) {
+        let gated = format!("{schema}.gated");
+        let run_of = |rows: Vec<String>| rows[0].split('|').next_back().unwrap().to_owned();
+        query(owner, &format!("CREATE TABLE {source} (amount BIGINT)"))
+            .await
+            .unwrap();
+        query(owner, &format!("CREATE STREAM {feed} ON TABLE {source}"))
+            .await
+            .unwrap();
+        query(
+            owner,
+            &format!(
+                "CREATE TASK {gated} WHEN STREAM {feed} HAS DATA SCHEDULE = EVERY 1 DAY \
+                 AS SELECT 1"
+            ),
+        )
+        .await
+        .unwrap();
+        let empty = run_of(
+            query(owner, &format!("EXECUTE TASK {gated}"))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(
+            finished_run(pg, &empty).await,
+            ("skipped".into(), Some("EMPTY_STREAM".into()))
+        );
+        query(owner, &format!("INSERT INTO {source} VALUES (1)"))
+            .await
+            .unwrap();
+        let fed = run_of(
+            query(owner, &format!("EXECUTE TASK {gated}"))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(finished_run(pg, &fed).await.0, "succeeded");
+
+        // Two occurrences admitted back to back: the second finds the first
+        // open and is skipped. The runner claims at most once a second, so
+        // the first is still open unless it already finished, which is
+        // checked and retried rather than assumed.
+        let overlapped = format!("{schema}.overlapped");
+        query(
+            owner,
+            &format!(
+                "CREATE TASK {overlapped} SCHEDULE = EVERY 1 DAY OVERLAP = SKIP \
+                 AS BEGIN SELECT 1; SELECT 2; SELECT 3; END"
+            ),
+        )
+        .await
+        .unwrap();
+        let mut observed = false;
+        for _ in 0..5 {
+            let first = run_of(
+                query(owner, &format!("EXECUTE TASK {overlapped}"))
+                    .await
+                    .unwrap(),
+            );
+            let second = run_of(
+                query(owner, &format!("EXECUTE TASK {overlapped}"))
+                    .await
+                    .unwrap(),
+            );
+            assert_eq!(finished_run(pg, &first).await.0, "succeeded");
+            let outcome = finished_run(pg, &second).await;
+            if outcome == ("skipped".into(), Some("overlap".into())) {
+                observed = true;
+                break;
+            }
+            // Not skipped only when the first had finished before the second
+            // was admitted.
+            let apart: bool = pg
+                .query_one(
+                    "SELECT a.finished_at <= b.scheduled_at FROM nova_engine.engine_task_runs a, \
+                     nova_engine.engine_task_runs b WHERE a.run_id=$1::text::uuid AND b.run_id=$2::text::uuid",
+                    &[&first, &second],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            assert!(apart, "{outcome:?}");
+            assert_eq!(outcome.0, "succeeded");
+        }
+        assert!(observed, "no overlapping occurrence in five attempts");
+        for task in [gated, overlapped] {
+            query(owner, &format!("DROP TASK {task}")).await.unwrap();
+        }
+        query(owner, &format!("DROP STREAM {feed}")).await.unwrap();
+        query(owner, &format!("DROP TABLE {source}")).await.unwrap();
     }
 
     /// An `INSERT` that reads a stream consumes the range it read
