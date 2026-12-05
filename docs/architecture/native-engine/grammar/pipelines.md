@@ -41,12 +41,25 @@ remove_stmt  ::= REMOVE stage_ref [ LIKE string_literal ]
   `PATH` names folders below the stage; `.`, `..`, empty folders and storage
   addresses are `LAKESPACE_INVALID_PROPERTY`, and so is a format option of
   another `TYPE`. `SHOW` and `DESCRIBE` never return a storage location.
-- Not served yet: `LIST`, `REMOVE` and reading a stage's files need storage
-  credentials limited to the stage's folder, issued after the privilege
-  check; until then they are `LAKESPACE_FEATURE_UNSUPPORTED` after that check.
-  A stage on a `CONNECTION` is `LAKESPACE_FEATURE_UNSUPPORTED` until the engine
-  resolves a connection's secret reference. The destructive-action
-  confirmation `REMOVE` requires is the client's, as for `DELETE`.
+- Stage files (gateway): `LIST @stage[/path] [LIKE ...]` needs `READ` (or
+  ownership) and returns each file's path below the stage, size, last
+  modification and ETag, never a storage location. `REMOVE @stage[/path]
+  [LIKE ...]` needs `WRITE` and returns the number of files removed. After
+  the privilege check, the gateway issues storage credentials for that one
+  stage: STS `AssumeRole` as the database's `stage_vendor` storage user, with
+  a session policy limited to the stage's folder and to the checked access.
+  A `READ` key gets and lists files; a `WRITE` key puts, deletes and lists
+  them and cannot read them. Neither reaches another stage's folder. Keys
+  live at most `duration_secs` (900 to 3600) and are cached per stage,
+  revision and access until five minutes before they expire. The storage
+  user's own permissions cover only `<lake_root>/_stages/`, and its secret
+  is read from an environment variable or a file, never from the
+  configuration. A database without `stage_vendor` answers
+  `LAKESPACE_FEATURE_UNSUPPORTED` after the privilege check.
+- Not served yet: `SELECT` from `@stage` (NSQL-STG-001). A stage on a
+  `CONNECTION` is `LAKESPACE_FEATURE_UNSUPPORTED` until the engine resolves a
+  connection's secret reference. The destructive-action confirmation
+  `REMOVE` requires is the client's, as for `DELETE` (NSQL-STG-003).
 
 Reading files as a table (see `table_ref` in [query.md](query.md)):
 
@@ -77,6 +90,38 @@ copy_property ::= PATTERN '=' string_literal          -- regular expression on f
   unless `FORCE = TRUE`.
 - One `COPY INTO` table commits one snapshot. `ON_ERROR = CONTINUE` reports
   skipped rows in the result; nothing is skipped silently.
+- Implemented now in the session (NSQL-STG-004, `frontend`): `COPY INTO
+  table [(columns)] FROM @stage[/path]` with `PATTERN`, `FORMAT`,
+  `ON_ERROR = ABORT | SKIP_FILE`, `MATCH_BY_NAME` and `FORCE`. It needs
+  `INSERT` on the table and `READ` on the stage. The statement's `FORMAT`
+  applies, else the stage's; without either it is
+  `LAKESPACE_INVALID_PROPERTY`. CSV (`HEADER`, `DELIMITER`, `QUOTE`,
+  `NULL_IF`; values read as text and cast to the column), Parquet and JSON
+  (one record per line) are read. `PATTERN` must match the whole path
+  below the stage. At most 1000 files load per statement
+  (`LAKESPACE_RESOURCE_EXHAUSTED` otherwise). Columns go by position onto
+  the listed columns (all without a list; another count is
+  `LAKESPACE_TYPE_MISMATCH`), or by name ignoring case with
+  `MATCH_BY_NAME = TRUE`. A column the files do not fill is `NULL`.
+- The loaded files are recorded in the snapshot summary of the commit that
+  adds their rows (`lakespace.copy.loaded-files`), keyed by the stage's object
+  ID, the path, the size and the ETag, so a file written again under its
+  path loads again. The commit is pinned to the table version whose history
+  was read; a concurrent commit is `LAKESPACE_SERIALIZATION_CONFLICT`, and
+  running the `COPY` again skips what loaded. Once older snapshots expire,
+  a file older than the oldest kept snapshot (or without a modification
+  time) is skipped as of unknown status unless `FORCE = TRUE`. A stage
+  changed while its files load is `LAKESPACE_CATALOG_CONFLICT`, before the
+  commit. A load with no rows commits nothing.
+- The result has one row per file: `file`, `status` (`LOADED`,
+  `LOAD_FAILED` under `SKIP_FILE`, `SKIPPED`), `rows_loaded` and `note`.
+- Not served yet (`LAKESPACE_FEATURE_UNSUPPORTED`): `ON_ERROR = CONTINUE`
+  (NSQL-STG-005), loading from a query over a stage, unloading
+  (NSQL-STG-006), `AVRO` and `ORC`, and `SKIP_ROWS`, a non-UTF8 `ENCODING`
+  and `STRIP_OUTER_ARRAY = TRUE`. The gateway reads a stage's files only
+  once its stage storage issues credentials scoped to the stage (§1); until
+  then `COPY INTO` is `LAKESPACE_FEATURE_UNSUPPORTED` there after the
+  privilege checks.
 
 ## 3. Pipe `[v1.x]`
 

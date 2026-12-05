@@ -565,6 +565,10 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
             )),
             None => None,
         };
+    // Stage files are served with credentials issued per authorized stage.
+    let stage_storage: Option<Arc<dyn lakespace_sql::plan::stages::StageStorage>> =
+        crate::stage_vending::StageVendor::open(config)?
+            .map(|v| v as Arc<dyn lakespace_sql::plan::stages::StageStorage>);
     let open: Arc<dyn Fn() -> LakeSpaceSession + Send + Sync> = Arc::new(move || {
         let mut session = LakeSpaceSession::new();
         let ctx = session.context();
@@ -615,6 +619,9 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         }
         if let Some(ddl) = &ddl {
             session.set_stages(ddl.clone());
+        }
+        if let Some(storage) = &stage_storage {
+            session.set_stage_storage(storage.clone());
         }
         session
     });

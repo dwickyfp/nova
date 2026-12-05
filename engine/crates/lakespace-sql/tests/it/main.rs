@@ -7,6 +7,7 @@ mod analyze;
 mod asof;
 mod conformance_registry;
 mod connections;
+mod copy;
 mod corpus;
 mod ddl;
 mod discovery;

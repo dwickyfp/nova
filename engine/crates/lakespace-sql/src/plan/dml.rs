@@ -161,6 +161,33 @@ pub trait TableWrite: Debug + Send + Sync {
         Err(unsupported("UPDATE and DELETE for this database"))
     }
 
+    /// The target of a `COPY INTO`: its columns, the version it is read
+    /// at, and the files that version's history records as loaded. `None`
+    /// when there is no table of that name; a view, stream or dynamic table
+    /// is `LAKESPACE_FEATURE_UNSUPPORTED`.
+    async fn copy_target(
+        &self,
+        _table: &TableReference,
+    ) -> Result<Option<super::copy::CopyTarget>> {
+        Err(unsupported("COPY INTO for this database"))
+    }
+
+    /// Adds `rows` to `table` in one commit on `base`, the version
+    /// [`TableWrite::copy_target`] returned, recording `files` as loaded in
+    /// the same commit (their keys are complete once `rows` ends); returns
+    /// how many rows were written. A
+    /// table that changed since is `LAKESPACE_SERIALIZATION_CONFLICT`; an error
+    /// in `rows` commits nothing.
+    async fn copy(
+        &self,
+        _table: &TableReference,
+        _base: &super::merge::MergeBase,
+        _rows: SendableRecordBatchStream,
+        _files: &super::copy::LoadedFiles,
+    ) -> Result<u64> {
+        Err(unsupported("COPY INTO for this database"))
+    }
+
     /// The columns of `table`, or `None` when there is no table of that
     /// name. A view or stream of the name is `LAKESPACE_FEATURE_UNSUPPORTED`.
     async fn insert_target(&self, table: &TableReference) -> Result<Option<Vec<InsertColumn>>>;
@@ -474,6 +501,50 @@ impl LakeSpaceSession {
             ));
         }
 
+        // Boxed: its future would make every statement's larger.
+        let rows = Box::pin(self.shaped_rows(plan, access, &target, &slots)).await?;
+        if let Some((target, context)) = binding {
+            let transaction = self.transaction.as_mut().ok_or_else(|| {
+                LakeSpaceError::new(
+                    ErrorCode::Internal,
+                    "the transactional INSERT has no open transaction",
+                )
+            })?;
+            let count = transaction
+                .stage(
+                    reference,
+                    target.base,
+                    context.clone(),
+                    rows,
+                    consumes.into_iter().next(),
+                )
+                .await?;
+            if self.refresh_context()? != context {
+                return Err(LakeSpaceError::new(
+                    ErrorCode::PermissionDenied,
+                    "the transaction's security context changed",
+                ));
+            }
+            return rows_result(ROWS_INSERTED, count);
+        }
+        let rows = hook
+            .insert(&reference, insert.overwrite, rows, &consumes)
+            .await?;
+        rows_result(ROWS_INSERTED, rows)
+    }
+
+    /// The rows of `plan` shaped to the `target` columns, in table order:
+    /// source column `k` goes to target column `slots[k]`, cast to its type,
+    /// and a column no source column names takes `NULL`. A `NULL` in a
+    /// `NOT NULL` column fails the stream before any commit, and so does a
+    /// change of the role's access to the inputs (`access`).
+    pub(super) async fn shaped_rows(
+        &self,
+        plan: datafusion::logical_expr::LogicalPlan,
+        access: Option<super::result_cache::Access>,
+        target: &[InsertColumn],
+        slots: &[usize],
+    ) -> Result<SendableRecordBatchStream> {
         // One expression per target column, in table order.
         let qualified: Vec<Expr> = plan
             .schema()
@@ -543,40 +614,7 @@ impl LakeSpaceSession {
                 RecordBatch::try_new(schema.clone(), columns).map_err(Into::into)
             })
         };
-        if let Some((target, context)) = binding {
-            let rows = Box::pin(RecordBatchStreamAdapter::new(schema, shaped));
-            let transaction = self.transaction.as_mut().ok_or_else(|| {
-                LakeSpaceError::new(
-                    ErrorCode::Internal,
-                    "the transactional INSERT has no open transaction",
-                )
-            })?;
-            let count = transaction
-                .stage(
-                    reference,
-                    target.base,
-                    context.clone(),
-                    rows,
-                    consumes.into_iter().next(),
-                )
-                .await?;
-            if self.refresh_context()? != context {
-                return Err(LakeSpaceError::new(
-                    ErrorCode::PermissionDenied,
-                    "the transaction's security context changed",
-                ));
-            }
-            return rows_result(ROWS_INSERTED, count);
-        }
-        let rows = hook
-            .insert(
-                &reference,
-                insert.overwrite,
-                Box::pin(RecordBatchStreamAdapter::new(schema, shaped)),
-                &consumes,
-            )
-            .await?;
-        rows_result(ROWS_INSERTED, rows)
+        Ok(Box::pin(RecordBatchStreamAdapter::new(schema, shaped)))
     }
 }
 

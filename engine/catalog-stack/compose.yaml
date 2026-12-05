@@ -74,8 +74,10 @@ services:
     logging: *logging
     networks: [catalog]
 
-  # One-shot: the lake bucket and Polaris's storage user. Polaris is the only
-  # holder of a long-lived storage key; engines get vended STS credentials.
+  # One-shot: the lake bucket, Polaris's storage user and the gateway's
+  # stage vendor. Polaris holds the only long-lived key for tables; the stage
+  # vendor's key covers the lake's _stages/ folder only. Engines get vended
+  # STS credentials.
   minio-init:
     image: ghcr.io/teableio/minio-mc@sha256:aead63c77f9db9107f1696fb08ecb0faeda23729cde94b0f663edf4fe09728e3
     depends_on:
@@ -86,6 +88,8 @@ services:
       LAKE_BUCKET: ${LAKE_BUCKET:?run ./init-env.sh}
       POLARIS_S3_ACCESS_KEY: ${POLARIS_S3_ACCESS_KEY}
       POLARIS_S3_SECRET_KEY: ${POLARIS_S3_SECRET_KEY}
+      LAKESPACE_STAGE_VENDOR_ACCESS_KEY: ${LAKESPACE_STAGE_VENDOR_ACCESS_KEY:-}
+      LAKESPACE_STAGE_VENDOR_SECRET_KEY: ${LAKESPACE_STAGE_VENDOR_SECRET_KEY:-}
     volumes:
       - ./minio-init.sh:/minio-init.sh:ro
     entrypoint: ["/bin/sh", "/minio-init.sh"]

@@ -2258,7 +2258,8 @@ mod iceberg_stack {
     /// role holding a privilege on it and nobody else, and never show a
     /// storage location; only the owner changes it; `OR REPLACE` makes a new
     /// object; the table refuses a folder that leaves the stage even when
-    /// written directly. Reading a stage's files is not served yet.
+    /// written directly. Without stage credentials configured, `LIST` and
+    /// `REMOVE` are refused after the privilege check.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore = "needs the catalog stack (engine/catalog-stack)"]
     async fn stages_are_schema_objects_with_their_own_privileges() {
@@ -2401,8 +2402,8 @@ mod iceberg_stack {
             "{tables:?}"
         );
 
-        // Its files need stage credentials, not served yet; the privilege
-        // check comes first.
+        // Its files need stage credentials, not configured here; the
+        // privilege check comes first.
         assert_eq!(
             lakespace_code(&mut rui, &format!("list @{stage}")).await,
             "LAKESPACE_FEATURE_UNSUPPORTED"
@@ -2499,6 +2500,392 @@ mod iceberg_stack {
         let logs = child.take_stderr();
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Stage files through the gateway with credentials issued per stage
+    /// (grammar/pipelines.md §1, NSQL-STG-002). `LIST` needs `READ` and `REMOVE` needs
+    /// `WRITE`, each checked before any credential is issued. Each issued
+    /// key is limited by its session policy to one stage's folder and the
+    /// checked access: a `READ` key cannot write, cannot read another
+    /// stage's files and cannot list them; a `WRITE` key cannot read. The
+    /// storage user's secret and the issued keys appear in no output and
+    /// no query record.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn stage_files_use_credentials_issued_for_one_stage() {
+        use datafusion::object_store::path::Path as ObjectPath;
+        use datafusion::object_store::{ObjectStore, ObjectStoreExt, PutPayload};
+        use futures::StreamExt;
+        use lakespace_gateway::config::GatewayConfig;
+        use lakespace_gateway::iceberg_source::profile_name;
+        use lakespace_gateway::stage_vending::StageVendor;
+        use lakespace_sql::plan::stages::{
+            ResolvedStage, StageAccess, StageLocation, StageStorage, StageStore,
+        };
+
+        let stack = CatalogStack::load();
+        let db = format!("stagefiles_{}", uuid::Uuid::now_v7().simple());
+        let read = stack.catalog_config(PLANNER);
+        let write = stack.catalog_config(WRITER);
+        let writer = catalog::connect(&write).await.unwrap();
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let schema = format!("{db}.{WRITE_NS}");
+        let stage = format!("{schema}.landing");
+        let other = format!("{schema}.elsewhere");
+        let dir = dir();
+        let secret_file = dir.join("stage-vendor-secret");
+        std::fs::write(&secret_file, stack.stage_vendor_secret()).unwrap();
+        let settings = serde_json::json!({
+            "listen":"127.0.0.1:0",
+            "coordinator":{"name":db,"db":stack.engine_db_config()},
+            "databases":[{"name":db,"iceberg":{"uri":read.uri,"warehouse":read.warehouse,"credential":read.credential,
+                "scope":read.scope,"lake_root":stack.lake_root(),"storage":{"s3.region":"us-east-1","s3.path-style-access":"true"},
+                "ddl_credential":write.credential,"engine_db":stack.engine_db_config(),
+                "stage_vendor":{"sts_endpoint":stack.s3_endpoint(),"s3_endpoint":stack.s3_endpoint(),
+                    "access_key_id":stack.stage_vendor_access_key(),
+                    "secret_key":{"file":secret_file.to_string_lossy()}}}}],
+            "users":[
+                {"name":"mia","salt":"0a0b","password_sha256":password_hash("0a0b","mia-pw"),"default_role":"maker","roles":["maker"]},
+                {"name":"rui","salt":"0c0d","password_sha256":password_hash("0c0d","rui-pw"),"default_role":"reader","roles":["reader"]},
+                {"name":"wes","salt":"0e0e","password_sha256":password_hash("0e0e","wes-pw"),"default_role":"cleaner","roles":["cleaner"]},
+                {"name":"sid","salt":"0e0f","password_sha256":password_hash("0e0f","sid-pw"),"default_role":"stranger","roles":["stranger"]}],
+            "roles":[
+                {"name":"maker","grants":[],"privileges":[{"privilege":"create stage","on":schema}]},
+                {"name":"reader","grants":[],"privileges":[{"kind":"stage","privilege":"read","on":stage}]},
+                {"name":"cleaner","grants":[],"privileges":[{"kind":"stage","privilege":"write","on":stage}]},
+                {"name":"stranger","grants":[]}]
+        });
+        let text = settings.to_string();
+        assert!(
+            !text.contains(&stack.stage_vendor_secret()),
+            "the configuration holds the secret"
+        );
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, &text).unwrap();
+        let (mut child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let sign_in = async |user: &str| {
+            let mut c = FlightSqlServiceClient::new(channel.clone());
+            c.handshake(user, &format!("{user}-pw")).await.unwrap();
+            c
+        };
+        let mut mia = sign_in("mia").await;
+        let mut rui = sign_in("rui").await;
+        let mut wes = sign_in("wes").await;
+        let mut sid = sign_in("sid").await;
+        let (pg, connection) =
+            tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+                .await
+                .unwrap();
+        tokio::spawn(connection);
+
+        query(&mut mia, &format!("create stage {stage}"))
+            .await
+            .unwrap();
+        query(&mut mia, &format!("create stage {other}"))
+            .await
+            .unwrap();
+        let id_of = async |name: &str| -> (String, i64) {
+            let row = pg
+                .query_one(
+                    "SELECT object_id::text, revision FROM nova_engine.engine_objects \
+                     WHERE database_name = $1 AND object_name = $2 AND kind = 'stage' \
+                       AND dropped_at IS NULL",
+                    &[&db, &name],
+                )
+                .await
+                .unwrap();
+            (row.get(0), row.get(1))
+        };
+        let (landing_id, landing_rev) = id_of("landing").await;
+        let (other_id, other_rev) = id_of("elsewhere").await;
+
+        // The test issues keys the way a statement does, after its own
+        // (here: assumed) check, to place files and probe each key's limits.
+        let vendor = StageVendor::open(&GatewayConfig::parse(&text).unwrap())
+            .unwrap()
+            .expect("a stage vendor is configured");
+        let resolved = |name: &str, id: &str, revision: i64, access: StageAccess| ResolvedStage {
+            name: datafusion::common::TableReference::full(db.as_str(), WRITE_NS, name),
+            id: id.to_string(),
+            revision,
+            location: StageLocation::Internal {
+                prefix: format!("{}/_stages/{id}/", stack.lake_root()),
+                profile: profile_name(&db),
+            },
+            path: None,
+            format: None,
+            access,
+        };
+        let landing_write = vendor
+            .store(&resolved(
+                "landing",
+                &landing_id,
+                landing_rev,
+                StageAccess::Write,
+            ))
+            .await
+            .unwrap();
+        let file = |s: &StageStore, name: &str| {
+            ObjectPath::parse(format!("{}/{name}", s.root.as_ref())).unwrap()
+        };
+        for (name, body) in [
+            ("in/a.csv", "a,b\n1,2\n"),
+            ("in/b.csv", "a,b\n3,4\n"),
+            ("top.csv", "a\n5\n"),
+        ] {
+            landing_write
+                .store
+                .put(
+                    &file(&landing_write, name),
+                    PutPayload::from(body.as_bytes().to_vec()),
+                )
+                .await
+                .unwrap();
+        }
+        let other_write = vendor
+            .store(&resolved(
+                "elsewhere",
+                &other_id,
+                other_rev,
+                StageAccess::Write,
+            ))
+            .await
+            .unwrap();
+        other_write
+            .store
+            .put(
+                &file(&other_write, "secret.csv"),
+                PutPayload::from(b"x\n1\n".to_vec()),
+            )
+            .await
+            .unwrap();
+
+        // A READ key: reads its own stage's files and lists them, and
+        // nothing else.
+        let landing_read = vendor
+            .store(&resolved(
+                "landing",
+                &landing_id,
+                landing_rev,
+                StageAccess::Read,
+            ))
+            .await
+            .unwrap();
+        let got = landing_read
+            .store
+            .get(&file(&landing_read, "top.csv"))
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(&got[..], b"a\n5\n");
+        let denied = |r: Result<(), datafusion::object_store::Error>, what: &str| match r {
+            Err(
+                datafusion::object_store::Error::PermissionDenied { .. }
+                | datafusion::object_store::Error::Unauthenticated { .. },
+            ) => {}
+            Err(datafusion::object_store::Error::Generic { source, .. })
+                if source.to_string().contains("403")
+                    || source.to_string().contains("AccessDenied") => {}
+            other => panic!("{what}: expected a refusal, got {other:?}"),
+        };
+        denied(
+            landing_read
+                .store
+                .put(
+                    &file(&landing_read, "new.csv"),
+                    PutPayload::from(b"no".to_vec()),
+                )
+                .await
+                .map(|_| ()),
+            "a READ key writes",
+        );
+        denied(
+            landing_read
+                .store
+                .delete(&file(&landing_read, "top.csv"))
+                .await,
+            "a READ key deletes",
+        );
+        denied(
+            landing_read
+                .store
+                .get(&file(&other_write, "secret.csv"))
+                .await
+                .map(|_| ()),
+            "a READ key reads another stage",
+        );
+        denied(
+            landing_read
+                .store
+                .list(Some(&other_write.root))
+                .try_collect::<Vec<_>>()
+                .await
+                .map(|_| ()),
+            "a READ key lists another stage",
+        );
+        denied(
+            landing_read
+                .store
+                .list(None)
+                .try_collect::<Vec<_>>()
+                .await
+                .map(|_| ()),
+            "a READ key lists the bucket",
+        );
+        // A WRITE key: writes and removes, never reads.
+        denied(
+            landing_write
+                .store
+                .get(&file(&landing_write, "top.csv"))
+                .await
+                .map(|_| ()),
+            "a WRITE key reads",
+        );
+        denied(
+            landing_write
+                .store
+                .put(
+                    &file(&other_write, "planted.csv"),
+                    PutPayload::from(b"no".to_vec()),
+                )
+                .await
+                .map(|_| ()),
+            "a WRITE key writes another stage",
+        );
+
+        // LIST needs READ; the files are named below the stage.
+        let listed = query(&mut rui, &format!("list @{stage}")).await.unwrap();
+        let names: Vec<&str> = listed
+            .iter()
+            .map(|r| r.split('|').next().unwrap())
+            .collect();
+        assert_eq!(names, ["in/a.csv", "in/b.csv", "top.csv"], "{listed:?}");
+        assert!(listed[2].starts_with("top.csv|4|"), "{listed:?}");
+        assert!(
+            listed
+                .iter()
+                .all(|r| !r.contains("s3://") && !r.contains("_stages"))
+        );
+        let inside = query(&mut rui, &format!("list @{stage}/in")).await.unwrap();
+        assert_eq!(inside.len(), 2, "{inside:?}");
+        let liked = query(&mut rui, &format!("list @{stage} like '%top%'"))
+            .await
+            .unwrap();
+        assert_eq!(liked.len(), 1, "{liked:?}");
+        assert_eq!(
+            lakespace_code(&mut sid, &format!("list @{stage}")).await,
+            "LAKESPACE_OBJECT_NOT_FOUND"
+        );
+        assert_eq!(
+            lakespace_code(&mut rui, &format!("list @{other}")).await,
+            "LAKESPACE_OBJECT_NOT_FOUND"
+        );
+        // A WRITE holder may not list, and a READ holder may not remove.
+        assert_eq!(
+            lakespace_code(&mut wes, &format!("list @{stage}")).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        assert_eq!(
+            lakespace_code(&mut rui, &format!("remove @{stage}")).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+
+        // REMOVE needs WRITE and removes only what it names.
+        assert_eq!(
+            query(&mut wes, &format!("remove @{stage}/in"))
+                .await
+                .unwrap(),
+            ["2"]
+        );
+        let left = query(&mut rui, &format!("list @{stage}")).await.unwrap();
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(left[0].starts_with("top.csv|"));
+        assert_eq!(
+            query(&mut wes, &format!("remove @{stage} like '%none%'"))
+                .await
+                .unwrap(),
+            ["0"]
+        );
+        // The other stage is untouched.
+        let others: Vec<_> = other_write
+            .store
+            .list(Some(&other_write.root))
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(others.len(), 1);
+
+        // The owner, as maker, lists through its ownership.
+        assert_eq!(
+            query(&mut mia, &format!("list @{stage}"))
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        child.kill().ok();
+        child.wait().ok();
+        let logs = child.take_stderr();
+        for (key, value) in stack.secrets() {
+            assert!(!logs.contains(&value), "the gateway's output carries {key}");
+        }
+        assert!(
+            !vendor.contains_secret(logs.as_bytes()),
+            "the gateway's output carries a stage key"
+        );
+        // The statements' records carry no secret or key either.
+        let records: Vec<String> = pg
+            .query(
+                "SELECT concat_ws('|', q.principal, q.role, q.state, q.error_code, q.reason) \
+                 FROM nova_engine.gateway_queries q \
+                 JOIN nova_engine.gateway_instances i USING (instance_id) \
+                 WHERE i.name = $1",
+                &[&db],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
+        assert!(records.len() >= 10, "{records:?}");
+        assert!(
+            records
+                .iter()
+                .any(|r| r.contains("LAKESPACE_PERMISSION_DENIED"))
+        );
+        for r in &records {
+            assert!(
+                !vendor.contains_secret(r.as_bytes()),
+                "a query record carries a stage key"
+            );
+            assert!(!r.contains(&stack.stage_vendor_secret()));
+        }
+
+        for store in [&landing_write, &other_write] {
+            let all: Vec<_> = store
+                .store
+                .list(Some(&store.root))
+                .try_collect()
+                .await
+                .unwrap();
+            let locations = futures::stream::iter(all.into_iter().map(|m| Ok(m.location))).boxed();
+            let _: Vec<_> = store.store.delete_stream(locations).collect().await;
         }
         std::fs::remove_dir_all(&dir).ok();
     }

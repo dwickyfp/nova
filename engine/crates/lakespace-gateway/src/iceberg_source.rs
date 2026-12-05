@@ -3,7 +3,8 @@
 //!
 //! Reads go through one read-only catalog principal per database with
 //! vended, table-scoped storage credentials (`StorageProfile::vended`); the
-//! gateway holds no storage key. Schemas and tables are resolved from the
+//! gateway holds no storage key for tables (the stage vendor's key covers
+//! only internal stages, `stage_vending`). Schemas and tables are resolved from the
 //! catalog when a statement names them, so a table created by any writer is
 //! served without a restart. A query binds the table's current snapshot
 //! when it is planned, and every node of one query reads that snapshot.
@@ -82,6 +83,7 @@ use lakespace_policy::ownership::{
     CreateOwnership, OwnershipStore, PENDING_WARNING, grant_on_create,
 };
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result as LakeSpaceResult};
+use lakespace_sql::plan::copy::{CopyTarget, LoadedFiles};
 use lakespace_sql::plan::ddl::{
     Created, NewColumn, NewSchema, NewTable, ObjectInfo, Partition, PropertyChanges, RecordKind,
     TableChange, TableDdl,
@@ -3281,6 +3283,14 @@ pub fn write_failed(e: &iceberg::Error) -> LakeSpaceError {
 
 impl IcebergDdl {
     async fn write_target(&self, table: &TableReference) -> LakeSpaceResult<Option<MergeTarget>> {
+        Ok(self.bound_target(table).await?.map(|(target, _)| target))
+    }
+
+    /// The write target of `table` and the table version it was read at.
+    async fn bound_target(
+        &self,
+        table: &TableReference,
+    ) -> LakeSpaceResult<Option<(MergeTarget, iceberg::table::Table)>> {
         let (writer, ident) = self.writer(table).map_err(|e| {
             if e.code == ErrorCode::FeatureUnsupported {
                 LakeSpaceError::new(
@@ -3325,7 +3335,7 @@ impl IcebergDdl {
                 "the target was replaced while binding the write",
             ));
         }
-        Ok(Some(MergeTarget {
+        let target = MergeTarget {
             base: MergeBase {
                 table_uuid: uuid,
                 schema_id: md.current_schema_id(),
@@ -3351,7 +3361,8 @@ impl IcebergDdl {
                         .collect(),
                 })
                 .collect(),
-        }))
+        };
+        Ok(Some((target, loaded)))
     }
 }
 
@@ -3382,6 +3393,74 @@ impl TableWrite for IcebergDdl {
         &self,
     ) -> Option<&dyn lakespace_sql::plan::transactions::TransactionalAppend> {
         Some(self)
+    }
+
+    async fn copy_target(&self, table: &TableReference) -> LakeSpaceResult<Option<CopyTarget>> {
+        let Some((target, loaded)) = self.bound_target(table).await? else {
+            return Ok(None);
+        };
+        let history = lakespace_iceberg_write::loads::history(loaded.metadata());
+        Ok(Some(CopyTarget {
+            base: target.base,
+            columns: target.columns,
+            loaded: history.loaded,
+            complete: history.complete,
+            since: history.since.and_then(|ms| {
+                u64::try_from(ms)
+                    .ok()
+                    .map(|ms| std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms))
+            }),
+        }))
+    }
+
+    async fn copy(
+        &self,
+        table: &TableReference,
+        base: &MergeBase,
+        rows: SendableRecordBatchStream,
+        files: &LoadedFiles,
+    ) -> LakeSpaceResult<u64> {
+        let (writer, ident) = self.writer(table)?;
+        let c = &writer.coordinator;
+        let name = format!("{}.{}", ident.namespace().join("."), ident.name());
+        let mut txn = c
+            .begin(&name, "append")
+            .await
+            .map_err(|e| write_failed(&e))?;
+        let (data, count) = write_rows(c, &mut txn, rows).await?;
+        let keys = files.keys();
+        if count == 0 || keys.is_empty() {
+            // No rows: nothing to commit, and nothing recorded as loaded.
+            let _ = c.abort(&mut txn, "the COPY loaded no rows").await;
+            return Ok(0);
+        }
+        let (key, value) = lakespace_iceberg_write::loads::marker(&keys);
+        let change = lakespace_iceberg_write::producer::Change {
+            added_data: data,
+            // Only on the version whose load history was checked: a file
+            // loaded by a concurrent COPY is never loaded twice.
+            write_base: Some(lakespace_iceberg_write::producer::WriteBase {
+                table_uuid: base.table_uuid.clone(),
+                schema_id: base.schema_id,
+                snapshot_id: base.snapshot_id,
+            }),
+            summary: BTreeMap::from([(key, value)]),
+            ..Default::default()
+        };
+        let report = c.commit(&mut txn, change).await.map_err(|e| {
+            if e.message()
+                .starts_with(lakespace_iceberg_write::producer::CONFLICT)
+            {
+                LakeSpaceError::new(
+                    ErrorCode::SerializationConflict,
+                    format!("{table} changed while the COPY read its files"),
+                )
+                .with_hint("run the COPY again; it skips the files that loaded")
+            } else {
+                write_failed(&e)
+            }
+        })?;
+        committed(table, report).map(|()| count)
     }
 
     async fn insert_target(
