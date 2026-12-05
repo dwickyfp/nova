@@ -49,14 +49,19 @@ impl Finding {
 /// stored value unchanged and only drops a behavior of future writes, so
 /// the copy can still be verified value for value. Type codes are never
 /// acceptable: a type without an exact mapping has no mapping to verify.
-pub const ACCEPTABLE: [&str; 6] = [
+/// A primary key and a column default are rules, not decisions (W5 T1):
+/// they are dropped and noted as `primary_key_dropped` and
+/// `column_default_dropped`.
+pub const ACCEPTABLE: [&str; 4] = [
     "aggregate_key",
     "unique_key",
-    "primary_key",
-    "column_default",
     "auto_increment",
     "generated_column",
 ];
+
+/// Column decisions whose column is still mapped: the column list stays
+/// complete while they are open.
+const COLUMN_KEPT: [&str; 2] = ["auto_increment", "generated_column"];
 
 /// A migrated column: its source name and its LakeSpace definition.
 #[derive(Debug, Clone)]
@@ -80,6 +85,13 @@ impl Mapping {
     /// Every column mapped and nothing left to decide, apart from `accepted`.
     pub fn is_exact(&self, accepted: &BTreeSet<String>) -> bool {
         self.decisions.iter().all(|d| accepted.contains(d.code))
+    }
+
+    /// Every source column is in `columns`: no column decision left one out.
+    pub fn all_columns_mapped(&self) -> bool {
+        self.decisions
+            .iter()
+            .all(|d| d.column.is_none() || COLUMN_KEPT.contains(&d.code))
     }
 
     /// The LakeSpace column list, as `CREATE TABLE` takes it.
@@ -121,9 +133,12 @@ pub fn map_table(table: &SourceTable) -> Mapping {
             "unique_key",
             "a unique-key table replaces rows by key on write; LakeSpace does not enforce keys",
         )),
-        KeyModel::Primary => m.decisions.push(Finding::table(
-            "primary_key",
-            "a primary-key table enforces its key; LakeSpace does not enforce keys",
+        // W5 T1: an informational key where CREATE TABLE takes one; until
+        // then it is dropped. The rows are unchanged.
+        KeyModel::Primary => m.info.push(Finding::table(
+            "primary_key_dropped",
+            "the primary key is not carried over: LakeSpace does not enforce keys, \
+             and CREATE TABLE takes no informational key yet",
         )),
     }
     if table.columns.is_empty() {
@@ -143,7 +158,7 @@ pub fn map_table(table: &SourceTable) -> Mapping {
             ));
             continue;
         }
-        attributes(c, &mut m.decisions);
+        attributes(c, &mut m.decisions, &mut m.info);
         let mut path = vec![];
         let Some(data_type) = lakespace_type(&c.name, &c.data_type, &mut path, &mut m) else {
             continue;
@@ -202,11 +217,13 @@ fn fold(name: &str, within: Option<&str>, info: &mut Vec<Finding>) -> String {
     folded
 }
 
-fn attributes(c: &SourceColumn, decisions: &mut Vec<Finding>) {
+fn attributes(c: &SourceColumn, decisions: &mut Vec<Finding>, info: &mut Vec<Finding>) {
+    // W5 T1: the Iceberg write-default once CREATE TABLE takes DEFAULT;
+    // until then it is dropped. The stored values are unchanged.
     if c.has_default {
-        decisions.push(Finding::column(
+        info.push(Finding::column(
             &c.name,
-            "column_default",
+            "column_default_dropped",
             "the default is not carried over; writes that omit the column store NULL",
         ));
     }

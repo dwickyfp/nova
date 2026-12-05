@@ -416,9 +416,11 @@ impl Governance {
     /// and `OWNERSHIP` are asked on a table and need its ownership: `OPERATE`
     /// is not a grantable table privilege (grammar/governance.md). `INSERT`, `UPDATE`
     /// and `DELETE` are asked on a table and need that privilege on it or on
-    /// all tables of its schema, or its ownership. `CREATE STAGE` is asked
-    /// on a schema; `USAGE`, `READ` and `WRITE` on a stage need that
-    /// privilege or its ownership. Anything else is refused.
+    /// all tables of its schema, or its ownership. `CREATE` asked on a
+    /// database (`CREATE SCHEMA`) needs `USAGE` on the database and
+    /// `CREATE SCHEMA` (or `ALL`) on it, or its ownership. `CREATE STAGE`
+    /// is asked on a schema; `USAGE`, `READ` and `WRITE` on a stage need
+    /// that privilege or its ownership. Anything else is refused.
     pub fn may_ddl(&self, role: &str, privilege: &str, object: &Object) -> bool {
         // Account-level objects: no database or schema to use.
         match (privilege, object) {
@@ -433,6 +435,11 @@ impl Governance {
                 return self.has_privilege(role, OWNERSHIP, object);
             }
             (_, Object::Account | Object::Connection(_)) => return false,
+            ("CREATE", Object::Database(_)) => {
+                return self.has_privilege(role, "USAGE", object)
+                    && (self.has_privilege(role, "CREATE SCHEMA", object)
+                        || self.has_privilege(role, OWNERSHIP, object));
+            }
             _ => {}
         }
         let (d, s) = match object {

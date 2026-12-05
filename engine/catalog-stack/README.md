@@ -26,8 +26,13 @@ service has memory and CPU limits, rotated logs and a health check.
 
 ## Engine principals
 
-`bootstrap.sh` creates the `nova` catalog and one Polaris principal per
-engine function, each with its own principal role and catalog role:
+`bootstrap.sh` creates the catalog named by `LAKESPACE_CATALOG_NAME`
+(`nova` by default) and one Polaris principal per engine function, each
+with its own principal role and catalog role. Each catalog gets its own
+location in the lake bucket, `warehouse/` for `nova` and `<catalog>/` for
+any other, because Polaris refuses catalogs whose locations overlap; run
+`bootstrap.sh` once per catalog, for example once per migrated database
+(W5).
 
 | Principal | Catalog role | Privileges (catalog-wide) |
 |---|---|---|

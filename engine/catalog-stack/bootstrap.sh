@@ -60,7 +60,9 @@ import json, os, time, urllib.error, urllib.parse, urllib.request
 api = os.environ["LAKESPACE_CATALOG_POLARIS_URI"].removesuffix("/api/catalog")
 cat = os.environ["LAKESPACE_CATALOG_NAME"]
 bucket = os.environ["LAKE_BUCKET"]
-warehouse = f"s3://{bucket}/warehouse"
+# One location per catalog: Polaris refuses catalogs whose locations
+# overlap. The `nova` catalog keeps the location it was created with.
+warehouse = f"s3://{bucket}/warehouse" if cat == "nova" else f"s3://{bucket}/{cat}"
 
 for _ in range(120):
     try:

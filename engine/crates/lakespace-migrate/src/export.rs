@@ -3,7 +3,7 @@
 //!
 //! ```json
 //! {
-//!   "format": "nova-starrocks-export/1",
+//!   "format": "lakespace-starrocks-export/1",
 //!   "tables": [
 //!     {
 //!       "database": "sales",
@@ -31,7 +31,7 @@ use datafusion::parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use serde::Deserialize;
 
 /// The manifest format this tool reads.
-pub const FORMAT: &str = "nova-starrocks-export/1";
+pub const FORMAT: &str = "lakespace-starrocks-export/1";
 
 const BATCH_ROWS: usize = 8192;
 

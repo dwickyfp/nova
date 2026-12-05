@@ -174,22 +174,22 @@ async fn the_runbook_moves_two_tables_offline_and_verifies_them() {
         ],
     );
 
-    // 3. Plan: orders maps exactly; customers needs the owner's decision on
-    // its key, which the targets file records.
+    // 3. Plan: both map exactly; the customers key is dropped by rule and
+    // noted.
     let (plan, code) = lakespace_migrate(&["plan", "--export", path(&export)]);
-    assert_eq!(code, 2, "{plan:#}");
-    assert_eq!(plan["result"], "NOT_VERIFIED");
+    assert_eq!(code, 0, "{plan:#}");
+    assert_eq!(plan["result"], "EXACT");
     let orders = table(&plan, "sales.orders");
     assert_eq!(orders["status"], "exact");
     let customers_plan = table(&plan, "sales.customers");
-    assert_eq!(customers_plan["status"], "decision_needed");
-    let decided: Vec<&str> = customers_plan["decisions"]
+    assert_eq!(customers_plan["status"], "exact");
+    let noted: Vec<&str> = customers_plan["info"]
         .as_array()
         .unwrap()
         .iter()
         .map(|d| d["code"].as_str().unwrap())
         .collect();
-    assert_eq!(decided, ["primary_key"]);
+    assert!(noted.contains(&"primary_key_dropped"), "{noted:?}");
 
     // 4. The targets, created with the plan's column lists by a LakeSpace
     // session as the role that will own them.
@@ -229,7 +229,7 @@ async fn the_runbook_moves_two_tables_offline_and_verifies_them() {
             "source": format!("sales.{name}"),
             "table": format!("sales.{name}"),
             "metadata_location": location,
-            "accept": if name == "customers" { json!(["primary_key"]) } else { json!([]) },
+            "accept": json!([]),
         });
         if let (Some(e), Some(extra)) = (e.as_object_mut(), extra.as_object()) {
             e.extend(extra.clone());
@@ -301,9 +301,11 @@ async fn the_runbook_moves_two_tables_offline_and_verifies_them() {
         assert_eq!(t["snapshot_id"], *snapshot);
         assert_eq!(t["source_rows"], t["target_rows"]);
     }
-    assert_eq!(
-        table(&verified, "sales.customers")["accepted"],
-        json!(["primary_key"])
+    assert!(
+        table(&verified, "sales.customers")
+            .get("accepted")
+            .is_none(),
+        "nothing was accepted"
     );
 }
 

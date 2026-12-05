@@ -1173,6 +1173,35 @@ fn task_grants_are_scoped_to_the_task_and_schema() {
     assert!(!policy.may_ddl("runner", "OPERATE", &Object::Table(name)));
 }
 
+/// `CREATE SCHEMA` asks `CREATE` on the database: `CREATE SCHEMA` granted
+/// there or the database's ownership, always with `USAGE` on it (W5: the
+/// migrating administrator creates each schema before the grants apply).
+#[test]
+fn create_schema_needs_create_schema_or_ownership_on_the_database() {
+    let policy = Governance::load(
+        "CREATE ROLE builder; CREATE ROLE owner; CREATE ROLE heir; CREATE ROLE reader;
+        CREATE ROLE nousage;
+        GRANT USAGE ON DATABASE sales TO ROLE builder;
+        GRANT CREATE SCHEMA ON DATABASE sales TO ROLE builder;
+        GRANT USAGE ON DATABASE sales TO ROLE owner;
+        GRANT OWNERSHIP ON DATABASE sales TO ROLE owner;
+        GRANT ROLE owner TO ROLE heir;
+        GRANT USAGE ON DATABASE sales TO ROLE reader;
+        GRANT CREATE SCHEMA ON DATABASE sales TO ROLE nousage;",
+    )
+    .unwrap();
+    let sales = Object::Database("sales".into());
+    assert!(policy.may_ddl("builder", "CREATE", &sales));
+    assert!(policy.may_ddl("owner", "CREATE", &sales));
+    assert!(policy.may_ddl("heir", "CREATE", &sales), "inherited");
+    assert!(!policy.may_ddl("reader", "CREATE", &sales), "USAGE alone");
+    assert!(!policy.may_ddl("nousage", "CREATE", &sales), "no USAGE");
+    assert!(!policy.may_ddl("stranger", "CREATE", &sales));
+    let other = Object::Database("hr".into());
+    assert!(!policy.may_ddl("builder", "CREATE", &other));
+    assert!(!policy.may_ddl("builder", "DROP", &sales));
+}
+
 /// `CREATE MODEL` is asked on a schema: granted there, or held as the
 /// schema's owner, and always with `USAGE` on the database and the schema.
 /// `CREATE TABLE` or reading the training data is not enough.
