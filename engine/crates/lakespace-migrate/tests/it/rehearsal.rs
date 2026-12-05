@@ -309,78 +309,188 @@ async fn the_runbook_moves_two_tables_offline_and_verifies_them() {
     );
 }
 
-/// Runs the binary; its exit code and standard error.
-fn lakespace_migrate_refused(args: &[&str]) -> (i32, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_lakespace-migrate"))
-        .args(args)
-        .output()
-        .unwrap();
-    (
-        out.status.code().unwrap(),
-        String::from_utf8(out.stderr).unwrap(),
-    )
+const EVENTS: &str = "CREATE TABLE `events` (
+  `id` bigint(20) NOT NULL,
+  `doc` json NULL,
+  `docs` array<json> NULL
+) ENGINE=OLAP
+DUPLICATE KEY(`id`)
+DISTRIBUTED BY HASH(`id`) BUCKETS 2
+PROPERTIES (\"replication_num\" = \"1\");";
+
+/// One `events` row: `id`, `doc` and `docs`, JSON as text.
+type EventRow<'a> = (i64, Option<&'a str>, Option<Vec<&'a str>>);
+
+/// `events` rows as StarRocks exports them: JSON as text.
+fn events(rows: &[EventRow]) -> RecordBatch {
+    use datafusion::arrow::array::{ListBuilder, StringBuilder};
+    let mut docs = ListBuilder::new(StringBuilder::new());
+    for (_, _, list) in rows {
+        match list {
+            Some(items) => {
+                for item in items {
+                    docs.values().append_value(item);
+                }
+                docs.append(true);
+            }
+            None => docs.append(false),
+        }
+    }
+    let columns: Vec<ArrayRef> = vec![
+        Arc::new(Int64Array::from_iter_values(rows.iter().map(|r| r.0))),
+        Arc::new(StringArray::from_iter(rows.iter().map(|r| r.1))),
+        Arc::new(docs.finish()),
+    ];
+    let schema = Schema::new(vec![
+        Field::new("id", DataType::Int64, false),
+        Field::new("doc", DataType::Utf8, true),
+        Field::new(
+            "docs",
+            DataType::List(Arc::new(Field::new("item", DataType::Utf8, true))),
+            true,
+        ),
+    ]);
+    RecordBatch::try_new(Arc::new(schema), columns).unwrap()
 }
 
-#[test]
-fn a_json_table_waits_for_variant_writes_at_every_step() {
+/// W5 R16: a `JSON` table moves as `VARIANT` through the whole runbook:
+/// `plan` maps it exactly, `load` writes each document as a variant and
+/// `verify` finds the same row count and value checksum in the target. An
+/// export whose document would not convert exactly is refused, column
+/// named, value never quoted.
+#[tokio::test]
+async fn a_json_table_moves_as_variant_and_is_verified() {
     let dir = tempfile::tempdir().unwrap();
     let export = dir.path().join("export");
+    let lake = dir.path().join("lake");
     std::fs::create_dir_all(&export).unwrap();
-    let ddl = "CREATE TABLE `events` (`id` bigint(20) NOT NULL, `doc` json NULL) \
-               ENGINE=OLAP DUPLICATE KEY(`id`)";
+    std::fs::create_dir_all(&lake).unwrap();
+    let rows = [
+        (
+            1,
+            Some(r#"{"user":"a","tags":["x","y"],"n":1.5,"ok":true}"#),
+            Some(vec!["1", r#"{"k":null}"#]),
+        ),
+        (2, Some("null"), None),
+        (3, None, Some(vec![])),
+        (
+            4,
+            Some(r#"[1,-2,3.25,"s",{"deep":{"er":[false]}}]"#),
+            Some(vec![r#""text""#]),
+        ),
+        (5, Some("9223372036854775807"), Some(vec!["0.1", "1e300"])),
+    ];
     write_export(
         &export,
         &[ExportSpec {
             table: "events",
-            ddl,
-            rows: 0,
-            files: vec![],
+            ddl: EVENTS,
+            rows: 5,
+            files: vec![vec![events(&rows[..2])], vec![events(&rows[2..])]],
         }],
     );
 
-    // Plan: held, named, and no column list to create a table from.
+    // Plan: exact, with a note per JSON column.
     let (plan, code) = lakespace_migrate(&["plan", "--export", path(&export)]);
-    assert_eq!(code, 2, "{plan:#}");
+    assert_eq!(code, 0, "{plan:#}");
     let t = table(&plan, "sales.events");
-    assert_eq!(t["status"], "decision_needed");
-    assert_eq!(t["decisions"][0]["code"], "variant_write_pending");
-    assert_eq!(t["decisions"][0]["column"], "doc");
-    assert!(t.get("columns_sql").is_none(), "{t:#}");
+    assert_eq!(t["status"], "exact", "{t:#}");
+    assert_eq!(
+        t["columns_sql"],
+        "id BIGINT NOT NULL, doc VARIANT, docs ARRAY(VARIANT)"
+    );
+    let noted: Vec<&str> = t["info"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["code"] == "json_as_variant")
+        .map(|i| i["column"].as_str().unwrap())
+        .collect();
+    assert_eq!(noted, ["doc", "docs"]);
 
-    // Load and verify hold the table before they look for a target.
-    let root = dir.path().canonicalize().unwrap();
-    let targets = root.join("targets.json");
-    let write = |accept: Value| {
-        let file = json!({"local_root": root, "tables": [{
+    // CREATE TABLE with the plan's column list.
+    let hook = Arc::new(LocalDdl {
+        warehouse: Warehouse::new(&lake).await,
+        created: Mutex::default(),
+    });
+    let mut session = LakeSpaceSession::new();
+    session.set_policy_provider(Arc::new(Owner));
+    session.set_role(OWNER);
+    session.set_table_ddl(hook.clone());
+    let columns = t["columns_sql"].as_str().unwrap();
+    session
+        .execute(&format!("CREATE TABLE nova.sales.events ({columns})"))
+        .await
+        .unwrap_or_else(|e| panic!("CREATE TABLE events ({columns}): {e}"));
+    let location = hook.created.lock().unwrap()["events"].0.clone();
+
+    let targets = dir.path().join("targets.json");
+    let write_targets = |location: &str, extra: Value| {
+        let mut entry = json!({
             "source": "sales.events", "table": "sales.events",
-            "metadata_location": root.join("none.json"), "accept": accept,
-        }]});
+            "metadata_location": location, "accept": json!([]),
+        });
+        if let (Some(e), Some(extra)) = (entry.as_object_mut(), extra.as_object()) {
+            e.extend(extra.clone());
+        }
+        let file = json!({"local_root": hook.warehouse.root, "tables": [entry]});
         std::fs::write(&targets, file.to_string()).unwrap();
     };
-    write(json!([]));
-    for command in ["load", "verify"] {
-        let (report, code) = lakespace_migrate(&[
-            command,
-            "--export",
-            path(&export),
-            "--targets",
-            path(&targets),
-        ]);
-        assert_eq!(code, 2, "{report:#}");
-        let t = table(&report, "sales.events");
-        assert_eq!(t["status"], "decision_needed", "{command}: {t:#}");
-        assert_eq!(t["decisions"][0]["code"], "variant_write_pending");
-    }
+    write_targets(&location, json!({}));
+    let args = ["--export", path(&export), "--targets", path(&targets)];
 
-    // The hold cannot be accepted away.
-    write(json!(["variant_write_pending"]));
-    let (code, err) = lakespace_migrate_refused(&[
-        "load",
-        "--export",
-        path(&export),
-        "--targets",
-        path(&targets),
-    ]);
-    assert_eq!(code, 1);
-    assert!(err.contains("cannot be accepted"), "{err}");
+    // Load: one snapshot of five rows.
+    let (loaded, code) = lakespace_migrate(&[&["load"][..], &args].concat());
+    assert_eq!(code, 0, "{loaded:#}");
+    let t = table(&loaded, "sales.events");
+    assert_eq!(t["status"], "loaded", "{t:#}");
+    assert_eq!(t["export_rows"], 5);
+    let snapshot = t["snapshot_id"].as_i64().unwrap();
+    let loaded_at = t["metadata_location"].as_str().unwrap().to_owned();
+    let digest = t["content_digest"].as_str().unwrap().to_owned();
+
+    // Verify at that snapshot: equal row count and value checksum.
+    write_targets(&loaded_at, json!({"snapshot_id": snapshot}));
+    let (verified, code) = lakespace_migrate(&[&["verify"][..], &args].concat());
+    assert_eq!(code, 0, "{verified:#}");
+    assert_eq!(verified["result"], "VERIFIED");
+    let t = table(&verified, "sales.events");
+    assert_eq!(t["status"], "verified", "{t:#}");
+    assert_eq!(
+        (t["source_rows"].clone(), t["target_rows"].clone()),
+        (json!(5), json!(5))
+    );
+    assert_eq!(t["content_digest"], digest.as_str());
+
+    // A document with a number a double does not keep, or a repeated key,
+    // is refused at load and at verify; the report names the column only.
+    for bad in [r#"{"n":3.141592653589793238}"#, r#"{"a":1,"a":2}"#] {
+        let other = dir.path().join(format!("export-{}", bad.len()));
+        std::fs::create_dir_all(&other).unwrap();
+        write_export(
+            &other,
+            &[ExportSpec {
+                table: "events",
+                ddl: EVENTS,
+                rows: 1,
+                files: vec![vec![events(&[(9, Some(bad), None)])]],
+            }],
+        );
+        write_targets(&location, json!({}));
+        for command in ["load", "verify"] {
+            let (report, code) = lakespace_migrate(&[
+                command,
+                "--export",
+                path(&other),
+                "--targets",
+                path(&targets),
+            ]);
+            assert_eq!(code, 2, "{command}: {report:#}");
+            let t = table(&report, "sales.events");
+            assert_eq!(t["status"], "mismatch", "{command}: {t:#}");
+            assert_eq!(t["mismatches"][0]["code"], "inexact_value", "{t:#}");
+            assert_eq!(t["mismatches"][0]["column"], "doc");
+            assert!(!report.to_string().contains("3.14159"), "{report:#}");
+        }
+    }
 }

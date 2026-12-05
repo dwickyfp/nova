@@ -31,7 +31,7 @@ pub(crate) fn variant_field(name: &str) -> Field {
 }
 
 /// Whether a field holds a `VARIANT`.
-pub(crate) fn is_variant(field: &Field) -> bool {
+pub fn is_variant(field: &Field) -> bool {
     field.extension_type_name() == Some(VariantType::NAME)
 }
 
