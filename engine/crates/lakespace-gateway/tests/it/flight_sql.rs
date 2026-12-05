@@ -1535,3 +1535,207 @@ fn authorize_create_model_answers_for_the_active_role() {
         },
     );
 }
+
+/// Runs `AnalyzeStatements` with `request` and returns the analysis.
+async fn analyze(
+    channel: &Channel,
+    token: &str,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, tonic::Status> {
+    let results = raw_action(
+        channel,
+        token,
+        lakespace_gateway::analyze::ANALYZE_STATEMENTS,
+        request.to_string().into_bytes(),
+    )
+    .await?;
+    assert_eq!(results.len(), 1);
+    Ok(serde_json::from_slice(&results[0].body).unwrap())
+}
+
+fn analysis_request(sql: &str, bind: bool) -> serde_json::Value {
+    serde_json::json!({
+        "format": lakespace_gateway::analyze::REQUEST_FORMAT,
+        "sql": sql,
+        "bind": bind,
+    })
+}
+
+/// R11: `AnalyzeStatements` parses, validates and classifies a script for
+/// the caller's session without running it: byte spans into the text sent,
+/// kinds, effects, objects resolved in the session's current schema,
+/// parameters and, with `bind`, a query's output columns. The text is never
+/// echoed.
+#[test]
+fn analyze_statements_classifies_a_script_without_running_it() {
+    with_gateway(|channel| async move {
+        let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+        let token = alice.token().unwrap().clone();
+        let sql =
+            "with c as (select v from t) select * from c;\n  delete from t where v = ?;\nbegin";
+        let a = analyze(&channel, &token, analysis_request(sql, true))
+            .await
+            .unwrap();
+        assert_eq!(a["format"], lakespace_gateway::analyze::FORMAT);
+        let (db, schema) = (
+            a["database"].as_str().unwrap().to_owned(),
+            a["schema"].as_str().unwrap().to_owned(),
+        );
+        let statements = a["statements"].as_array().unwrap();
+        assert_eq!(statements.len(), 3);
+        let text = |s: &serde_json::Value| {
+            let span = &s["span"];
+            &sql[span["start"].as_u64().unwrap() as usize..span["end"].as_u64().unwrap() as usize]
+        };
+        assert_eq!(
+            text(&statements[0]),
+            "with c as (select v from t) select * from c"
+        );
+        assert_eq!(text(&statements[1]), "delete from t where v = ?");
+        assert_eq!(text(&statements[2]), "begin");
+        assert_eq!(statements[1]["span"]["line"], 2);
+        assert_eq!(statements[1]["span"]["column"], 3);
+
+        let q = &statements[0];
+        assert_eq!(q["index"], 0);
+        assert_eq!(q["kind"], "query");
+        assert_eq!(q["read_only"], true);
+        assert_eq!(
+            q["objects"],
+            serde_json::json!([{"kind": "relation", "written": "t",
+                "name": [db, schema, "t"], "access": "read"}])
+        );
+        assert_eq!(q["target"], serde_json::Value::Null);
+        assert_eq!(
+            q["columns"],
+            serde_json::json!([{"name": "v", "type": "INT", "nullable": true}])
+        );
+        assert!(q.get("error").is_none(), "{q:#}");
+
+        let d = &statements[1];
+        assert_eq!(d["kind"], "delete");
+        assert_eq!(d["read_only"], false);
+        assert_eq!(d["effects"]["deletes_rows"], true);
+        assert_eq!(d["effects"]["writes_data"], true);
+        assert_eq!(d["effects"]["exports_data"], false);
+        assert_eq!(d["target"], 0);
+        assert_eq!(d["objects"][0]["access"], "write");
+        assert_eq!(
+            d["parameters"],
+            serde_json::json!({"positional": 1, "named": []})
+        );
+        assert!(d.get("columns").is_none(), "only a query binds");
+
+        let b = &statements[2];
+        assert_eq!(b["transaction_control"], true);
+        assert_eq!(b["allowed_in_transaction"], false);
+        assert_eq!(b["read_only"], false);
+
+        // Nothing ran: the rows are all still there.
+        assert_eq!(query(&mut alice, "select v from t").await, ["1", "2", "3"]);
+        assert!(
+            !a.to_string().contains("where v = ?"),
+            "the text is not echoed"
+        );
+    });
+}
+
+/// A parse error ends the script and is the analysis's error; a binding
+/// failure belongs to its statement and reads the same for a missing object
+/// as for one the role may not use; a secret is flagged and not echoed;
+/// a malformed request or no session is refused.
+#[test]
+fn analyze_statements_reports_errors_and_refuses_bad_requests() {
+    with_gateway(|channel| async move {
+        let alice = signed_in(&channel, "alice", "alice-pw").await;
+        let token = alice.token().unwrap().clone();
+
+        let a = analyze(
+            &channel,
+            &token,
+            analysis_request("select 1; selec 2", false),
+        )
+        .await
+        .unwrap();
+        assert_eq!(a["statements"], serde_json::json!([]));
+        assert_eq!(a["error"]["code"], "LAKESPACE_SYNTAX_ERROR");
+        assert_eq!(a["error"]["statement_index"], 1);
+
+        let a = analyze(
+            &channel,
+            &token,
+            analysis_request("select * from no_such_table; select v from t", true),
+        )
+        .await
+        .unwrap();
+        let s = a["statements"].as_array().unwrap();
+        assert_eq!(s[0]["error"]["code"], "LAKESPACE_OBJECT_NOT_FOUND");
+        assert_eq!(
+            s[0]["error"]["message"],
+            "an object the statement names does not exist or the active role may not use it"
+        );
+        assert!(s[1].get("error").is_none(), "{:#}", s[1]);
+        assert_eq!(s[1]["columns"][0]["name"], "v");
+
+        let secret = "create connection shared type = postgres \
+                      endpoint = 'pg.internal:5432/sales' secret = 'aws://nova/sales-reader'";
+        let a = analyze(&channel, &token, analysis_request(secret, false))
+            .await
+            .unwrap();
+        assert_eq!(a["statements"][0]["carries_secret"], true);
+        assert!(!a.to_string().contains("aws://nova/sales-reader"));
+
+        for body in [
+            b"{}".to_vec(),
+            b"not json".to_vec(),
+            serde_json::json!({"format": "other/1", "sql": "select 1"})
+                .to_string()
+                .into_bytes(),
+            serde_json::json!({"format": lakespace_gateway::analyze::REQUEST_FORMAT,
+                "sql": "select 1", "unknown": true})
+            .to_string()
+            .into_bytes(),
+        ] {
+            let e = raw_action(
+                &channel,
+                &token,
+                lakespace_gateway::analyze::ANALYZE_STATEMENTS,
+                body,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(e.code(), Code::InvalidArgument);
+        }
+        let e = raw_action(
+            &channel,
+            "not-a-token",
+            lakespace_gateway::analyze::ANALYZE_STATEMENTS,
+            analysis_request("select 1", false).to_string().into_bytes(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(e.code(), Code::Unauthenticated);
+    });
+}
+
+/// The `lakespace-analysis/1` golden file, shared with the Python client's
+/// tests: every field and its value for a query and a delete.
+#[test]
+fn analyze_statements_matches_the_golden_format() {
+    with_gateway(|channel| async move {
+        let alice = signed_in(&channel, "alice", "alice-pw").await;
+        let token = alice.token().unwrap().clone();
+        let golden: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/lakespace-analysis-1.json")).unwrap();
+        let sql = golden["sql"].as_str().unwrap();
+        let a = analyze(&channel, &token, analysis_request(sql, false))
+            .await
+            .unwrap();
+        let expected = golden["analysis"]
+            .to_string()
+            .replace("<database>", a["database"].as_str().unwrap())
+            .replace("<schema>", a["schema"].as_str().unwrap());
+        let expected: serde_json::Value = serde_json::from_str(&expected).unwrap();
+        assert_eq!(a, expected, "{a:#}");
+    });
+}

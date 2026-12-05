@@ -70,6 +70,17 @@ impl LakeSpaceParser {
 
     /// Parses a script of one or more statements separated by `;`.
     pub fn parse(&self, sql: &str) -> Result<Vec<ParsedStatement>> {
+        Ok(self
+            .parse_with_spans(sql)?
+            .into_iter()
+            .map(|s| s.statement)
+            .collect())
+    }
+
+    /// Parses a script like [`Self::parse`], with each statement's byte
+    /// range in `sql`: from its first token to the end of its last, without
+    /// the `;` that ends it.
+    pub fn parse_with_spans(&self, sql: &str) -> Result<Vec<SpannedStatement>> {
         self.parse_script(sql).map_err(|mut e| {
             // The end-of-input token has no location; report the end of the text.
             if e.position.is_some_and(|p| p.line == 0) {
@@ -79,7 +90,7 @@ impl LakeSpaceParser {
         })
     }
 
-    fn parse_script(&self, sql: &str) -> Result<Vec<ParsedStatement>> {
+    fn parse_script(&self, sql: &str) -> Result<Vec<SpannedStatement>> {
         let tokens = Tokenizer::new(&self.dialect, sql)
             .tokenize_with_location()
             .map_err(|e| tokenizer_error(&self.dialect, sql, &e))?;
@@ -99,6 +110,7 @@ impl LakeSpaceParser {
             let mut ctx = statements::Ctx::default();
             let statement = statements::parse_statement(&mut parser, &mut ctx)
                 .map_err(|e| e.at_if_unset(Some(start)).with_statement_index(index))?;
+            let end = parser.get_current_token().span.end;
             let next = parser.peek_token();
             if !matches!(next.token, Token::SemiColon | Token::EOF) {
                 return Err(syntax_at(
@@ -107,12 +119,16 @@ impl LakeSpaceParser {
                 )
                 .with_statement_index(index));
             }
-            out.push(ParsedStatement {
-                statement,
-                index,
-                position: start,
-                features: ctx.features,
-                type_refs: type_refs.clone(),
+            let bytes = byte_offset(sql, start)..byte_offset(sql, position(end));
+            out.push(SpannedStatement {
+                statement: ParsedStatement {
+                    statement,
+                    index,
+                    position: start,
+                    features: ctx.features,
+                    type_refs: type_refs.clone(),
+                },
+                bytes,
             });
         }
         if out.is_empty() {
@@ -138,6 +154,33 @@ impl LakeSpaceParser {
         }
         Ok(all.remove(0))
     }
+}
+
+/// A parsed statement and its byte range in the script.
+#[derive(Debug, Clone)]
+pub struct SpannedStatement {
+    pub statement: ParsedStatement,
+    /// Byte offsets into the text that was parsed, end exclusive.
+    pub bytes: std::ops::Range<usize>,
+}
+
+/// The byte offset of a 1-based line and column (in characters) in `sql`;
+/// the end of `sql` for a position past it.
+pub fn byte_offset(sql: &str, at: Position) -> usize {
+    let mut line = 1;
+    let mut column = 1;
+    for (i, c) in sql.char_indices() {
+        if line == at.line && column == at.column {
+            return i;
+        }
+        if c == '\n' {
+            line += 1;
+            column = 1;
+        } else {
+            column += 1;
+        }
+    }
+    sql.len()
 }
 
 /// Quoted identifiers in Unicode NFC, so two spellings of one name compare

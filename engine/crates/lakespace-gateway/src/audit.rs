@@ -20,7 +20,7 @@
 //!
 //! Never in a record: a password, a token, an assertion, a statement's text
 //! or a value it reads. Events: `sign_in`, `statement`, `session_closed`,
-//! `authorize_create_model`.
+//! `authorize_create_model`, `analyze_statements`.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -71,6 +71,13 @@ pub struct AuditRecord<'a> {
     pub operation_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan_digest: Option<&'a str>,
+    /// SHA-256 of an analysed script's text (`analyze_statements`); the
+    /// text itself is never recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_sha256: Option<&'a str>,
+    /// How many statements an analysed script holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub statements: Option<u64>,
 }
 
 impl AuditRecord<'_> {

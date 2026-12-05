@@ -23,6 +23,7 @@
 //!
 //! [`LakeSpaceSession`]: lakespace_sql::plan::LakeSpaceSession
 
+pub mod analyze;
 pub mod assertion;
 pub mod audit;
 pub mod auth;
