@@ -541,5 +541,17 @@ class GatewayClient:
             raise GatewaySignInRefused("The gateway opened no session")
         return GatewaySession(self, token)
 
+    def ready(self, time_zone: str = "") -> str:
+        """Whether the gateway serves, asked without a session.
+
+        Returns the name gateway sessions take for ``time_zone`` with
+        ``ALTER SESSION SET TIMEZONE`` (empty when none is given). Raises
+        ``GatewayFailure``: ``unreachable`` when the gateway is not ready or
+        cannot be reached, otherwise for a time zone it does not know.
+        """
+        action = flight.Action("Ready", time_zone.encode())
+        results = self._call(lambda: list(self._flight.do_action(action, self._options([]))))
+        return _text(results[0].body.to_pybytes()) if results else ""
+
     def close(self) -> None:
         self._flight.close()

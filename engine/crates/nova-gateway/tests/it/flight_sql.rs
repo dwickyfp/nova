@@ -1320,3 +1320,60 @@ fn cancel_query_stops_a_statement_while_it_plans() {
         );
     }
 }
+
+/// `Ready`, with `zone` as its body, without signing in.
+async fn ready(channel: &Channel, zone: &str) -> Result<String, tonic::Status> {
+    let action = arrow_flight::Action::new(nova_gateway::flight::READY, zone.as_bytes().to_vec());
+    let results: Vec<arrow_flight::Result> = FlightServiceClient::new(channel.clone())
+        .do_action(Request::new(action))
+        .await?
+        .into_inner()
+        .try_collect()
+        .await?;
+    Ok(String::from_utf8(results[0].body.to_vec()).unwrap())
+}
+
+/// `Ready` needs no session; it refuses until the gateway serves, then
+/// answers the canonical session name of a time zone and refuses an unknown
+/// one.
+#[test]
+fn ready_action_answers_readiness_and_the_session_time_zone() {
+    on_large_stack(|| async {
+        let coordinator = Coordinator::without_records();
+        let channel = serve(
+            Arc::new(Sessions::new(Duration::from_secs(60))),
+            factory,
+            coordinator.clone(),
+        )
+        .await;
+
+        let e = ready(&channel, "").await.unwrap_err();
+        assert_eq!(e.code(), Code::Unavailable);
+        assert!(e.message().contains("not listening yet"), "{}", e.message());
+        let e = ready(&channel, "Asia/Jakarta").await.unwrap_err();
+        assert_eq!(
+            e.code(),
+            Code::Unavailable,
+            "not ready comes before the zone"
+        );
+
+        coordinator.listening();
+        assert_eq!(ready(&channel, "").await.unwrap(), "");
+        assert_eq!(
+            ready(&channel, "Asia/Jakarta").await.unwrap(),
+            "Asia/Jakarta"
+        );
+        assert_eq!(ready(&channel, "UTC").await.unwrap(), "UTC");
+        for unknown in ["Mars/Olympus", "asia/jakarta ", "'UTC'"] {
+            let e = ready(&channel, unknown).await.unwrap_err();
+            assert_eq!(e.code(), Code::InvalidArgument, "{unknown}");
+        }
+
+        // A session takes the zone the action named.
+        let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+        alice
+            .execute_update("ALTER SESSION SET TIMEZONE = 'Asia/Jakarta'".into(), None)
+            .await
+            .unwrap();
+    });
+}

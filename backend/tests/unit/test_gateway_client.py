@@ -69,10 +69,11 @@ class _Calls(flight.ServerMiddlewareFactory):
             assertion = authorization.removeprefix("Nova-Assertion ")
             if authorization == assertion or assertion != self.server.accepted_assertion:
                 raise flight.FlightUnauthenticatedError("invalid identity assertion")
-        else:
+        elif not (info.method == flight.FlightMethod.DO_ACTION and not authorization):
             token = authorization.removeprefix("Bearer ")
             if token not in self.server.sessions:
                 raise flight.FlightUnauthenticatedError("sign in first")
+        # An action without a session: only Ready answers it (``do_action``).
         call = _Call(headers, self.server, info.method)
         if info.method == flight.FlightMethod.HANDSHAKE:
             token = f"token-{len(self.server.sessions) + 1}"
@@ -101,6 +102,9 @@ class FakeGateway(flight.FlightServerBase):
         self.statements: list[tuple[str, str]] = []
         self.closed: list[str] = []
         self.results: dict[bytes, pa.Table] = {}
+        # Why the gateway is not ready, or None when it serves (``Ready``).
+        self.not_ready: str | None = None
+        self.ready_asked: list[str] = []
         super().__init__(
             self.uri, auth_handler=_NoAuth(), middleware={"calls": _Calls(self)}
         )
@@ -144,6 +148,18 @@ class FakeGateway(flight.FlightServerBase):
         writer.write(pa.py_buffer(bytes([0x08, 0x05])))  # DoPutUpdateResult{record_count: 5}
 
     def do_action(self, context, action):
+        if action.type == "Ready":
+            # nova-gateway's Ready: no session; Unavailable until it serves;
+            # the canonical name of a known time zone, InvalidArgument else.
+            zone = action.body.to_pybytes().decode()
+            self.ready_asked.append(zone)
+            if self.not_ready is not None:
+                raise flight.FlightUnavailableError(f"the gateway is not ready: {self.not_ready}")
+            if zone and zone not in {"UTC", "Asia/Jakarta", "Europe/Berlin"}:
+                raise pa.ArrowInvalid("the gateway does not know this time zone")
+            return [flight.Result(zone.encode())]
+        if not context.get_middleware("calls").headers.get("authorization"):
+            raise flight.FlightUnauthenticatedError("sign in first")
         if action.type == "CloseSession":
             token = self._token(context)
             self.closed.append(token)

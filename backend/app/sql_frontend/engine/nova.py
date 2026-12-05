@@ -12,7 +12,16 @@ The differences are Nova's rules, not gaps:
   refuses any other: a role switch goes through Nova, which raises the
   security context version and opens a new session with a new assertion;
 * ``wire_values`` never applies; Arrow results carry typed values;
-* bound parameters are refused until the gateway serves prepared statements.
+* bound parameters are refused until the gateway serves prepared statements;
+* each session takes Nova's configured time zone (``NOVA_TIMEZONE``) with
+  ``ALTER SESSION SET TIMEZONE`` when it opens, as StarRocks connections pin
+  ``time_zone``; a session that cannot take it is closed, not used.
+
+Under ``NOVA_ENGINE=nova`` the ``engine_lifecycle`` administration also asks
+the gateway whether it serves (``NovaLifecycleAdmin``): a process does not
+start, and readiness fails, while the gateway is not ready or refuses the
+configured time zone. The StarRocks system pool still starts, as
+``NOVA_SYSTEM`` stays on StarRocks until its cutover.
 
 A deployment selects this engine with ``NOVA_ENGINE=nova``
 (``selection.py``); StarRocks stays the default until the W5 cutover
@@ -394,11 +403,14 @@ def open_nova_session(
     session: str,
     kind: Kind = "user",
     purpose: str | None = None,
+    time_zone: str | None = None,
 ) -> NovaSession:
     """Sign an assertion for this identity and open its gateway session.
 
     The only place Nova builds an assertion: the role is folded to lowercase
-    here, as Nova stores role names (``fold_role``).
+    here, as Nova stores role names (``fold_role``). With ``time_zone`` the
+    session takes that zone before it is used; when it cannot, the session
+    is closed and the failure raised.
 
     The session renews itself the same way when the gateway expires it: each
     renewal signs a new assertion (a new ``jti``) for the same identity.
@@ -417,9 +429,21 @@ def open_nova_session(
             kind=kind,
             purpose=purpose,
         )
-        return client.open_session(assertion)
+        opened = client.open_session(assertion)
+        if time_zone is not None:
+            try:
+                opened.update(f"ALTER SESSION SET TIMEZONE = {_string(time_zone)}")
+            except BaseException:
+                opened.close()
+                raise
+        return opened
 
     return NovaSession(principal, role, sign_in(), reopen=sign_in)
+
+
+def _string(value: str) -> str:
+    """A SQL string literal; an embedded quote is doubled."""
+    return "'" + value.replace("'", "''") + "'"
 
 
 # ── the engine ────────────────────────────────────────────────────────
@@ -531,6 +555,109 @@ class NovaCatalogProvider:
         return table
 
 
+class GatewayNotReady(RuntimeError):
+    """The gateway does not serve, or refuses Nova's configured time zone.
+
+    ``waiting`` is true when the gateway may still become ready (it is not
+    ready or not reachable), false when it refused the time zone.
+    """
+
+    def __init__(self, message: str, *, waiting: bool) -> None:
+        super().__init__(message)
+        self.waiting = waiting
+
+
+#: How long a starting process waits for the gateway, and how often it asks.
+GATEWAY_READY_WAIT_SECONDS = 60.0
+GATEWAY_READY_INTERVAL_SECONDS = 1.0
+
+
+class NovaLifecycleAdmin:
+    """``engine_lifecycle`` on Nova: StarRocks administration plus the gateway.
+
+    ``NOVA_SYSTEM`` stays on StarRocks until its cutover, so the system pool
+    still opens and closes here. What used to align the StarRocks frontend
+    for user data is asked of the gateway instead, failing closed:
+
+    * ``start`` waits a bounded time for the gateway to serve and to accept
+      the configured time zone, else raises ``GatewayNotReady`` and the
+      process does not start;
+    * ``apply_global_time_zone`` checks the configured zone with the gateway
+      (each session takes it when it opens) instead of setting the
+      frontend's global ``time_zone``;
+    * ``execute`` (the readiness probe's ``SELECT 1``) first asks the
+      gateway, so readiness fails while it does not serve.
+    """
+
+    __slots__ = ("_client", "_system")
+
+    def __init__(self, system: EngineAdmin, client: GatewayClient) -> None:
+        self._system = system
+        self._client = client
+
+    @property
+    def purpose(self) -> str:
+        return self._system.purpose
+
+    async def _ready(self) -> str:
+        from app.core.database import configured_timezone
+
+        zone = configured_timezone()
+        try:
+            return await asyncio.to_thread(self._client.ready, zone)
+        except GatewayFailure as failure:
+            reason = "is not ready" if failure.unreachable else "refuses the configured time zone"
+            raise GatewayNotReady(
+                f"The Nova gateway {reason}: {failure.message}", waiting=failure.unreachable
+            ) from None
+
+    async def _wait_ready(self) -> None:
+        deadline = time.monotonic() + GATEWAY_READY_WAIT_SECONDS
+        while True:
+            try:
+                await self._ready()
+                return
+            except GatewayNotReady as not_ready:
+                if not not_ready.waiting or time.monotonic() >= deadline:
+                    raise
+            await asyncio.sleep(GATEWAY_READY_INTERVAL_SECONDS)
+
+    def connection(self) -> AbstractAsyncContextManager[Any]:
+        return self._system.connection()
+
+    async def execute(self, sql: str, params: list | tuple | None = None) -> dict:
+        await self._ready()
+        return await self._system.execute(sql, params)
+
+    async def change(
+        self, sql: str, *, action: str, object_type: str, object_name: str,
+        params: list | tuple | None = None,
+    ) -> dict:
+        return await self._system.change(
+            sql, action=action, object_type=object_type, object_name=object_name, params=params
+        )
+
+    async def open_root_connection(self, **options: Any) -> Any:
+        return await self._system.open_root_connection(**options)
+
+    async def start(self) -> None:
+        await self._system.start()
+        try:
+            await self._wait_ready()
+        except BaseException:
+            await self._system.stop()
+            raise
+
+    async def apply_global_time_zone(self) -> None:
+        await self._ready()
+
+    async def stop(self) -> None:
+        await self._system.stop()
+
+    def __repr__(self) -> str:
+        return f"NovaLifecycleAdmin(purpose={self.purpose!r})"
+
+
 class NovaEngine:
     """The Nova engine behind the Engine Port.
 
@@ -552,6 +679,8 @@ class NovaEngine:
         self._system = system
 
     def _open(self, identity: SecurityContext) -> NovaSession:
+        from app.core.database import configured_timezone
+
         opened = open_nova_session(
             self._client,
             self._key,
@@ -559,6 +688,7 @@ class NovaEngine:
             role=identity.active_role,
             security_context_version=identity.security_context_version,
             session=identity.session_id or uuid.uuid4().hex,
+            time_zone=configured_timezone(),
         )
         opened._caller = identity
         return opened
@@ -612,7 +742,10 @@ class NovaEngine:
         raise StarRocksError("The MySQL proxy reaches Nova over Flight SQL from the W5 cutover")
 
     def admin(self, purpose: str) -> EngineAdmin:
-        return self._system.admin(purpose)
+        system = self._system.admin(purpose)
+        if purpose == "engine_lifecycle":
+            return NovaLifecycleAdmin(system, self._client)
+        return system
 
     async def capabilities(self) -> EngineCapabilities:
         from app.sql_frontend.capabilities.starrocks import EngineCapabilities, EngineIdentity

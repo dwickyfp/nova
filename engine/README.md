@@ -319,6 +319,16 @@ in one JSON file, kept outside Git with the deployment's other files:
   listens, or `503 not ready: <why>` while it is draining or fenced, when
   the last heartbeat could not reach the query records, or when the last
   policy store pass failed.
+- The Flight action `Ready` gives the same answer to Flight clients without
+  a session, since `metrics_listen` stays on loopback: `Unavailable` with
+  the reason while not ready. Given a time zone name as its body, it
+  answers the canonical name a session takes with
+  `ALTER SESSION SET TIMEZONE`, or `InvalidArgument` for an unknown zone.
+  With `NOVA_ENGINE=nova`, Nova's API, proxy, worker and scheduler wait up
+  to 60 seconds at start for it and do not start while the gateway is not
+  ready or refuses `NOVA_TIMEZONE`; the API's readiness probe asks it too.
+  Each Nova session then takes `NOVA_TIMEZONE` when it opens, in place of
+  the StarRocks frontend's global `time_zone`.
 - This static policy and principal list stand in for the Nova policy store
   and user store (W3).
 - The process prints `nova-gateway listening on <address>` once it accepts
